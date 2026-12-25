@@ -150,7 +150,7 @@ class ContextService {
         limit: maxContextEvidenceHits * 2,
         excludePage: excludePage,
         now: now,
-        stem: question?.stem,
+        stem: question?.storedStem,
         excludeAttemptId: attempt?.id,
       );
       final materialHitsFound = <MaterialHit>[];
@@ -279,7 +279,7 @@ class ContextService {
                 limit: limit,
                 excludePage: excludePage,
                 now: now,
-                stem: question?.stem,
+                stem: question?.storedStem,
                 excludeAttemptId: attempt?.id,
               );
               return bundle.hits;

@@ -1926,7 +1926,9 @@ class EvidenceRepository {
   static String _answerTitle(String attemptId) => '一次已提交作答 · 第 $attemptId 条';
 
   static String _questionTitle(String stem, String imageHashesJson) {
-    final trimmed = stem.trim();
+    final body = QuestionText.decode(stem);
+    if (body.title.isNotEmpty) return body.title;
+    final trimmed = body.stem.trim();
     if (trimmed.isNotEmpty) return trimmed;
     return imageHashesJson.trim() != '[]' ? '图片题目' : '未命名题目';
   }

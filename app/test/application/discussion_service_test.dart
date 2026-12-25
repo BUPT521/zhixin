@@ -295,6 +295,7 @@ void main() {
     final learning = h.learning;
     final hash = 'a' * 64;
     final original = await h.questions.create(
+      title: '代数式求值',
       stem: '求 x + 1',
       imageHashes: [hash],
     );
@@ -305,6 +306,7 @@ void main() {
       [original, image],
     );
     expect(await learning.duplicateCandidates('求X+1', []), isEmpty);
+    expect(await learning.duplicateCandidates('代数式求值', []), isEmpty);
     expect(
       await learning.capture(
         stem: '求x+1',
@@ -427,6 +429,52 @@ void main() {
     expect(await accept('q2'), (null, null));
   });
 
+  test('同一消息的待确认题目拆分后可重合，旧身份不再可写', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    h.ai.reply = BuddyReply(
+      text: '提案',
+      questionProposals: const [
+        QuestionProposalDraft(
+          title: '函数',
+          stem: '条件\n（1）求值\n（2）证明',
+          suggestedTags: ['数学'],
+        ),
+        QuestionProposalDraft(stem: '独立题'),
+      ],
+    );
+    final message = (await h.service.reply(text: '整理题目')).assistantMessage;
+    final id = message.conversationId;
+    Future<List<PendingQuestionProposal>> pending() async =>
+        DiscussionService.pendingQuestionProposals(await h.service.history(id));
+    final old = (await pending()).first;
+    expect(old.draft.title, '函数');
+    await h.service.regroupQuestions(
+      conversationId: id,
+      selected: [old],
+      stems: ['条件\n（1）求值', '条件\n（2）证明'],
+    );
+    final parts = await pending();
+    expect(parts, hasLength(3));
+    expect(parts.first.draft.suggestedTags, ['数学']);
+    expect(parts.first.draft.title, isEmpty);
+    await expectLater(
+      h.service.regroupQuestions(
+        conversationId: id,
+        selected: [old],
+        stems: ['一', '二'],
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    await h.service.regroupQuestions(
+      conversationId: id,
+      selected: parts.take(2).toList(),
+      stems: [old.draft.stem],
+    );
+    expect((await pending()).map((p) => p.draft.stem), [old.draft.stem, '独立题']);
+  });
+
   test('题目提案可暂缓、可改题干，收入时按改好的题干保存，重读仍保持结论', () async {
     final h = _Harness();
     await h.open();
@@ -460,6 +508,7 @@ void main() {
       conversationId: id,
       messageId: message.id,
       proposalId: 'q1',
+      title: '自定义题名',
       newStem: '  改写后的题干  ',
     );
     expect((await pending()).map((item) => item.draft.stem), ['改写后的题干', '题干乙']);
@@ -507,6 +556,7 @@ void main() {
     );
     final question = (await h.questions.byId(qid))!;
     expect(question.stem, '改写后的题干');
+    expect(question.title, '自定义题名');
     expect(question.pageNo, isNull, reason: '没有可指认的材料页时不落页码');
     await expectLater(
       h.service.renameQuestionProposalStem(

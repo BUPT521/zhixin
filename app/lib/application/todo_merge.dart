@@ -37,7 +37,7 @@ class TodoRow {
   String? get questionId => item?.questionId ?? question?.id;
 
   /// 行标题：人工待办用待办标题，临时行用题干摘要。
-  String get title => item?.title ?? question?.displayStem ?? '';
+  String get title => item?.title ?? question?.displayTitle ?? '';
 
   /// 人工待办的开始时间；临时行为空。
   DateTime? get startAt => item?.startAt;

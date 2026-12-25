@@ -80,7 +80,7 @@ void main() {
     expect(find.byType(forui.FDialog), findsOneWidget);
   }
 
-  /// 题目内容和参考解法，出处由材料选择器提供。
+  /// 题目内容、标题和参考解法，出处由材料选择器提供。
   Finder fields() => find.descendant(
     of: find.byType(forui.FDialog),
     matching: find.byType(EditableText),
@@ -97,7 +97,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     if (solution != null) {
-      await tester.enterText(fields().at(1), solution);
+      await tester.enterText(fields().last, solution);
       await tester.pump();
     }
   }
@@ -122,6 +122,8 @@ void main() {
       return id;
     });
     await fill(tester, stem: '求条件概率', solution: '使用乘法公式');
+    await tester.enterText(fields().at(1), '条件概率的计算');
+    await tester.pump();
     await tester.tap(find.text('选择材料页'));
     await waitFor(tester, find.text('查找材料'));
     await tester.pumpAndSettle();
@@ -139,6 +141,7 @@ void main() {
     final questions = await storedQuestions(tester);
     expect(questions, hasLength(1));
     expect(questions.single.stem, '求条件概率');
+    expect(questions.single.title, '条件概率的计算');
     expect(questions.single.materialId, materialId);
     expect(questions.single.pageNo, 1);
     expect(questions.single.referenceSolution, '使用乘法公式');

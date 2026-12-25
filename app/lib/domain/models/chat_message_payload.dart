@@ -114,8 +114,9 @@ class ChatMessagePayload {
   /// 改写一条尚未处理的题目提案的题干；已收入或已暂缓的提案不改。
   ChatMessagePayload? renameQuestionProposalStem(
     String proposalId,
-    String newStem,
-  ) {
+    String newStem, {
+    String? title,
+  }) {
     final nextStem = newStem.trim();
     final items = <ChatQuestionProposal>[];
     var found = false;
@@ -126,7 +127,7 @@ class ChatMessagePayload {
         continue;
       }
       found = true;
-      items.add(item.copyWith(stem: nextStem));
+      items.add(item.copyWith(title: title, stem: nextStem));
     }
     if (!found) return null;
     return copyWith(questionProposals: items);
@@ -703,6 +704,7 @@ class ChatQuestionProposal {
     this.pageNo,
     this.materialId,
     required this.stem,
+    this.title = '',
     this.referenceSolution = '',
     this.suggestedTags = const [],
     this.acceptedQuestionId,
@@ -714,6 +716,7 @@ class ChatQuestionProposal {
   final List<String> imageHashes;
   final int? pageNo;
   final String? materialId;
+  final String title;
   final String stem;
   final String referenceSolution;
   final List<String> suggestedTags;
@@ -723,6 +726,7 @@ class ChatQuestionProposal {
   final bool deferred;
 
   ChatQuestionProposal copyWith({
+    String? title,
     String? stem,
     List<String>? imageHashes,
     bool? deferred,
@@ -733,6 +737,7 @@ class ChatQuestionProposal {
     imageHashes: imageHashes ?? this.imageHashes,
     pageNo: pageNo,
     materialId: materialId,
+    title: title ?? this.title,
     stem: stem ?? this.stem,
     referenceSolution: referenceSolution,
     suggestedTags: suggestedTags,
@@ -746,6 +751,7 @@ class ChatQuestionProposal {
     if (imageHashes.isNotEmpty) 'image_hashes': imageHashes,
     if (pageNo != null) 'page_no': pageNo,
     if (materialId != null) 'material_id': materialId,
+    if (title.isNotEmpty) 'title': title,
     'stem': stem,
     if (referenceSolution.isNotEmpty) 'reference_solution': referenceSolution,
     if (suggestedTags.isNotEmpty) 'suggested_tags': suggestedTags,
@@ -772,6 +778,7 @@ class ChatQuestionProposal {
         'page_no',
         'material_id',
         'stem',
+        'title',
         'reference_solution',
         'suggested_tags',
         'accepted_question_id',
@@ -785,6 +792,7 @@ class ChatQuestionProposal {
           ? value['material_id'] as String?
           : null,
       id: id,
+      title: value['title'] is String ? (value['title'] as String).trim() : '',
       stem: stem.trim(),
       referenceSolution: (value['reference_solution'] as String? ?? '').trim(),
       suggestedTags: tags,

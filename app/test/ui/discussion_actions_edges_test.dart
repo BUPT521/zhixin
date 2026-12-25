@@ -123,6 +123,7 @@ class _EdgeDiscussionService extends DiscussionService {
     required String conversationId,
     required String messageId,
     required String proposalId,
+    String? title,
     required String newStem,
   }) async {
     if (failRenameProposal) throw StateError('测试注入：改题干失败');
@@ -200,6 +201,7 @@ class _EdgeLearningService extends LearningService {
 
   @override
   Future<String> capture({
+    String title = '',
     required String stem,
     String? goalId,
     String? conversationId,

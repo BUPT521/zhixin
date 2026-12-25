@@ -355,10 +355,12 @@ int? _chineseNumber(String raw) {
 /// “编辑题目”对话框的保存结果。
 class QuestionEditResult {
   const QuestionEditResult({
+    this.title = '',
     required this.stem,
     required this.referenceSolution,
   });
 
+  final String title;
   final String stem;
   final String referenceSolution;
 }

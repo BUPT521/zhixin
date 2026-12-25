@@ -1387,7 +1387,7 @@ class _RecordsPageState extends State<RecordsPage>
       LibraryDetail.question(question.id),
       ZhixinInteractiveRow(
         rowKey: ValueKey('question-row-${question.id}'),
-        previewTitle: question.displayStem,
+        previewTitle: question.displayTitle,
         previewSubtitle: meta,
         clipRadius: BorderRadius.zero,
         leadingSwipe: ZhixinSwipeAction(
@@ -1449,7 +1449,7 @@ class _RecordsPageState extends State<RecordsPage>
                         ZhixinHero(
                           tag: ZhixinHeroTags.continueEntry(question.id),
                           child: Text(
-                            question.displayStem,
+                            question.displayTitle,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: theme.text.questionStem.copyWith(
@@ -1457,6 +1457,14 @@ class _RecordsPageState extends State<RecordsPage>
                             ),
                           ),
                         ),
+                        if (question.title.isNotEmpty &&
+                            question.stem.isNotEmpty)
+                          Text(
+                            question.stem.replaceAll(RegExp(r'\s+'), ' '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.text.bodyMedium,
+                          ),
                         const SizedBox(height: 4),
                         Text(
                           meta,

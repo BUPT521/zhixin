@@ -970,6 +970,14 @@ class DiscussionController extends ChangeNotifier {
     );
   }
 
+  Future<void> regroupQuestions(
+    BuildContext context,
+    List<PendingQuestionProposal> items,
+  ) async {
+    final id = _conversationId;
+    if (id != null) await cards.regroupQuestions(context, id, items);
+  }
+
   Future<void> editProposalStem(
     BuildContext context,
     PendingQuestionProposal proposal,

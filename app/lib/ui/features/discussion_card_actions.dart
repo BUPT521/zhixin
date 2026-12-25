@@ -428,26 +428,65 @@ class DiscussionCardActions {
   }
 
   /// 改一条题目提案的题干：确定之后写回消息载荷，收入题库时按新题干保存。
+  Future<void> regroupQuestions(
+    BuildContext context,
+    String conversationId,
+    List<PendingQuestionProposal> selected,
+  ) async {
+    final stems = await showZhixinDialog<List<String>>(
+      context: context,
+      builder: (_) => QuestionGroupingDialog(selected: selected),
+    );
+    if (stems == null || !context.mounted) return;
+    try {
+      await AppScope.of(context).chat.discussion.regroupQuestions(
+        conversationId: conversationId,
+        selected: selected,
+        stems: stems,
+      );
+      if (context.mounted) showToast(context, '已调整题目划分，请核对题干和配图');
+    } catch (error, stack) {
+      if (context.mounted) {
+        showNotice(
+          describeFailure(
+            context,
+            error,
+            stack,
+            action: '调整题目划分',
+            kind: 'discussion_regroup_questions',
+            next: retryNext,
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> editQuestionProposalStem(
     BuildContext context, {
     required String conversationId,
     required PendingQuestionProposal proposal,
   }) async {
-    final edited = await showZhixinDialog<String>(
+    final edited = await showZhixinDialog<({String title, String stem})>(
       context: context,
-      builder: (_) =>
-          QuestionStemEditorDialog(initialStem: proposal.draft.stem),
+      builder: (_) => QuestionStemEditorDialog(
+        initialTitle: proposal.draft.title,
+        initialStem: proposal.draft.stem,
+      ),
     );
     if (edited == null || !context.mounted) return;
-    final next = edited.trim();
+    final next = edited.stem;
     final current = proposal.draft.stem.trim();
-    if (next.isEmpty || next == current) return;
+    if (next.isEmpty ||
+        (next == current && edited.title == proposal.draft.title)) {
+      return;
+    }
     try {
       await AppScope.of(context).chat.discussion.renameQuestionProposalStem(
         conversationId: conversationId,
         messageId: proposal.messageId,
         proposalId: proposal.proposalId,
         newStem: next,
+        title: edited.title,
       );
       if (context.mounted) showToast(context, '题干已更新');
     } catch (error, stack) {

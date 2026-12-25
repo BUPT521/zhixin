@@ -141,6 +141,7 @@ class BuddyContext {
 class QuestionProposalDraft {
   const QuestionProposalDraft({
     required this.stem,
+    this.title = '',
     this.referenceSolution = '',
     this.suggestedTags = const [],
     this.materialId,
@@ -148,6 +149,7 @@ class QuestionProposalDraft {
     this.imageHashes = const [],
   });
 
+  final String title;
   final String stem;
   final String referenceSolution;
   final List<String> suggestedTags;

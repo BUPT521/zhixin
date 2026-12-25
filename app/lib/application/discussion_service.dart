@@ -331,6 +331,7 @@ class DiscussionService {
             messageId: message.id,
             proposalId: proposal.id,
             draft: QuestionProposalDraft(
+              title: proposal.title,
               stem: proposal.stem,
               referenceSolution: proposal.referenceSolution,
               suggestedTags: proposal.suggestedTags,
@@ -718,6 +719,7 @@ class DiscussionService {
             for (final (index, q) in proposals.indexed)
               ChatQuestionProposal(
                 id: 'q${index + 1}',
+                title: q.title,
                 stem: q.stem,
                 referenceSolution: q.referenceSolution,
                 suggestedTags: q.suggestedTags,
@@ -923,6 +925,7 @@ class DiscussionService {
         originMessageId: messageId,
         materialId: materialId,
         pageNo: pageNo,
+        title: saved.title,
         stem: saved.stem,
         imageHashes: saved.imageHashes,
         referenceSolution: saved.referenceSolution,
@@ -939,7 +942,7 @@ class DiscussionService {
         undo.created('attempt', attempt.id);
       }
       final receiptId = newUuidV7();
-      final summary = '收入题目：${saved.stem}';
+      final summary = '收入题目：${saved.title.isEmpty ? saved.stem : saved.title}';
       await conversations.updatePayload(
         messageId,
         (payload) => payload.copyWith(
@@ -1076,6 +1079,102 @@ class DiscussionService {
     );
   }
 
+  /// 重排只影响同一条消息内选中的待确认项。新身份让旧卡片无法误收新题。
+  Future<void> regroupQuestions({
+    required String conversationId,
+    required List<PendingQuestionProposal> selected,
+    required List<String> stems,
+  }) async {
+    if (selected.isEmpty ||
+        stems.isEmpty ||
+        stems.any((s) => s.trim().isEmpty) ||
+        (selected.length == 1 ? stems.length < 2 : stems.length != 1)) {
+      throw const UserFailure('请检查题目划分');
+    }
+    final messageId = selected.first.messageId;
+    final ids = selected.map((p) => p.proposalId).toSet();
+    if (ids.length != selected.length ||
+        selected.any((p) => p.messageId != messageId)) {
+      throw const UserFailure('只能合并同一条消息中的题目');
+    }
+    final epoch = runtime.dataEpoch;
+    await transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, epoch);
+      final message = await conversations.messageById(
+        messageId,
+        transaction: txn,
+      );
+      if (message == null ||
+          message.role != MessageRole.assistant ||
+          message.conversationId != conversationId) {
+        throw const UserFailure('未找到这条题目提案');
+      }
+      await conversations.updatePayload(messageId, (current) {
+        final items = current.questionProposals;
+        bool sameValues(List<String> left, List<String> right) =>
+            left.length == right.length &&
+            left.indexed.every((e) => e.$2 == right[e.$1]);
+        final chosen = <ChatQuestionProposal>[];
+        for (final p in selected) {
+          final item = _matchQuestionProposal(items, p.proposalId);
+          if (item == null ||
+              item.deferred ||
+              item.acceptedQuestionId != null ||
+              item.stem != p.draft.stem ||
+              item.title != p.draft.title ||
+              item.referenceSolution != p.draft.referenceSolution ||
+              item.materialId != p.draft.materialId ||
+              item.pageNo != p.draft.pageNo ||
+              !sameValues(item.imageHashes, p.draft.imageHashes) ||
+              !sameValues(item.suggestedTags, p.draft.suggestedTags)) {
+            throw const UserFailure('题目已变化，请重新选择');
+          }
+          chosen.add(item);
+        }
+        final first = chosen.first;
+        if (chosen.any(
+          (q) => q.materialId != first.materialId || q.pageNo != first.pageNo,
+        )) {
+          throw const UserFailure('所选题目出处不同，请分别保留');
+        }
+        final images = {for (final q in chosen) ...q.imageHashes}.toList();
+        final tags = {for (final q in chosen) ...q.suggestedTags}.toList();
+        final replacements = [
+          for (final stem in stems)
+            ChatQuestionProposal(
+              id: newUuidV7(),
+              stem: stem.trim(),
+              imageHashes: images,
+              suggestedTags: tags,
+              materialId: first.materialId,
+              pageNo: first.pageNo,
+              referenceSolution: chosen.length == 1
+                  ? ''
+                  : chosen
+                        .map((q) => q.referenceSolution)
+                        .where((s) => s.isNotEmpty)
+                        .join('\n\n'),
+            ),
+        ];
+        return current.copyWith(
+          // 未配对的原始提案会被原样写回，替换时同时移除旧项。
+          proposals: [
+            for (final entry in current.otherProposals)
+              if (entry['kind'] != 'question' || !ids.contains(entry['id']))
+                entry,
+          ],
+          questionProposals: [
+            for (final q in items)
+              if (q.id == first.id)
+                ...replacements
+              else if (!ids.contains(q.id))
+                q,
+          ],
+        );
+      }, transaction: txn);
+    });
+  }
+
   /// 改写一条题目提案的题干；收入题库时按改写后的题干写入 `question.stem`。
   ///
   /// 只改这一条尚未处理的提案，原消息里的其他字段保持不变。与暂缓一样只改
@@ -1085,6 +1184,7 @@ class DiscussionService {
     required String messageId,
     required String proposalId,
     required String newStem,
+    String? title,
   }) async {
     final trimmed = newStem.trim();
     if (trimmed.isEmpty) throw const UserFailure('题干不能为空');
@@ -1101,11 +1201,18 @@ class DiscussionService {
     if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
     if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
     if (saved.deferred) throw const UserFailure('这道题已暂缓，不能再改题干');
-    if (saved.stem == trimmed) return;
+    if ((title == null || title == saved.title) && saved.stem == trimmed) {
+      return;
+    }
     await conversations.updatePayload(
       messageId,
       (current) =>
-          current.renameQuestionProposalStem(proposalId, trimmed) ?? current,
+          current.renameQuestionProposalStem(
+            proposalId,
+            trimmed,
+            title: title?.trim(),
+          ) ??
+          current,
     );
   }
 

@@ -199,6 +199,9 @@ class BuddyTurnTools {
         final paired = materialId != null && pageNo != null;
         drafts.add(
           QuestionProposalDraft(
+            title:
+                _optionalText(item, 'title')?.replaceAll(RegExp(r'\s+'), ' ') ??
+                '',
             stem: stem,
             referenceSolution: _optionalText(item, 'reference_solution') ?? '',
             suggestedTags: tags,
@@ -576,6 +579,10 @@ LlmTool get _proposeQuestionsSchema {
                 'type': 'string',
                 'minLength': 1,
                 'description': text['tool.propose_questions.stem'],
+              },
+              'title': {
+                'type': ['string', 'null'],
+                'description': text['tool.propose_questions.title'],
               },
               'reference_solution': {
                 'type': ['string', 'null'],

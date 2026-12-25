@@ -32,18 +32,22 @@ class QuestionRepository {
   ) => transaction == null ? _tx.run(action) : action(transaction);
 
   /// 只还原题目自身的列；标签、来源与材料页由 [relationsFor] 批量补齐。
-  static Question fromRow(QuestionRow row) => Question(
-    id: row.id,
-    stem: row.stem,
-    imageHashes: decodeStoredAttachmentPaths(row.imageHashesJson),
-    referenceSolution: row.referenceSolution,
-    mastery: QuestionMastery.fromValue(row.mastery),
-    intervalDays: row.intervalDays,
-    nextReviewAt: optionalDateTime(row.nextReviewAt),
-    createdAt: optionalDateTime(row.createdAt),
-    updatedAt: optionalDateTime(row.updatedAt),
-    deletedAt: optionalDateTime(row.deletedAt),
-  );
+  static Question fromRow(QuestionRow row) {
+    final body = QuestionText.decode(row.stem);
+    return Question(
+      id: row.id,
+      title: body.title,
+      stem: body.stem,
+      imageHashes: decodeStoredAttachmentPaths(row.imageHashesJson),
+      referenceSolution: row.referenceSolution,
+      mastery: QuestionMastery.fromValue(row.mastery),
+      intervalDays: row.intervalDays,
+      nextReviewAt: optionalDateTime(row.nextReviewAt),
+      createdAt: optionalDateTime(row.createdAt),
+      updatedAt: optionalDateTime(row.updatedAt),
+      deletedAt: optionalDateTime(row.deletedAt),
+    );
+  }
 
   /// 给一批题目补上标签、来源与材料页关联。
   Future<List<Question>> relationsFor(
@@ -147,7 +151,8 @@ class QuestionRepository {
     final rows = await _db.selectGenerated((db) async {
       final both = <String>[], sameText = <String>[], sameImage = <String>[];
       for (final row in await db.questionDuplicateKeys().get()) {
-        final text = matchesStem?.call(row.stem) ?? false;
+        final text =
+            matchesStem?.call(QuestionText.decode(row.stem).stem) ?? false;
         final image =
             imageHashes.isNotEmpty &&
             decodeStoredAttachmentPaths(row.imageHashesJson)
@@ -199,6 +204,7 @@ class QuestionRepository {
     ZhixinLink? originLink,
     String? conversationId,
     String? originMessageId,
+    String title = '',
     String stem = '',
     List<String> imageHashes = const [],
     String referenceSolution = '',
@@ -225,7 +231,7 @@ class QuestionRepository {
         questionId,
         (db) => db.insertQuestion(
           questionId,
-          stem.trim(),
+          QuestionText.encode(title, stem.trim()),
           jsonEncode(images),
           referenceSolution,
           mastery.value,
@@ -246,6 +252,7 @@ class QuestionRepository {
   /// [applySchedule] 变化。
   Future<void> updateContent(
     String id, {
+    String title = '',
     required String stem,
     String? goalId,
     String? materialId,
@@ -260,7 +267,7 @@ class QuestionRepository {
       'question',
       id,
       (db) => db.updateQuestionContent(
-        stem.trim(),
+        QuestionText.encode(title, stem.trim()),
         jsonEncode(_cleanHashes(imageHashes)),
         referenceSolution,
         txn.stamp,

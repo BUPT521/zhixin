@@ -1236,6 +1236,8 @@ class _LearningPageState extends State<LearningPage>
     final result = await showZhixinDialog<QuestionEditResult>(
       context: context,
       builder: (_) => QuestionEditorDialog(
+        initialTitle: question.title,
+        allowEmpty: question.hasImages && question.stem.trim().isEmpty,
         initialStem: question.stem,
         initialSolution: question.referenceSolution,
       ),
@@ -1247,6 +1249,7 @@ class _LearningPageState extends State<LearningPage>
       final update = await learning.updateQuestionContent(
         question.id,
         // 未改动的字段沿用事务读到的最新值，避免旧表单覆盖编辑期间同步的内容。
+        title: result.title == question.title ? null : result.title,
         stem: result.stem == question.stem.trim() ? null : result.stem,
         referenceSolution:
             result.referenceSolution == question.referenceSolution.trim()

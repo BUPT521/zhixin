@@ -117,7 +117,8 @@ class _QuestionPickerState extends State<QuestionPicker> {
     if (query.isEmpty) return widget.questions;
     return [
       for (final question in widget.questions)
-        if (_normalize(question.stem).contains(query) ||
+        if (_normalize(question.title).contains(query) ||
+            _normalize(question.stem).contains(query) ||
             question.tags.any((tag) => _normalize(tag.title).contains(query)))
           question,
     ];
@@ -195,7 +196,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
               ),
             ),
       key: ValueKey('question-picker-${question.id}'),
-      title: question.displayStem,
+      title: question.displayTitle,
       subtitleWidget: Row(
         children: [
           ZhixinMasteryTicks(

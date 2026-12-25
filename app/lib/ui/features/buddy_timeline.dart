@@ -289,6 +289,7 @@ abstract class BuddyTimelineAdapter {
   void acceptProposal(PendingQuestionProposal proposal) {}
   void deferProposal(PendingQuestionProposal proposal) {}
   void editProposalStem(PendingQuestionProposal proposal) {}
+  Future<void> regroupQuestions(List<PendingQuestionProposal> items) async {}
 
   /// 把提案追加到已有题目；只有讨论页实现，学习页的摘要不出现提案卡。
   void appendProposal(PendingQuestionProposal proposal) {}
@@ -656,6 +657,7 @@ class BuddyTimelineEntryView extends StatelessWidget {
         materialTitles: adapter.materialTitles,
         onRemoveImage: adapter.onRemoveProposalImage,
         onAccept: adapter.acceptProposals,
+        onRegroup: adapter.regroupQuestions,
         onEditStem: adapter.editProposalStem,
         onDefer: adapter.deferProposal,
         onAppend: adapter.appendProposal,
@@ -669,13 +671,14 @@ class BuddyTimelineEntryView extends StatelessWidget {
           materialTitles: adapter.materialTitles,
           onRemoveImage: adapter.onRemoveProposalImage,
           onAccept: adapter.acceptProposals,
+          onRegroup: adapter.regroupQuestions,
           onEditStem: adapter.editProposalStem,
           onDefer: adapter.deferProposal,
           onAppend: adapter.appendProposal,
         ),
       BuddyDeletedQuestionEntry(:final stem) => DeletedQuestionRow(stem: stem),
       BuddyQuestionEntry(:final question) => QuestionCard(
-        stem: question.displayStem,
+        stem: question.displayTitle,
         mastery: question.mastery,
         imagePaths: [
           for (final hash in question.imageHashes) adapter.imagePath(hash),

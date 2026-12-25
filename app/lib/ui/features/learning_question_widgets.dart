@@ -19,6 +19,7 @@ import '../design/zhixin_dialog.dart';
 import '../design/zhixin_ticks.dart';
 import '../shared/image_preview.dart';
 import '../shared/markdown_text.dart';
+import '../shared/question_body.dart';
 import '../shared/streaming_reply.dart';
 import '../shared/workspace_widgets.dart';
 import 'learning_question_parts.dart';
@@ -191,6 +192,8 @@ class QuizQuestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final stem = question.displayStem;
+    final inlineImage =
+        imagePaths.isNotEmpty && !stem.contains('\n') && stem.length <= 60;
     final reference = question.referenceSolution.trim();
     final origin = originConversationId;
     final attempt = lastAttempt;
@@ -201,23 +204,26 @@ class QuizQuestionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: Text(stem, style: theme.text.questionStem)),
-              if (imagePaths.isNotEmpty) ...[
+          if (inlineImage)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: QuestionBody(title: question.title, stem: stem),
+                ),
                 const SizedBox(width: 12),
                 _QuestionImage(path: imagePaths.first, width: 76, height: 76),
               ],
-            ],
-          ),
-          if (imagePaths.length > 1) ...[
+            )
+          else
+            QuestionBody(title: question.title, stem: stem),
+          if (imagePaths.length > (inlineImage ? 1 : 0)) ...[
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final path in imagePaths.skip(1))
+                for (final path in imagePaths.skip(inlineImage ? 1 : 0))
                   _QuestionImage(path: path, width: 104, height: 88),
               ],
             ),
@@ -488,7 +494,7 @@ class _SimilarQuestionRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            question.displayStem,
+            question.displayTitle,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: theme.text.bodyMedium.copyWith(height: 1.5),
@@ -1802,10 +1808,14 @@ class _HistoryAttemptRow extends StatelessWidget {
 class QuestionEditorDialog extends StatefulWidget {
   const QuestionEditorDialog({
     super.key,
+    this.initialTitle = '',
+    this.allowEmpty = false,
     required this.initialStem,
     required this.initialSolution,
   });
 
+  final String initialTitle;
+  final bool allowEmpty;
   final String initialStem;
   final String initialSolution;
 
@@ -1814,6 +1824,7 @@ class QuestionEditorDialog extends StatefulWidget {
 }
 
 class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
+  late final TextEditingController _title;
   late final TextEditingController _stem;
   late final TextEditingController _solution;
   String? _stemError;
@@ -1821,25 +1832,28 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
   @override
   void initState() {
     super.initState();
+    _title = TextEditingController(text: widget.initialTitle);
     _stem = TextEditingController(text: widget.initialStem);
     _solution = TextEditingController(text: widget.initialSolution);
   }
 
   @override
   void dispose() {
+    _title.dispose();
     _stem.dispose();
     _solution.dispose();
     super.dispose();
   }
 
   void _save() {
-    if (_stem.text.trim().isEmpty) {
+    if (!widget.allowEmpty && _stem.text.trim().isEmpty) {
       setState(() => _stemError = '题干不能为空');
       return;
     }
     Navigator.of(context).pop(
       QuestionEditResult(
-        stem: _stem.text,
+        title: _title.text.trim(),
+        stem: _stem.text.trim(),
         referenceSolution: _solution.text.trim(),
       ),
     );
@@ -1852,6 +1866,12 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          forui.FTextField(
+            key: const ValueKey('question-edit-title'),
+            control: .managed(controller: _title),
+            label: const Text('题目标题（可选）'),
+          ),
+          const SizedBox(height: 12),
           forui.FTextField(
             key: const ValueKey('question-edit-stem'),
             control: .managed(

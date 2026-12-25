@@ -483,6 +483,7 @@ class LearningService {
 
   /// 录入一道独立题目，并自动建立初始草稿作答。
   Future<String> capture({
+    String title = '',
     required String stem,
     String? goalId,
     String? conversationId,
@@ -530,6 +531,7 @@ class LearningService {
           originMessageId: originMessageId,
           materialId: materialId,
           pageNo: pageNo,
+          title: title,
           stem: text,
           imageHashes: ingested.refs,
           referenceSolution: referenceSolution,
@@ -714,7 +716,7 @@ class LearningService {
         final convId =
             thread?.id ??
             await conversations.create(
-              title: current.displayStem,
+              title: current.displayTitle,
               goalId: current.goalId,
               materialId: current.materialId,
               attemptId: target.id,
@@ -999,6 +1001,7 @@ class LearningService {
   /// （清单 B14）。
   Future<WriteResult> updateQuestionContent(
     String questionId, {
+    String? title,
     String? stem,
     String? referenceSolution,
     Iterable<String>? tagNames,
@@ -1012,13 +1015,15 @@ class LearningService {
       ensureAnswerEpoch(runtime, requestEpoch);
       final question = await questions.byId(questionId, transaction: txn);
       if (question == null) throw const UserFailure('未找到这道题');
+      final name = title?.trim() ?? question.title;
       final text = editedStem ?? question.stem.trim();
       final solution = referenceSolution == null
           ? question.referenceSolution
           : referenceSolution.trim();
       final tagsChanged =
           tagNames != null && !_sameTagNames(tagNames, question.tagNames);
-      if (text == question.stem.trim() &&
+      if (name == question.title &&
+          text == question.stem.trim() &&
           solution == question.referenceSolution.trim() &&
           !tagsChanged) {
         return const WriteResult.skipped('题目内容没有变化');
@@ -1031,6 +1036,7 @@ class LearningService {
       );
       await questions.updateContent(
         questionId,
+        title: name,
         stem: text,
         goalId: question.goalId,
         materialId: question.materialId,

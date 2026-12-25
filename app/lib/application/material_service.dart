@@ -1,3 +1,5 @@
+import '../domain/models/question.dart' show QuestionText;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -449,7 +451,8 @@ class MaterialService {
             deleted: deleted,
           );
         case 'question':
-          final stem = (row.questionStem ?? '').trim();
+          final body = QuestionText.decode(row.questionStem ?? '');
+          final stem = body.title.isNotEmpty ? body.title : body.stem.trim();
           return NoteOrigin(
             table: table,
             id: id,

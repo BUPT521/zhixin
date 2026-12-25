@@ -89,8 +89,9 @@ Future<void> openSaveQuestionAsNote(
   }
 }
 
-/// 笔记标题：题干首个有文字的行；题干为空（图片题）时用“题目笔记”加当天日期。
+/// 笔记标题：优先取题名，其次取题干首个有文字的行；题干为空（图片题）时用“题目笔记”加当天日期。
 String questionNoteTitle(Question question) {
+  if (question.title.isNotEmpty) return truncateCodePoints(question.title, 40);
   for (final raw in question.stem.split('\n')) {
     final line = raw.trim();
     if (line.isEmpty) continue;

@@ -433,12 +433,14 @@ void main() {
 
     final (selectedResult, selectedReply) = await run([
       {
+        'title': '含参函数的单调性',
         'stem': '第二张图的题',
         'image_indices': [1, 1],
       },
     ]);
     expect(selectedResult.errorCode, isNull);
-    expect(selectedReply!.questionProposals.single.imageHashes, ['hash-1']);
+    expect(selectedReply!.questionProposals.single.title, '含参函数的单调性');
+    expect(selectedReply.questionProposals.single.imageHashes, ['hash-1']);
 
     final (emptyResult, emptyReply) = await run([
       {'stem': '无图题', 'image_indices': <int>[]},

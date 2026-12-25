@@ -166,6 +166,30 @@ class AttemptGrading {
   );
 }
 
+/// 题名和正文随同一份 Markdown 同步。只解析有专用前缀和空行的首行，
+/// 普通一级标题仍属于原文。
+abstract final class QuestionText {
+  static const _prefix = '# 题名：';
+
+  static String encode(String title, String stem) {
+    final name = title.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    return name.isEmpty ? stem : '$_prefix$name\n\n$stem';
+  }
+
+  static ({String title, String stem}) decode(String text) {
+    if (text.startsWith(_prefix)) {
+      final end = text.indexOf('\n\n');
+      if (end > _prefix.length && text.indexOf('\n') == end) {
+        return (
+          title: text.substring(_prefix.length, end),
+          stem: text.substring(end + 2),
+        );
+      }
+    }
+    return (title: '', stem: text);
+  }
+}
+
 /// 独立题目与错题实体（01 `question`）。
 class Question {
   const Question({
@@ -174,6 +198,7 @@ class Question {
     this.materialId,
     this.pageNo,
     this.originLink,
+    this.title = '',
     this.stem = '',
     this.imageHashes = const [],
     this.referenceSolution = '',
@@ -195,7 +220,10 @@ class Question {
 
   /// 来源讨论链接（`zhixin://conversation/<id>[#<message_id>]`），无外键。
   final ZhixinLink? originLink;
+  final String title;
   final String stem;
+  String get displayTitle => title.isEmpty ? displayStem : title;
+  String get storedStem => QuestionText.encode(title, stem);
   final List<String> imageHashes;
   final String referenceSolution;
 
@@ -256,6 +284,7 @@ class Question {
     String? materialId,
     int? pageNo,
     ZhixinLink? originLink,
+    String? title,
     String? stem,
     List<String>? imageHashes,
     String? referenceSolution,
@@ -273,6 +302,7 @@ class Question {
     materialId: materialId ?? this.materialId,
     pageNo: pageNo ?? this.pageNo,
     originLink: originLink ?? this.originLink,
+    title: title ?? this.title,
     stem: stem ?? this.stem,
     imageHashes: imageHashes ?? this.imageHashes,
     referenceSolution: referenceSolution ?? this.referenceSolution,

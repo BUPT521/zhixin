@@ -2,6 +2,7 @@
 // 只能逐个转交，因此这里的 prefer_initializing_formals 提示不适用于该构造。
 // ignore_for_file: prefer_initializing_formals
 
+import '../domain/models/question.dart' show QuestionText;
 import '../data/asset_store.dart';
 import '../data/db/raw_executor.dart';
 import '../data/db/write_transactions.dart';
@@ -268,7 +269,8 @@ class TrashService {
 
     final entries = <TrashEntry>[];
     for (final row in rows) {
-      final stem = row.stem.trim();
+      final body = QuestionText.decode(row.stem);
+      final stem = body.title.isNotEmpty ? body.title : body.stem.trim();
       final direct = decodeStoredAttachmentPaths(row.imageHashesJson);
       if (stem.isEmpty && direct.isEmpty) continue;
       final hashes = <String>{

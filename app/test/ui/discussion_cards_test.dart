@@ -14,6 +14,8 @@ import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
+import 'package:zhixin/ui/shared/question_body.dart';
+import 'package:zhixin/ui/shared/markdown_text.dart';
 
 MemoryItemView memory({
   String content = '讲解概率时先用具体例子。',
@@ -70,6 +72,82 @@ Widget wrap(Widget child) {
 }
 
 void main() {
+  test('保留题号和公共条件，不将小数、代码行或公式内容识别为新问题', () {
+    const source =
+        '材料一：斜面实验\n3.14 米\n（1）求速度\n（2）解释误差\nA. 摩擦\nB. 计时\n```text\n(3) 示例\n```\n\$\$\n(4) x\n\$\$';
+    final rows = QuestionBody.blocks(source);
+    expect(rows.map((r) => r.marker), ['', '（1）', '（2）', 'A.', 'B.']);
+    expect(rows.first.text, contains('3.14'));
+    expect(rows.last.text, contains('(3) 示例'));
+    expect(rows.last.text, contains('(4) x'));
+    expect(QuestionText.decode('# 普通标题\n\n正文').stem, '# 普通标题\n\n正文');
+    expect(QuestionText.decode(QuestionText.encode('函数', source)), (
+      title: '函数',
+      stem: source,
+    ));
+  });
+
+  testWidgets('窄屏大字号下展示阅读选项、填空、数学公式、实验表和代码', (tester) async {
+    const examples = {
+      '阅读理解': '材料一：The trees shade the path.\n21. What shades the path?\nA. Trees\nB. Houses',
+      '完形填空': 'She ____ to school every day.',
+      '函数极值': '已知 \$f(x)=x^2\$。\n（1）求导。\n（2）求极值。',
+      '实验数据': '| 时刻 | 位移 |\n| --- | --- |\n| 1 | 2 |\n\n（1）求平均速度。',
+      '循环输出': '```python\nfor i in range(3):\n    print(i)\n```\n（1）写出输出。',
+    };
+    await tester.pumpWidget(
+      wrap(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+          child: SizedBox(
+            width: 290,
+            child: Column(
+              children: [
+                for (final item in examples.entries)
+                  QuestionBody(title: item.key, stem: item.value),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final name in examples.keys) {
+      expect(find.text(name), findsOneWidget);
+    }
+    expect(find.text('21.'), findsOneWidget);
+    expect(find.text('B.'), findsOneWidget);
+    expect(find.text('（1）'), findsNWidgets(3));
+    expect(find.byType(MarkdownText), findsNWidgets(3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('选中多题可合并，仅勾选一题时改为拆分', (tester) async {
+    final chosen = <String>[];
+    await tester.pumpWidget(
+      wrap(
+        QuestionProposalCard(
+          proposals: [
+            proposal(proposalId: 'q1', stem: '题干一'),
+            proposal(proposalId: 'q2', stem: '题干二'),
+          ],
+          onAccept: (_) async {},
+          onRegroup: (selected) async {
+            chosen.addAll(selected.map((p) => p.proposalId));
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.text('合并所选'));
+    await tester.pumpAndSettle();
+    expect(chosen, ['q1', 'q2']);
+    await tester.tap(find.text('题干二'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('拆分题目'));
+    await tester.pumpAndSettle();
+    expect(chosen, ['q1', 'q2', 'q1']);
+  });
+
   testWidgets('待确认的单条新增记忆收拢为紧凑条，写明有效期并回调记下与不记', (tester) async {
     var accepted = 0;
     var dismissed = 0;

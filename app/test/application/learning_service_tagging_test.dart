@@ -111,6 +111,7 @@ void main() {
     addTearDown(rig.close);
     final learning = rig.learning;
     final id = await rig.questions.create(
+      title: '条件概率',
       stem: '条件概率怎么算',
       referenceSolution: '用 P(AB)/P(B)',
       tags: ['概率'],
@@ -131,6 +132,9 @@ void main() {
     expect(result.receiptId, isNotNull);
     var question = (await rig.questions.load(id))!;
     expect(question.stem, '条件概率怎么算：P(A|B)');
+    expect(question.title, '条件概率');
+    await learning.updateQuestionContent(id, title: '条件概率的定义');
+    expect((await rig.questions.load(id))!.displayTitle, '条件概率的定义');
     expect(question.referenceSolution, '用 P(AB)/P(B)');
     expect(question.tagNames, ['概率']);
 

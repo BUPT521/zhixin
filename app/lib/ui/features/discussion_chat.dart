@@ -559,7 +559,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                 sending: _controller.reply.sending,
                 onChooseGoal: () => _controller.chooseGoal(context),
                 onChooseMaterial: () => _controller.chooseMaterial(context),
-                helpStem: _controller.threadQuestion?.displayStem,
+                helpStem: _controller.threadQuestion?.displayTitle,
                 onOpenHelpQuestion: _controller.threadQuestion == null
                     ? null
                     : () => _controller.openThreadQuestion(context),
@@ -1197,7 +1197,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
     TodoActions.add(
       _state.context,
       questionId: question.id,
-      suggestedTitle: question.displayStem,
+      suggestedTitle: question.displayTitle,
     );
   }
 
@@ -1267,6 +1267,10 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   @override
   void appendProposal(PendingQuestionProposal proposal) =>
       _c.appendProposal(_state.context, proposal);
+
+  @override
+  Future<void> regroupQuestions(List<PendingQuestionProposal> items) =>
+      _c.regroupQuestions(_state.context, items);
 
   @override
   void editProposalStem(PendingQuestionProposal proposal) =>

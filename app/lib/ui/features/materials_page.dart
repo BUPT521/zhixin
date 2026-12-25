@@ -705,7 +705,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 onPress: () => Navigator.pop(sheet, q.id),
                 child: Flexible(
                   child: Text(
-                    q.stem.isEmpty ? '图片题' : q.stem,
+                    q.displayTitle,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),

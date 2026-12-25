@@ -59,6 +59,7 @@ Future<void> captureQuestion(
   try {
     var reused = false;
     id = await scope.chat.learning.capture(
+      title: draft.title,
       stem: draft.stem,
       materialId: draft.source?.materialId,
       pageNo: draft.source?.pageNo,
@@ -124,12 +125,14 @@ Future<void> captureQuestion(
 
 class _CaptureDraft {
   const _CaptureDraft({
+    required this.title,
     required this.stem,
     this.source,
     required this.solution,
     this.photos = const [],
   });
 
+  final String title;
   final String stem;
   final MaterialSelection? source;
   final String solution;
@@ -144,6 +147,7 @@ class _CaptureSheet extends StatefulWidget {
 }
 
 class _CaptureSheetState extends State<_CaptureSheet> {
+  final _title = TextEditingController();
   final _stem = TextEditingController();
   MaterialSelection? _source;
   final _solution = TextEditingController();
@@ -171,6 +175,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
   void dispose() {
     if (!_submitted) unawaited(deleteTemporaryCaptures(_photos));
     _stem.removeListener(_onStemChanged);
+    _title.dispose();
     _stem.dispose();
     _solution.dispose();
     super.dispose();
@@ -225,6 +230,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
     _submitted = true;
     Navigator.of(context).pop(
       _CaptureDraft(
+        title: _title.text.trim(),
         stem: _stem.text.trim(),
         source: _source,
         solution: _solution.text.trim(),
@@ -311,6 +317,11 @@ class _CaptureSheetState extends State<_CaptureSheet> {
                   ],
                 ),
                 SizedBox(height: theme.space.gap),
+                forui.FTextField(
+                  control: .managed(controller: _title),
+                  label: const Text('题目标题（可选）'),
+                ),
+                const SizedBox(height: 12),
                 forui.FTextField(
                   control: .managed(controller: _solution),
                   label: const Text('参考解法（可选）'),

@@ -1044,8 +1044,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     // 题干缺失（例如只由作答命中这道题）时才用库里的展示题干。
     final title = (questionHit?.title.trim().isNotEmpty ?? false)
         ? questionHit!.title.trim()
-        : ((meta?.displayStem.trim().isNotEmpty ?? false)
-              ? meta!.displayStem.trim()
+        : ((meta?.displayTitle.trim().isNotEmpty ?? false)
+              ? meta!.displayTitle.trim()
               : '未命名题目');
     final goal = meta == null ? null : goalNameOf(_goals, meta.goalId);
     final due = meta?.nextReviewAt;

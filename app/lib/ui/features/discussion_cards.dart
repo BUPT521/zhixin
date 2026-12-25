@@ -18,6 +18,7 @@ import '../../domain/models/memory.dart' show Memory, formatMemoryValidUntil;
 import '../../domain/models/memory_draft.dart';
 import '../../domain/models/question.dart' show Question, QuestionMastery;
 import '../shared/image_preview.dart';
+import '../shared/question_body.dart';
 import '../shared/workspace_widgets.dart';
 
 /// 讨论里各类卡片共用的外边距：与消息列同宽，左右对齐页面边距。
@@ -836,6 +837,7 @@ class QuestionProposalCard extends StatefulWidget {
     required this.onAccept,
     this.acceptedRows = const [],
     this.onOpenAccepted,
+    this.onRegroup,
     this.onEditStem,
     this.onDefer,
     this.onAppend,
@@ -845,6 +847,7 @@ class QuestionProposalCard extends StatefulWidget {
   });
 
   final List<PendingQuestionProposal> proposals;
+  final Future<void> Function(List<PendingQuestionProposal>)? onRegroup;
 
   /// 同一条消息里已经收进题库的提案（部分收入时原地保留为紧凑资产行）。
   final List<AcceptedProposalAsset> acceptedRows;
@@ -916,7 +919,7 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
     });
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool regroup = false}) async {
     if (_submitting) return;
     final picked = [
       for (final proposal in widget.proposals)
@@ -925,7 +928,11 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
     if (picked.isEmpty) return;
     setState(() => _submitting = true);
     try {
-      await widget.onAccept(picked);
+      if (regroup) {
+        await widget.onRegroup!(picked);
+      } else {
+        await widget.onAccept(picked);
+      }
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -959,6 +966,13 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
       title: title,
       hint: hint,
       actions: [
+        if (widget.onRegroup != null && picked > 0)
+          forui.FButton(
+            variant: forui.FButtonVariant.ghost,
+            mainAxisSize: MainAxisSize.min,
+            onPress: _submitting ? null : () => _submit(regroup: true),
+            child: Text(picked == 1 ? '拆分题目' : '合并所选'),
+          ),
         forui.FButton(
           variant: forui.FButtonVariant.primary,
           mainAxisSize: MainAxisSize.min,
@@ -1028,7 +1042,7 @@ class _AcceptedAssetRow extends StatelessWidget {
     final theme = context.zhixin;
     final colors = theme.colors;
     final question = asset.question;
-    final stem = (question?.displayStem ?? asset.stem).trim();
+    final stem = (question?.displayTitle ?? asset.stem).trim();
     final row = Padding(
       padding: EdgeInsets.symmetric(vertical: theme.space.xs),
       child: Row(
@@ -1172,13 +1186,11 @@ class _ProposalQuestionRow extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Text(
-                              stem,
+                            child: QuestionBody(
                               key: const ValueKey('question-proposal-stem'),
-                              style: theme.text.bodyMedium.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: theme.colors.onSurface,
-                              ),
+                              title: draft.title,
+                              stem: stem,
+                              compact: true,
                             ),
                           ),
                           if (!showCheckbox && onEditStem != null) ...[
@@ -1391,12 +1403,104 @@ class _FoldedReferenceSolutionState extends State<_FoldedReferenceSolution> {
   }
 }
 
-/// 修改一条题目提案的题干；确定之后由调用方写回消息载荷，收入题库时按新题干保存。
-///
+/// 拆分时由用户指定边界，合并时允许删去重复的公共条件。
+class QuestionGroupingDialog extends StatefulWidget {
+  const QuestionGroupingDialog({super.key, required this.selected});
+  final List<PendingQuestionProposal> selected;
+  @override
+  State<QuestionGroupingDialog> createState() => _QuestionGroupingState();
+}
+
+class _QuestionGroupingState extends State<QuestionGroupingDialog> {
+  late final _first = TextEditingController(
+    text: widget.selected.map((p) => p.draft.stem).join('\n\n'),
+  );
+  final _second = TextEditingController();
+  bool get _split => widget.selected.length == 1;
+  String? _error;
+  @override
+  void dispose() {
+    _first.dispose();
+    _second.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final parts = [_first.text.trim(), if (_split) _second.text.trim()];
+    if (parts.any((s) => s.isEmpty)) {
+      setState(() => _error = '请填写每道题的完整题干');
+      return;
+    }
+    Navigator.of(context).pop(parts);
+  }
+
+  @override
+  Widget build(BuildContext context) => ZhixinDialogLayout(
+    title: Text(_split ? '拆分题目' : '合并所选'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          _split
+              ? '在两题之间点一下，再选择“从光标处拆分”。请为两题补全共用条件，分别核对配图。'
+              : '请检查公共条件，删去重复的题干。合并后保留所选题目的配图和标签。',
+        ),
+        if (widget.selected.any((p) => p.draft.title.isNotEmpty))
+          const Text('原题标题将清空，可在调整后重新填写。'),
+        if (_split && widget.selected.first.draft.referenceSolution.isNotEmpty)
+          const Text('原参考解法无法自动分配，拆分后不保留。'),
+        const SizedBox(height: 12),
+        forui.FTextField(
+          control: .managed(controller: _first),
+          minLines: 3,
+          maxLines: 8,
+          label: Text(_split ? '第一题' : '合并后的题干'),
+        ),
+        if (_split) ...[
+          forui.FButton(
+            variant: forui.FButtonVariant.ghost,
+            onPress: () {
+              final at = _first.selection.start;
+              if (at <= 0 || at >= _first.text.length) {
+                setState(() => _error = '请将光标放在两道题之间');
+                return;
+              }
+              _second.text = [
+                _first.text.substring(at).trim(),
+                _second.text,
+              ].where((s) => s.isNotEmpty).join('\n');
+              _first.text = _first.text.substring(0, at).trim();
+              setState(() => _error = null);
+            },
+            child: const Text('从光标处拆分'),
+          ),
+          forui.FTextField(
+            control: .managed(controller: _second),
+            minLines: 2,
+            maxLines: 6,
+            label: const Text('第二题'),
+          ),
+        ],
+        if (_error != null) Text(_error!),
+      ],
+    ),
+    actions: [
+      cancelZhixinButton(context),
+      confirmZhixinButton(context, label: '确认划分', onPress: _save),
+    ],
+  );
+}
+
 /// 控制器由对话框自己持有：`showZhixinDialog` 返回时退场动画还没有走完，调用方
 /// 在那时 dispose 会让退场中的输入框继续使用已释放的控制器。
 class QuestionStemEditorDialog extends StatefulWidget {
-  const QuestionStemEditorDialog({super.key, required this.initialStem});
+  const QuestionStemEditorDialog({
+    super.key,
+    this.initialTitle = '',
+    required this.initialStem,
+  });
+  final String initialTitle;
 
   final String initialStem;
 
@@ -1406,6 +1510,7 @@ class QuestionStemEditorDialog extends StatefulWidget {
 }
 
 class _QuestionStemEditorDialogState extends State<QuestionStemEditorDialog> {
+  late final _title = TextEditingController(text: widget.initialTitle);
   late final TextEditingController _controller;
 
   @override
@@ -1416,6 +1521,7 @@ class _QuestionStemEditorDialogState extends State<QuestionStemEditorDialog> {
 
   @override
   void dispose() {
+    _title.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -1423,20 +1529,30 @@ class _QuestionStemEditorDialogState extends State<QuestionStemEditorDialog> {
   void _submit() {
     final stem = _controller.text.trim();
     if (stem.isEmpty) return;
-    Navigator.of(context).pop(stem);
+    Navigator.of(context).pop((title: _title.text.trim(), stem: stem));
   }
 
   @override
   Widget build(BuildContext context) {
     return ZhixinDialogLayout(
       title: const Text('修改题干'),
-      content: forui.FTextField(
-        key: const ValueKey('proposal-stem-field'),
-        control: .managed(controller: _controller),
-        minLines: 2,
-        maxLines: 6,
-        label: const Text('题干'),
-        hint: '收入题库时按新题干保存',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          forui.FTextField(
+            control: .managed(controller: _title),
+            label: const Text('题目标题（可选）'),
+          ),
+          const SizedBox(height: 12),
+          forui.FTextField(
+            key: const ValueKey('proposal-stem-field'),
+            control: .managed(controller: _controller),
+            minLines: 2,
+            maxLines: 6,
+            label: const Text('题干'),
+            hint: '收入题库时按新题干保存',
+          ),
+        ],
       ),
       actions: [
         cancelZhixinButton(context),
