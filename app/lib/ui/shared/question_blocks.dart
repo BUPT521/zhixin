@@ -26,12 +26,12 @@ abstract final class QuestionBlocks {
     r'^('
     r'[（(](?:\d{1,3}|[一二三四五六七八九十百]{1,3}|'
     '$_letters'
-    r')[）)]'
+    r')[）)](?!式|中的|所示)'
     r'|(?:\[[a-o]\](?![(\[])|【[a-o]】)'
     '|(?:$_letters)'
     r'[.．、)）](?![A-Za-z0-9_])'
-    r'|[①-⑳]|第[一二三四五六七八九十\d]+[问步题](?![：:])'
-    r'|[一二三四五六七八九十百]{1,3}[、.．]|\d{1,3}[.．、)）](?!\d))\s*(.*)$',
+    r'|[①-⑳]|第[一二三四五六七八九十\d]+[问步题](?![：:中的与和]|所示|所给|给出)'
+    r'|[一二三四五六七八九十百]{1,3}[、.．]|\d{1,3}(?:[.．](?!\d|[a-zA-Z_]\w*$)|[、)）](?!\d)))\s*(.*)$',
   );
   static final _romanPair = RegExp(r'^(?:II[.．、)）]|[（(]II[）)])');
   static const _firstChoice = r'[（(][AＡ][)）]|\[[AＡ]\]|【[AＡ]】|[AＡ][.．、)）]';
@@ -41,13 +41,21 @@ abstract final class QuestionBlocks {
   );
   static final _choices = RegExp(
     r'(?:^|[ \t　]+|(?<=[\u3400-\u9fff0-9）】\uFFFC]))'
-    r'([（(][A-OＡ-Ｏ][)）]|\[[A-OＡ-Ｏ]\](?![(\[])|【[A-OＡ-Ｏ]】|[A-OＡ-Ｏ][.．、)）](?!_))\s*(?=\S)',
+    r'([（(][A-OＡ-Ｏ][)）]|\[[A-OＡ-Ｏ]\](?![(\[])|【[A-OＡ-Ｏ]】|[A-OＡ-Ｏ][.．、)）](?!_+[a-zA-Z]))\s*(?=\S)',
   );
   static final _protected = RegExp(
     r'`[^`]*`|\$\$.*?\$\$|\$[^$]*\$|\\\(.*?\\\)|\\\[.*?\\\]'
-    r'|!?\[[^\]]*\]\([^)]+\)',
+    r'|!?\[[^\]]*\]\([^)]+\)|<code\b[^>]*>.*?</code>|\*\*.+?\*\*',
+    caseSensitive: false,
   );
-  static final _attachedEnglish = RegExp(r'^[A-OＡ-Ｏ][.．、)）][A-Za-z]');
+  static final _memberExpression = RegExp(
+    r'^[A-O]\.[a-zA-Z_]\w*(?:[.(\[]|\s*(?:[=+*/<>]|-(?![a-zA-Z])))',
+  );
+  static final _repeatedMember = RegExp(r'^[A-O]\.([A-Za-z]\w*)\s+[A-O]\.\1\b');
+  static final _expression = RegExp(
+    r'^[（(][a-oA-O0-9]+[)）]\s*(?:[=+/^≤≥×÷]|\*(?!\*)|[<>](?![a-zA-Z])|-(?!\d))',
+  );
+  static final _markdownPrefix = RegExp(r'^(?:>|[-*+]\s|#{1,6}\s|\|)');
 
   static String _mask(String line) =>
       line.replaceAllMapped(_protected, (m) => '\uFFFC' * (m.end - m.start));
@@ -77,15 +85,27 @@ abstract final class QuestionBlocks {
     caseSensitive: false,
   );
   static final _speaker = RegExp(
-    r'^(?:[A-ZＡ-Ｚ]|甲|乙|丙|丁|老师|学生|旁白|[A-Z][a-z]{1,14})[：:](?![\\/])\s*',
+    r'^(?!(?:Note|Hint|Input|Output|Example|Answer|Question|Solution|Step|Given|Find|From|To|Time|Date)[：:])'
+    r'([A-ZＡ-Ｚ]|甲|乙|丙|丁|老师|学生|旁白|[A-Z][a-z]{1,14})[：:]'
+    r'(?![\\/]|\s*\w+\s*=|\s*\d+(?:[.:]\d+)?\s*$)\s*',
   );
+  static RegExpMatch? _dialogue(List<String> source, int index, String line) {
+    final speaker = _speaker.firstMatch(line);
+    if (speaker == null) return null;
+    for (final other in [index - 1, index + 1]) {
+      if (other < 0 || other >= source.length) continue;
+      final neighbor = _speaker.firstMatch(source[other].trim());
+      if (neighbor != null && neighbor[1] != speaker[1]) return speaker;
+    }
+    return null;
+  }
+
   static final _labels = [
     (QuestionBlockKind.passage, _caseLabel),
     (QuestionBlockKind.passage, _passage),
     (QuestionBlockKind.bank, _bank),
     (QuestionBlockKind.field, _promptBreak),
     (QuestionBlockKind.field, _field),
-    (QuestionBlockKind.speaker, _speaker),
   ];
   static ({QuestionBlockKind kind, RegExpMatch match})? _label(String line) {
     for (final (kind, pattern) in _labels) {
@@ -117,24 +137,30 @@ abstract final class QuestionBlocks {
 
   static bool hasMarkup(String text) => _rich.hasMatch(text);
 
-  /// 只拆出从行首开始、标号连续的选项。公式、代码里的字母不作为分界。
+  static int _optionValue(String marker) {
+    final code = marker.codeUnitAt(marker.length == 3 ? 1 : 0);
+    return code >= 0xff21 ? code - 0xfee0 : code;
+  }
+
+  static bool consecutive(String first, String second) =>
+      _optionValue(second) == _optionValue(first) + 1;
+
+  /// 同行先检查全部编号，单独一项还需与相邻行核对。
   static List<QuestionBlock> _optionLine(String line, String masked) {
-    final matches = _choices.allMatches(masked).toList();
-    if (matches.isEmpty || matches.first.start != 0) return const [];
-    // A.name 也可能是变量名，紧跟英文时要求同行有连续的其他选项。
-    if (matches.length == 1 && _attachedEnglish.hasMatch(line)) {
+    if (_memberExpression.hasMatch(line) ||
+        _repeatedMember.hasMatch(line) ||
+        _expression.hasMatch(line)) {
       return const [];
     }
-    int value(String marker) {
-      final code = marker.codeUnitAt(marker.length == 3 ? 1 : 0);
-      return code >= 0xff21 ? code - 0xfee0 : code;
-    }
+    final matches = _choices.allMatches(masked).toList();
+    if (matches.isEmpty || matches.first.start != 0) return const [];
 
     final result = <QuestionBlock>[];
-    var previous = 0;
     for (final (index, match) in matches.indexed) {
       final marker = match[1]!;
-      if (index > 0 && value(marker) != previous + 1) return const [];
+      if (index > 0 && !consecutive(result.last.marker, marker)) {
+        return const [];
+      }
       final end = index + 1 < matches.length
           ? matches[index + 1].start
           : line.length;
@@ -143,15 +169,54 @@ abstract final class QuestionBlocks {
       result.add(
         QuestionBlock(QuestionBlockKind.choice, content, marker: marker),
       );
-      previous = value(marker);
     }
     return result;
   }
 
+  static bool _confirmedOptions(
+    List<QuestionBlock> options,
+    List<String> source,
+    int index, {
+    String? previous,
+  }) {
+    if (options.isEmpty) return false;
+    if (options.length > 1) return true;
+    final marker = options.single.marker;
+    if (previous != null && consecutive(previous, marker)) return true;
+    for (var i = index + 1; i < source.length; i++) {
+      final raw = source[i];
+      final next = raw.trim();
+      if (next.isEmpty) continue;
+      if (_choices.matchAsPrefix(next) != null) {
+        if (_repeatedMember.hasMatch('${source[index].trim()}\n$next')) {
+          return false;
+        }
+        final following = _optionLine(next, _mask(next));
+        return following.isNotEmpty &&
+            consecutive(marker, following.first.marker);
+      }
+      // 只允许跳过本项的缩进续行，不跨越题号、材料或富文本块。
+      if (raw == raw.trimLeft() ||
+          _part.hasMatch(next) ||
+          _label(next) != null ||
+          _speaker.hasMatch(next) ||
+          _fence.hasMatch(next) ||
+          _open.hasMatch(next) ||
+          _htmlBlock.hasMatch(next) ||
+          _markdownPrefix.hasMatch(next)) {
+        break;
+      }
+    }
+    return false;
+  }
+
   static final _open = RegExp(r'^(:{3,})\s*[a-zA-Z][a-zA-Z0-9_-]*');
   static final _close = RegExp(r'^:{3,}$');
-  static final _htmlTable = RegExp(r'^<table\b', caseSensitive: false);
-  static final _tableEnd = RegExp(r'</table\s*>', caseSensitive: false);
+  static final _htmlBlock = RegExp(r'^<(table|pre)\b', caseSensitive: false);
+  static final _htmlEnd = {
+    'table': RegExp(r'</table\s*>', caseSensitive: false),
+    'pre': RegExp(r'</pre\s*>', caseSensitive: false),
+  };
 
   /// 容器内的代码、公式、表格和嵌套容器都要读到自己的结束标记。
   static ({int end, bool closed})? _protectedBlock(
@@ -180,12 +245,14 @@ abstract final class QuestionBlocks {
         if (stack.isEmpty || !closed) return (end: i, closed: closed);
         continue;
       }
-      if (_htmlTable.hasMatch(line)) {
-        while (!_tableEnd.hasMatch(source[i]) && i + 1 < source.length) {
+      final html = _htmlBlock.firstMatch(line);
+      if (html != null) {
+        final end = _htmlEnd[html[1]!.toLowerCase()]!;
+        while (!end.hasMatch(source[i]) && i + 1 < source.length) {
           i++;
         }
         if (stack.isEmpty) {
-          return (end: i, closed: _tableEnd.hasMatch(source[i]));
+          return (end: i, closed: end.hasMatch(source[i]));
         }
         continue;
       }
@@ -227,17 +294,20 @@ abstract final class QuestionBlocks {
       lines.add(options.last.text);
     }
 
-    void addLine(String raw) {
+    void addLine(String raw, int index, {bool roman = false}) {
       final line = raw.trim();
-      final part = _part.firstMatch(line);
-      if (part != null) {
+      final part = _expression.hasMatch(line) ? null : _part.firstMatch(line);
+      if (part != null && (part[1] != 'I.' || roman)) {
         flush();
         kind = QuestionBlockKind.part;
         marker = part[1]!;
         if (part[2]!.isNotEmpty) lines.add(part[2]!);
         return;
       }
-      final label = _label(line);
+      final speaker = _dialogue(source, index, line);
+      final label = speaker == null
+          ? _label(line)
+          : (kind: QuestionBlockKind.speaker, match: speaker);
       if (label != null) {
         flush();
         kind = label.kind;
@@ -321,15 +391,17 @@ abstract final class QuestionBlocks {
 
       // 用等长占位串查找选项位置，显示时仍截取原文。
       final masked = _mask(line);
-      final inline = _inline.firstMatch(masked);
+      final inline = _markdownPrefix.hasMatch(line)
+          ? null
+          : _inline.firstMatch(masked);
       if (inline != null) {
         final nested = _optionLine(
           line.substring(inline.end),
           masked.substring(inline.end),
         );
-        if (nested.length > 1) {
+        if (_confirmedOptions(nested, source, i)) {
           flush();
-          addLine(line.substring(0, inline.end).trimRight());
+          addLine(line.substring(0, inline.end).trimRight(), i);
           addOptions(nested);
           continue;
         }
@@ -344,11 +416,16 @@ abstract final class QuestionBlocks {
       final options = roman
           ? const <QuestionBlock>[]
           : _optionLine(line, masked);
-      if (options.isNotEmpty) {
+      final previous = kind == QuestionBlockKind.choice
+          ? marker
+          : lines.isEmpty && result.lastOrNull?.kind == QuestionBlockKind.choice
+          ? result.last.marker
+          : null;
+      if (_confirmedOptions(options, source, i, previous: previous)) {
         addOptions(options);
         continue;
       }
-      addLine(raw);
+      addLine(raw, i, roman: roman);
     }
     flush();
     return result;

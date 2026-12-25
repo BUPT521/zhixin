@@ -172,12 +172,14 @@ class BuddyTurnTools {
       return null;
     },
     execute: (args, _) {
-      final items = (args['items'] as List).cast<ToolArguments>();
+      final items = args['items'] as List;
       final before = _questionProposals.length;
       var duplicates = 0;
       var overflow = 0;
-      for (final item in items) {
-        final stem = item['stem'];
+      for (final rawItem in items) {
+        final item = rawItem is String
+            ? <String, Object?>{'stem': rawItem}
+            : rawItem as ToolArguments;
         final tags = <String>[
           if (item['suggested_tags'] case final List raw)
             for (final tag in raw.cast<String>()) tag.trim(),
@@ -195,8 +197,8 @@ class BuddyTurnTools {
           title:
               _optionalText(item, 'title')?.replaceAll(RegExp(r'\s+'), ' ') ??
               '',
-          stem: (stem is List ? stem.join('\n') : stem as String).trim(),
-          referenceSolution: _optionalText(item, 'reference_solution') ?? '',
+          stem: _questionText(item['stem']),
+          referenceSolution: _questionText(item['reference_solution']),
           suggestedTags: tags,
           materialId: paired ? materialId : _context.material?.id,
           pageNo: paired ? pageNo : _context.materialPage?.pageNo,
@@ -561,6 +563,9 @@ LlmTool get _getAttemptsSchema {
   );
 }
 
+String _questionText(Object? value) =>
+    (value is List ? value.join('\n') : value as String? ?? '').trim();
+
 LlmTool get _proposeQuestionsSchema {
   final text = PromptText.instance;
   return LlmTool(
@@ -575,7 +580,8 @@ LlmTool get _proposeQuestionsSchema {
           'maxItems': BuddyTurnTools._questionLimit,
           'description': text['tool.propose_questions.items'],
           'items': {
-            'type': 'object',
+            'type': ['string', 'object'],
+            'minLength': 1,
             'properties': {
               'stem': {
                 'type': ['string', 'array'],
@@ -589,7 +595,8 @@ LlmTool get _proposeQuestionsSchema {
                 'description': text['tool.propose_questions.title'],
               },
               'reference_solution': {
-                'type': ['string', 'null'],
+                'type': ['string', 'array', 'null'],
+                'items': {'type': 'string'},
                 'description':
                     text['tool.propose_questions.reference_solution'],
               },
