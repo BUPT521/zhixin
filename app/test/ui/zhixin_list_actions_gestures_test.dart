@@ -171,8 +171,11 @@ void main() {
     final action = find
         .ancestor(of: find.text('编辑条目'), matching: find.byType(InkWell))
         .first;
-    expect(tester.getSize(action).width, 296);
+    expect(tester.getSize(action).width, 272);
     expect(tester.getSize(action).height, greaterThanOrEqualTo(44));
+    final title = tester.widget<Text>(find.text('预览标题'));
+    expect(title.style?.fontWeight, FontWeight.w600);
+    expect(title.maxLines, 2);
 
     await tester.tapAt(const Offset(8, 8));
     await tester.pumpAndSettle();

@@ -617,7 +617,7 @@ class _ContextMenuCard extends StatelessWidget {
     const splashFactory = NoSplash.splashFactory;
 
     final menuCard = ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 296),
+      constraints: const BoxConstraints(maxWidth: 272),
       // 标题与动作在同一张卡片里，只用一条发丝线隔开：两块卡片会各带一份外投影与
       // 切面，缝里叠出两层阴影。
       child: DecoratedBox(
@@ -643,7 +643,9 @@ class _ContextMenuCard extends StatelessWidget {
                             title!,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: theme.text.titleSmall,
+                            style: theme.text.titleSmall.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                           if (subtitle != null &&
                               subtitle!.trim().isNotEmpty) ...[

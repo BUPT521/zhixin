@@ -153,15 +153,16 @@ void main() {
     expect(pickedTime, const TimeOfDay(hour: 8, minute: 5));
   });
 
-  testWidgets('可选范围整体在将来时，今天收进最近的一天，日历照常从初始月份打开', (tester) async {
+  testWidgets('可选范围整体在将来时不显示今天，日历从初始月份打开', (tester) async {
+    final year = DateTime.now().year + 1;
     DateTime? result;
     await tester.pumpWidget(
       host((context) async {
         result = await showZhixinDatePicker(
           context: context,
-          initialDate: DateTime(2030, 6, 1),
-          firstDate: DateTime(2030, 1, 1),
-          lastDate: DateTime(2030, 12, 31),
+          initialDate: DateTime(year, 6, 1),
+          firstDate: DateTime(year, 1, 1),
+          lastDate: DateTime(year, 12, 31),
         );
       }),
     );
@@ -169,10 +170,11 @@ void main() {
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     // 今天不在可选范围里：月历照常按初始日期所在的月份排。
-    expect(find.text('2030年6月'), findsOneWidget);
+    expect(find.text('今天'), findsNothing);
+    expect(find.text('$year年6月'), findsOneWidget);
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
-    expect(result, DateTime(2030, 6, 1));
+    expect(result, DateTime(year, 6, 1));
   });
 
   testWidgets('已经过期的截止日期停在原日期上，没有截止日期时从今天算起', (tester) async {
@@ -219,6 +221,20 @@ void main() {
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
     expect(overdue, DateTime(2020, 5, 6));
+
+    await tester.tap(find.text('选已过期的截止日期'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2020年5月'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2020年'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('今天'));
+    await tester.pumpAndSettle();
+    expect(find.text('${today.year}年${today.month}月'), findsOneWidget);
+    expect(overdue, DateTime(2020, 5, 6), reason: '点今天后仍需确认');
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(overdue, today);
 
     // 没有截止日期时初始值取今天，范围也从今天起算。
     await tester.tap(find.text('选空截止日期'));

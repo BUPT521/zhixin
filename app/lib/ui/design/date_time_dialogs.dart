@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoButton, CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter/foundation.dart'
@@ -10,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import 'haptics.dart';
 import 'theme.dart';
+import '../shared/format.dart' show dayLabel;
 import '../shared/workspace_widgets.dart';
 import 'zhixin_dialog.dart';
 import 'zhixin_sheet.dart';
@@ -26,7 +25,8 @@ Future<DateTime?> showZhixinDatePicker({
   required DateTime lastDate,
 }) async {
   final first = DateUtils.dateOnly(firstDate);
-  final last = DateUtils.dateOnly(lastDate);
+  final end = DateUtils.dateOnly(lastDate);
+  final last = end.isBefore(first) ? first : end;
   final initial = DateUtils.dateOnly(initialDate);
   final selected = initial.isBefore(first)
       ? first
@@ -43,7 +43,7 @@ Future<DateTime?> showZhixinDatePicker({
   final picked = await showZhixinDialog<DateTime>(
     context: context,
     // 月历按固定日格排七列，比确认框更宽；两侧边距收小一档给月历让位置。
-    insetPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 24),
+    insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
     builder: (_) => _ZhixinDatePickerDialog(
       initialDate: selected,
       firstDate: first,
@@ -126,186 +126,92 @@ class _ZhixinDatePickerDialog extends StatefulWidget {
 }
 
 class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
-  late final DateTime _first = DateUtils.dateOnly(widget.firstDate);
-  late final DateTime _last = DateUtils.dateOnly(
-    widget.lastDate.isBefore(widget.firstDate)
-        ? widget.firstDate
-        : widget.lastDate,
+  late DateTime _selected = widget.initialDate;
+  late final _today = DateUtils.dateOnly(widget.today);
+  late final _canChooseToday =
+      !_today.isBefore(widget.firstDate) && !_today.isAfter(widget.lastDate);
+  late final _calendar = forui.FGridCalendarController(
+    start: widget.firstDate,
+    end: widget.lastDate,
+    // Forui 要求参考日落在范围内。只有真正的今天才显示快捷操作和描边。
+    today: _canChooseToday ? _today : widget.initialDate,
+    initial: widget.initialDate,
   );
 
-  late DateTime _selected;
-
   @override
-  void initState() {
-    super.initState();
-    final initial = DateUtils.dateOnly(widget.initialDate);
-    _selected = initial.isBefore(_first)
-        ? _first
-        : (initial.isAfter(_last) ? _last : initial);
+  void dispose() {
+    _calendar.dispose();
+    super.dispose();
   }
 
-  /// Forui 要求今天落在可选范围里，范围整体在将来或过去时把今天收进最近的
-  /// 一天：那个月里本来就没有“今天”可高亮，收边之后只是让选中态有一处起点。
-  DateTime get _today {
-    final today = DateUtils.dateOnly(widget.today);
-    return today.isBefore(_first)
-        ? _first
-        : (today.isAfter(_last) ? _last : today);
+  void _select(DateTime? date) {
+    if (date == null || DateUtils.isSameDay(date, _selected)) return;
+    ZhixinHaptics.selection();
+    // Forui 以 UTC 表示日历日期，直接取年月日，避免时区换算改变日期。
+    setState(() => _selected = DateUtils.dateOnly(date));
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return Padding(
-      padding: EdgeInsets.only(top: theme.space.xl, bottom: 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
-            child: Semantics(
-              header: true,
-              child: Text('选择日期', style: theme.text.titleMedium),
-            ),
-          ),
-          SizedBox(height: theme.space.lg),
-          Flexible(
-            child: SingleChildScrollView(
-              child: Padding(
-                // 取消 FCalendar 自带的内边距与边框后，这里与标题和底部按钮共用同一档
-                // 水平边距，避免七列网格按外框宽度计算后向右偏出并被裁切。
-                padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = constraints.maxWidth;
-                    // 日格按七列均分可用宽度，收在 24 到 56 之间：窄屏不横向溢出，
-                    // 平板上也不把日格拉得过大。
-                    final daySize = (width / DateTime.daysPerWeek)
-                        .floorToDouble()
-                        .clamp(24.0, 56.0);
-                    final gridWidth = daySize * DateTime.daysPerWeek;
-                    final scale = MediaQuery.textScalerOf(context).scale(1);
-                    final maxScale = (1 + (gridWidth - 274) / 128).clamp(
-                      1.0,
-                      3.0,
-                    );
-                    final effectiveScale = scale > maxScale ? maxScale : scale;
-                    // 年份范围标题（如“2020年 – 2029年”）比年月标题宽出一截；
-                    // 窄屏上若实际宽度小于标题所需最小宽度，按比例整行缩放避免溢出。
-                    final headerMinWidth = 336.0 * effectiveScale;
-                    return Center(
-                      child: MediaQuery(
-                        data: MediaQuery.of(context).copyWith(
-                          textScaler: TextScaler.linear(effectiveScale),
-                        ),
-                        child: forui.FCalendar.grid(
-                          control: forui.FGridCalendarControl(
-                            start: _first,
-                            end: _last,
-                            today: _today,
-                            initial: _selected,
+    return SizedBox(
+      width: 360,
+      child: Padding(
+        padding: EdgeInsets.all(theme.space.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text('选择日期', style: theme.text.titleMedium),
+                      ),
+                      SizedBox(height: theme.space.xs),
+                      Semantics(
+                        liveRegion: true,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '${_selected.year}年${dayLabel(_selected)}',
+                            style: theme.text.bodyMedium.copyWith(
+                              color: theme.colors.onSurfaceVariant,
+                            ),
                           ),
-                          selectionControl:
-                              forui.FDateSelectionControl.managedSingle(
-                                initial: _selected,
-                                // 再点一次已选日期不取消选择：这个对话框总要交出一
-                                // 个日期。
-                                toggleable: false,
-                                onChange: (date) {
-                                  if (date == null) return;
-                                  ZhixinHaptics.selection();
-                                  _selected = DateTime(
-                                    date.year,
-                                    date.month,
-                                    date.day,
-                                  );
-                                },
-                              ),
-                          style: forui.FCalendarStyleDelta.delta(
-                            decoration: const forui.DecorationDelta.value(
-                              BoxDecoration(),
-                            ),
-                            padding: const forui.EdgeInsetsGeometryDelta.value(
-                              EdgeInsets.zero,
-                            ),
-                            headerStyle: forui.FCalendarHeaderStyleDelta.delta(
-                              tappablePadding: const .value(
-                                EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 4,
-                                ),
-                              ),
-                              buttonStyle: const forui.FButtonStyleDelta.delta(
-                                iconContentStyle: .delta(
-                                  padding: .value(EdgeInsets.all(8)),
-                                  constraints: BoxConstraints(
-                                    minWidth: 40,
-                                    minHeight: 40,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            dayPickerStyle:
-                                forui.FCalendarDayPickerStyleDelta.delta(
-                                  daySize: Size.square(daySize),
-                                ),
-                            monthPickerStyle:
-                                forui.FCalendarMonthPickerStyleDelta.delta(
-                                  monthSize: Size(
-                                    daySize * DateTime.daysPerWeek / 3,
-                                    daySize,
-                                  ),
-                                ),
-                            yearPickerStyle:
-                                forui.FCalendarYearPickerStyleDelta.delta(
-                                  yearSize: Size(
-                                    daySize * DateTime.daysPerWeek / 3,
-                                    daySize,
-                                  ),
-                                ),
-                          ),
-                          headerBuilder: (context, _, _, child) =>
-                              gridWidth >= headerMinWidth
-                              ? child
-                              : FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: SizedBox(
-                                    width: math.max(gridWidth, headerMinWidth),
-                                    child: child,
-                                  ),
-                                ),
-                          dayBuilder:
-                              (context, styles, localizations, date, variants) {
-                                final style = styles.resolve(variants);
-                                return DecoratedBox(
-                                  decoration: style.background,
-                                  child: DecoratedBox(
-                                    decoration: style.foreground,
-                                    child: Center(
-                                      // 只写日号：中文的“日”字在等分的日格里放大字号
-                                      // 后会换行。
-                                      child: Text(
-                                        '${date.day}',
-                                        style: style.textStyle,
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              },
                         ),
                       ),
-                    );
-                  },
+                    ],
+                  ),
                 ),
+                if (_canChooseToday) ...[
+                  SizedBox(width: theme.space.sm),
+                  forui.FButton(
+                    mainAxisSize: MainAxisSize.min,
+                    variant: forui.FButtonVariant.secondary,
+                    onPress: () {
+                      _calendar.jumpToDayPicker(_today);
+                      _select(_today);
+                    },
+                    child: const Text('今天'),
+                  ),
+                ],
+              ],
+            ),
+            SizedBox(height: theme.space.md),
+            HairlineDivider(color: theme.colors.outlineVariant),
+            SizedBox(height: theme.space.sm),
+            Flexible(
+              child: SingleChildScrollView(
+                child: LayoutBuilder(builder: _buildCalendar),
               ),
             ),
-          ),
-          SizedBox(height: theme.space.lg),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
-            child: Row(
+            SizedBox(height: theme.space.md),
+            Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 cancelZhixinButton(context),
@@ -317,8 +223,118 @@ class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
                 ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCalendar(BuildContext context, BoxConstraints constraints) {
+    final width = constraints.maxWidth;
+    final daySize = (width / DateTime.daysPerWeek).floorToDouble();
+    final gridWidth = daySize * DateTime.daysPerWeek;
+    final periodSize = Size(gridWidth / 3, daySize);
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final maxScale = (daySize / 34).clamp(1.0, 1.4);
+    return Center(
+      child: MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(scale.clamp(0.0, maxScale))),
+        child: forui.FCalendar.grid(
+          control: forui.FGridCalendarControl(controller: _calendar),
+          selectionControl: forui.FDateSelectionControl.liftedSingle(
+            value: _selected,
+            toggleable: false,
+            onChange: _select,
           ),
-        ],
+          style: forui.FCalendarStyleDelta.delta(
+            decoration: const forui.DecorationDelta.value(BoxDecoration()),
+            padding: const forui.EdgeInsetsGeometryDelta.value(EdgeInsets.zero),
+            headerStyle: const forui.FCalendarHeaderStyleDelta.delta(
+              tappablePadding: .value(EdgeInsets.symmetric(vertical: 8)),
+              buttonStyle: forui.FButtonStyleDelta.delta(
+                iconContentStyle: .delta(
+                  padding: .value(EdgeInsets.all(8)),
+                  constraints: BoxConstraints(minWidth: 44, minHeight: 44),
+                ),
+              ),
+            ),
+            dayPickerStyle: forui.FCalendarDayPickerStyleDelta.delta(
+              daySize: Size.square(daySize),
+            ),
+            monthPickerStyle: forui.FCalendarMonthPickerStyleDelta.delta(
+              monthSize: periodSize,
+            ),
+            yearPickerStyle: forui.FCalendarYearPickerStyleDelta.delta(
+              yearSize: periodSize,
+            ),
+          ),
+          // 年代范围比年月长，只有这一行在窄屏上需要额外缩放。
+          headerBuilder: (context, controller, _, child) {
+            if (controller.type != forui.FCalendarPickerGridType.year) {
+              return child;
+            }
+            return FittedBox(
+              fit: BoxFit.scaleDown,
+              child: SizedBox(
+                width: 336 * MediaQuery.textScalerOf(context).scale(1),
+                child: child,
+              ),
+            );
+          },
+          dayBuilder: _buildDay,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDay(
+    BuildContext context,
+    forui.FCalendarDayStyles styles,
+    forui.FLocalizations localizations,
+    DateTime date,
+    Set<forui.FCalendarDayVariant> variants,
+  ) {
+    final colors = context.zhixin.colors;
+    final selected = variants.contains(forui.FCalendarDayVariant.single);
+    final today = _canChooseToday && DateUtils.isSameDay(date, _today);
+    final focused = variants.contains(forui.FCalendarDayVariant.focused);
+    final active =
+        variants.contains(forui.FCalendarDayVariant.hovered) ||
+        variants.contains(forui.FCalendarDayVariant.pressed);
+    final text = styles.resolve(variants).textStyle;
+    return Padding(
+      padding: const EdgeInsets.all(3),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected
+              ? colors.primary
+              : active
+              ? colors.primarySoft
+              : null,
+          border: focused || (today && !selected)
+              ? Border.all(
+                  color: selected ? colors.onPrimary : colors.primary,
+                  width: focused ? 2 : 1,
+                )
+              : null,
+        ),
+        child: Center(
+          child: Text(
+            '${date.day}',
+            style: text.copyWith(
+              decoration: TextDecoration.none,
+              fontWeight: selected || today ? FontWeight.w600 : text.fontWeight,
+              color: selected
+                  ? colors.onPrimary
+                  : today
+                  ? colors.primary
+                  : text.color,
+            ),
+          ),
+        ),
       ),
     );
   }

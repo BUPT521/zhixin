@@ -79,9 +79,11 @@ void main() {
     await tester.tap(find.text('3月'));
     await tester.pumpAndSettle();
     expect(find.text('2026年3月'), findsOneWidget);
+    expect(find.text('2026年11月15日 周日'), findsOneWidget);
 
     await tester.tap(find.text('20'));
     await tester.pumpAndSettle();
+    expect(find.text('2026年3月20日 周五'), findsOneWidget);
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
     expect(picked, DateTime(2026, 3, 20));
