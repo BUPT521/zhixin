@@ -15,6 +15,7 @@ import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/shared/question_body.dart';
+import 'package:zhixin/ui/shared/question_blocks.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
 
 MemoryItemView memory({
@@ -75,10 +76,18 @@ void main() {
   test('保留题号和公共条件，不将小数、代码行或公式内容识别为新问题', () {
     const source =
         '材料一：斜面实验\n3.14 米\n（1）求速度\n（2）解释误差\nA. 摩擦\nB. 计时\n```text\n(3) 示例\n```\n\$\$\n(4) x\n\$\$';
-    final rows = QuestionBody.blocks(source);
-    expect(rows.map((r) => r.marker), ['', '（1）', '（2）', 'A.', 'B.']);
+    final rows = QuestionBlocks.parse(source);
+    expect(rows.map((r) => r.marker), [
+      '材料一：',
+      '（1）',
+      '（2）',
+      'A.',
+      'B.',
+      '',
+      '',
+    ]);
     expect(rows.first.text, contains('3.14'));
-    expect(rows.last.text, contains('(3) 示例'));
+    expect(rows[5].text, contains('(3) 示例'));
     expect(rows.last.text, contains('(4) x'));
     expect(QuestionText.decode('# 普通标题\n\n正文').stem, '# 普通标题\n\n正文');
     expect(QuestionText.decode(QuestionText.encode('函数', source)), (
@@ -119,6 +128,181 @@ void main() {
     expect(find.text('B.'), findsOneWidget);
     expect(find.text('（1）'), findsNWidgets(3));
     expect(find.byType(MarkdownText), findsNWidgets(3));
+    expect(tester.takeException(), isNull);
+  });
+
+  test('支持跨行业考试的编号、材料分段、作答提示与代码围栏边界', () {
+    const exam =
+        '背景资料：某桥墩施工。\n'
+        '事件一：监理下达停工令。\n'
+        '问题：\n'
+        '1）是否合理？\n'
+        '（一）法律依据\n'
+        '一、补充分析\n'
+        '（A）同意\n'
+        '[O] 备选词\n'
+        'I. First part\n'
+        'II. Second part\n'
+        '(a) Alpha\n'
+        '(ii) Beta\n'
+        'e.g. should stay plain\n'
+        'a.m. class\n'
+        '[A](https://example.com) link\n'
+        'user_1_id\n'
+        '````markdown\n'
+        '```python\n'
+        '(3) nested\n'
+        '```\n'
+        '````\n'
+        '2. 结束';
+    final rows = QuestionBlocks.parse(exam);
+    expect(rows.map((r) => r.marker), [
+      '背景资料：',
+      '事件一：',
+      '问题：',
+      '1）',
+      '（一）',
+      '一、',
+      '（A）',
+      '[O]',
+      'I.',
+      'II.',
+      '(a)',
+      '(ii)',
+      '',
+      '2.',
+    ]);
+    expect(rows[0].text, '某桥墩施工。');
+    expect(rows[0].kind, QuestionBlockKind.passage);
+    expect(rows[1].text, '监理下达停工令。');
+    expect(rows[1].kind, QuestionBlockKind.passage);
+    expect(rows[2].kind, QuestionBlockKind.field);
+    expect(rows[7].kind, QuestionBlockKind.choice);
+    expect(rows[8].kind, QuestionBlockKind.part);
+    expect(rows[11].text, contains('e.g. should stay plain'));
+    expect(rows[11].text, contains('a.m. class'));
+    expect(rows[11].text, contains('[A](https://example.com)'));
+    expect(rows[11].text, contains('user_1_id'));
+    expect(rows[12].kind, QuestionBlockKind.rich);
+    expect(rows[12].text, contains('(3) nested'));
+  });
+
+  testWidgets('跨行业考试题型在窄屏大字号下正常排版', (tester) async {
+    const examples = {
+      '病例配伍': '病例摘要：男，65 岁。\nA. 高血压\nB. 心衰\n1. 最可能诊断是（  ）。',
+      '判断与填空': '下列说法正确的是（）\nShe took ___1___ book and left（　　）。',
+      '财会分录表': '业务（1）：收到货款。\n<table><tr><th>科目</th><th>借</th></tr><tr><td>银行存款</td><td>100</td></tr></table>\n要求：写出分录。',
+      '申论材料': '给定资料一：校园节水改造。\n作答要求：不超过 200 字。',
+    };
+    await tester.pumpWidget(
+      wrap(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+          child: SizedBox(
+            width: 290,
+            child: Column(
+              children: [
+                for (final item in examples.entries)
+                  QuestionBody(title: item.key, stem: item.value),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final name in examples.keys) {
+      expect(find.text(name), findsOneWidget);
+    }
+    expect(find.text('A.'), findsOneWidget);
+    expect(find.text('1.'), findsOneWidget);
+    expect(find.byType(MarkdownText), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('未归类的特殊题型回退到 Markdown 渲染且保护容器内编号', (tester) async {
+    const markdownStem =
+        '## 设计任务书\n'
+        '> 在 90 分钟内完成方案。\n'
+        '- 用地面积：**1200 ㎡**\n'
+        '- 必含空间：`展厅`、<u>无障碍通道</u>\n\n'
+        ':::note 评审要点\n'
+        '1. 平面功能分区\n'
+        '2. 消防疏散路径\n'
+        ':::';
+    final blocks = QuestionBlocks.parse(markdownStem);
+    expect(blocks, hasLength(1));
+
+    const mixedStem =
+        '1. 下列**不正确**的是（  ）。\n'
+        '2. The answer is __1__ and __2__.\n'
+        '3. 工程周期为 2~3年，复查 5~6次。\n'
+        '4. She ____ to **school**.';
+    await tester.pumpWidget(
+      wrap(
+        MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+          child: const SizedBox(
+            width: 290,
+            child: Column(
+              children: [
+                QuestionBody(title: '建筑快题', stem: markdownStem),
+                QuestionBody(title: '混排回退', stem: mixedStem),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // 建筑快题整段 + 混排第 1、4 题走 MarkdownText；第 2、3 题保持纯文本与填空高亮。
+    expect(find.byType(MarkdownText), findsNWidgets(3));
+    expect(find.text('评审要点'), findsOneWidget);
+    expect(find.text('平面功能分区', findRichText: true), findsOneWidget);
+    expect(find.text('消防疏散路径', findRichText: true), findsOneWidget);
+    expect(find.textContaining('**', findRichText: true), findsNothing);
+    expect(find.textContaining('2~3年'), findsOneWidget);
+    expect(find.textContaining('____', findRichText: true), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('深色与紧凑模式下材料标题栏、作答引导、选项徽章与填空底色不溢出', (tester) async {
+    const sample =
+        '材料一：某社区计划改造绿化带。\n'
+        '作答要求：简述方案要点。\n'
+        '1. 优先采用（  ）。\n'
+        'A. 节水滴灌\n'
+        'B. 漫灌\n'
+        '问题二：说明预算依据。';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinDarkTheme,
+        builder: (context, child) =>
+            forui.FTheme(data: zhixinDarkForuiTheme, child: child!),
+        home: const Scaffold(
+          body: SingleChildScrollView(
+            child: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(1.5)),
+              child: SizedBox(
+                width: 290,
+                child: Column(
+                  children: [
+                    QuestionBody(title: '绿化改造方案', stem: sample),
+                    QuestionBody(title: '绿化改造方案', stem: sample, compact: true),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('材料一：'), findsNWidgets(2));
+    expect(find.text('A.'), findsNWidgets(2));
+    expect(find.text('B.'), findsNWidgets(2));
+    expect(find.textContaining('作答要求：', findRichText: true), findsNWidgets(2));
+    expect(find.textContaining('问题二：', findRichText: true), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
 
