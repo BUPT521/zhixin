@@ -657,7 +657,7 @@ class MarkdownText extends StatelessWidget {
             uri.scheme == 'mailto');
     await showZhixinSheet<void>(
       context: context,
-      title: details.inline ? '行内公式' : '块级公式',
+      title: '公式',
       builder: (sheetContext) {
         final theme = sheetContext.zhixin;
         return Padding(
@@ -797,16 +797,16 @@ class MarkdownText extends StatelessWidget {
             uri.scheme == 'http' ||
             uri.scheme == 'mailto');
     if (!supported) {
-      _notice(context, '这个链接的格式不支持打开');
+      _notice(context, '不支持打开此链接');
       return;
     }
     try {
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened && context.mounted) {
-        _notice(context, '没有可以打开这个链接的应用');
+        _notice(context, '没有可打开此链接的应用');
       }
     } catch (_) {
-      if (context.mounted) _notice(context, '没有可以打开这个链接的应用');
+      if (context.mounted) _notice(context, '没有可打开此链接的应用');
     }
   }
 

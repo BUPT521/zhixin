@@ -133,7 +133,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
     await settle(tester);
     // 就地提示怎么写，仍停在草稿；不建作答、不进订正。
-    expect(find.textContaining('先写下答案或关键步骤'), findsOneWidget);
+    expect(find.textContaining('请先写下答案或添加作答照片。'), findsOneWidget);
     expect(find.text('我的草稿'), findsOneWidget);
     expect(find.text('我的作答'), findsNothing);
     expect(find.text('提交作答'), findsOneWidget);
@@ -148,10 +148,10 @@ void main() {
     await tester.enterText(draftField(), '先换元再代回原式');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     expect(find.text('我的作答'), findsOneWidget);
-    expect(find.textContaining('先写下答案或关键步骤'), findsNothing);
+    expect(find.textContaining('请先写下答案或添加作答照片。'), findsNothing);
     // 订正视图的题卡只留题干与标签，参考解法收进订正内容里，
     // 上次作答摘要不再重复显示。
     expect(find.byType(LearningPage), findsOneWidget);
@@ -180,7 +180,7 @@ void main() {
     await tester.enterText(draftField(), '写了一半的答案');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
 
     // “继续修改”退出订正：草稿、按钮与写过的内容都回来，作答仍未提交。
@@ -207,7 +207,7 @@ void main() {
 
     // 再进一次订正，用返回键退出：留在学习页的草稿视图，而不是离开页面。
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
@@ -264,7 +264,7 @@ void main() {
     await tester.enterText(draftField(), '第三次的答案');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
 
     // 订正视图里参考解法的折叠与历次作答都在，但题卡上不再各来一份。

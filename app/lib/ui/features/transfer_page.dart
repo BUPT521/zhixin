@@ -67,7 +67,7 @@ class _TransferPageState extends State<TransferPage> {
     } catch (e, st) {
       if (!mounted || !identical(_service, service)) return;
       service?.recordFailure(e, st, kind: 'transfer_action');
-      setState(() => _notice = '操作未完成，请检查账号、网络和本机可用空间后再试。');
+      setState(() => _notice = '操作未完成，请检查账号、网络和可用空间后重试。');
     }
   }
 
@@ -116,9 +116,7 @@ class _TransferPageState extends State<TransferPage> {
                 SectionHeading(
                   first: true,
                   title: widget.name ?? '同步附件',
-                  subtitle: focus == null
-                      ? '暂停会保留断点。取消后停止自动传输，保留原件和关联记录，之后可以重新开始。'
-                      : null,
+                  subtitle: focus == null ? '暂停或取消不会删除原件。' : null,
                 ),
                 if (focus == null)
                   const SyncProgressLine(attachmentsOnly: true),
@@ -254,10 +252,7 @@ class _TransferPageState extends State<TransferPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeading(
-          title: '本机传输设置',
-          subtitle: '仅用于当前账号的同步附件。整库备份与手动精细解析不计入下方用量。',
-        ),
+        const SectionHeading(title: '本机传输设置', subtitle: '仅适用于同步附件。'),
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),
@@ -267,14 +262,14 @@ class _TransferPageState extends State<TransferPage> {
                 ZhixinSwitch(
                   value: tasks.onDemand,
                   label: const Text('按需下载原件'),
-                  description: const Text('先同步正文和图片，打开材料时再下载原件。关闭后下载全部原件。'),
+                  description: const Text('打开材料时再下载原件。'),
                   onChange: (v) => _act(() => tasks.configure(onDemand: v)),
                 ),
                 SizedBox(height: theme.space.md),
                 ZhixinSwitch(
                   value: tasks.wifiOnly,
-                  label: const Text('仅在非计费网络传输'),
-                  description: const Text('使用 Wi-Fi 等非计费网络时才上传和下载附件。文字记录仍可同步。'),
+                  label: const Text('仅在 Wi-Fi 下传输'),
+                  description: const Text('仅影响附件，文字仍会同步。'),
                   onChange: (v) => _act(() => tasks.configure(wifiOnly: v)),
                 ),
                 if (!tasks.wifiOnly) ...[
@@ -282,7 +277,7 @@ class _TransferPageState extends State<TransferPage> {
                   Text('计费网络每日限额', style: theme.text.bodyMedium),
                   SizedBox(height: theme.space.xs),
                   Text(
-                    '今日已用约 ${formatBytes(tasks.used)}。按文件进度估算，达到上限后暂停，实际流量以运营商为准。',
+                    '今日已用约 ${formatBytes(tasks.used)}（估算值，达到后暂停）。',
                     style: theme.text.bodySmall,
                   ),
                   SizedBox(height: theme.space.sm),

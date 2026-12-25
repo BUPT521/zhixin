@@ -2172,7 +2172,7 @@ void main() {
       ),
     );
 
-    final titlePos = tester.getTopLeft(find.text('本地数据库没有打开'));
+    final titlePos = tester.getTopLeft(find.text('暂时无法打开数据'));
     expect(titlePos.dy, greaterThanOrEqualTo(44.0));
     expect(titlePos.dx, greaterThanOrEqualTo((1024 - 768) / 2));
     expect(tester.takeException(), isNull);

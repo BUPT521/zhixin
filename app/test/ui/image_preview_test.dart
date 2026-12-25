@@ -101,7 +101,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('这张原图在本机已经找不到'), findsOneWidget);
+    expect(find.text('找不到这张原图'), findsOneWidget);
     expect(find.byType(InteractiveViewer), findsNothing);
   });
 

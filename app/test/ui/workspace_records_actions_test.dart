@@ -180,7 +180,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('清空记录'));
     await settle(tester);
-    expect(find.textContaining('可以在“我的 → 回收站”还原'), findsOneWidget);
+    expect(find.textContaining('可在“我的 → 回收站”还原'), findsOneWidget);
     await tester.tap(dialogButton('取消'));
     await settle(tester);
     expect(row, findsOneWidget);
@@ -311,7 +311,7 @@ void main() {
     await tester.tap(dialogButton('删除'));
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('已把题目移入回收站'), findsOneWidget);
+    expect(find.text('题目已移入回收站'), findsOneWidget);
     await pumpUntilGone(tester, row);
 
     // 撤销：题目回到题库，列表重新出现这一行。
@@ -354,7 +354,7 @@ void main() {
     await tester.tap(find.text('改标签'));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('读取这条记录的归属没有完成'), findsOneWidget);
+    expect(find.text('读取讨论标签没有完成，请重试。'), findsOneWidget);
     expect(find.byKey(const ValueKey('tag-picker-save')), findsNothing);
     await clearToasts(tester);
 
@@ -371,8 +371,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('更改讨论的标签没有完成'), findsOneWidget);
-    expect(find.textContaining('原来的标签没有改动'), findsOneWidget);
+    expect(find.text('更改讨论标签没有完成，请重新选择。'), findsOneWidget);
     await clearToasts(tester);
 
     discussion
@@ -385,8 +384,7 @@ void main() {
     await tester.tap(dialogButton('清空'));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('清空这条记录没有完成'), findsOneWidget);
-    expect(find.textContaining('这条记录还在'), findsOneWidget);
+    expect(find.text('清空这条记录没有完成。'), findsOneWidget);
     expect(row, findsOneWidget);
     expect(
       await tester.runAsync(
@@ -413,8 +411,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('修改这道题的标签没有完成'), findsOneWidget);
-    expect(find.textContaining('题目仍在原来的标签组合里'), findsOneWidget);
+    expect(find.text('修改这道题的标签没有完成。'), findsOneWidget);
     await clearToasts(tester);
 
     await tester.longPress(questionRow);
@@ -424,8 +421,7 @@ void main() {
     await tester.tap(dialogButton('删除'));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('删除这道题没有完成'), findsOneWidget);
-    expect(find.textContaining('这道题还在题库里'), findsOneWidget);
+    expect(find.text('删除这道题没有完成。'), findsOneWidget);
     expect(questionRow, findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);

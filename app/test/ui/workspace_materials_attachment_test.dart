@@ -200,7 +200,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(oversizeId, isNull);
-    expect(toastText('PDF 文件超过 512 MB 限制'), findsOneWidget);
+    expect(toastText('PDF 文件超过 512 MB 上限'), findsOneWidget);
     await clearToasts(tester);
 
     // 打不开文件选择器：说明里写清这次提问没有变动。
@@ -213,7 +213,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(failedId, isNull);
     expect(find.textContaining('打开文件选择器没有完成'), findsOneWidget);
-    expect(find.textContaining('这次提问没有变动'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -233,7 +233,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(importedId, isNull);
-    expect(find.textContaining('当前本机记录已切换或更新，请重新选择文件'), findsOneWidget);
+    expect(find.textContaining('当前资料库已切换或更新，请重新选择文件'), findsOneWidget);
     final materials = await tester.runAsync(
       () => scope!.library.material.list(),
     );
@@ -294,7 +294,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(selection, isNull);
-    expect(find.text('还没有材料，前往“记录 → 材料”导入页面'), findsOneWidget);
+    expect(find.text('还没有材料，前往“学习库 → 材料”导入'), findsOneWidget);
     expect(find.text('查找材料'), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
@@ -312,7 +312,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(note, isNull);
     expect(find.textContaining('读取笔记列表没有完成'), findsOneWidget);
-    expect(find.textContaining('笔记没有改动'), findsOneWidget);
+    expect(find.textContaining('请重新打开'), findsOneWidget);
     await clearToasts(tester);
 
     MaterialSelection? selection;
@@ -323,7 +323,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(selection, isNull);
     expect(find.textContaining('读取材料列表没有完成'), findsOneWidget);
-    expect(find.textContaining('材料没有改动'), findsOneWidget);
+    expect(find.textContaining('请重新打开'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });

@@ -44,7 +44,6 @@ Future<void> addMaterialPage(BuildContext context, Material material) async {
       stack,
       action: '读取这份材料的页码',
       kind: 'material_pages_read',
-      kept: '材料没有改动',
       next: retryNext,
     );
     showToast(context, message);
@@ -78,7 +77,6 @@ Future<void> addMaterialPage(BuildContext context, Material material) async {
       stack,
       action: '保存这一页',
       kind: 'material_page_save',
-      kept: '已有页面没有改动',
       next: retryNext,
     );
     showToast(context, message);
@@ -123,7 +121,6 @@ Future<void> changeMaterialGoal(BuildContext context, Material material) async {
         stack,
         action: '调整这份材料的标签',
         kind: 'material_set_tags',
-        kept: '材料的标签仍是修改前的选择',
         next: retryNext,
       ),
     );
@@ -184,7 +181,6 @@ class MaterialListState extends State<MaterialList>
     stack,
     action: '读取材料列表',
     kind: 'materials_read',
-    kept: '已有的材料没有改动',
     next: retryInline,
     show: (message) => _notice = message,
   );
@@ -219,7 +215,7 @@ class MaterialListState extends State<MaterialList>
         context,
         goals: goals,
         title: '这份 PDF 属于哪个标签',
-        note: '将在本机逐页提取文字层，不上传、不需要登录，也不消耗积分；扫描页先保留为空正文。',
+        note: '将在本机逐页提取文本，不上传、不扣积分；扫描页保留为空。',
       );
       if (choice == null || !mounted) return;
       final task = PdfImportTask();
@@ -259,7 +255,6 @@ class MaterialListState extends State<MaterialList>
           stack,
           action: '导入 PDF 材料',
           kind: 'materials_import_pdf',
-          kept: '已有的材料没有改动',
           next: '请检查文件完整性后重试',
         ),
       );
@@ -318,7 +313,6 @@ class MaterialListState extends State<MaterialList>
         stack,
         action: '导入材料',
         kind: 'materials_import',
-        kept: '材料没有写入',
         next: '可以检查内容后重试',
       );
       showToast(context, message);
@@ -382,7 +376,7 @@ class MaterialListState extends State<MaterialList>
       final size = await picked.length();
       if (!mounted) return;
       if (size != null && size > maxPptxBytes) {
-        showToast(context, 'PPTX 文件超过 16 MB 上限');
+        showToast(context, 'PPT 文件超过 16 MB');
         return;
       }
       final document = await PptxImport.read(
@@ -396,7 +390,7 @@ class MaterialListState extends State<MaterialList>
         context,
         goals: goals,
         title: '这份 PPT 属于哪个标签',
-        note: '每张幻灯片算一页，将在本机提取形状文字、表格文字与备注。',
+        note: '每张幻灯片算一页，在本机提取正文、表格与备注。',
       );
       if (choice == null || !mounted) return;
       setState(() => _importingDocument = true);
@@ -428,7 +422,6 @@ class MaterialListState extends State<MaterialList>
           stack,
           action: '导入 PPT 材料',
           kind: 'materials_import_pptx',
-          kept: '已有的材料没有改动',
           next: '请检查文件后重试',
         ),
       );
@@ -451,7 +444,6 @@ class MaterialListState extends State<MaterialList>
       child: SectionHeading(
         first: true,
         title: recordsTabMaterials,
-        subtitle: '按页保存原文，可以查找、引用与建立系统学习',
         action: ZhixinMenu(
           semanticsLabel: '导入材料',
           items: [
@@ -606,7 +598,7 @@ class MaterialListState extends State<MaterialList>
                         child: EmptyCard(
                           icon: FLucideIcons.bookOpenText,
                           title: '还没有材料',
-                          description: '粘贴原文或选择 .docx 文件，之后可以搜索材料、引用原文或建立学习计划。',
+                          description: '导入粘贴文本、Word、PDF 或 PPT。',
                         ),
                       )
                     : ListView.builder(
@@ -795,7 +787,7 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             minLines: 4,
             maxLines: 10,
             label: ZhixinFieldLabel('页面原文', error: _contentError),
-            hint: '先粘贴当前问题涉及的那一页，其他内容再逐步补充。',
+            hint: '粘贴本页原文',
             error: fieldErrorMarker(_contentError),
           ),
         ],

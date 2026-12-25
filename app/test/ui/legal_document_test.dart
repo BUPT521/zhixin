@@ -62,7 +62,7 @@ void main() {
     expect(find.text('这一页暂时打不开'), findsOneWidget);
     expect(find.text('重新加载'), findsOneWidget);
     expect(find.textContaining('请求超时'), findsOneWidget);
-    expect(find.textContaining('重新加载重试，或复制地址用浏览器打开'), findsOneWidget);
+    expect(find.textContaining('请重新加载，或用浏览器打开'), findsOneWidget);
     expect(find.text('用浏览器打开'), findsOneWidget);
     expect(
       find.textContaining('server.test/legal/terms'),
@@ -108,7 +108,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('服务地址还没有配置'), findsOneWidget);
-    expect(find.textContaining('请先检查服务地址，再重新加载'), findsOneWidget);
+    expect(find.textContaining('请检查服务地址后重新加载'), findsOneWidget);
     expect(find.text('重新加载'), findsOneWidget);
     expect(find.text('用浏览器打开'), findsNothing);
   });
@@ -136,7 +136,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.textContaining('没有找到可以打开网页的应用，请复制地址到浏览器打开'), findsOneWidget);
+    expect(find.text('没有可打开网页的应用，请复制地址到浏览器打开。'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
   });

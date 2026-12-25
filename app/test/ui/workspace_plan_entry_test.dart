@@ -81,7 +81,7 @@ void main() {
 
     await tester.tap(find.text('按编号打开'));
     await settlePlan(tester);
-    expect(find.text('没有找到这条待办，它可能已经被删除。'), findsOneWidget);
+    expect(find.text('未找到该待办，可能已被删除。'), findsOneWidget);
     expect(find.text('编辑待办'), findsNothing, reason: '找不到时不开操作面板');
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
@@ -149,7 +149,7 @@ void main() {
 
     await tester.tap(find.text('按编号打开'));
     await settlePlan(tester);
-    expect(find.text('读取待办详情没有完成，待办与学习记录没有改动。'), findsOneWidget);
+    expect(find.text('读取待办详情没有完成。'), findsOneWidget);
     expect(find.text('编辑待办'), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
@@ -180,7 +180,7 @@ void main() {
     await settlePlan(tester);
     expect(find.text('回到原题'), findsOneWidget);
     expect(find.text('贴一道题'), findsNothing, reason: '已经关联题目');
-    expect(find.text('复查（先不看上次）'), findsNothing, reason: '还没有提交过的作答');
+    expect(find.text('重做'), findsNothing, reason: '还没有提交过的作答');
 
     await tester.tap(find.text('回到原题'));
     await settlePlan(tester);
@@ -221,8 +221,8 @@ void main() {
 
     await tester.tap(find.text('打开面板'));
     await settlePlan(tester);
-    expect(find.text('复查（先不看上次）'), findsOneWidget);
-    await tester.tap(find.text('复查（先不看上次）'));
+    expect(find.text('重做'), findsOneWidget);
+    await tester.tap(find.text('重做'));
     await settlePlan(tester);
     expect(opened, 'redo:$id');
     expect(tester.takeException(), isNull);
@@ -297,9 +297,9 @@ void main() {
 
     await tester.tap(find.text('打开面板'));
     await settlePlan(tester);
-    expect(find.text('读取复查状态没有完成。'), findsOneWidget);
+    expect(find.text('读取重做状态没有完成。'), findsOneWidget);
     expect(find.text('回到原题'), findsOneWidget, reason: '读不到复查状态也照常给面板');
-    expect(find.text('复查（先不看上次）'), findsNothing);
+    expect(find.text('重做'), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });
@@ -410,7 +410,7 @@ void main() {
 
     await tester.tap(find.text('按编号打开'));
     await settlePlan(tester);
-    await tester.tap(find.text('复查（先不看上次）'));
+    await tester.tap(find.text('重做'));
     await settlePlan(tester);
 
     expect(find.byType(LearningPage), findsOneWidget);

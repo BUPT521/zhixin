@@ -172,7 +172,7 @@ void main() {
     expect(find.text('需要新版本处理'), findsOneWidget);
     expect(find.text('只读'), findsOneWidget);
     expect(find.text('关联到课程'), findsOneWidget);
-    expect(find.text('这条提案需要新版本处理，当前版本只读展示。'), findsOneWidget);
+    expect(find.text('这条建议需要新版本处理，当前版本只读展示。'), findsOneWidget);
     expect(find.byType(forui.FButton), findsNothing);
     expect(find.text('撤销'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -195,7 +195,7 @@ void main() {
     expect(find.text('记忆建议'), findsOneWidget);
     expect(find.text('已处理'), findsOneWidget);
     expect(find.text('旧版本写下的一条记忆'), findsOneWidget);
-    expect(find.text('这条提案的状态无法识别，按已处理只读展示。'), findsOneWidget);
+    expect(find.text('这条建议的状态无法识别，按已处理只读展示。'), findsOneWidget);
     expect(find.byType(forui.FButton), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -300,7 +300,7 @@ void main() {
     expect(find.byType(ProposalCard), findsOneWidget);
     // 只有部分提案带图时，不再把整张卡片标为从照片识别。
     expect(find.text('识别出 2 道题'), findsOneWidget);
-    expect(find.text('勾选后收进题库'), findsOneWidget);
+    expect(find.text('勾选后收进题库'), findsNothing);
     expect(find.text('已知数列极限，证明收敛'), findsOneWidget);
     expect(find.text('求极限'), findsOneWidget);
     expect(find.text('《高数讲义》第 12 页 · 含 2 张题图'), findsOneWidget);
@@ -315,7 +315,7 @@ void main() {
     // 取消第二道题：只收被勾选的那一道。
     await tester.tap(find.text('求极限'));
     await tester.pump();
-    expect(find.text('已勾选 1 道，未勾选的不会收入。'), findsOneWidget);
+    expect(find.text('已选 1 道'), findsOneWidget);
     await tester.tap(find.text('收进题库'));
     await tester.pump();
     expect(accepted?.map((item) => item.proposalId), ['q2']);
@@ -339,17 +339,17 @@ void main() {
 
     expect(find.text('从照片里识别出 1 道题'), findsOneWidget);
     for (final number in [1, 2]) {
-      expect(find.bySemanticsLabel('查看提案题图 $number'), findsOneWidget);
-      expect(find.bySemanticsLabel('移除误挂题图 $number'), findsOneWidget);
+      expect(find.bySemanticsLabel('查看题图 $number'), findsOneWidget);
+      expect(find.bySemanticsLabel('移除题图 $number'), findsOneWidget);
     }
-    final second = find.bySemanticsLabel('移除误挂题图 2');
+    final second = find.bySemanticsLabel('移除题图 2');
     final bounds = tester.getRect(second);
     expect(bounds.size, const Size.square(44));
     // 右上角原本超出 Stack 的命中范围，即使点击位置在按钮内也不会触发。
     await tester.tapAt(bounds.topRight + const Offset(-4, 4));
     await tester.pump();
     expect(removed, [('q1', 'h2')]);
-    await tester.tap(find.bySemanticsLabel('移除误挂题图 1'));
+    await tester.tap(find.bySemanticsLabel('移除题图 1'));
     await tester.pump();
     expect(removed, [('q1', 'h2'), ('q1', 'h1')]);
   });
@@ -428,7 +428,7 @@ void main() {
     );
 
     expect(find.text('识别出 3 道题'), findsOneWidget);
-    expect(find.text('已收编 2 道，余 1 道待确认'), findsOneWidget);
+    expect(find.text('已收入 2 道，余 1 道待确认'), findsOneWidget);
     expect(find.bySemanticsLabel('选择题目：已知数列极限，证明收敛'), findsNothing);
     expect(find.text('已收进题库'), findsOneWidget);
     expect(find.text('题目已删除'), findsOneWidget);
@@ -538,7 +538,7 @@ void main() {
     );
     expect(find.text('原文：旧版内容'), findsOneWidget);
     expect(
-      find.text('常驻：否 → 是 · 对话中整理 · 有效期：长期有效 → 有效至 2026-12-31'),
+      find.text('置顶：否 → 是 · 对话中整理 · 有效期：长期有效 → 有效至 2026-12-31'),
       findsOneWidget,
     );
 
@@ -631,7 +631,7 @@ void main() {
       ),
     );
     expect(find.text('识别出 2 道题'), findsOneWidget);
-    expect(find.text('已收编 1 道，余 1 道待确认'), findsOneWidget);
+    expect(find.text('已收入 1 道，余 1 道待确认'), findsOneWidget);
     expect(find.text('题目已删除'), findsOneWidget);
   });
 }

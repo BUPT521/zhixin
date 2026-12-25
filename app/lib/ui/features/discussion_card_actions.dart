@@ -142,7 +142,6 @@ class DiscussionCardActions {
           stack,
           action: '打开作答',
           kind: 'discussion_start_answer',
-          kept: '讨论与作答记录没有改动',
           next: retryNext,
         ),
       );
@@ -222,7 +221,6 @@ class DiscussionCardActions {
           stack,
           action: '转存为笔记',
           kind: 'discussion_save_note',
-          kept: '讨论与材料没有改动',
           next: retryNext,
         ),
       );
@@ -318,7 +316,6 @@ class DiscussionCardActions {
             stack,
             action: '收入这道题',
             kind: 'discussion_accept_question',
-            kept: '提案还在讨论里',
             next: retryNext,
           ),
         );
@@ -350,9 +347,8 @@ class DiscussionCardActions {
           context,
           error,
           stack,
-          action: '移除提案题图',
+          action: '移除题图',
           kind: 'discussion_remove_proposal_image',
-          kept: '提案和原图还在讨论里',
           next: retryNext,
         ),
       );
@@ -396,7 +392,6 @@ class DiscussionCardActions {
           stack,
           action: '追加到已有题目',
           kind: 'discussion_append_question',
-          kept: '提案还在讨论里',
           next: retryNext,
         ),
       );
@@ -426,7 +421,6 @@ class DiscussionCardActions {
           stack,
           action: '暂缓这道题',
           kind: 'discussion_defer_question',
-          kept: '提案还在讨论里',
           next: retryNext,
         ),
       );
@@ -465,7 +459,6 @@ class DiscussionCardActions {
           stack,
           action: '保存题干',
           kind: 'discussion_rename_question',
-          kept: '提案还在讨论里',
           next: retryNext,
         ),
       );

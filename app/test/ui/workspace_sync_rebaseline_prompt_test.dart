@@ -63,15 +63,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(
-      find.textContaining('云端现有记录将被本机全部学习记录替换'),
+      find.text('将以本机数据替换云端记录，其他设备会暂停同步。'),
       findsOneWidget,
-      reason: '确认框要说明重建会替换云端',
+      reason: '确认框要说明重建会替换云端并暂停其他设备同步',
     );
-    expect(
-      find.textContaining('取消后本机记录仍会保留'),
-      findsOneWidget,
-      reason: '确认框要说明取消的后果',
-    );
+    expect(find.widgetWithText(forui.FButton, '替换云端记录'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await waitFor(tester, find.text('已取消同步'), rounds: 400);

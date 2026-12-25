@@ -49,7 +49,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('发送'));
     await waitFor(
       tester,
-      find.textContaining('这次没有生成回答', findRichText: true),
+      find.textContaining('还没有登录知新服务', findRichText: true),
       rounds: 80,
     );
     await clearToasts(tester);
@@ -67,7 +67,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.widgetWithText(forui.FButton, '登录后使用模型'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '重试这次回答'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '重试'), findsOneWidget);
     expect(
       find.ancestor(
         of: find.widgetWithText(forui.FButton, '登录后使用模型'),
@@ -99,7 +99,7 @@ void main() {
     await ask(tester, '解方程 3x+2=8，求 x');
 
     expect(find.widgetWithText(forui.FButton, '登录后使用模型'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '重试这次回答'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '重试'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '用模型重新回答'), findsNothing);
 
     // 首页的记录卡也会显示这个问题；讨论页里保留用户消息本身。

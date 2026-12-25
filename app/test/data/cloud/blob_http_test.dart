@@ -73,7 +73,7 @@ void main() {
           'size': size,
           'direct': true,
           'multipart': true,
-          'part_size': ServerClient.defaultUploadChunkBytes,
+          'part_size': 2 * 1024 * 1024,
         });
         r.response.statusCode = 201;
         r.response.write(

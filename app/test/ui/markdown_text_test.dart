@@ -1451,7 +1451,7 @@ void main() {
     );
     await tester.tapAt(tester.getTopLeft(formula.first) + const Offset(4, 10));
     await tester.pumpAndSettle();
-    expect(find.text('块级公式'), findsOneWidget);
+    expect(find.text('公式'), findsOneWidget);
     expect(find.text('E=mc^2'), findsOneWidget);
     expect(find.text('复制 LaTeX'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));

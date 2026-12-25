@@ -86,32 +86,28 @@ class _NoticeContext {
 String? _sentenceOf(Notice notice, _NoticeContext context) {
   switch (notice) {
     case Notice.modelConfigReadFailed:
-      return '读取模型配置失败，这次没有生成回答；问题已经保存在本机。'
-          '可以点「重试这次回答」，或重新打开这条记录再试。';
+      return '读取配置失败，请点「重试」。';
     case Notice.modelNotConfigured:
       // 没有可发送内容时由下一句一并说明，不重复讲一遍模型未配置。
       if (context.has(Notice.noSendableContent)) return null;
-      return '还没有登录知新服务，这次没有调用模型；问题与已写内容仍在本机。'
-          '登录之后可以重新回答。';
+      return '尚未登录知新服务，登录后可以重新回答。';
     case Notice.noSendableContent:
       return context.has(Notice.modelNotConfigured)
-          ? '还没有登录知新服务，图片没有发送；题目与已写内容仍在本机。登录后可以重新回答。'
-          : '本次没有可发送的图片，未调用模型；题目与已写内容仍在本机。'
-                '可以换一张可读取的图片，或补充文字后再试。';
+          ? '尚未登录知新服务，图片未发送；登录后可以重新回答。'
+          : '没有可发送的图片，请更换图片或补充文字后重试。';
     case Notice.imagesUnavailable:
       return _omittedImagesText(context.omittedImages);
     case Notice.toolsUnavailable:
-      return '这次回答只含正文：服务端没有接受工具调用，因此没有引用或记忆建议。';
+      return '这次回答仅包含正文，不包含引用与记忆建议。';
     case Notice.modelCallFailed:
-      return '模型调用失败${_failureSuffix(context.failure)}，这次没有生成回答；'
-          '问题与附件已经保存在本机。'
+      return '回答失败${_failureSuffix(context.failure)}。'
           '${_modelNextStep(context.failure, context.quotaReason)}';
     case Notice.answerTruncated:
-      return '回答被截断，已保留已经生成的部分。';
+      return '回答被截断，已保留生成的部分。';
     case Notice.userStopped:
-      return context.keptPartial ? '已停止生成，保留已经生成的部分。' : '已停止生成。';
+      return context.keptPartial ? '已停止生成，保留已生成部分。' : '已停止生成。';
     case Notice.generationInterrupted:
-      return '生成中断（${context.detail ?? '连接中断'}），已保留已经生成的部分。';
+      return '生成中断（${context.detail ?? '连接中断'}），已保留已生成的部分。';
     case Notice.memorySaveFailed:
       return '记忆保存失败，回答已保存。';
   }
@@ -128,21 +124,20 @@ String _failureSuffix(LlmFailure? failure) =>
 /// 用完与余额副本同步中只能等恢复，因此这几种不给购买入口。
 String _modelNextStep(LlmFailure? failure, QuotaExhaustedReason? quotaReason) =>
     switch (failure) {
-      LlmFailure.notConfigured => '登录知新服务之后可以点「重试这次回答」。',
-      LlmFailure.auth => '请先登录并确认模型名在服务端允许的列表里，改好后再点「重试这次回答」。',
+      LlmFailure.notConfigured => '登录后请点「重试」。',
+      LlmFailure.auth => '请先登录并确认所用模型可用，再点「重试」。',
       LlmFailure.contactUnverified => '请联系服务管理员。',
-      LlmFailure.offline || LlmFailure.timeout => '检查网络后可以点「重试这次回答」。',
-      LlmFailure.busy => '模型服务刚才很忙，等一会儿再点「重试这次回答」。',
+      LlmFailure.offline || LlmFailure.timeout => '请检查网络后点「重试」。',
+      LlmFailure.busy => '服务繁忙，请稍后点「重试」。',
       LlmFailure.quotaExhausted =>
         quotaReason == QuotaExhaustedReason.account ||
                 quotaReason == QuotaExhaustedReason.points
-            ? '${quotaMessage(quotaReason?.name)}，再点「重试这次回答」。'
+            ? '${quotaMessage(quotaReason?.name)}，再点「重试」。'
             : '${quotaMessage(quotaReason?.name)}。',
-      LlmFailure.contextLimit => '可以缩短问题或减少图片，再点「重试这次回答」。',
-      LlmFailure.modelNotAllowed => '当前实例没有启用这个模型，可以联系管理员确认之后再点「重试这次回答」。',
-      LlmFailure.badResponse ||
-      LlmFailure.toolUnsupported => '模型这次没有返回可用的结果，可以再点「重试这次回答」。',
-      _ => '可以点「重试这次回答」。',
+      LlmFailure.contextLimit => '请缩短问题或减少图片后，再点「重试」。',
+      LlmFailure.modelNotAllowed => '当前服务未启用此模型，请联系管理员后再试。',
+      LlmFailure.badResponse || LlmFailure.toolUnsupported => '未返回可用结果，请点「重试」。',
+      _ => '请点「重试」。',
     };
 
 String _omittedImagesText(List<AttachmentOmissionReason> reasons) {

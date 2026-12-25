@@ -150,8 +150,7 @@ class _AboutPageState extends State<AboutPage> {
             ),
             SizedBox(height: theme.space.xl),
             Text(
-              '学习记录保存在本机；模型调用经登录后的知新服务发出，'
-              '应用不保存密钥，费用由项目组承担。',
+              '学习记录默认保存在本机，AI 调用经知新服务处理。',
               textAlign: TextAlign.center,
               style: theme.text.bodySmall.copyWith(
                 color: theme.colors.onSurfaceVariant,

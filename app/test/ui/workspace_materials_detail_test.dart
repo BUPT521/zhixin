@@ -76,7 +76,7 @@ void main() {
   /// 打开顶栏“更多”，读到菜单项之后返回。
   Future<void> openMoreMenu(WidgetTester tester) async {
     await tester.tap(moreMenu());
-    await pumpUntil(tester, find.text('归属'));
+    await pumpUntil(tester, find.text('改标签'));
     await finishTransition(tester);
   }
 
@@ -119,7 +119,7 @@ void main() {
     await pushDetail(tester, navigator, textId);
     await pumpUntil(tester, find.text('纯文本的第一页正文。'));
     await openMoreMenu(tester);
-    for (final label in ['本页题目', '页内查找', '更正这一页', '更正记录', '归属', '删除材料']) {
+    for (final label in ['本页题目', '页内查找', '更正这一页', '更正记录', '改标签', '删除材料']) {
       expect(find.text(label), findsOneWidget, reason: '菜单里没有 $label');
     }
     expect(find.text('精细解析这一页'), findsNothing);
@@ -213,7 +213,7 @@ void main() {
     await openMoreMenu(tester);
     await tester.tap(find.text('删除材料'));
     await pumpUntil(tester, find.text('删除「要删的讲义」'));
-    expect(find.text('材料与它的页码会移入回收站，保留 14 天，可以在“我的 → 回收站”还原。'), findsOneWidget);
+    expect(find.text('将移入回收站保留 14 天，可在“我的 → 回收站”还原。'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await finishTransition(tester);
     final kept = await tester.runAsync(
@@ -293,7 +293,7 @@ void main() {
 
     await pushDetail(tester, navigator, textId);
     await pumpUntil(tester, find.text('这份材料还没有原文'));
-    expect(find.text('补充这一页的原文之后，可以引用原文或从这一页开始讨论。'), findsOneWidget);
+    expect(find.text('添加原文后可引用或发起讨论。'), findsOneWidget);
     expect(find.text('添加一页'), findsOneWidget);
     navigator.currentState!.pop();
     await finishTransition(tester);
@@ -301,7 +301,7 @@ void main() {
     // Word 材料的片段随导入写入，空态里不再给添加入口。
     await pushDetail(tester, navigator, docxId);
     await pumpUntil(tester, find.text('这份材料还没有原文'));
-    expect(find.text('Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'), findsOneWidget);
+    expect(find.text('Word 材料的片段随导入写入，如需更新请重新导入。'), findsOneWidget);
     expect(find.text('添加一页'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -460,7 +460,7 @@ void main() {
     await pushDetail(tester, navigator, materialId);
 
     await pumpUntil(tester, find.textContaining('读取这份材料没有完成'));
-    expect(find.textContaining('材料与页面没有改动'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(find.byType(ListSkeleton), findsNothing);
     expect(find.text('未找到这份材料'), findsNothing);
     expect(find.text('重试'), findsOneWidget);
@@ -491,7 +491,7 @@ void main() {
     // 页面之外的删除由订阅读到空值，页面换成“未找到”与返回，不再留着旧正文。
     await tester.runAsync(() => scope!.library.material.delete(materialId));
     await pumpUntil(tester, find.text('未找到这份材料'));
-    expect(find.text('它可能已经被删除，可以返回材料列表重新选择。'), findsOneWidget);
+    expect(find.text('它可能已经被删除。'), findsOneWidget);
     await tester.tap(find.text('返回'));
     await finishTransition(tester);
     expect(find.byType(MaterialDetailPage), findsNothing);

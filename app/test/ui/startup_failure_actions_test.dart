@@ -242,7 +242,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('反馈没有提交成功。请检查网络后再试，或者先复制诊断信息发给开发。'), findsOneWidget);
+    expect(find.text('反馈提交失败，请检查网络后重试，或复制诊断信息发给开发。'), findsOneWidget);
     await tester.pumpAndSettle();
   });
 
@@ -277,7 +277,7 @@ void main() {
     pending.complete();
     await tester.pump();
     await tester.pump();
-    expect(find.text('诊断信息已复制，可以粘贴到反馈正文里。'), findsOneWidget);
+    expect(find.text('已复制诊断信息。'), findsOneWidget);
     await tester.pumpAndSettle();
   });
 
@@ -297,7 +297,7 @@ void main() {
     await tester.pumpWidget(_host(networkAllowed: false));
     await tester.tap(find.text('复制诊断信息'));
     await tester.pumpAndSettle();
-    final error = find.text('诊断信息未能复制到剪贴板，请重试。');
+    final error = find.text('复制失败，请重试。');
     expect(error, findsOneWidget);
     expect(
       find.ancestor(
@@ -314,7 +314,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(error, findsNothing);
-    expect(find.text('诊断信息已复制，可以粘贴到反馈正文里。'), findsOneWidget);
+    expect(find.text('已复制诊断信息。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

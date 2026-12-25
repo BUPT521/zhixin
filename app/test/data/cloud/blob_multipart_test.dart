@@ -458,4 +458,199 @@ void main() {
     await stopped.future.timeout(const Duration(seconds: 2));
     expect(calls, 1);
   });
+
+  test('5 MiB 中等材料触发分片续传并默认建议 2 MiB 分片', () async {
+    const size = 5 * _mib;
+    final file = File('${dir.path}/medium');
+    final fd = await file.open(mode: FileMode.write);
+    await fd.truncate(size);
+    await fd.close();
+    final sent = <int>[];
+    var starts = 0;
+    var committed = 0;
+    final client = ServerClient(
+      baseUrl: 'https://app.test',
+      httpClient: MockClient.streaming((req, body) async {
+        if (req.method == 'POST') {
+          starts++;
+          final data = jsonDecode(await body.bytesToString());
+          expect(data['direct'], true);
+          expect(data['multipart'], true);
+          expect(data['part_size'], 2 * _mib);
+          return _json(201, {
+            'upload_id': _id,
+            'chunk_size': 2 * _mib,
+            'offset': 0,
+            'parts': [
+              for (var i = 1; i <= 3; i++)
+                {
+                  'number': i,
+                  'url': 'https://oss.test/m$i',
+                  'offset': (i - 1) * 2 * _mib,
+                  'size': i == 3 ? _mib : 2 * _mib,
+                },
+            ],
+          });
+        }
+        if (req.method == 'PUT') {
+          sent.add(int.parse(req.url.path.substring(2)));
+          await body.drain<void>();
+          return _json(200);
+        }
+        expect(req.method, 'PATCH');
+        expect(req.headers['upload-offset'], '$size');
+        committed++;
+        return _json(201);
+      }),
+    );
+    await client.blobUploadFile('tok', _hash, file);
+    expect(starts, 1);
+    expect(sent, unorderedEquals([1, 2, 3]));
+    expect(committed, 1);
+  });
+
+  test('半程续传偏移持续推进时重置连续重试计数，但仍受整文件总重试上限约束', () async {
+    const size = 10 * _mib;
+    final file = File('${dir.path}/resumed');
+    final fd = await file.open(mode: FileMode.write);
+    await fd.truncate(size);
+    await fd.close();
+    var starts = 0;
+    var committed = 0;
+    Map<String, Object?> planFrom(int doneParts, int total) {
+      final count = total ~/ (2 * _mib);
+      final remaining = count - doneParts;
+      final windowEnd = doneParts + (remaining > 8 ? 8 : remaining);
+      return {
+        'upload_id': _id,
+        'chunk_size': 2 * _mib,
+        'offset': doneParts * 2 * _mib,
+        'more_parts': windowEnd < count,
+        'parts': [
+          for (var i = doneParts + 1; i <= windowEnd; i++)
+            {
+              'number': i,
+              'url': 'https://oss.test/r$i',
+              'offset': (i - 1) * 2 * _mib,
+              'size': 2 * _mib,
+            },
+        ],
+      };
+    }
+
+    final client = ServerClient(
+      baseUrl: 'https://app.test',
+      httpClient: MockClient.streaming((req, body) async {
+        if (req.method == 'POST') {
+          final data = jsonDecode(await body.bytesToString());
+          expect(data['direct'], true);
+          return _json(201, planFrom(starts++, size));
+        }
+        if (req.method == 'PUT') {
+          final number = int.parse(req.url.path.substring(2));
+          await body.drain<void>();
+          // 每轮先成功推进一片，再在下一片模拟瞬态失败，验证进度重置不误触发降级或早退。
+          return _json(number == starts + 1 ? 502 : 200);
+        }
+        expect(req.method, 'PATCH');
+        expect(req.headers['upload-offset'], '$size');
+        committed++;
+        return _json(201);
+      }),
+    );
+    await client.blobUploadFile('tok', _hash, file);
+    expect(starts, 5);
+    expect(committed, 1);
+
+    const cappedSize = 18 * _mib;
+    final cappedFile = File('${dir.path}/capped');
+    final cappedFd = await cappedFile.open(mode: FileMode.write);
+    await cappedFd.truncate(cappedSize);
+    await cappedFd.close();
+    var cappedStarts = 0;
+    final cappedClient = ServerClient(
+      baseUrl: 'https://app.test',
+      httpClient: MockClient.streaming((req, body) async {
+        if (req.method == 'POST') {
+          return _json(201, planFrom(cappedStarts++, cappedSize));
+        }
+        if (req.method == 'PUT') {
+          final number = int.parse(req.url.path.substring(2));
+          await body.drain<void>();
+          return _json(number == cappedStarts + 1 ? 502 : 200);
+        }
+        fail('unexpected ${req.method}');
+      }),
+    );
+    await expectLater(
+      cappedClient.blobUploadFile('tok', _hash, cappedFile),
+      throwsA(
+        isA<ServerProblem>().having(
+          (e) => e.extra['transfer_retry_exhausted'],
+          'exhausted',
+          true,
+        ),
+      ),
+    );
+    expect(cappedStarts, 7);
+  });
+
+  test('剩余字节达到 4 MiB 时触发范围下载并按文件总长截断区间，低于 4 MiB 保持整包下载', () async {
+    Future<List<String?>> runDownload(int size) async {
+      final bytes = Uint8List(size);
+      for (var i = 0; i < size; i += _mib) {
+        bytes[i] = i ~/ _mib;
+      }
+      final hash = sha256.convert(bytes).toString();
+      final seenRanges = <String?>[];
+      final client = ServerClient(
+        baseUrl: 'https://app.test',
+        httpClient: MockClient.streaming((req, body) async {
+          final range = req.headers['range'];
+          seenRanges.add(range);
+          if (range == null) {
+            return http.StreamedResponse(
+              Stream.value(bytes),
+              200,
+              contentLength: size,
+              headers: {'etag': '"$hash"', 'accept-ranges': 'bytes'},
+            );
+          }
+          final parts = range.substring(6).split('-');
+          final start = int.parse(parts[0]);
+          final end = int.parse(parts[1]);
+          return http.StreamedResponse(
+            Stream.value(Uint8List.sublistView(bytes, start, end + 1)),
+            206,
+            contentLength: end - start + 1,
+            headers: {
+              'content-range': 'bytes $start-$end/$size',
+              'etag': '"$hash"',
+              'accept-ranges': 'bytes',
+            },
+          );
+        }),
+      );
+      final target = File('${dir.path}/dl-$size');
+      final result = await client.backupDownloadTo(
+        'tok',
+        'backup-$size',
+        target,
+        expected: ServerBackup(
+          id: 'backup-$size',
+          sha256: hash,
+          size: size,
+          schemaVersion: 43,
+          deviceName: 'test',
+        ),
+        resumeDir: dir,
+      );
+      expect(result.sha256, hash);
+      expect(await target.length(), size);
+      return seenRanges;
+    }
+
+    expect(await runDownload(6 * _mib), ['bytes=0-${6 * _mib - 1}']);
+    expect(await runDownload(3 * _mib), [null]);
+  });
 }

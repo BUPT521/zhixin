@@ -75,7 +75,7 @@ void main() {
 
     expect(find.text('同步冲突'), findsOneWidget);
     expect(
-      find.textContaining('本机学习数据没有被改写'),
+      find.text('以下云端记录已跳过，其他记录正常同步。'),
       findsOneWidget,
       reason: '面板副标题说明冲突行只是隔离，没有改写本机数据',
     );
@@ -83,13 +83,29 @@ void main() {
     expect(find.widgetWithText(GroupRow, '材料页'), findsOneWidget);
     expect(find.widgetWithText(GroupRow, '待办'), findsOneWidget);
     expect(find.widgetWithText(GroupRow, 'future_table'), findsOneWidget);
-    expect(find.text('行 $rowId'), findsOneWidget);
-    expect(find.text('行 row-2'), findsOneWidget);
-    expect(find.textContaining('本机暂时无法保存这条记录'), findsOneWidget);
-    expect(find.textContaining('同步时会从最早的冲突开始'), findsOneWidget);
-    expect(find.textContaining('忽略全部只清空列表'), findsOneWidget);
-    expect(find.textContaining('这条记录与本机已有记录重复'), findsOneWidget);
-    expect(find.textContaining('这条记录缺少必填信息'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is Tooltip && widget.message == rowId,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is Tooltip && widget.message == 'row-2',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is Tooltip && widget.message == 'row-3',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('本机暂时无法保存'), findsOneWidget);
+    expect(find.textContaining('重试全部：清空列表并从最早冲突处重新拉取。'), findsOneWidget);
+    expect(find.textContaining('忽略全部：仅清空列表，不重新拉取。'), findsOneWidget);
+    expect(find.textContaining('与本机记录重复'), findsOneWidget);
+    expect(find.textContaining('缺少必填信息'), findsOneWidget);
     expect(find.text('重试全部'), findsOneWidget);
     expect(find.text('忽略全部'), findsOneWidget);
   });
@@ -123,7 +139,7 @@ void main() {
     expect(find.textContaining('不是时间'), findsOneWidget);
     // 合法时刻写成今天以内的短时间（今天只写时刻），原样的 ISO 串不再出现。
     final label = shortTime(DateTime.parse(recordedAt));
-    expect(find.textContaining('本机找不到这条记录关联的内容 · $label'), findsOneWidget);
+    expect(find.textContaining('关联内容不存在 · $label'), findsOneWidget);
     expect(find.textContaining(recordedAt), findsNothing);
   });
 
@@ -136,8 +152,7 @@ void main() {
       ),
     );
 
-    expect(find.textContaining('本机只保留最近 $syncConflictLimit 条'), findsOneWidget);
-    expect(find.textContaining('更早的记录已经丢弃'), findsOneWidget);
+    expect(find.text('仅保留最近 $syncConflictLimit 条。'), findsOneWidget);
   });
 
   testWidgets('没有截断时不写保留条数的说明', (tester) async {
@@ -149,7 +164,7 @@ void main() {
       ),
     );
 
-    expect(find.textContaining('本机只保留最近'), findsNothing);
+    expect(find.textContaining('仅保留最近'), findsNothing);
   });
 
   testWidgets('点重试全部交回重试动作', (tester) async {

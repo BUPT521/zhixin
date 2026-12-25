@@ -1,13 +1,11 @@
 import 'dart:io';
 
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/features/discussion_attachments.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 
@@ -110,7 +108,7 @@ void main() {
     await pushNewDiscussion(tester);
 
     // 用例里没有注册取图通道：点“从相册选择”等同于平台取图失败。
-    await tester.tap(find.byIcon(FLucideIcons.imagePlus));
+    await tester.tap(find.bySemanticsLabel('添加内容'));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('attachment-gallery')));
     await waitFor(tester, find.text('这张图片没有读取成功，可以换一张再试。'));
@@ -119,17 +117,13 @@ void main() {
     // 取图失败只影响这一次选择：待发列表仍为空，图标入口回到可点。
     expect(find.text('这张图片没有读取成功，可以换一张再试。'), findsOneWidget);
     expect(find.bySemanticsLabel('已选图片 1'), findsNothing);
-    expect(
-      tester
-          .widget<ZhixinIconButton>(
-            find.byWidgetPredicate(
-              (widget) =>
-                  widget is ZhixinIconButton && widget.tooltip == '添加内容',
-            ),
-          )
-          .onPressed,
-      isNotNull,
+    final addSemantics = tester.widget<Semantics>(
+      find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == '添加内容',
+      ),
     );
+    expect(addSemantics.properties.enabled, isTrue);
+    expect(addSemantics.properties.onTap, isNotNull);
     await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });

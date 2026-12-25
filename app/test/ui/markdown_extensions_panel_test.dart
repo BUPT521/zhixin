@@ -250,7 +250,7 @@ void main() {
     expect(_sourceTag(1), findsWidgets, reason: '脚注正文里的引用角标照常画');
     await tester.tap(_formula().last);
     await tester.pumpAndSettle();
-    expect(find.text('行内公式'), findsOneWidget);
+    expect(find.text('公式'), findsOneWidget);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     await tester.tapAt(const Offset(5, 5));
@@ -306,7 +306,7 @@ void main() {
 
     await tester.tapAt(math.center);
     await tester.pumpAndSettle();
-    expect(find.text('块级公式'), findsOneWidget);
+    expect(find.text('公式'), findsOneWidget);
     // 点在分式上时按钮给出“复制部分”，复制整式则给“复制 LaTeX”。
     expect(find.text('复制部分'), findsOneWidget);
     await tester.tap(find.text('复制部分'));
@@ -353,7 +353,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('示例', findRichText: true));
     await tester.pumpAndSettle();
-    expect(find.text('这个链接的格式不支持打开'), findsOneWidget);
+    expect(find.text('不支持打开此链接'), findsOneWidget);
 
     Future<void> tapLinkWith(
       Future<Object?> Function(MethodCall call) handler,
@@ -363,7 +363,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('官网', findRichText: true));
       await tester.pumpAndSettle();
-      expect(find.text('没有可以打开这个链接的应用'), findsWidgets);
+      expect(find.text('没有可打开此链接的应用'), findsWidgets);
       _messenger.setMockMethodCallHandler(_urlLauncherChannel, null);
     }
 

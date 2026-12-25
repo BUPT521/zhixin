@@ -110,7 +110,7 @@ void main() {
     await tester.tap(find.text('选择标签'));
     await tester.pumpAndSettle();
     expect(find.text(goalUnassigned), findsOneWidget);
-    expect(find.text('独立问题与讨论可直接回答和继续'), findsOneWidget);
+    expect(find.text('可选，也可暂不归属。'), findsOneWidget);
     expect(find.text('概率论期末'), findsOneWidget);
     expect(find.text('截止 2026-12-31'), findsOneWidget);
     expect(find.text('极限'), findsOneWidget);
@@ -228,7 +228,7 @@ void main() {
     await tester.tap(find.text('打开标签'));
     await settlePlan(tester);
     expect(find.text('未使用标签'), findsOneWidget);
-    expect(find.text('没有被任何材料、讨论或题目使用，可以删除。'), findsOneWidget);
+    expect(find.text('未被使用，可删除。'), findsOneWidget);
 
     final option = find.byKey(ValueKey('tag-picker-option-${created.id}'));
     await tester.tap(option);
@@ -243,7 +243,7 @@ void main() {
     await tester.tap(find.byKey(ValueKey('tag-picker-delete-${created.id}')));
     await tester.pumpAndSettle();
     expect(find.text('删除标签「旧标签」'), findsOneWidget);
-    expect(find.text('这个标签没有被任何材料、讨论或题目使用。删除后可以撤销。'), findsOneWidget);
+    expect(find.text('未被任何内容使用，删除后可撤销。'), findsOneWidget);
     await tester.tap(find.text('删除').last);
     await settlePlan(tester);
 

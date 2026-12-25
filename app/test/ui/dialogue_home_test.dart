@@ -336,7 +336,7 @@ void main() {
     expect(find.text('新建待办'), findsOneWidget);
     await tester.tap(find.text('保存'));
     await settle(tester);
-    expect(find.text('先写一个待办名称再保存。'), findsOneWidget);
+    expect(find.text('请填写待办名称。'), findsOneWidget);
 
     await tester.enterText(editableFields().first, '周五前复习概率');
     await settle(tester);

@@ -140,9 +140,12 @@ void main() {
       final copy = accountActionCopy(action);
       expect(copy.action, isNotEmpty);
       expect(copy.kind, isNotEmpty);
-      expect(copy.kept, isNotEmpty);
+      if (copy.kept != null) expect(copy.kept, isNotEmpty);
       expect(copy.next, isNotEmpty);
     }
+    expect(accountActionCopy(AccountAction.sync).kept, isNotEmpty);
+    expect(accountActionCopy(AccountAction.forgetAccount).kept, isNotEmpty);
+    expect(accountActionCopy(AccountAction.clearAllData).kept, isNotEmpty);
     expect(
       accountActionCopy(AccountAction.sync).kind,
       'account_sync',

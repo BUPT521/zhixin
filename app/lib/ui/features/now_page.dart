@@ -26,7 +26,6 @@ import 'navigation.dart';
 import 'now_greeting.dart';
 import 'now_widgets.dart';
 import 'plan_actions.dart';
-import 'sync_progress.dart';
 
 /// 对话：顶栏是页标题与查找，一句简短问候，下面是新对话引导、待办区块与最多
 /// 三条最近讨论；输入条固定在底栏上方。
@@ -186,7 +185,6 @@ class _NowPageState extends State<NowPage>
         stack,
         action: '更新待办和最近讨论',
         kind: 'now_read',
-        kept: '仍显示上次的内容',
         next: '稍后会自动重试',
       );
       return;
@@ -196,7 +194,6 @@ class _NowPageState extends State<NowPage>
       stack,
       action: '读取待办和最近讨论',
       kind: 'now_read',
-      kept: '仍可发送消息',
       next: retryInline,
       show: (message) => _loadFailure = message,
     );
@@ -395,7 +392,6 @@ class _NowPageState extends State<NowPage>
     final now = AppScope.of(context).clock();
     final greeting = nowGreeting(home, now);
     final body = <Widget>[
-      const SyncProgressLine(attachmentsOnly: true),
       if (greeting.isNotEmpty)
         Text(
           greeting,
@@ -622,7 +618,7 @@ class _NowPageState extends State<NowPage>
           key: const ValueKey('now-start-photo'),
           icon: FLucideIcons.camera,
           title: '拍一道题',
-          subtitle: '框出题目，收进题库后就能复习',
+          subtitle: '框出题目，收入题库',
           onPressed: _opening
               ? null
               : () =>
@@ -633,7 +629,7 @@ class _NowPageState extends State<NowPage>
           key: const ValueKey('now-start-import'),
           icon: FLucideIcons.fileText,
           title: '导入一份讲义',
-          subtitle: 'PDF、Word、Markdown 或纯文本',
+          subtitle: 'PDF、Word、PPT、Markdown 或纯文本',
           onPressed: widget.onOpenMaterials,
         ),
         const SizedBox(height: 10),
@@ -641,7 +637,7 @@ class _NowPageState extends State<NowPage>
           key: const ValueKey('now-start-ask'),
           icon: FLucideIcons.messageCircle,
           title: '直接问一个问题',
-          subtitle: '在下面的输入框里打字就行',
+          subtitle: '在下方输入框提问',
           onPressed: _focusComposer,
         ),
       ],
@@ -664,7 +660,7 @@ class _NowPageState extends State<NowPage>
           ? Padding(
               padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
               child: Text(
-                '未登录，提问会先保存，登录后发送',
+                '未登录 · 登录后发送',
                 key: const ValueKey('now-signed-out-note'),
                 textAlign: TextAlign.center,
                 style: theme.text.bodySmall.copyWith(

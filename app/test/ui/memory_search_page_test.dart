@@ -163,7 +163,7 @@ void main() {
     await openSearch(tester);
 
     // 空查询仍按默认范围列出条目，并说明当前显示的是哪部分记忆。
-    expect(find.textContaining('没有输入关键词，先列出有效与已过期的记忆'), findsOneWidget);
+    expect(find.text('共 4 条'), findsOneWidget);
     expect(find.text('先给提示，再看完整解答'), findsOneWidget);
     expect(find.text('过期的困难记忆'), findsOneWidget);
 
@@ -191,8 +191,8 @@ void main() {
 
     // 过期条目可以主动查看并恢复，恢复入口打开现有的日期选择。
     await openTileMenu(tester, '过期的困难记忆');
-    expect(find.text('恢复（延长有效期）'), findsOneWidget);
-    await tester.tap(find.text('恢复（延长有效期）'));
+    expect(find.text('延长有效期'), findsOneWidget);
+    await tester.tap(find.text('延长有效期'));
     await settle(tester);
     expect(find.text('选择日期'), findsOneWidget);
     await tester.tap(find.text('取消').last);

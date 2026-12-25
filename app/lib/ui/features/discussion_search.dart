@@ -163,7 +163,7 @@ class DiscussionSearchBar extends StatelessWidget {
       return Text('正在查找…', style: theme.text.bodySmall);
     }
     if (trimmed.isEmpty) {
-      return Text('输入关键词，只在本条讨论的消息里查找。', style: theme.text.bodySmall);
+      return const SizedBox.shrink();
     }
     if (!hasMatches) {
       return Text(

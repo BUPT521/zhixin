@@ -42,7 +42,7 @@ void main() {
     expect(find.byType(ZhixinDialogLayout), findsOneWidget);
     expect(find.text('当前密码'), findsOneWidget);
     expect(
-      find.textContaining('会删除这个账号在服务端保存的备份、同步序列、附件与登录会话'),
+      find.textContaining('将永久删除该账号的云端备份、同步记录、附件和本机空间，无法恢复'),
       findsOneWidget,
     );
   });
@@ -69,8 +69,8 @@ void main() {
 
   testWidgets('有积分余额时提示剩余积分无法使用，也无法退款', (tester) async {
     await openDialog(tester, remainingPoints: 120);
-    expect(find.textContaining('还有 120 积分'), findsOneWidget);
-    expect(find.textContaining('无法使用，也无法退款'), findsOneWidget);
+    expect(find.textContaining('账号内剩余 120 积分'), findsOneWidget);
+    expect(find.textContaining('删除后无法使用或退款'), findsOneWidget);
   });
 
   testWidgets('余额未知时不提示积分', (tester) async {
@@ -89,7 +89,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(ZhixinDialogLayout), findsOneWidget);
-    expect(find.text('填写当前密码后再删除'), findsOneWidget);
+    expect(find.text('请输入当前密码'), findsOneWidget);
     expect(result, isNull);
   });
 

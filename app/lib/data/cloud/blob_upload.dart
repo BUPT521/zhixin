@@ -26,11 +26,18 @@ class _TransferTuning {
 
 /// 同一文件的补签、断线恢复、偏移修正和切换线路共用预算，避免各层反复重试。
 class _FileRetries {
+  static const int maxTotal = 6;
   int used = 0;
-  bool get available => used < 2;
+  int totalUsed = 0;
+  bool get available => used < 2 && totalUsed < maxTotal;
+
+  /// 服务端确认偏移量前移后重置连续失败计数，仍受整文件总重试上限约束。
+  void recordProgress() {
+    used = 0;
+  }
 
   ServerProblem mark(ServerProblem error) {
-    if (used == 0 || error.isCancelled) return error;
+    if (totalUsed == 0 || error.isCancelled) return error;
     return ServerProblem(
       code: error.code,
       status: error.status,
@@ -46,6 +53,7 @@ class _FileRetries {
         ? Duration(seconds: retryAfter!)
         : Duration(milliseconds: 250 << used);
     used++;
+    totalUsed++;
     final done = Completer<void>();
     final timer = Timer(delay, done.complete);
     try {
@@ -75,7 +83,8 @@ extension _ResumableUpload on ServerClient {
     String? uploadId;
     String? fallback;
     var lastOffset = -1;
-    var proposed = _uploadTuning.bytes;
+    var advancedOffset = -1;
+    var proposed = fileSize <= 16 * _mib ? 2 * _mib : _uploadTuning.bytes;
     try {
       while (true) {
         var obtaining = true;
@@ -109,6 +118,10 @@ extension _ResumableUpload on ServerClient {
           var offset = start['offset'] as int? ?? 0;
           if (offset < 0 || offset > fileSize) {
             throw const FormatException('附件上传偏移量无效');
+          }
+          if (offset > advancedOffset) {
+            if (advancedOffset >= 0) budget.recordProgress();
+            advancedOffset = offset;
           }
           final chunkSize =
               start['chunk_size'] as int? ??
@@ -170,6 +183,12 @@ extension _ResumableUpload on ServerClient {
             budget,
             cancelToken,
             onProgress,
+            (confirmed) {
+              if (confirmed > advancedOffset) {
+                advancedOffset = confirmed;
+                budget.recordProgress();
+              }
+            },
           );
           return;
         } on ServerProblem catch (error) {
@@ -316,6 +335,7 @@ extension _ResumableUpload on ServerClient {
     _FileRetries budget,
     RequestCancelToken? cancel,
     void Function(int, int)? report,
+    void Function(int)? onConfirmedOffset,
   ) async {
     while (true) {
       if (cancel?.isCancelled == true) throw const ServerProblem.cancelled();
@@ -368,6 +388,7 @@ extension _ResumableUpload on ServerClient {
         }
         _uploadTuning.sample(size, clock.elapsed);
         offset = end;
+        onConfirmedOffset?.call(offset);
         report?.call(offset, fileSize);
         continue;
       }

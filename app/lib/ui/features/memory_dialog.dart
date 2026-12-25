@@ -177,7 +177,6 @@ class _MemoryDialogState extends State<MemoryDialog> {
               stack,
               action: adding ? '保存这条记忆' : '修改这条记忆',
               kind: adding ? 'memory_add' : 'memory_edit',
-              kept: adding ? '记忆没有写入' : '记忆仍是修改前的内容',
               next: retryNext,
             );
       setState(() {
@@ -215,7 +214,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
             SizedBox(height: theme.space.gap),
             ZhixinSwitch(
               label: const Text('置顶为常驻记忆'),
-              description: const Text('每轮提问与引导都优先带入；不置顶时按相关性检索。'),
+              description: const Text('每次对话都会优先参考。'),
               value: _isPinned,
               onChange: _saving
                   ? null

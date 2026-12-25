@@ -126,7 +126,7 @@ class _ItemDialogState extends State<ItemDialog> {
     if (_saving) return;
     final title = _title.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '先写一个待办名称再保存。' : null;
+      _titleError = title.isEmpty ? '请填写待办名称。' : null;
       _saving = _titleError == null;
       _failure = null;
     });
@@ -144,7 +144,6 @@ class _ItemDialogState extends State<ItemDialog> {
         stack,
         action: _editing ? '修改待办' : '保存待办',
         kind: _editing ? 'plan_item_update' : 'plan_item_save',
-        kept: _editing ? '待办保持原来的内容' : '待办没有创建',
       );
       setState(() {
         _saving = false;
@@ -195,7 +194,7 @@ class _ItemDialogState extends State<ItemDialog> {
                   : () => setState(() => _time = null),
               clearLabel: '清除时刻',
               icon: FLucideIcons.clock,
-              hint: date == null ? '先选开始日期，再选时刻。' : null,
+              hint: date == null ? '请先选择开始日期' : null,
             ),
             if (_failure != null) InlineNotice(message: _failure!),
           ],

@@ -153,7 +153,8 @@ void main() {
     await fill(tester, stem: '求三角形面积');
     await submit(tester);
     await waitFor(tester, find.textContaining('这条待办已不存在'));
-    expect(find.textContaining('题目已保存在题库中'), findsOneWidget);
+    expect(find.textContaining('题目已保存'), findsOneWidget);
+    expect(find.textContaining('可以从学习库打开这道题'), findsOneWidget);
     expect(find.textContaining('还没有写入题目'), findsNothing);
     expect((await storedQuestions(tester)).single.stem, '求三角形面积');
     expect(opened, isEmpty);

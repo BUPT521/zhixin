@@ -100,7 +100,7 @@ void main() {
 
     // 默认条件下列出的就是全部有效记忆；库是空的，用记忆自己的空态。
     expect(find.text('还没有学习记忆'), findsOneWidget);
-    expect(find.textContaining('搭子会在使用中逐步记住'), findsOneWidget);
+    expect(find.textContaining('搭子会记住你的学习偏好与习惯'), findsOneWidget);
 
     // 点中已经生效的那一项不重复查询，面板照常收起。
     await selectOption(tester, '全部记忆');
@@ -110,7 +110,7 @@ void main() {
     await selectOption(tester, '仅置顶常驻');
     expect(find.text('没有找到符合条件的记忆'), findsOneWidget);
     expect(find.text('仅置顶常驻'), findsOneWidget);
-    expect(find.textContaining('可以换一个关键词，或清除筛选后查看'), findsOneWidget);
+    expect(find.textContaining('换个关键词，或清除筛选重试。'), findsOneWidget);
     expect(find.text('还没有学习记忆'), findsNothing);
 
     // 卡上的“清除筛选”同时清掉关键词与筛选条件，回到默认列表。
@@ -282,8 +282,7 @@ void main() {
     await tester.tap(find.byIcon(FLucideIcons.search));
     await settle(tester);
 
-    expect(find.textContaining('查找记忆没有完成'), findsOneWidget);
-    expect(find.textContaining('已经保存的记忆没有改动'), findsOneWidget);
+    expect(find.text('查找记忆没有完成，请重试。'), findsOneWidget);
     expect(find.text('已经保存的记忆'), findsNothing);
 
     failing.failSearch = false;

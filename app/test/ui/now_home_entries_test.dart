@@ -200,7 +200,7 @@ void main() {
     await tester.tap(find.text('从文件选择'));
     await pumpBrief(tester);
 
-    expect(find.textContaining('这次提问没有变动'), findsOneWidget);
+    expect(find.text('打开文件选择器没有完成，请重试。'), findsOneWidget);
     expect(find.byType(NowPage), findsOneWidget);
     await settle(tester);
     expect(tester.takeException(), isNull);

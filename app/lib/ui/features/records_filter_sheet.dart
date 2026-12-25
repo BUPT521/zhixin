@@ -17,9 +17,7 @@ Future<void> showRecordsMasterySheet(
   final picked = await showZhixinSheet<({QuestionMastery? value})>(
     context: context,
     title: editing ? '调整掌握度' : '掌握度',
-    subtitle: editing
-        ? '选择后立即更新复习安排，已掌握的题目不再自动复习。'
-        : '只筛学习库里的题目，标签、到期与标签筛选可以同时使用。',
+    subtitle: editing ? '已掌握的题目不再自动复习。' : null,
     detents: standardSheetDetents,
     builder: (sheet) => ZhixinSheetList(
       children: [
@@ -62,7 +60,7 @@ Future<void> showRecordsTagSheet(
   final picked = await showZhixinSheet<({String? value})>(
     context: context,
     title: '标签',
-    subtitle: '只筛学习库里的题目；标签随所选标签变化。',
+    subtitle: '仅作用于题目',
     detents: standardSheetDetents,
     builder: (sheet) => ZhixinSheetList(
       children: [
@@ -98,7 +96,7 @@ Future<void> showRecordsDueSheet(
   final picked = await showZhixinSheet<({RecordsDueFilter? value})>(
     context: context,
     title: '到期',
-    subtitle: '按题目的下次复习日期筛选；只作用于题目。',
+    subtitle: '仅作用于题目',
     detents: standardSheetDetents,
     builder: (sheet) => ZhixinSheetList(
       children: [

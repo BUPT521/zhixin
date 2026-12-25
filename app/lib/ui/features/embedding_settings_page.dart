@@ -130,7 +130,6 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         loadStack!,
         action: '读取语义索引设置',
         kind: 'embedding_config',
-        kept: '已经保存的设置没有改动',
         next: '可以重新打开这一页',
       );
     } else if (statsFailure != null) {
@@ -140,7 +139,6 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         statsStack!,
         action: '读取索引状态',
         kind: 'semantic_index',
-        kept: '已经保存的设置没有改动',
         next: '可以点“更新索引”再试',
       );
     }
@@ -297,7 +295,6 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           stack,
           action: '保存语义索引设置',
           kind: 'embedding_config',
-          kept: '已经保存的原文与记录没有改动',
           next: retryLater,
         );
       });
@@ -340,7 +337,6 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           stack,
           action: '更新语义索引',
           kind: 'semantic_index',
-          kept: '已经保存的原文与记录没有改动',
           next: '可以稍后再试；检索会继续使用原文与关键词',
         );
       });
@@ -439,7 +435,6 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           stack,
           action: '测试一次语义查询',
           kind: 'semantic_index',
-          kept: '已经保存的原文与记录没有改动',
           next: '可以检查网络与登录状态后再试',
         );
       });
@@ -451,10 +446,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
     final confirmed = await confirmZhixin(
       context: context,
       title: '清空语义索引',
-      content: const Text(
-        '将删除本机保存的语义索引（正文与向量两部分），原文、作答与材料不受影响，'
-        '之后可以按当前数据重新更新。此操作无法撤销。',
-      ),
+      content: const Text('将删除本机正文与向量索引，不影响原文与记录；之后可重新生成。'),
       confirmLabel: '清空',
       destructive: true,
     );
@@ -484,7 +476,6 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           stack,
           action: '清空语义索引',
           kind: 'semantic_index',
-          kept: '已经保存的原文与记录没有改动',
           next: retryLater,
         );
       });
@@ -537,9 +528,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           InlineNotice(message: _notice!, onRetry: _retry),
         SectionHeading(
           title: '索引状态',
-          subtitle:
-              '语义检索用来找回措辞不同但相关的材料页、题干与参考解法；'
-              '没有启用时，原文与关键词检索照常工作。',
+          subtitle: '用于按语义检索材料页、题干与参考解法；未启用时仍可用原文与关键词检索。',
           first: true,
           action: StatusTag(
             configured ? '已启用' : '未启用',
@@ -653,7 +642,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         ),
         const SectionHeading(
           title: '嵌入来源',
-          subtitle: '知新服务用登录账号走服务端，按账号计额度；本机哈希不联网，效果有限。',
+          subtitle: '知新服务按账号计额度；本机哈希不联网，效果有限。',
         ),
         forui.FCard(
           child: Padding(
@@ -712,7 +701,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                           ZhixinSelect<String>(
                             value: _serverModel,
                             label: '嵌入模型',
-                            description: '原文经知新服务转给后台配置的提供方，额度与聊天分开计。',
+                            description: '原文经知新服务转发，与聊天、PDF 精细解析共用额度。',
                             options: {
                               for (final model in _serverModels)
                                 model.id: model.dimensions == null
@@ -747,9 +736,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         ),
         const SectionHeading(
           title: '可发送范围',
-          subtitle:
-              '知新服务只发送下面选中的范围；只有材料页、题干与参考解法参与嵌入，'
-              '讨论消息与作答只在本机做全文检索。',
+          subtitle: '仅材料页、题干与参考解法参与嵌入；讨论与作答仅本机检索。',
         ),
         forui.FCard(
           child: Padding(
@@ -800,10 +787,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
             ),
           ),
         ),
-        const SectionHeading(
-          title: '危险操作',
-          subtitle: '清空索引只删除本机保存的向量索引，原文与记录不受影响。',
-        ),
+        const SectionHeading(title: '危险操作', subtitle: '仅删除本机索引，不影响原文与记录。'),
         GroupCard(
           children: [
             GroupRow(
@@ -812,7 +796,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                 tone: TagTone.muted,
               ),
               title: '清空索引',
-              subtitle: '清空之后“按意思找”暂时没有内容，可以按当前数据重新更新。',
+              subtitle: '清空后可按当前数据重新生成。',
               destructive: true,
               onPress: canRunIndexAction ? _clearIndex : null,
             ),

@@ -33,9 +33,8 @@ extension _AccountSections on _AccountPageState {
 
   String _quotaDetailText() {
     final quota = _quota;
-    if (quota == null) return '可以稍后重新进入这一页；备份与同步不受影响。';
-    return '用量按实际成本折算为积分并向上取整，按 ${quota.day} 统计，'
-        '每天 0 点（北京时间）重置。';
+    if (quota == null) return '稍后重新进入这一页重试。';
+    return '按 ${quota.day} 统计，每天 0 点（北京时间）重置。';
   }
 
   Widget _content(BuildContext context) {
@@ -44,7 +43,6 @@ extension _AccountSections on _AccountPageState {
     final signedIn = snapshot?.signedIn ?? false;
     final focused = _focusedReset || widget.addAccount;
     final visibleNotice = _visibleNotice;
-    final firstSection = visibleNotice == null;
     return ListView(
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -61,17 +59,9 @@ extension _AccountSections on _AccountPageState {
         ],
         if (!signedIn) ..._loggedOut(context),
         if (signedIn) ..._loggedIn(context, snapshot!),
-        if (!focused && _spaces.isNotEmpty) ...[
-          if (!signedIn) SizedBox(height: theme.space.md),
-          ..._localSpaces(context, first: firstSection && signedIn),
-        ],
-        if (!focused) ...[
+        if (!signedIn && !focused && _spaces.isNotEmpty) ...[
           SizedBox(height: theme.space.md),
-          Text(
-            '学习记录默认保存在本机，登录之后才会使用服务端的备份、同步与模型代理；'
-            '调用模型时只发送当次所需内容。令牌只保存在这台设备的 Keystore 里。',
-            style: theme.text.bodySmall,
-          ),
+          ..._localSpaces(context, first: false),
         ],
       ],
     );
@@ -90,7 +80,7 @@ extension _AccountSections on _AccountPageState {
       SectionHeading(
         title: '切换账号',
         first: !signedIn && _visibleNotice == null,
-        subtitle: '只有当前账号会同步。能使用此设备的人可以直接切换到已登录的账号。',
+        subtitle: '仅同步当前账号',
       ),
       GroupCard(
         children: [
@@ -98,7 +88,7 @@ extension _AccountSections on _AccountPageState {
             GroupRow(
               icon: FLucideIcons.userRound,
               title: _savedLabel(saved),
-              subtitle: saved.expired ? '登录已失效，点此重新登录' : '切换到此账号',
+              subtitle: saved.expired ? '登录已失效，点此重新登录' : null,
               onPress: _state.busy || (saved.expired && !online)
                   ? null
                   : () => _switchAccount(saved),
@@ -155,10 +145,10 @@ extension _AccountSections on _AccountPageState {
       if (_visibleNotice != null) SizedBox(height: theme.space.md),
       Text(
         _showReset
-            ? '向已经登记的邮箱发一封六位验证码，验证之后设置新密码；其他设备会退出登录。'
+            ? '向已登记邮箱发送六位验证码，重设后其他设备需重新登录'
             : widget.addAccount
-            ? '登录成功后会切换到该账号。当前账号仍保留登录，各账号的学习记录分开保存。'
-            : '登录之后可以上传整库备份、在多台设备之间同步，并使用知新服务的模型额度。',
+            ? '登录成功后切换到该账号，各账号记录分开保存'
+            : '登录后可备份、同步并使用模型额度',
         style: theme.text.bodySmall.copyWith(
           color: theme.colors.onSurfaceVariant,
         ),
@@ -442,7 +432,6 @@ extension _AccountSections on _AccountPageState {
       SectionHeading(
         title: '账号',
         first: _visibleNotice == null && networkAllowed,
-        subtitle: '一个账号对应一个人的学习数据；退出登录不删除云端数据。',
         action: const StatusTag('已登录', tone: TagTone.accent),
       ),
       forui.FCard(
@@ -476,21 +465,17 @@ extension _AccountSections on _AccountPageState {
                 ),
               if ((snapshot.profile?.identities ?? const []).isEmpty)
                 Text('登录方式暂时无法读取', style: theme.text.bodyMedium)
-              else
+              else if (!snapshot.contactVerified)
                 Text(
-                  snapshot.contactVerified
-                      ? '至少一种登录方式已确认，忘记密码时可以收到验证码。'
-                      : unverifiedEmailNotice,
+                  unverifiedEmailNotice,
                   style: theme.text.bodySmall.copyWith(
-                    color: snapshot.contactVerified
-                        ? theme.colors.onSurfaceVariant
-                        : theme.colors.error,
+                    color: theme.colors.error,
                   ),
                 ),
               SizedBox(height: theme.space.sm),
               ZhixinSwitch(
                 label: const Text('自动同步'),
-                description: const Text('写入后自动推送，前台定期检查其他设备的更新。关闭后可以手动同步。'),
+                description: const Text('写入后自动推送并定期拉取更新'),
                 value: snapshot.autoSync,
                 onChange: _state.busy || !networkAllowed ? null : _setAutoSync,
               ),
@@ -502,7 +487,6 @@ extension _AccountSections on _AccountPageState {
         ..._accountSwitcher(context, signedIn: true),
       SectionHeading(
         title: '同步',
-        subtitle: '多台设备修改同一条记录时，以修改时间较晚的整条记录为准。',
         action: StatusTag(
           syncActive
               ? '同步中'
@@ -527,15 +511,14 @@ extension _AccountSections on _AccountPageState {
               if (!syncActive && (sync?.pendingAssets ?? 0) > 0) ...[
                 SizedBox(height: theme.space.xs),
                 Text(
-                  '还有 ${sync!.pendingAssets} 个附件待核对，已接收的记录可以继续使用。',
+                  '${sync!.pendingAssets} 个附件待同步',
                   style: theme.text.bodySmall,
                 ),
               ],
               if (sync?.restoreNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(
-                  '恢复之后需要重新对齐：下一步同步会把云端改成恢复后的内容，'
-                  '点“立即同步”之后确认。',
+                  '备份已恢复，点“立即同步”确认对齐云端',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),
@@ -544,7 +527,7 @@ extension _AccountSections on _AccountPageState {
               if (sync?.baselineNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(
-                  '本机已有学习记录，请点“立即同步”确认上传或备份后接收云端记录。',
+                  '点“立即同步”确认首次同步',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),
@@ -576,16 +559,11 @@ extension _AccountSections on _AccountPageState {
                     child: const Text('传输管理'),
                   ),
                   forui.FButton(
-                    variant: forui.FButtonVariant.secondary,
+                    variant: forui.FButtonVariant.ghost,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: canSync && !syncActive ? _audit : null,
-                    child: const Text('检查两端数据'),
-                  ),
-                  forui.FButton(
-                    variant: forui.FButtonVariant.secondary,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: _state.busy ? null : _viewDrafts,
-                    child: const Text('查看正文副本'),
+                    onPress: _state.busy ? null : _openSyncTools,
+                    prefix: const Icon(FLucideIcons.ellipsis),
+                    child: const Text('更多'),
                   ),
                 ],
               ),
@@ -600,11 +578,7 @@ extension _AccountSections on _AccountPageState {
           ),
         ),
       ),
-      ..._devicesSection(context),
-      SectionHeading(
-        title: '模型额度',
-        subtitle: '聊天、嵌入与 PDF 精细解析共用每日免费额度，用完后扣购买积分。',
-      ),
+      const SectionHeading(title: '模型额度', subtitle: '聊天、嵌入与 PDF 解析共用每日免费额度'),
       forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
@@ -656,7 +630,7 @@ extension _AccountSections on _AccountPageState {
         ),
       ),
       // 购买积分面板要等账号确认过登录方式之后才有，插进列表时同样按高度展开，
-      // 后面的“账号与数据管理”不会整块跳下去。
+      // 后面的入口不会整块跳下去。
       ExpandReveal(
         visible: networkAllowed && _snapshot?.contactVerified == true,
         child: !networkAllowed || _snapshot?.contactVerified != true
@@ -677,38 +651,30 @@ extension _AccountSections on _AccountPageState {
                 ],
               ),
       ),
+      ..._devicesSection(context),
+      if (!_focusedReset && !widget.addAccount && _spaces.isNotEmpty)
+        ..._localSpaces(context, first: false),
       SectionHeading(title: '账号与数据管理'),
       GroupCard(
         children: [
           GroupRow(
+            icon: FLucideIcons.logOut,
+            title: '退出登录',
+            onPress: _state.busy ? null : _logout,
+          ),
+          GroupRow(
             icon: FLucideIcons.cloudOff,
             title: '清除全部数据',
-            subtitle: '清空当前本机空间和云端数据，保留账号与登录状态。',
+            subtitle: '清空本机与云端数据，保留账号',
             destructive: true,
-            suffix: Icon(
-              FLucideIcons.trash2,
-              size: 16,
-              color: theme.colors.error,
-            ),
             onPress: _state.busy || !networkAllowed ? null : _clearAllData,
           ),
           GroupRow(
             icon: FLucideIcons.userX,
             title: '删除账号',
-            subtitle: '删除账号、云端数据及这个账号的本机空间。',
+            subtitle: '永久删除账号、云端与本机数据',
             destructive: true,
-            suffix: Icon(
-              FLucideIcons.trash2,
-              size: 16,
-              color: theme.colors.error,
-            ),
             onPress: _state.busy || !networkAllowed ? null : _deleteAccount,
-          ),
-          GroupRow(
-            icon: FLucideIcons.logOut,
-            title: '退出登录',
-            subtitle: '仅退出当前账号，保留云端数据。',
-            onPress: _state.busy ? null : _logout,
           ),
         ],
       ),
@@ -722,10 +688,7 @@ extension _AccountSections on _AccountPageState {
     final theme = context.zhixin;
     final sync = AppScope.of(context).accountServices.sync;
     return [
-      const SectionHeading(
-        title: '设备',
-        subtitle: '这个账号发过同步请求的设备；别名只影响显示，不影响同步与已经推送的记录。',
-      ),
+      const SectionHeading(title: '设备'),
       forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
@@ -734,7 +697,7 @@ extension _AccountSections on _AccountPageState {
             children: [
               if (sync.devices.isEmpty)
                 Text(
-                  '还没有设备同步过这个账号；这台设备同步一次之后会出现在这里。',
+                  '同步一次后这里会显示这台设备',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),
@@ -817,16 +780,15 @@ extension _AccountSections on _AccountPageState {
       lastSeen == null ? '最近出现时间未知' : '最近出现 ${shortTime(lastSeen)}';
 
   String _syncSummary(SyncStatus? sync) {
-    if (sync == null) return '同步状态暂时无法读取。';
-    if (!sync.signedIn) return '还没有登录。';
+    if (sync == null) return '同步状态暂时无法读取';
+    if (!sync.signedIn) return '还没有登录';
     final last = sync.lastSyncedAt;
     final lastText = last == null ? '还没有同步过' : '上次同步 ${shortTime(last)}';
-    final serverHead = sync.serverHead;
-    final pending = sync.restoreNeedsConfirmation
-        ? '恢复后待对齐'
-        : (sync.needsBootstrap ? '首次同步' : '${sync.pendingCommits} 条记录');
-    return '$lastText · 本机游标 ${sync.localHead}'
-        '${serverHead == null ? '' : ' · 服务端位置 $serverHead'}'
-        ' · 待同步 $pending';
+    if (sync.restoreNeedsConfirmation) return '$lastText · 恢复后待对齐';
+    if (sync.needsBootstrap) return '$lastText · 待首次同步';
+    if (sync.pendingCommits > 0) {
+      return '$lastText · 待同步 ${sync.pendingCommits} 条';
+    }
+    return lastText;
   }
 }

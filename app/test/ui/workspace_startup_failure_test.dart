@@ -86,7 +86,9 @@ void main() {
 
     // 失败页给出原因与三个入口，首页没有建起来。
     expect(failure, isNotNull);
-    expect(find.text('本地数据库没有打开'), findsOneWidget);
+    expect(find.text('暂时无法打开数据'), findsOneWidget);
+    await tester.tap(find.text('查看详情'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('错误：'), findsOneWidget);
     expect(find.text('重试打开'), findsOneWidget);
     expect(find.text('发送诊断反馈'), findsOneWidget);
@@ -100,7 +102,7 @@ void main() {
     expect(await waitStartup(state!), isNull);
     await tester.pump();
 
-    expect(find.text('本地数据库没有打开'), findsNothing);
+    expect(find.text('暂时无法打开数据'), findsNothing);
     expect(find.byType(HomeShell), findsOneWidget);
     expect(state!.dataReady, isTrue);
     expect(File(dbPath).existsSync(), isTrue);

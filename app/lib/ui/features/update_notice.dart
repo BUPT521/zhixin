@@ -45,22 +45,22 @@ Future<void> showUpdateNotice(
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          '当前版本 $appVersion，新版本 ${release.version}（构建号 ${release.build}）。',
+          '当前版本 $appVersion，新版本 ${release.version}。',
           style: theme.text.bodyMedium,
         ),
         if (notes.isNotEmpty) ...[
           SizedBox(height: theme.space.sm),
           Text(notes, style: theme.text.bodyMedium),
         ],
-        SizedBox(height: theme.space.sm),
-        Text(
-          result.belowMinimum
-              ? '这个版本低于应用建议的最低版本 ${release.minVersion}，云端同步与在线模型可能不可用；可以先不更新，本机记录照常使用。'
-              : '可以按需要更新；不更新不影响本机记录。',
-          style: theme.text.bodySmall.copyWith(
-            color: theme.colors.onSurfaceVariant,
+        if (result.belowMinimum) ...[
+          SizedBox(height: theme.space.sm),
+          Text(
+            '低于最低支持版本 ${release.minVersion}，云同步与在线讲解可能不可用。',
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
       ],
     ),
     actions: [
@@ -89,17 +89,17 @@ Future<bool> openReleaseDownload(
 ) async {
   final uri = Uri.tryParse(release.url.trim());
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
-    if (context.mounted) showToast(context, '下载地址不是 https，请先不要安装');
+    if (context.mounted) showToast(context, '下载链接不安全，已取消打开');
     return false;
   }
   try {
     final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!opened && context.mounted) {
-      showToast(context, '没有可以打开下载地址的浏览器');
+      showToast(context, '没有可打开下载链接的浏览器');
     }
     return opened;
   } catch (_) {
-    if (context.mounted) showToast(context, '没有可以打开下载地址的浏览器');
+    if (context.mounted) showToast(context, '没有可打开下载链接的浏览器');
     return false;
   }
 }

@@ -69,9 +69,7 @@ void main() {
     await pumpDocument(tester, source);
 
     expect(find.text('这一页暂时打不开'), findsOneWidget);
-    expect(find.textContaining('打开用户须知没有完成'), findsOneWidget);
-    expect(find.textContaining('没有显示任何正文，应用内的数据没有改动'), findsOneWidget);
-    expect(find.textContaining('可以检查网络后重新加载'), findsOneWidget);
+    expect(find.text('打开用户须知没有完成，请检查网络后重新加载。'), findsOneWidget);
     expect(find.byType(MarkdownText), findsNothing, reason: '失败时不显示旧正文');
 
     await tester.tap(find.text('重新加载'));
@@ -107,9 +105,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.textContaining('用浏览器打开用户须知没有完成'), findsOneWidget);
-    expect(find.textContaining('当前页面没有改动'), findsOneWidget);
-    expect(find.textContaining('可以复制地址到浏览器打开'), findsOneWidget);
+    expect(find.text('用浏览器打开用户须知没有完成，请复制地址到浏览器打开。'), findsOneWidget);
     // 短提示收起之前把计时器走完，不留给用例收尾检查。
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
@@ -160,24 +156,18 @@ void main() {
     });
     await tester.pumpAndSettle();
     await waitFor(tester, find.text('同意并恢复联网'), rounds: 150);
-    expect(find.textContaining('你现在只在本机使用'), findsOneWidget);
+    expect(find.textContaining('当前仅在本机使用'), findsOneWidget);
 
     await tester.ensureVisible(find.text('同意并恢复联网'));
     await tester.tap(find.text('同意并恢复联网'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('保存用户须知的同意状态没有完成'), findsOneWidget);
-    expect(find.textContaining('仍然只在本机使用'), findsOneWidget);
-    expect(find.textContaining('可以再点一次同意'), findsOneWidget);
+    expect(find.text('保存同意状态没有完成，请再点一次同意。'), findsOneWidget);
     final retry = tester.widget<forui.FButton>(
       find.widgetWithText(forui.FButton, '同意并恢复联网'),
     );
     expect(retry.onPress, isNotNull, reason: '写盘失败之后还能再点一次同意');
-    expect(
-      find.textContaining('你现在只在本机使用'),
-      findsOneWidget,
-      reason: '没有当作已经同意',
-    );
+    expect(find.textContaining('当前仅在本机使用'), findsOneWidget, reason: '没有当作已经同意');
     expect(tester.takeException(), isNull);
   });
 

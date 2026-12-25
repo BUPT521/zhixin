@@ -24,7 +24,7 @@ Future<void> showRecordsSearchFilterSheet(
   await showZhixinSheet<void>(
     context: context,
     title: '筛选记录',
-    subtitle: '只影响这一次查找；回答时使用的范围由当前讨论决定。',
+    subtitle: '仅作用于本次查找',
     trailing: scoped
         ? ZhixinSheetClearButton(
             key: const ValueKey('records-search-filter-clear'),
@@ -69,10 +69,7 @@ Future<void> showRecordsSearchFilterSheet(
             ),
           ],
           if (materials.isNotEmpty) ...[
-            const ZhixinSheetSection(
-              title: '材料',
-              description: '按材料筛选时只返回这份材料的页。',
-            ),
+            const ZhixinSheetSection(title: '材料'),
             GroupCard(
               children: [
                 for (final material in materials)

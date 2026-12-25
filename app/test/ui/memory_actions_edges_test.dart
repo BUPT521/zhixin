@@ -101,8 +101,7 @@ void main() {
       ..failRestore = true;
     expect(await restoreMemory(context, deletedMemory), isFalse);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('恢复这条记忆没有完成'), findsOneWidget);
-    expect(find.textContaining('这条记忆仍是已删除状态'), findsOneWidget);
+    expect(find.text('恢复这条记忆没有完成，请重试。'), findsOneWidget);
     await clearToasts(tester);
 
     // 已过期记忆：选定新日期后覆盖无变化与异常。
@@ -125,8 +124,7 @@ void main() {
     await tester.tap(find.text('确定'));
     expect(await expiredNoop, isFalse);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('恢复这条记忆没有完成'), findsOneWidget);
-    expect(find.textContaining('这条记忆仍是过期的状态'), findsOneWidget);
+    expect(find.text('恢复这条记忆没有完成，请重试。'), findsOneWidget);
     await clearToasts(tester);
 
     // 回执编号为空时不附带撤销按钮。

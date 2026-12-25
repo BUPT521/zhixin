@@ -197,9 +197,11 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       colors.attention,
     );
     final quote = find.text('概率只在所给事件中重新计算。');
-    // 待核实说明在收起态直接露出，避免收起时忽略。
-    expect(find.textContaining('与材料原文对不上'), findsOneWidget);
-    // 收起时不建引文正文，展开之后才放进树里。
+    // 收起时不建引文正文与待核实说明，展开之后才放进树里。
+    expect(
+      find.byKey(const ValueKey('citation-unverified-note')),
+      findsNothing,
+    );
     expect(quote, findsNothing);
 
     await tester.tap(find.bySemanticsLabel('展开引文').first);
@@ -209,6 +211,9 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       find.ancestor(of: quote, matching: find.byType(SelectionArea)),
       findsOneWidget,
     );
+    await tester.tap(find.bySemanticsLabel('展开引文').last);
+    await tester.pumpAndSettle();
+    expect(find.text('引文与原文不符，请对照原文'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

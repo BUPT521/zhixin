@@ -1275,7 +1275,7 @@ void main() {
   });
 
   test('blobUploadFile 大文件走分片续传并处理 409 偏移同步、进度回调，404 时停止上传', () async {
-    final size = ServerClient.resumableUploadThreshold + 1024;
+    final size = ServerClient.defaultUploadChunkBytes * 2 + 1024;
     final bytes = Uint8List.fromList(List<int>.generate(size, (i) => i % 251));
     final hash = _sha256Of(bytes);
     final file = await _tempFile(bytes);

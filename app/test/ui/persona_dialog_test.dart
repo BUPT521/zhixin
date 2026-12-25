@@ -7,6 +7,10 @@ import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/rules/builtin_personas.dart';
 import 'package:zhixin/domain/rules/uuid_v5.dart';
 import 'package:zhixin/platform/system_share_channel.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/design/zhixin_sheet.dart';
+import 'package:zhixin/ui/shared/copy.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
@@ -55,13 +59,13 @@ void main() {
 
     expect(find.textContaining('内置人格不受影响'), findsOneWidget);
     expect(find.textContaining('可以重新导入'), findsOneWidget);
-    expect(find.text('重置为内置人格'), findsOneWidget);
+    expect(find.text('恢复内置风格'), findsOneWidget);
 
-    await tester.tap(find.text('重置为内置人格'));
+    await tester.tap(find.text('恢复内置风格'));
     await settle(tester);
 
     expect(find.textContaining('条自定义人格设置读不出来'), findsNothing);
-    expect(find.text('重置为内置人格'), findsNothing);
+    expect(find.text('恢复内置风格'), findsNothing);
     expect(scope!.settings.personas.problem, isNull);
     expect(
       scope!.settings.personas.items.map((persona) => persona.id),
@@ -83,10 +87,22 @@ void main() {
     await openApp(tester);
     await corruptPersonaSetting(tester);
 
-    await openMineEntry(tester, '设置');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ZhixinBottomBar),
+        matching: find.text(tabMine),
+      ),
+    );
+    await settle(tester);
     await waitFor(tester, find.text('人格清单异常'));
 
-    expect(find.text('人格清单异常'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(GroupRow, '对话与学习风格'),
+        matching: find.text('人格清单异常'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -126,9 +142,13 @@ void main() {
     });
 
     await openMineEntry(tester, '对话与学习风格');
-    await waitFor(tester, find.text('验收船长'));
+    final sheetCaptain = find.descendant(
+      of: find.byType(ZhixinSheet),
+      matching: find.text('验收船长'),
+    );
+    await waitFor(tester, sheetCaptain);
 
-    expect(find.text('验收船长'), findsOneWidget);
+    expect(sheetCaptain, findsOneWidget);
     expect(scope!.settings.personas.problem, isNull);
     expect(scope!.settings.personas.activeId, 'accept-captain');
     expect(scope!.settings.personas.active!.name, '验收船长');
@@ -188,7 +208,7 @@ void main() {
 
     await openMineEntry(tester, '对话与学习风格');
     await waitFor(tester, find.text('验收船长'));
-    expect(find.textContaining('选择后使用默认语气'), findsOneWidget);
+    expect(find.text('使用默认语气'), findsOneWidget);
     expect(find.textContaining('当前未启用人格'), findsNothing);
     final share = find.byIcon(FLucideIcons.share2);
     await tester.ensureVisible(share);

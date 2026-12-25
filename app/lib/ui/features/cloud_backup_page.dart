@@ -129,8 +129,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           stack,
           action: '读取云端备份',
           kind: 'cloud_backup_list',
-          kept: completedAction ?? '本机记录没有改动',
-          next: '点“重试”重新读取备份列表',
+          kept: completedAction,
+          next: '点“重试”重新读取',
         );
       });
     }
@@ -193,8 +193,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           stack,
           action: '上传云端备份',
           kind: 'cloud_backup_upload',
-          kept: '本机数据与已有备份没有改动',
-          next: _pendingUpload ? '点“重试”续传上次的快照，不包含之后的修改' : '点“重试”重新上传当前数据',
+          next: _pendingUpload ? '点“重试”续传上次快照（不含后续修改）' : '点“重试”重新上传',
         ),
         retry: () => _upload(resume: _pendingUpload),
       );
@@ -242,8 +241,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           stack,
           action: '从云端备份恢复',
           kind: 'cloud_backup_restore',
-          kept: '当前数据保留',
-          next: '可以重试下载或选择另一份备份',
+          next: '可重试或换一份备份',
         ),
         retry: () => _restore(backup),
       );
@@ -263,7 +261,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     final password = await askDestructiveActionPassword(
       context,
       title: '删除云端备份',
-      message: '删除之后不能再从这份备份恢复。本机记录与其他备份不受影响。',
+      message: '删除后无法恢复，不影响本机记录与其他备份。',
       confirmLabel: '删除',
     );
     if (password == null || !mounted || _busy) return;
@@ -282,7 +280,6 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           stack,
           action: '删除云端备份',
           kind: 'cloud_backup_delete',
-          kept: '云端备份还在',
           next: retryNext,
         ),
         retry: () => _delete(backup),
@@ -296,7 +293,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     final password = await askDestructiveActionPassword(
       context,
       title: '删除全部云端备份',
-      message: '会永久删除这个账号在服务端保存的全部整库备份，账号与同步序列会保留。',
+      message: '将永久删除云端全部备份，保留账号与同步记录。',
       confirmLabel: '全部删除',
     );
     if (password == null || !mounted || _busy) return;
@@ -315,7 +312,6 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           stack,
           action: '删除全部云端备份',
           kind: 'cloud_backup_delete_all',
-          kept: '云端备份没有改动',
           next: '重试时需重新输入密码',
         ),
         retry: _deleteAll,
@@ -351,10 +347,10 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         SectionHeading(
           title: '需要登录',
           first: true,
-          subtitle: '云端备份按账号保存；登录之后可以上传整库快照，换机时下载恢复。',
+          subtitle: '登录后可上传整库备份，换机时下载恢复。',
         ),
         InlineNotice(
-          message: _notice ?? '还没有登录，云端备份与同步都不可用。',
+          message: _notice ?? '登录后可使用云端备份与同步。',
           onRetry: _busy ? null : _retryList,
         ),
         Align(
@@ -379,7 +375,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         SectionHeading(
           title: '整库快照',
           first: true,
-          subtitle: '备份包含当前学习数据与附件，未加密；上传新的一份时服务端只保留最近几份。',
+          subtitle: '含学习数据与附件，未加密；仅保留最近几份。',
           action: backups.isEmpty
               ? null
               : SectionLink(
@@ -394,15 +390,13 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 FormMessage(
-                  helper:
-                      '把当前这台设备的学习数据上传到云端，'
-                      '换手机或重装之后登录即可下载恢复。',
+                  helper: '上传当前设备的学习数据，换机或重装后可下载恢复。',
                   status: _progress ?? (_busy ? '正在处理，请稍候…' : null),
                 ),
                 SizedBox(height: theme.space.md),
                 if (_pendingUpload) ...[
                   Text(
-                    '上次的快照尚未传完。续传不包含之后的修改，上传当前数据会丢弃旧快照。',
+                    '上次备份未传完；续传不含后续修改，重新上传将覆盖。',
                     style: theme.text.bodySmall,
                   ),
                   forui.FButton(
@@ -458,10 +452,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
             ),
         ],
         SizedBox(height: theme.space.md),
-        Text(
-          '下载恢复会先预检包内清单、数据与附件，再让你确认；恢复失败或中途退出时会退回恢复前的数据。',
-          style: theme.text.bodySmall,
-        ),
+        Text('恢复前会先校验并确认；失败或中断会保留原数据。', style: theme.text.bodySmall),
       ],
     );
   }
@@ -471,8 +462,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     final title = backupTimeText(backup.createdAt);
     final subtitle =
         '${formatBytes(backup.size)}'
-        '${backup.deviceName.isEmpty ? '' : ' · ${backup.deviceName}'}'
-        ' · 数据格式 ${backup.schemaVersion}';
+        '${backup.deviceName.isEmpty ? '' : ' · ${backup.deviceName}'}';
     return ZhixinInteractiveRow(
       rowKey: ValueKey('cloud-backup-row-${backup.id}'),
       previewTitle: title,

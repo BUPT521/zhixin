@@ -82,7 +82,7 @@ Future<GoalChoice?> showGoalChoice(
   required List<Tag> goals,
   String? initialGoalId,
   String title = '选择标签',
-  String note = '可选择标签，也可只把内容保存在本机。',
+  String note = '可选，也可暂不归属。',
 }) {
   return showZhixinSheet<GoalChoice>(
     context: context,
@@ -96,7 +96,6 @@ Future<GoalChoice?> showGoalChoice(
             children: [
               ZhixinSheetOption(
                 title: goalUnassigned,
-                subtitle: '独立问题与讨论可直接回答和继续',
                 selected: initialGoalId == null,
                 onPress: () => Navigator.of(context).pop(GoalChoice.unassigned),
               ),
@@ -127,7 +126,7 @@ Future<List<Tag>?> showTagPicker(
   required List<Tag> selected,
   Set<String> unusedTagIds = const {},
   String title = '选择标签',
-  String subtitle = '可多选；常用标签会出现在学习库筛选条上。',
+  String subtitle = '常用标签会显示在学习库筛选条上。',
   Future<Tag?> Function()? onCreate,
   Future<bool> Function(Tag tag)? onDelete,
 }) {
@@ -174,7 +173,6 @@ Future<List<Tag>?> showTagPickerFor(
         stack,
         action: '读取标签列表',
         kind: 'tag_picker_read',
-        kept: '已有标签没有改动',
         next: retryNext,
       ),
     );
@@ -211,7 +209,6 @@ Future<List<Tag>?> showTagPickerFor(
               stack,
               action: '新建标签',
               kind: 'tag_picker_create',
-              kept: '标签没有创建，已有标签没有改动',
               next: retryNext,
             ),
           );
@@ -223,7 +220,7 @@ Future<List<Tag>?> showTagPickerFor(
       final confirmed = await confirmZhixin(
         context: context,
         title: '删除标签「${tag.title}」',
-        content: const Text('这个标签没有被任何材料、讨论或题目使用。删除后可以撤销。'),
+        content: const Text('未被任何内容使用，删除后可撤销。'),
         confirmLabel: '删除',
         destructive: true,
       );
@@ -242,7 +239,6 @@ Future<List<Tag>?> showTagPickerFor(
               stack,
               action: '删除标签',
               kind: 'tag_picker_delete',
-              kept: '标签与已有内容都还在',
               next: retryNext,
             ),
           );
@@ -373,10 +369,7 @@ class _TagPickerSheetState extends State<_TagPickerSheet> {
           GroupCard(children: [for (final tag in loose) _option(theme, tag)]),
         ],
         if (unused.isNotEmpty) ...[
-          const ZhixinSheetSection(
-            title: '未使用标签',
-            description: '没有被任何材料、讨论或题目使用，可以删除。',
-          ),
+          const ZhixinSheetSection(title: '未使用标签', description: '未被使用，可删除。'),
           GroupCard(
             children: [
               for (final tag in unused) _option(theme, tag, deletable: true),

@@ -110,7 +110,10 @@ void main() {
       ]) {
         await tester.tap(find.text('打开新建菜单'));
         await tester.pumpAndSettle();
-        expect(find.text('新建一份材料、一条讨论或一道题目。'), findsOneWidget);
+        expect(find.text('新建'), findsOneWidget);
+        expect(find.text('新建材料'), findsOneWidget);
+        expect(find.text('新建讨论'), findsOneWidget);
+        expect(find.text('新建题目'), findsOneWidget);
         await tester.tap(find.byKey(ValueKey(key)));
         await tester.pumpAndSettle();
         expect(results.last, kind, reason: '$key 选中之后返回对应类型');

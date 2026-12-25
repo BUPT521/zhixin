@@ -305,7 +305,6 @@ class DiscussionController extends ChangeNotifier {
         stack,
         action: '在讨论里查找',
         kind: 'discussion_search',
-        kept: '讨论与已经显示的消息没有改动',
         next: '可以再试一次，也可以继续聊天',
       ),
       onMessagesLoaded: (loaded) {
@@ -460,7 +459,6 @@ class DiscussionController extends ChangeNotifier {
       stack,
       action: '读取这条讨论',
       kind: 'discussion_read',
-      kept: '已经保存的消息没有改动',
       next: retryInline,
     );
     showFailure(message);
@@ -521,7 +519,6 @@ class DiscussionController extends ChangeNotifier {
         stack,
         action: '读取较早讨论',
         kind: 'discussion_read_older',
-        kept: '已经看到的消息保持不变',
         next: '可以再点一次读取较早讨论',
       );
       _result = null;
@@ -687,8 +684,8 @@ class DiscussionController extends ChangeNotifier {
         stack,
         action: '发送这条消息',
         kind: 'discussion_send',
-        kept: saved ? '问题已经保存在这条讨论里' : '输入的文字和图片还在页面上',
-        next: saved ? '可以点下方「重试这次回答」' : retryNext,
+        kept: saved ? '问题已保存' : null,
+        next: saved ? '可以点下方「重试」' : retryNext,
       );
       _failReply(
         context,
@@ -770,7 +767,6 @@ class DiscussionController extends ChangeNotifier {
           stack,
           action: '修改这条讨论的标签',
           kind: 'discussion_goal',
-          kept: '原来的标签没有改动',
           next: retryReselect,
         ),
       );
@@ -828,7 +824,6 @@ class DiscussionController extends ChangeNotifier {
           stack,
           action: '关联材料',
           kind: 'discussion_material',
-          kept: '原来的材料没有改动',
           next: retryReselect,
         ),
       );
@@ -1081,12 +1076,12 @@ class DiscussionController extends ChangeNotifier {
       if (_disposed || !context.mounted) return;
       final next = switch (error.failure) {
         LlmFailure.notConfigured => '登录知新服务之后再试',
-        LlmFailure.auth => '请先登录，或者换一个服务端允许的模型名后再试',
+        LlmFailure.auth => '请重新登录后再试',
         LlmFailure.contactUnverified => '请联系服务管理员',
         LlmFailure.quotaExhausted => quotaMessage(error.quotaReason?.name),
         _ => '可以点下方重试',
       };
-      _failReply(context, '重新回答失败（${error.shortText}）；原来的问题与回答没有改动，$next。');
+      _failReply(context, '重新回答失败（${error.shortText}）；$next。');
     } catch (error, stack) {
       if (_disposed || !context.mounted) return;
       _failReply(
@@ -1097,7 +1092,6 @@ class DiscussionController extends ChangeNotifier {
           stack,
           action: '重新回答',
           kind: 'discussion_retry',
-          kept: '原来的问题与回答没有改动',
           next: retryInline,
         ),
       );

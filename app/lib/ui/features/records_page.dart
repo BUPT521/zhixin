@@ -421,7 +421,6 @@ class _RecordsPageState extends State<RecordsPage>
         stack,
         action: '读取更多题目',
         kind: 'records_questions_more',
-        kept: '当前筛选和已经读出的题目保持不变',
         next: retryInline,
       );
       setState(() {
@@ -472,7 +471,6 @@ class _RecordsPageState extends State<RecordsPage>
     stack,
     action: '读取学习库题目',
     kind: 'records_read',
-    kept: '当前筛选和已经读出的内容保持不变',
     next: retryInline,
     show: (message) => _notice = message,
   );
@@ -489,7 +487,6 @@ class _RecordsPageState extends State<RecordsPage>
     stack,
     action: '读取学习库讨论',
     kind: 'records_discussions_read',
-    kept: '当前筛选和已经读出的内容保持不变',
     next: retryInline,
     show: (message) => _discussionNotice = message,
   );
@@ -499,7 +496,6 @@ class _RecordsPageState extends State<RecordsPage>
     stack,
     action: '读取材料列表',
     kind: 'materials_read',
-    kept: '已有的材料没有改动',
     next: retryInline,
     show: (message) => _materialsNotice = message,
   );
@@ -539,7 +535,6 @@ class _RecordsPageState extends State<RecordsPage>
       _paged.loadErrorStack!,
       action: '读取更多讨论',
       kind: 'records_discussions_more',
-      kept: '已经读出的内容保持不变',
       next: retryInline,
     );
     setState(() => _discussionMoreNotice = message);
@@ -667,7 +662,7 @@ class _RecordsPageState extends State<RecordsPage>
       final id = await showZhixinSheet<String>(
         context: context,
         title: '管理标签与掌握度',
-        subtitle: '一道题会计入它所属的每个标签。点标签可修改名称、截止日期和常用状态。',
+        subtitle: '一道题计入所属的每个标签；点按可编辑。',
         detents: standardSheetDetents,
         builder: (sheet) => ZhixinSheetList(
           children: [
@@ -700,7 +695,6 @@ class _RecordsPageState extends State<RecordsPage>
           stack,
           action: '读取标签统计',
           kind: 'tag_mastery',
-          kept: '标签和题目没有变化',
         );
       }
     }
@@ -726,19 +720,16 @@ class _RecordsPageState extends State<RecordsPage>
             children: [
               ZhixinSheetOption(
                 title: current.isPinned ? '取消常用' : '设为常用',
-                subtitle: current.isPinned
-                    ? '取消后不再出现在学习库筛选条上'
-                    : '设为常用后出现在学习库筛选条上',
+                subtitle: current.isPinned ? '从筛选条移除' : '显示在筛选条',
                 onPress: () => Navigator.of(context).pop('pin'),
               ),
               ZhixinSheetOption(
                 title: '修改标签',
-                subtitle: '修改名称与截止日期',
                 onPress: () => Navigator.of(context).pop('edit'),
               ),
               ZhixinSheetOption(
                 title: '删除标签',
-                subtitle: '已有讨论、待办、材料与题目都会保留',
+                subtitle: '仅移除标签，关联内容保留',
                 onPress: () => Navigator.of(context).pop('delete'),
               ),
             ],
@@ -771,7 +762,6 @@ class _RecordsPageState extends State<RecordsPage>
             stack,
             action: '修改标签',
             kind: 'plan_goal_update',
-            kept: '标签的名称与截止日期保持原样',
           );
         }
       case 'pin':
@@ -798,14 +788,13 @@ class _RecordsPageState extends State<RecordsPage>
             stack,
             action: current.isPinned ? '取消常用标签' : '设为常用标签',
             kind: 'plan_goal_pin',
-            kept: '标签的常用状态保持原样',
           );
         }
       case 'delete':
         final confirmed = await confirmZhixin(
           context: context,
           title: '删除标签「${goal.title}」',
-          content: const Text('删除标签不清空下属讨论、题目与材料，归属变为无归属。可以在提示条里撤销。'),
+          content: const Text('关联的讨论、题目与材料会保留，仅移除此标签。'),
           confirmLabel: '删除',
           destructive: true,
         );
@@ -826,7 +815,6 @@ class _RecordsPageState extends State<RecordsPage>
             stack,
             action: '删除标签',
             kind: 'plan_goal_delete',
-            kept: '标签与关联内容都还在',
           );
         }
     }
@@ -907,7 +895,6 @@ class _RecordsPageState extends State<RecordsPage>
         stack,
         action: '保存标签',
         kind: 'plan_goal_save',
-        kept: '标签没有创建',
       );
     }
   }
@@ -1155,11 +1142,15 @@ class _RecordsPageState extends State<RecordsPage>
         child: Column(
           children: [
             _goalBar(),
-            if (!_compactViewport)
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: theme.space.lg),
-                child: const SyncProgressLine(attachmentsOnly: true),
+            SyncProgressLine(
+              card: true,
+              margin: EdgeInsets.fromLTRB(
+                theme.space.page,
+                0,
+                theme.space.page,
+                theme.space.xs,
               ),
+            ),
             Expanded(
               child: TabSlideStack(
                 index: switch (_tab) {
@@ -1310,14 +1301,14 @@ class _RecordsPageState extends State<RecordsPage>
                             ? EmptyCard.filtered(
                                 compact: _compactViewport,
                                 title: '没有符合筛选的题目',
-                                description: '可以调整筛选条件，或清除筛选查看全部题目。',
+                                description: '可调整或清除筛选条件。',
                                 onClear: _clearAllFilters,
                               )
                             : EmptyCard(
                                 compact: _compactViewport,
                                 icon: FLucideIcons.notebookPen,
                                 title: emptyQuestions,
-                                description: '提问、拍题与贴一道题都会把题目和掌握度记在这里。',
+                                description: '提问、拍题或手动录入的题目会显示在这里。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -1420,7 +1411,7 @@ class _RecordsPageState extends State<RecordsPage>
           ),
           if (canRedo)
             ZhixinContextAction(
-              label: '重做（先不看上次）',
+              label: '重做',
               icon: FLucideIcons.rotateCcw,
               onSelected: () => _openFreshAttempt(question.id),
             ),
@@ -1529,7 +1520,6 @@ class _RecordsPageState extends State<RecordsPage>
         stack,
         action: '修改这道题的标签',
         kind: 'question_move_goal',
-        kept: '题目仍在原来的标签组合里',
       );
     }
   }
@@ -1568,14 +1558,15 @@ class _RecordsPageState extends State<RecordsPage>
                             ? EmptyCard.filtered(
                                 compact: _compactViewport,
                                 title: '这个标签下还没有材料',
-                                description: '可以导入一份、新建一条笔记，或回到“全部标签”查看其他材料。',
+                                description: '可导入材料、新建笔记，或查看全部标签。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
                                 compact: _compactViewport,
                                 icon: FLucideIcons.bookOpenText,
                                 title: emptyMaterials,
-                                description: '点右上角加号导入 PDF、Word、粘贴原文，或新建一条笔记；之后可以搜索、引用与建立学习。',
+                                description:
+                                    '支持导入 PDF、Word、PPT、文本或新建笔记，便于搜索和引用。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -1683,7 +1674,6 @@ class _RecordsPageState extends State<RecordsPage>
     final choice = await showZhixinSheet<_MaterialImportChoice>(
       context: context,
       title: '材料与笔记',
-      subtitle: '新建一条笔记，或粘贴原文、从 Word、PDF、PPT、TXT、MD 文件导入；都能搜索、引用与建立学习。',
       detents: standardSheetDetents,
       builder: (sheet) => ZhixinSheetList(
         children: [
@@ -1692,42 +1682,40 @@ class _RecordsPageState extends State<RecordsPage>
               ZhixinSheetOption(
                 key: const ValueKey('material-new-note'),
                 title: '新建笔记',
-                subtitle: '填写标题与正文，作为一份只有一页的材料保存',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.note),
               ),
               ZhixinSheetOption(
                 key: const ValueKey('material-import-paste'),
                 title: '粘贴原文',
-                subtitle: '直接填写材料名称与当前页原文',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.paste),
               ),
               ZhixinSheetOption(
                 key: const ValueKey('material-import-word'),
                 title: '从 Word 导入',
-                subtitle: '选择 .docx 文件，确认片段后保存',
+                subtitle: '支持 .docx，确认片段后保存',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.word),
               ),
               ZhixinSheetOption(
                 key: const ValueKey('material-import-pdf'),
                 title: '从 PDF 导入',
-                subtitle: '在本机提取文字层，不上传、不扣积分',
+                subtitle: '支持 .pdf，本机提取文字',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.pdf),
               ),
               ZhixinSheetOption(
                 key: const ValueKey('material-import-pptx'),
                 title: '从 PPT 导入',
-                subtitle: '选择 .pptx 文件，每张幻灯片算一页',
+                subtitle: '支持 .pptx，每张幻灯片一页',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.pptx),
               ),
               ZhixinSheetOption(
                 key: const ValueKey('material-import-text'),
                 title: '从文本或 Markdown 导入',
-                subtitle: '选择 .txt 或 .md 文件',
+                subtitle: '支持 .txt、.md',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.text),
               ),
@@ -1810,8 +1798,7 @@ class _RecordsPageState extends State<RecordsPage>
         stack,
         action: '导入材料',
         kind: 'materials_import',
-        kept: '材料没有写入',
-        next: '可以检查内容后重试',
+        next: '请检查内容后重试',
       );
       showToast(context, message);
     } finally {
@@ -1887,7 +1874,7 @@ class _RecordsPageState extends State<RecordsPage>
         goals: goals,
         initialGoalId: _goalId,
         title: '这份 PDF 属于哪个标签',
-        note: '将在本机逐页提取文字层，不上传、不需要登录，也不消耗积分；扫描页先保留为空正文。',
+        note: '本机提取文字（不上传）；扫描页留空。',
       );
       if (choice == null || !mounted) return;
       final task = PdfImportTask();
@@ -1927,7 +1914,6 @@ class _RecordsPageState extends State<RecordsPage>
           stack,
           action: '导入 PDF 材料',
           kind: 'materials_import_pdf',
-          kept: '已有的材料没有改动',
           next: '请检查文件完整性后重试',
         ),
       );
@@ -1986,7 +1972,6 @@ class _RecordsPageState extends State<RecordsPage>
                   stack,
                   action: '导入文本材料',
                   kind: 'materials_import_text',
-                  kept: '已有材料没有改动',
                   next: '请检查文件后重试',
                 ),
         );
@@ -2025,7 +2010,7 @@ class _RecordsPageState extends State<RecordsPage>
         goals: goals,
         initialGoalId: _goalId,
         title: '这份 PPT 属于哪个标签',
-        note: '每张幻灯片算一页，将在本机提取形状文字、表格文字与备注。',
+        note: '每张幻灯片算一页，本机提取文字与备注。',
       );
       if (choice == null || !mounted) return;
       setState(() => _importingDocument = true);
@@ -2057,7 +2042,6 @@ class _RecordsPageState extends State<RecordsPage>
           stack,
           action: '导入 PPT 材料',
           kind: 'materials_import_pptx',
-          kept: '已有的材料没有改动',
           next: '请检查文件后重试',
         ),
       );
@@ -2110,14 +2094,14 @@ class _RecordsPageState extends State<RecordsPage>
                             ? EmptyCard.filtered(
                                 compact: _compactViewport,
                                 title: '这个标签下还没有讨论',
-                                description: '可以提问或新建一条讨论，也可以回到“全部标签”查看其他讨论。',
+                                description: '可新建讨论，或查看全部标签。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
                                 compact: _compactViewport,
                                 icon: FLucideIcons.messageCircle,
                                 title: emptyDiscussions,
-                                description: '在对话页的输入条提问，或直接新建一条讨论；讨论按日期收在这里。',
+                                description: '在对话页提问或直接新建讨论。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -2383,7 +2367,7 @@ class _RecordsPageState extends State<RecordsPage>
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「$title」',
-      content: const Text('题目会移入回收站并保留 14 天，可以在“我的 → 回收站”还原。'),
+      content: const Text('将移入回收站保留 14 天，可在“我的 → 回收站”还原。'),
       confirmLabel: '删除',
       destructive: true,
     );
@@ -2394,7 +2378,7 @@ class _RecordsPageState extends State<RecordsPage>
       if (!mounted) return;
       final receiptId = result.receiptId;
       if (receiptId != null) {
-        showUndoToast(context, '已把题目移入回收站', receiptId);
+        showUndoToast(context, '题目已移入回收站', receiptId);
       } else {
         showToast(context, result.skippedReason ?? '这道题已经删除');
       }
@@ -2406,7 +2390,6 @@ class _RecordsPageState extends State<RecordsPage>
         stack,
         action: '删除这道题',
         kind: 'question_delete',
-        kept: '这道题还在题库里',
       );
     }
   }
@@ -2485,8 +2468,8 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
     final title = _title.text.trim();
     final content = _content.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '填一个材料名称再保存。' : null;
-      _contentError = content.isEmpty ? '粘贴至少一页原文后保存。' : null;
+      _titleError = title.isEmpty ? '请填写材料名称。' : null;
+      _contentError = content.isEmpty ? '请粘贴页面原文。' : null;
     });
     if (_titleError != null || _contentError != null) return;
     final pageNo = int.tryParse(_pageNo.text.trim()) ?? 1;
@@ -2581,7 +2564,7 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             minLines: 4,
             maxLines: 10,
             label: ZhixinFieldLabel('页面原文', error: _contentError),
-            hint: '先粘贴当前问题涉及的那一页，其他内容再逐步补充。',
+            hint: '粘贴当前页原文',
             error: fieldErrorMarker(_contentError),
           ),
         ],
@@ -2639,8 +2622,8 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
     final title = _title.text.trim();
     final content = _content.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '写一个笔记标题再保存。' : null;
-      _contentError = content.isEmpty ? '写下笔记正文再保存。' : null;
+      _titleError = title.isEmpty ? '请填写笔记标题。' : null;
+      _contentError = content.isEmpty ? '请填写笔记正文。' : null;
       _failure = null;
       _saving = _titleError == null && _contentError == null;
     });
@@ -2657,8 +2640,6 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
         stack,
         action: '保存这条笔记',
         kind: 'material_note_save',
-        kept: '标题、正文与标签仍在编辑框中',
-        next: retryNext,
       );
       setState(() {
         _saving = false;

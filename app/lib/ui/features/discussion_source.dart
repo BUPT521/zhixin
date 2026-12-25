@@ -31,7 +31,7 @@ Future<void> showDiscussionSourceSheet(
     final material = await library.byId(materialId);
     if (material == null) {
       if (!context.mounted) return;
-      showToast(context, '来源材料已删除，讨论记录不受影响');
+      showToast(context, '来源材料已删除');
       return;
     }
     final page = await library.page(materialId, page0);
@@ -100,7 +100,6 @@ Future<void> showDiscussionSourceSheet(
         stack,
         action: '读取材料原文',
         kind: 'discussion_source_read',
-        kept: '讨论记录没有改动',
         next: retryReopen,
       ),
     );

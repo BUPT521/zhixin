@@ -99,7 +99,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump();
-    expect(find.text('先写一个待办名称再保存。'), findsOneWidget);
+    expect(find.text('请填写待办名称。'), findsOneWidget);
     expect(find.text('新建待办'), findsOneWidget);
 
     await tester.tap(find.text('取消'));
@@ -254,7 +254,7 @@ void main() {
     await tester.tap(find.text('删除待办'));
     await tester.pumpAndSettle();
     expect(find.text('删除「整理错题」'), findsOneWidget);
-    expect(find.text('删除后这条待办从首屏消失，题目与作答保留。可以在提示条里撤销。'), findsOneWidget);
+    expect(find.text('关联的题目与作答会保留。'), findsOneWidget);
 
     await tester.tap(find.text('取消').last);
     await settlePlan(tester);
@@ -445,7 +445,7 @@ void main() {
     await tester.enterText(titleField(), '整理错题');
     await tester.tap(find.text('保存'));
     await settlePlan(tester);
-    expect(find.text('保存待办没有完成，待办没有创建。'), findsOneWidget);
+    expect(find.text('保存待办没有完成。'), findsOneWidget);
     expect(tester.widget<EditableText>(titleField()).controller.text, '整理错题');
     await tester.tap(find.text('取消').last);
     await settlePlan(tester);
@@ -455,7 +455,7 @@ void main() {
     await tester.enterText(titleField(), '保留输入');
     await tester.tap(find.text('保存'));
     await settlePlan(tester);
-    expect(find.text('修改待办没有完成，待办保持原来的内容。'), findsOneWidget);
+    expect(find.text('修改待办没有完成。'), findsOneWidget);
     expect(tester.widget<EditableText>(titleField()).controller.text, '保留输入');
     failing.remove('update');
     await tester.tap(find.text('重试保存'));
@@ -469,11 +469,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除').last);
     await settlePlan(tester);
-    expect(find.text('删除待办没有完成，待办还在。'), findsOneWidget);
+    expect(find.text('删除待办没有完成。'), findsOneWidget);
 
     await tester.tap(find.text('勾选完成'));
     await settlePlan(tester);
-    expect(find.text('修改待办状态没有完成，待办状态没有改动。'), findsOneWidget);
+    expect(find.text('修改待办状态没有完成。'), findsOneWidget);
 
     final kept = await tester.runAsync(() => scope!.testing.tasks.items());
     expect(kept, hasLength(1));

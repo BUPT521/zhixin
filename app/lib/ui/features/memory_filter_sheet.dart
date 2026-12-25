@@ -18,7 +18,6 @@ Future<void> showMemoryFilterSheet(
   await showZhixinSheet<void>(
     context: context,
     title: '筛选记忆',
-    subtitle: '按正文、置顶与状态筛选；查找只在本机完成，不调用模型。',
     trailing: active
         ? ZhixinSheetClearButton(
             key: const ValueKey('memory-filter-clear'),
@@ -55,10 +54,7 @@ Future<void> showMemoryFilterSheet(
               ),
             ],
           ),
-          const ZhixinSheetSection(
-            title: '状态',
-            description: '默认只列有效与已过期的记忆；也可切换查看并恢复已删除的记忆。',
-          ),
+          const ZhixinSheetSection(title: '状态'),
           GroupCard(
             children: [
               ZhixinSheetOption(

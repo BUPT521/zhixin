@@ -400,9 +400,9 @@ class MemoryCard extends StatelessWidget {
         previousValid != valid;
     final metaParts = <String>[
       if (pinnedChanged)
-        '常驻：${previous.isPinned ? '是' : '否'} → ${draft.isPinned ? '是' : '否'}'
+        '置顶：${previous.isPinned ? '是' : '否'} → ${draft.isPinned ? '是' : '否'}'
       else if (draft.isPinned)
-        '常驻',
+        '置顶',
       source,
       if (validChanged) '有效期：$previousValid → $valid' else valid,
     ];
@@ -426,7 +426,7 @@ class MemoryCard extends StatelessWidget {
     // 单条新增记忆（非超长）收拢为紧凑确认条，减少聊天流里的卡片堆叠。
     if (action == MemoryCardAction.add && !draft.tooLong) {
       final compactMeta = <String>[
-        if (draft.isPinned) '常驻',
+        if (draft.isPinned) '置顶',
         if (valid != '长期有效') valid,
       ];
       final similar = item.similarMemories.firstOrNull;
@@ -681,7 +681,7 @@ class UnsupportedProposalCard extends StatelessWidget {
     'question': '题目提取',
     'memory': '记忆建议',
     'note': '转存记录',
-    'operation': '已执行写入',
+    'operation': '操作记录',
     'tag': '建议标签',
   };
 
@@ -692,7 +692,7 @@ class UnsupportedProposalCard extends StatelessWidget {
     final knownStatus = proposal.statusKnown;
     final summary = proposal.summary;
     return ProposalCard(
-      title: knownKind ? (_kindLabels[proposal.kind] ?? '提案') : '需要新版本处理',
+      title: knownKind ? (_kindLabels[proposal.kind] ?? '建议') : '需要新版本处理',
       hint: knownStatus ? '只读' : '已处理',
       children: [
         if (summary.isNotEmpty) ...[
@@ -700,7 +700,7 @@ class UnsupportedProposalCard extends StatelessWidget {
           SizedBox(height: theme.space.xs),
         ],
         Text(
-          knownKind ? '这条提案的状态无法识别，按已处理只读展示。' : '这条提案需要新版本处理，当前版本只读展示。',
+          knownKind ? '这条建议的状态无法识别，按已处理只读展示。' : '这条建议需要新版本处理，当前版本只读展示。',
           key: const ValueKey('unsupported-proposal-note'),
           style: theme.text.bodySmall.copyWith(
             color: theme.colors.onSurfaceVariant,
@@ -803,7 +803,7 @@ class DeletedQuestionRow extends StatelessWidget {
           SizedBox(width: theme.space.xs),
           Expanded(
             child: Text(
-              stem.trim().isEmpty ? '已收编题目' : stem.trim(),
+              stem.trim().isEmpty ? '已收入题目' : stem.trim(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.text.caption.copyWith(
@@ -948,10 +948,8 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
         ? '从照片里识别出 $count 道题'
         : '识别出 $count 道题';
     final hint = acceptedCount > 0
-        ? '已收编 $acceptedCount 道，余 $count 道待确认'
-        : single
-        ? '确认后收进题库'
-        : '勾选后收进题库';
+        ? '已收入 $acceptedCount 道，余 $count 道待确认'
+        : null;
     final picked = single
         ? 1
         : proposals
@@ -1007,7 +1005,7 @@ class _QuestionProposalCardState extends State<QuestionProposalCard> {
           Padding(
             padding: EdgeInsets.only(top: theme.space.xs),
             child: Text(
-              '已勾选 $picked 道，未勾选的不会收入。',
+              '已选 $picked 道',
               style: theme.text.bodySmall.copyWith(
                 color: theme.colors.onSurfaceVariant,
               ),
@@ -1043,7 +1041,7 @@ class _AcceptedAssetRow extends StatelessWidget {
           SizedBox(width: theme.space.xs),
           Expanded(
             child: Text(
-              stem.isEmpty ? '已收编题目' : stem,
+              stem.isEmpty ? '已收入题目' : stem,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.text.bodySmall.copyWith(
@@ -1080,7 +1078,7 @@ class _AcceptedAssetRow extends StatelessWidget {
     if (question == null || onOpen == null) return row;
     return Semantics(
       button: true,
-      label: '打开已收编题目：$stem',
+      label: '打开已收入题目：$stem',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => onOpen!(question),
@@ -1305,7 +1303,7 @@ class _ProposalImageTile extends StatelessWidget {
             child: Semantics(
               button: true,
               image: true,
-              label: '查看提案题图$suffix',
+              label: '查看题图$suffix',
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => showImagePreview(context, path),
@@ -1324,7 +1322,7 @@ class _ProposalImageTile extends StatelessWidget {
               top: 0,
               right: 0,
               child: ThumbnailRemoveButton(
-                label: '移除误挂题图$suffix',
+                label: '移除题图$suffix',
                 onPressed: remove,
               ),
             ),
@@ -1438,7 +1436,7 @@ class _QuestionStemEditorDialogState extends State<QuestionStemEditorDialog> {
         minLines: 2,
         maxLines: 6,
         label: const Text('题干'),
-        hint: '收入题库时按这里改好的题干保存，原题图与参考解法不变',
+        hint: '收入题库时按新题干保存',
       ),
       actions: [
         cancelZhixinButton(context),

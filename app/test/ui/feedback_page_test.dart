@@ -158,7 +158,7 @@ void main() {
     await tapSubmit(tester);
     await waitFor(tester, find.textContaining('请 30 秒后再试'), rounds: 100);
 
-    expect(find.textContaining('已经填写的内容还在'), findsOneWidget);
+    expect(find.text('提交过于频繁，请 30 秒后再试。'), findsOneWidget);
     expect(fieldText(tester, contentField()), '提交太快也要保住内容');
     expect(find.widgetWithText(forui.FButton, '重试'), findsNothing);
     final button = find.widgetWithText(forui.FButton, '提交反馈');
@@ -191,7 +191,7 @@ void main() {
     await tapSubmit(tester);
     await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 100);
 
-    expect(find.textContaining('已经填写的内容还在'), findsOneWidget);
+    expect(find.text('无法连接服务端，请检查网络后重试。'), findsOneWidget);
     expect(fieldText(tester, contentField()), '断网时也不丢内容');
 
     expect(tester.getRect(find.widgetWithText(forui.FButton, '重试')), before);
@@ -231,7 +231,7 @@ void main() {
     }, networkAllowed: allowed);
     await waitFor(tester, find.text('提交反馈'), rounds: 100);
 
-    expect(find.textContaining('同意《用户须知》与《隐私政策》之后才能提交反馈'), findsOneWidget);
+    expect(find.text('同意《用户须知》与《隐私政策》后才能提交反馈。'), findsOneWidget);
     expect(find.text('查看用户须知'), findsOneWidget);
     final terms = tester.widget<forui.FButton>(
       find.widgetWithText(forui.FButton, '查看用户须知'),
@@ -246,7 +246,7 @@ void main() {
     await fill(tester, content: '同意之后再提交');
     allowed.value = true;
     await tester.pump();
-    expect(find.textContaining('同意《用户须知》与《隐私政策》之后才能提交反馈'), findsNothing);
+    expect(find.text('同意《用户须知》与《隐私政策》后才能提交反馈。'), findsNothing);
     expect(fieldText(tester, contentField()), '同意之后再提交');
     final enabled = tester.widget<forui.FButton>(
       find.widgetWithText(forui.FButton, '提交反馈'),

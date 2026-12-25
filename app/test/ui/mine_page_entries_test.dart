@@ -111,7 +111,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('登录之后账号管理与账号与同步管理都打开账号页', (tester) async {
+  testWidgets('登录之后账号管理打开账号页，不再重复显示账号与同步管理入口', (tester) async {
     useFakeSecureStorage();
     final server = FakeServer();
     final navigator = GlobalKey<NavigatorState>();
@@ -138,6 +138,7 @@ void main() {
     await waitFor(tester, find.text('账号管理'), rounds: 300);
     await settle(tester);
 
+    expect(mineRow('账号与同步管理'), findsNothing);
     await tester.tap(find.widgetWithText(forui.FButton, '账号管理'));
     await settle(tester);
     expect(find.byType(AccountPage), findsOneWidget);
@@ -146,10 +147,6 @@ void main() {
     expect(find.byType(AccountPage), findsNothing);
     // 从账号页回来之后账号卡照常在，读的是登录与同步状态的最新值。
     expect(find.text('立即同步'), findsOneWidget);
-
-    await tester.tap(mineRow('账号与同步管理'));
-    await settle(tester);
-    expect(find.byType(AccountPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

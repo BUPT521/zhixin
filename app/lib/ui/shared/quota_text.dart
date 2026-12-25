@@ -29,8 +29,6 @@ String pointsQuotaText({
   if (charged == null && remaining == null) return '';
   final left = remaining == null ? '' : '剩余 ${groupDigits(remaining)} 分';
   if (charged == null) return '$left。';
-  final used = charged <= 0
-      ? '今天还没有从积分扣除'
-      : '今天已从积分扣除 ${groupDigits(charged)} 分';
+  final used = charged <= 0 ? '今日未扣积分' : '今天已从积分扣除 ${groupDigits(charged)} 分';
   return left.isEmpty ? '$used。' : '$used，$left。';
 }

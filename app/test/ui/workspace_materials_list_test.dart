@@ -105,13 +105,14 @@ void main() {
     await openList(tester, navigator);
     // 首读没有结果之前不画空态，先用骨架占位。
     expect(find.byType(ListSkeleton), findsOneWidget);
-    expect(find.text('按页保存原文，可以查找、引用与建立系统学习'), findsOneWidget);
+    expect(find.text('材料'), findsOneWidget);
+    expect(find.text('导入材料'), findsOneWidget);
 
     controlled.stream.addError(StateError('测试注入：材料列表读取失败'));
     await tester.pump();
     await finishTransition(tester);
     expect(find.textContaining('读取材料列表没有完成'), findsOneWidget);
-    expect(find.textContaining('已有的材料没有改动'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     expect(find.text('还没有材料'), findsNothing);
     expect(find.byType(ListSkeleton), findsNothing);
@@ -126,7 +127,7 @@ void main() {
     await tester.pump();
     await finishTransition(tester);
     expect(find.text('还没有材料'), findsOneWidget);
-    expect(find.text('粘贴原文或选择 .docx 文件，之后可以搜索材料、引用原文或建立学习计划。'), findsOneWidget);
+    expect(find.text('导入粘贴文本、Word、PDF 或 PPT。'), findsOneWidget);
     expect(find.textContaining('读取材料列表没有完成'), findsNothing);
     expect(find.byType(ListSkeleton), findsNothing);
     // 空态里不再另放按钮，导入入口只在节标题右侧。
@@ -416,7 +417,7 @@ void main() {
     await pumpUntil(tester, find.text('从 PPT 导入'));
     await finishTransition(tester);
     await tester.tap(find.text('从 PPT 导入'));
-    await pumpUntil(tester, find.text('PPTX 文件超过 16 MB 上限'));
+    await pumpUntil(tester, find.text('PPT 文件超过 16 MB'));
 
     // 选文件时取消：一次导入就此结束，既不解析也不提示失败。
     FilePickerPlatform.instance = _FixedFilePicker(const []);

@@ -210,7 +210,7 @@ void main() {
     expect(find.textContaining('先列出已知条件', findRichText: true), findsWidgets);
     expect(find.textContaining('回答被截断'), findsOneWidget);
 
-    final retry = find.text('重试这次回答');
+    final retry = find.text('重试');
     for (var i = 0; i < 20 && retry.evaluate().isEmpty; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
@@ -361,7 +361,7 @@ void main() {
     await tester.enterText(draftField(), '重做时写下的答案');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     await tester.ensureVisible(
       find.byKey(const ValueKey('learning-verdict-correct')),
@@ -713,7 +713,7 @@ void main() {
     await pushLearning(tester, LearningPage(questionId: questionId));
 
     expect(find.text('我的草稿'), findsOneWidget);
-    expect(find.text('在这里写步骤，可以随时离开，草稿会留着'), findsOneWidget);
+    expect(find.text('在这里写步骤'), findsOneWidget);
 
     await tester.enterText(draftField(), '先写出 P(A|B)=P(AB)/P(B)');
     await tester.pump();
@@ -740,11 +740,11 @@ void main() {
 
     // 点提交作答先进入订正视图：无模型时没有批改段，判定不预选。
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     expect(find.text('我的作答'), findsOneWidget);
-    expect(find.text('这次没有模型批改，对错自己判，参考解法照常可看。'), findsOneWidget);
-    expect(find.text('选一项再确认，或直接确认按未判定记录。'), findsOneWidget);
+    expect(find.text('未启用自动批改，请手动判定。'), findsOneWidget);
+    expect(find.text('选择对错，或直接确认按未判定记录。'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('learning-confirm-button')),
       findsOneWidget,
@@ -887,8 +887,8 @@ void main() {
     // 新学习库在题目行上长按给动作；“先不看上次”从长按菜单进入。
     await tester.longPress(find.text('记录复查题目'));
     await tester.pumpAndSettle();
-    expect(find.text('重做（先不看上次）'), findsOneWidget);
-    await tester.tap(find.text('重做（先不看上次）'));
+    expect(find.text('重做'), findsOneWidget);
+    await tester.tap(find.text('重做'));
     final learningScroll = find.descendant(
       of: find.byType(LearningPage),
       matching: find.byType(Scrollable),

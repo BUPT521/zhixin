@@ -312,7 +312,7 @@ void main() {
     await waitForAutoSync(tester, value: false);
     await tapRow(tester, '自动同步');
     expect(find.text('开启自动同步'), findsOneWidget);
-    expect(find.textContaining('开启之后，本机写入会在后台推送'), findsOneWidget);
+    expect(find.text('开启后将自动向 $email 同步改动；若本机已有记录，首次会先请你确认。'), findsOneWidget);
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await tester.pumpAndSettle();
     await waitForAutoSync(tester, value: false);
@@ -331,7 +331,7 @@ void main() {
     expect(find.textContaining('会清空当前本机空间的记录'), findsOneWidget);
     await tester.tap(find.widgetWithText(forui.FButton, '清除'));
     await tester.pumpAndSettle();
-    expect(find.text('填写当前密码后再删除'), findsOneWidget);
+    expect(find.text('请输入当前密码'), findsOneWidget);
     await tester.enterText(find.byType(EditableText).last, 'password123');
     await tester.pump();
     await tester.tap(find.widgetWithText(forui.FButton, '清除'));
@@ -342,7 +342,7 @@ void main() {
     // 删除账号：同样先输密码，成功之后回到本机空间并删掉账号空间。
     await tapRow(tester, '删除账号');
     // 对话框要等删除之前读一次积分余额，读到或读不到都会弹，等它出现再填密码。
-    await waitFor(tester, find.textContaining('会删除这个账号在服务端保存的备份'), rounds: 150);
+    await waitFor(tester, find.textContaining('将永久删除该账号的云端备份'), rounds: 150);
     await tester.enterText(find.byType(EditableText).last, 'password123');
     await tester.pump();
     await tester.tap(find.widgetWithText(forui.FButton, '删除账号'));

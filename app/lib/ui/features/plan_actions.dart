@@ -83,7 +83,7 @@ class TodoActions {
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「${item.title}」',
-      content: const Text('删除后这条待办从首屏消失，题目与作答保留。可以在提示条里撤销。'),
+      content: const Text('关联的题目与作答会保留。'),
       confirmLabel: '删除',
       destructive: true,
     );
@@ -102,7 +102,6 @@ class TodoActions {
         stack,
         action: '删除待办',
         kind: 'plan_item_delete',
-        kept: '待办还在',
       );
     }
   }
@@ -139,7 +138,6 @@ class TodoActions {
         stack,
         action: '修改待办状态',
         kind: 'plan_item_status',
-        kept: '待办状态没有改动',
       );
     }
   }
@@ -294,7 +292,7 @@ class PlanActions {
             context,
             error,
             stack,
-            action: '读取复查状态',
+            action: '读取重做状态',
             kind: 'plan_redo_read',
           );
         }
@@ -321,7 +319,7 @@ class PlanActions {
             forui.FButton(
               onPress: () => Navigator.pop(sheetContext, _ItemCommand.redo),
               prefix: const Icon(FLucideIcons.rotateCcw),
-              child: const Text('复查（先不看上次）'),
+              child: const Text('重做'),
             ),
           if (item.open && item.questionId == null)
             forui.FButton(

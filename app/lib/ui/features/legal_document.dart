@@ -129,12 +129,11 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
         _error = failureNotice(
           error,
           action: '打开${widget.kind.title}',
-          kept: '没有显示任何正文',
           next: error.needsServerAddress
-              ? '请先检查服务地址，再重新加载'
+              ? '请检查服务地址后重新加载'
               : uri == null
-              ? '可以重新加载重试'
-              : '可以重新加载重试，或复制地址用浏览器打开',
+              ? '请重新加载'
+              : '请重新加载，或用浏览器打开',
         );
         _text = null;
         _loading = false;
@@ -150,8 +149,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
           stack,
           action: '打开${widget.kind.title}',
           kind: 'legal_document',
-          kept: '没有显示任何正文，应用内的数据没有改动',
-          next: '可以检查网络后重新加载',
+          next: '请检查网络后重新加载',
         );
       });
     }
@@ -164,7 +162,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
     try {
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened && mounted) {
-        showToast(context, '没有找到可以打开网页的应用，请复制地址到浏览器打开');
+        showToast(context, '没有可打开网页的应用，请复制地址到浏览器打开。');
       }
     } catch (error, stack) {
       if (!mounted) return;
@@ -174,8 +172,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
         stack,
         action: '用浏览器打开${widget.kind.title}',
         kind: 'legal_document_browser',
-        kept: '当前页面没有改动',
-        next: '可以复制地址到浏览器打开',
+        next: '请复制地址到浏览器打开',
       );
     }
   }
@@ -197,10 +194,9 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
           context,
           error,
           stack,
-          action: '保存用户须知的同意状态',
+          action: '保存同意状态',
           kind: 'onboarding_consent',
-          kept: '仍然只在本机使用',
-          next: '可以再点一次同意',
+          next: '请再点一次同意',
         );
       });
     } finally {
@@ -251,7 +247,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
                 Text('这一页暂时打不开', style: theme.text.titleMedium),
                 SizedBox(height: theme.space.xs),
                 Text(
-                  _error ?? '可以重新加载重试。',
+                  _error ?? '请重新加载。',
                   style: theme.text.bodyMedium.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),
@@ -319,10 +315,8 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
                 children: [
                   Text(
                     _agreedNow
-                        ? '已经同意当前版本，可以返回继续使用；匿名使用统计、'
-                              '更新检查与登录已恢复。'
-                        : '你现在只在本机使用，匿名使用统计、更新检查与登录都已停用。'
-                              '同意之后恢复这些联网功能，学习记录不受影响。',
+                        ? '已同意当前版本，联网功能已恢复。'
+                        : '当前仅在本机使用，同意后可恢复登录、检查更新与统计等联网功能。',
                     style: theme.text.bodyMedium,
                   ),
                   if (_agreeError case final error?) ...[

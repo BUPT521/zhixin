@@ -87,7 +87,6 @@ Future<void> captureQuestion(
       stack,
       action: '保存这道题',
       kind: 'question_capture',
-      kept: '还没有写入题目',
       next: retryNext,
     );
     showToast(context, message);
@@ -107,7 +106,7 @@ Future<void> captureQuestion(
           stack,
           action: '关联待办',
           kind: 'question_capture_link',
-          kept: '题目已保存在题库中',
+          kept: '题目已保存',
           next: '可以从学习库打开这道题',
         ),
       );

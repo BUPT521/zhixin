@@ -30,26 +30,26 @@ void main() {
     expect(find.text('知新'), findsNothing);
     expect(find.byKey(const ValueKey('now-persona-avatar')), findsNothing);
 
-    // 顶栏与其它页眉同高 56；查找胶囊净高 44，图标 20。
+    // 顶栏与其它主栏页眉同高 56；右侧查找为 44 见方的圆形液态玻璃按钮，图标 20。
     expect(find.byType(DialogueHeader), findsOneWidget);
     expect(
       tester.getSize(find.byType(DialogueHeader)).height,
       ZhixinHeader.largeMinHeight,
     );
     final search = tester.getRect(find.byKey(const ValueKey('now-search')));
+    expect(search.width, kHeaderActionHeight);
     expect(search.height, kHeaderActionHeight);
-    final glass = find.descendant(
+    final glass = find.ancestor(
       of: find.byKey(const ValueKey('now-search')),
       matching: find.byType(ZhixinLiquidGlass),
     );
     expect(glass, findsOneWidget);
-    final icon = tester.widget<Icon>(
-      find.descendant(
-        of: find.byKey(const ValueKey('now-search')),
-        matching: find.byType(Icon),
-      ),
+    final searchIcon = find.descendant(
+      of: find.byKey(const ValueKey('now-search')),
+      matching: find.byType(Icon),
     );
-    expect(icon.size, 20);
+    final iconTheme = IconTheme.of(tester.element(searchIcon));
+    expect(tester.widget<Icon>(searchIcon).size ?? iconTheme.size, 20);
     expect(tester.takeException(), isNull);
   });
 

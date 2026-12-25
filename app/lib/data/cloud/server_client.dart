@@ -640,10 +640,10 @@ class ServerClient {
           knownSize != null &&
           !proxy &&
           (directHopped || !allowDirectDownload) &&
-          knownSize - resume.offset >= 32 * _mib &&
+          knownSize - resume.offset >= 4 * _mib &&
           (maxBytes == null || knownSize <= maxBytes)) {
-        rangeEnd =
-            resume.offset + _downloadTuning.bytes.clamp(2 * _mib, 8 * _mib);
+        final chunk = _downloadTuning.bytes.clamp(2 * _mib, 8 * _mib);
+        rangeEnd = (resume.offset + chunk).clamp(resume.offset, knownSize);
         request.headers['Range'] = 'bytes=${resume.offset}-${rangeEnd - 1}';
         if (resume.offset > 0) request.headers['If-Range'] = resume.etag!;
       } else if (resume != null && resume.offset > 0) {
@@ -1200,8 +1200,9 @@ class ServerClient {
     return response.bodyBytes;
   }
 
-  /// 超过该阈值的附件使用分片续传，每片默认 8 MiB。
-  static const int resumableUploadThreshold = 16 * 1024 * 1024;
+  /// 超过该阈值的附件使用分片续传；16 MiB 及以下默认每片 2 MiB，更大的文件默认
+  /// 从 8 MiB 起并按吞吐在 2–16 MiB 之间自适应调整。
+  static const int resumableUploadThreshold = 2 * 1024 * 1024;
   static const int defaultUploadChunkBytes = 8 * 1024 * 1024;
 
   Future<void> blobUploadFile(

@@ -14,34 +14,34 @@ import 'user_failure.dart';
 ///
 /// 页面、控制器与服务端的失败说明都从这里取；同一句“可以再试一次”原先在
 /// 二十多个文件里各写一份，改说法时容易漏掉几处。
-const retryNext = '可以再试一次';
+const retryNext = '请重试';
 
 /// 页面上有一枚“重试”按钮时的下一步：说明与按钮在同一张卡片里，用户不必再找。
-const retryInline = '可以点重试再读一次';
+const retryInline = '请重试';
 
 /// 失败说明固定在页面顶部时的下一步：按钮就在说明旁边，指出位置即可。
-const retryAtTop = '可以在页面顶部重试';
+const retryAtTop = '请在顶部重试';
 
 /// 需要重新点一次同一个动作时的下一步。
-const retryAgain = '可以再点一次';
+const retryAgain = '请重试';
 
 /// 选了一项但这次没有写成功时的下一步：让用户重新选一次。
-const retryReselect = '可以重新选择一次';
+const retryReselect = '请重新选择';
 
 /// 关掉之后再打开一次这个面板或页面。
-const retryReopen = '可以再打开一次';
+const retryReopen = '请重新打开';
 
 /// 网络故障时的下一步：恢复连接之后重试。
-const retryNetwork = '可以检查网络后重试';
+const retryNetwork = '请检查网络后重试';
 
 /// 数据包内容有问题时的下一步：检查之后重试。
-const retryPackage = '可以检查数据包后重试';
+const retryPackage = '请检查数据包后重试';
 
 /// 暂时没有可点的重试入口时的下一步：稍后再来，不再指出具体按钮。
-const retryLater = '可以稍后再试';
+const retryLater = '请稍后再试';
 
 /// 翻页失败时的下一步：底部那枚按钮仍然在，再点一次即可。
-const retryLoadMore = '可以重试读取下一页';
+const retryLoadMore = '请重试加载下一页';
 
 /// 本地读写失败时给界面看的一句说明。
 ///
@@ -74,8 +74,8 @@ String? _knownMessage(Object error) => switch (error) {
   UserFailure(:final message) => message,
   BackupException(:final message) => message,
   PageNumberTaken() => error.toString(),
-  LlmException(:final shortText) => '模型调用失败（$shortText）',
-  LlmConfigReadFailure() => '读取模型配置失败',
+  LlmException(:final shortText) => '回答失败（$shortText）',
+  LlmConfigReadFailure() => '读取配置失败',
   ServerProblem(:final userMessage) => userMessage,
   AccountSignedOut(:final userMessage) => userMessage,
   AccountConfigException(:final message) => message,
@@ -83,7 +83,7 @@ String? _knownMessage(Object error) => switch (error) {
   SyncGenerationChanged() => error.toString(),
   SyncIdentityChanged() => error.toString(),
   SyncNetworkDisabled() => error.toString(),
-  LegalDocumentUnavailable(:final message) => '法律文档读不出来（$message）',
+  LegalDocumentUnavailable(:final message) => '无法加载协议（$message）',
   PersonaValidationException(:final message) => message,
   PersonaNotFound() => '这个对话风格已经不在清单里',
   LocalDataResetFailure(:final message) => message,

@@ -107,7 +107,6 @@ Future<bool> restoreMemory(
           stack,
           action: '恢复这条记忆',
           kind: 'memory_restore',
-          kept: '这条记忆仍是已删除状态',
           next: retryNext,
         ),
       );
@@ -148,7 +147,6 @@ Future<bool> restoreMemory(
         stack,
         action: '恢复这条记忆',
         kind: 'memory_restore',
-        kept: '这条记忆仍是过期的状态',
         next: retryNext,
       ),
     );
@@ -185,7 +183,6 @@ Future<bool> deleteMemory(
         stack,
         action: '删除这条记忆',
         kind: 'memory_delete',
-        kept: '这条记忆还在',
         next: retryNext,
       ),
     );
@@ -269,7 +266,7 @@ Widget memoryRow(
     contextActions: [
       if (canRestore)
         ZhixinContextAction(
-          label: memory.deleted ? '恢复记忆' : '恢复（延长有效期）',
+          label: memory.deleted ? '恢复' : '延长有效期',
           icon: FLucideIcons.rotateCcw,
           onSelected: restore,
         ),
@@ -320,7 +317,7 @@ Widget memoryRow(
         items: [
           if (canRestore)
             ZhixinMenuItem(
-              label: memory.deleted ? '恢复记忆' : '恢复（延长有效期）',
+              label: memory.deleted ? '恢复' : '延长有效期',
               onSelected: restore,
             ),
           if (!memory.deleted) ...[

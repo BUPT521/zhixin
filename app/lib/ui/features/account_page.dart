@@ -30,6 +30,7 @@ import '../shared/format.dart';
 import '../design/haptics.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_icon_button.dart';
+import '../design/zhixin_sheet.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_form.dart';
 import '../design/zhixin_toast.dart';
@@ -414,6 +415,42 @@ class _AccountPageState extends State<AccountPage>
       );
       return null;
     });
+  }
+
+  Future<void> _openSyncTools() async {
+    final canSync =
+        !_state.busy && NetworkAllowedScope.of(context) && !syncActive;
+    final action = await showZhixinSheet<String>(
+      context: context,
+      title: '同步排查',
+      builder: (sheetContext) => ZhixinSheetList(
+        children: [
+          GroupCard(
+            children: [
+              GroupRow(
+                icon: FLucideIcons.searchCheck,
+                title: '检查两端数据',
+                subtitle: '逐页核对云端记录与附件索引',
+                onPress: canSync
+                    ? () => Navigator.of(sheetContext).pop('audit')
+                    : null,
+              ),
+              GroupRow(
+                icon: FLucideIcons.fileText,
+                title: '查看正文副本',
+                subtitle: '查看近 72 小时被覆盖的正文',
+                onPress: _state.busy
+                    ? null
+                    : () => Navigator.of(sheetContext).pop('drafts'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'audit') await _audit();
+    if (action == 'drafts') await _viewDrafts();
   }
 
   Future<void> _viewDrafts() => _run(AccountAction.sync, () async {

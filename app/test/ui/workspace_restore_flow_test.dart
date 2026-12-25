@@ -342,9 +342,9 @@ void main() {
       reason: '确认之前先让用户看清这次要恢复多少内容',
     );
     expect(find.text('备份将替换本机当前空间的全部数据。尚未同步的改动和撤销记录不会保留。'), findsOneWidget);
-    expect(find.textContaining('引用检查：外键与关联两端都没有发现问题。'), findsOneWidget);
+    expect(find.textContaining('引用检查'), findsNothing);
     expect(
-      find.textContaining('只有另行确认后，本机数据才会替换云端记录。'),
+      find.textContaining('恢复后会暂停同步，确认后才会替换云端记录。'),
       findsOneWidget,
       reason: '确认框要说明恢复之后同步停在哪里',
     );
@@ -389,7 +389,7 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '恢复'));
     await pumpUntilFinished(tester);
 
-    expect(probe.result, '已恢复：$rowCount 条记录，$assetCount 个附件；引用检查未发现问题');
+    expect(probe.result, '已恢复：$rowCount 条记录，$assetCount 个附件');
     expect(probe.statuses, ['正在校验数据包…', '正在恢复到本机…']);
     expect(
       await materialTitles(tester),
@@ -464,17 +464,7 @@ void main() {
     await tester.tap(find.text('开始恢复'));
     await pumpUntil(tester, find.text('数据包不能恢复'));
 
-    expect(find.textContaining('数据包缺少备份清单'), findsOneWidget);
-    expect(
-      find.textContaining('本机当前学习数据未改动'),
-      findsOneWidget,
-      reason: '失败的预检要说明本机数据还在',
-    );
-    expect(
-      find.textContaining('请重新下载或选择另一份备份'),
-      findsOneWidget,
-      reason: '云端包校验失败时说明如何取得另一份可用的备份',
-    );
+    expect(find.text('数据包缺少备份清单，请重新下载或选择另一份备份。'), findsOneWidget);
     expect(
       find.widgetWithText(forui.FButton, '重新选择'),
       findsNothing,
@@ -524,7 +514,7 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '恢复'));
     await pumpUntilFinished(tester);
 
-    expect(probe.result, '恢复失败，已退回原来的数据，已自动保留或退回原来的数据。可以再试一次。');
+    expect(probe.result, '恢复失败，已退回原来的数据，请重试。');
     expect(await materialTitles(tester), ['恢复前保留的材料']);
   });
 

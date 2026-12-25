@@ -164,8 +164,8 @@ void main() {
         (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
       ),
     );
-    await pumpUntil(tester, find.text('归属'));
-    await tester.tap(find.text('归属'));
+    await pumpUntil(tester, find.text('改标签'));
+    await tester.tap(find.text('改标签'));
     await settle(tester);
     await tester.tap(find.byKey(ValueKey('tag-picker-option-$tagId')));
     await settle(tester);

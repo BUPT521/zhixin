@@ -79,9 +79,10 @@ void main() {
     await openApp(tester, size: const Size(390, 2400));
     expect(find.text('先做一件事'), findsOneWidget);
     expect(find.text('拍一道题'), findsOneWidget);
+    const greetings = {'早上好。', '中午好。', '下午好。', '晚上好。', '这么晚还在学。'};
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
-      contains('从一道题、一份讲义或一个问题开始'),
+      isIn(greetings),
     );
 
     final conversationId = await seed(tester, () async {
@@ -155,7 +156,7 @@ void main() {
     await settle(tester);
     expect(find.byType(MemoryPage), findsOneWidget);
     expect(find.text('还没有学习记忆'), findsOneWidget);
-    expect(find.textContaining('搭子会在使用中逐步记住'), findsOneWidget);
+    expect(find.text('搭子会记住你的学习偏好与习惯，例如“先给提示再给解答”。'), findsOneWidget);
 
     // 新增写进库，页面跟随订阅重读：空状态换成这条记忆，常驻标记出现。
     final result = await seed(

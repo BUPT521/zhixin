@@ -231,7 +231,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     stack,
     action: '读取这份材料',
     kind: 'material_detail_read',
-    kept: '材料与页面没有改动',
     next: retryInline,
     show: (message) => _materialNotice = message,
   );
@@ -241,7 +240,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     stack,
     action: '读取这份材料的页码',
     kind: 'material_pages_read',
-    kept: '材料没有改动',
     next: retryInline,
     show: (message) => _pagesNotice = message,
   );
@@ -251,7 +249,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     stack,
     action: '读取这份笔记的来源',
     kind: 'material_note_origins_read',
-    kept: '笔记与来源没有改动',
     next: retryInline,
     show: (message) => _originsNotice = message,
   );
@@ -420,9 +417,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final confirmed = await confirmZhixin(
       context: context,
       title: '精细解析第 ${page.pageNo} 页',
-      content: Text(
-        '将上传原 PDF。持有相同文件的账号可复用本页已生成的识别结果，命中免费，新识别成功的页扣积分。'
-        '未登录、未联网、积分不足或解析失败时，当前的轻量正文不会被改动。',
+      content: const Text(
+        '将上传原 PDF 进行云端解析；相同文件已有结果时复用且不扣积分，新识别成功的页扣积分；失败时保留当前正文。',
       ),
       confirmLabel: '开始精细解析',
     );
@@ -479,7 +475,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         stack,
         action: '精细解析这一页',
         kind: 'material_page_refine',
-        kept: '这一页仍是轻量解析的正文',
       );
     } finally {
       if (mounted) setState(() => _refiningPage = false);
@@ -553,7 +548,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         stack,
         action: '读取更正记录',
         kind: 'material_corrections_read',
-        kept: '材料没有改动',
         next: retryReopen,
       );
       showToast(context, message);
@@ -565,7 +559,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「${material.title}」',
-      content: const Text('材料与它的页码会移入回收站，保留 14 天，可以在“我的 → 回收站”还原。'),
+      content: const Text('将移入回收站保留 14 天，可在“我的 → 回收站”还原。'),
       confirmLabel: '删除',
       destructive: true,
     );
@@ -589,7 +583,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         stack,
         action: '删除这份材料',
         kind: 'material_delete',
-        kept: '这份材料还在',
       );
     }
   }
@@ -714,7 +707,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         },
       ),
       ZhixinMenuItem(
-        label: '归属',
+        label: '改标签',
         onSelected: () => changeMaterialGoal(context, material),
       ),
       ZhixinMenuItem(label: '删除材料', onSelected: () => _delete(material)),
@@ -787,7 +780,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       EmptyCard(
         icon: FLucideIcons.fileText,
         title: '未找到这份材料',
-        description: '它可能已经被删除，可以返回材料列表重新选择。',
+        description: '它可能已经被删除。',
         action: forui.FButton(
           variant: forui.FButtonVariant.secondary,
           mainAxisSize: MainAxisSize.min,
@@ -837,8 +830,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             icon: FLucideIcons.fileText,
             title: '这份材料还没有原文',
             description: isDocx
-                ? 'Word 材料的片段随导入写入，这里不逐段添加；可以重新导入一份。'
-                : '补充这一页的原文之后，可以引用原文或从这一页开始讨论。',
+                ? 'Word 材料的片段随导入写入，如需更新请重新导入。'
+                : '添加原文后可引用或发起讨论。',
             action: isDocx
                 ? null
                 : forui.FButton(
@@ -1034,7 +1027,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Text(
-              '这段引文与当前页原文对不上，未能标出位置；可以逐字核对。',
+              '未在本页找到匹配引文',
               style: theme.text.bodySmall.copyWith(
                 color: theme.colors.onSurfaceVariant,
               ),
@@ -1056,7 +1049,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           if (material.sourceKind == MaterialSourceKind.pdf &&
               page != null) ...[
             if (_suggestPdfRefinement(page.content))
-              const Text('本页文字较少、含乱码或公式较多。若正文不完整，可选择精细解析。'),
+              const Text('本页可能识别不完整，可尝试精细解析。'),
             const SizedBox(height: 8),
             Align(
               alignment: AlignmentDirectional.centerStart,
@@ -1490,7 +1483,6 @@ class _EditContentDialogState extends State<_EditContentDialog> {
         stack,
         action: _isNote ? '保存笔记正文' : '保存这一页的更正',
         kind: _isNote ? 'material_note_edit' : 'material_page_correct',
-        kept: '编辑内容仍在输入框中',
         next: retryNext,
       );
       setState(() {
@@ -1516,11 +1508,7 @@ class _EditContentDialogState extends State<_EditContentDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              _isNote
-                  ? '《${widget.material.title}》'
-                  : '更正内容保存后，后续引用会使用新文字；重新提问可获取更新后的引用。',
-            ),
+            Text(_isNote ? '《${widget.material.title}》' : '保存后，后续引用将使用新内容。'),
             SizedBox(height: theme.space.gap),
             forui.FTextField(
               key: _isNote ? const ValueKey('note-edit-content') : null,
@@ -1599,7 +1587,7 @@ class _RangeDialogState extends State<_RangeDialog> {
       final ok = await confirmZhixin(
         context: context,
         title: '改用新范围？',
-        content: const Text('原进度将被替换，重叠页未命中缓存时会重新解析并计费。'),
+        content: const Text('原进度将被替换，重叠页如无已有结果将重新解析并计费。'),
         confirmLabel: '替换进度',
       );
       if (!ok || !mounted) return;
@@ -1618,7 +1606,7 @@ class _RangeDialogState extends State<_RangeDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            '上传原 PDF，逐页更新正文。持有相同文件的账号可复用已生成的识别结果，命中免费，新识别成功的页扣积分。关闭窗口后继续，取消后不再提交下一组，已返回的页面可继续写入。',
+            '上传原 PDF 逐页解析；相同文件已有结果时复用且不扣积分，新识别成功的页扣积分。关闭窗口不影响后台任务；取消后不再解析新页。',
           ),
           const SizedBox(height: 12),
           if (!job.running) ...[
@@ -1675,8 +1663,7 @@ class _RangeDialogState extends State<_RangeDialog> {
                     ? '正在解析第 ${job.current} 页'
                     : '正在准备',
               ),
-            if (!job.pending && !job.running)
-              const Text('已完成，再次解析时仅对未命中且识别成功的页计费'),
+            if (!job.pending && !job.running) const Text('已完成'),
           ],
           if (job.notice != null) Text(job.notice!),
           if (job.canPurchasePoints)

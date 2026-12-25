@@ -39,9 +39,8 @@ void main() {
     );
     expect(
       text,
-      '模型调用失败（登录已失效或没有访问权限），这次没有生成回答；'
-      '问题与附件已经保存在本机。'
-      '请先登录并确认模型名在服务端允许的列表里，改好后再点「重试这次回答」。',
+      '回答失败（登录已失效或没有访问权限）。'
+      '请先登录并确认所用模型可用，再点「重试」。',
     );
 
     final offline = answerNoticeText(
@@ -50,7 +49,7 @@ void main() {
         failure: LlmFailure.offline,
       ),
     );
-    expect(offline, contains('检查网络后可以点「重试这次回答」。'));
+    expect(offline, contains('请检查网络后点「重试」。'));
   });
 
   test('未配置与配置读取失败的下一步分别给出登录与重试', () {
@@ -61,14 +60,14 @@ void main() {
       ),
     );
     expect(notConfigured, contains('还没有登录知新服务'));
-    expect(notConfigured, contains('登录知新服务之后可以点「重试这次回答」。'));
+    expect(notConfigured, contains('登录后请点「重试」。'));
     expect(notConfigured, isNot(contains('本地规则')));
 
     final readFailed = answerNoticeText(
       outcome(notices: const [Notice.modelConfigReadFailed]),
     );
-    expect(readFailed, contains('读取模型配置失败，这次没有生成回答'));
-    expect(readFailed, contains('可以点「重试这次回答」'));
+    expect(readFailed, contains('读取配置失败，请点「重试」。'));
+    expect(readFailed, contains('请点「重试」'));
   });
 
   test('额度用完按原因给出购买入口，实例预算用完只让稍后再试', () {
@@ -84,13 +83,13 @@ void main() {
     expect(account, contains('今日免费额度已经用完'));
     expect(account, contains('购买积分'));
     expect(account, contains('等次日恢复'));
-    expect(account, contains('再点「重试这次回答」。'));
+    expect(account, contains('再点「重试」。'));
 
     final points = quotaText(QuotaExhaustedReason.points);
     expect(points, contains('积分余额不足'));
     expect(points, contains('购买积分'));
     expect(points, isNot(contains('等次日恢复')));
-    expect(points, contains('再点「重试这次回答」。'));
+    expect(points, contains('再点「重试」。'));
 
     // 实例预算用完或服务端未提供原因时，购买积分不能解决问题，不写购买入口。
     for (final reason in [QuotaExhaustedReason.instance, null]) {
@@ -123,7 +122,7 @@ void main() {
       ),
     );
     expect(busy, contains('模型服务暂时繁忙'));
-    expect(busy, contains('等一会儿再点「重试这次回答」。'));
+    expect(busy, contains('服务繁忙，请稍后点「重试」。'));
     expect(busy, isNot(contains('额度已经用完')));
 
     final quota = answerNoticeText(
@@ -142,18 +141,13 @@ void main() {
         failure: LlmFailure.unknown,
       ),
     );
-    expect(
-      text,
-      '模型调用失败，这次没有生成回答；问题与附件已经保存在本机。'
-      '可以点「重试这次回答」。',
-    );
+    expect(text, '回答失败。请点「重试」。');
   });
 
   test('模型不可用时写明要先登录，没有可发送内容时只讲一遍', () {
     expect(
       answerNoticeText(outcome(notices: const [Notice.modelNotConfigured])),
-      '还没有登录知新服务，这次没有调用模型；问题与已写内容仍在本机。'
-      '登录之后可以重新回答。',
+      '尚未登录知新服务，登录后可以重新回答。',
     );
     expect(
       answerNoticeText(
@@ -161,12 +155,11 @@ void main() {
           notices: const [Notice.modelNotConfigured, Notice.noSendableContent],
         ),
       ),
-      '还没有登录知新服务，图片没有发送；题目与已写内容仍在本机。登录后可以重新回答。',
+      '尚未登录知新服务，图片未发送；登录后可以重新回答。',
     );
     expect(
       answerNoticeText(outcome(notices: const [Notice.noSendableContent])),
-      '本次没有可发送的图片，未调用模型；题目与已写内容仍在本机。'
-      '可以换一张可读取的图片，或补充文字后再试。',
+      '没有可发送的图片，请更换图片或补充文字后重试。',
     );
   });
 
@@ -188,7 +181,7 @@ void main() {
       answerNoticeText(
         outcome(notices: const [Notice.toolsUnavailable], fromModel: true),
       ),
-      '这次回答只含正文：服务端没有接受工具调用，因此没有引用或记忆建议。',
+      '这次回答仅包含正文，不包含引用与记忆建议。',
     );
   });
 
@@ -201,17 +194,17 @@ void main() {
       answerNoticeText(
         outcome(notices: const [Notice.userStopped], fromModel: true),
       ),
-      '已停止生成，保留已经生成的部分。',
+      '已停止生成，保留已生成部分。',
     );
     expect(
       answerNoticeText(outcome(notices: const [Notice.answerTruncated])),
-      '回答被截断，已保留已经生成的部分。',
+      '回答被截断，已保留生成的部分。',
     );
     expect(
       answerNoticeText(
         outcome(notices: const [Notice.generationInterrupted], detail: '连接中断'),
       ),
-      '生成中断（连接中断），已保留已经生成的部分。',
+      '生成中断（连接中断），已保留已生成的部分。',
     );
   });
 

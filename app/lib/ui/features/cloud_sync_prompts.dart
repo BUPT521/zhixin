@@ -18,7 +18,7 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
     final confirmed = await confirmZhixin(
       context: context,
       title: '以恢复后的数据重建云端',
-      content: const Text('云端现有记录将被本机全部学习记录替换，其他设备将暂停同步。取消后本机记录仍会保留。'),
+      content: const Text('将以本机数据替换云端记录，其他设备会暂停同步。'),
       confirmLabel: '替换云端记录',
     );
     if (!confirmed) return null;
@@ -48,9 +48,7 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
       final confirmed = await confirmZhixin(
         context: context,
         title: '备份本机并接收云端记录',
-        content: Text(
-          '云端当前的同步序号为 ${state.head}。保存本机备份后，云端记录将替换本机学习数据。本机待上传记录不会自动合并，撤销记录将清除。取消后保留本机数据，自动同步保持暂停。',
-        ),
+        content: Text('先备份本机数据，再以云端记录替换本机。未上传记录不会合并，撤销记录会清除；取消则暂停自动同步。'),
         confirmLabel: '备份并接收',
       );
       if (!confirmed) return null;
@@ -75,20 +73,12 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
   if (info.baselineNeedsConfirmation) {
     final String content;
     if (info.firstPushInterrupted) {
-      content =
-          '上次首次同步没有完成，本机还有记录没有上传。继续上传本机全部学习记录并'
-          '对齐云端；同一条记录以修改时间较晚的内容为准，其他登录此账号的设备也能'
-          '看到这些记录。取消后将暂停自动同步。';
+      content = '上次首次同步未完成，是否继续上传全部记录？冲突以较晚修改为准。取消则暂停自动同步。';
     } else if (info.pendingCommits > 0) {
       content =
-          '本机有 ${info.pendingCommits} 条待上传记录。云端为空，将上传本机全部学习'
-          '记录。同步后，同一条记录以修改时间较晚的内容为准，其他登录此账号的设备'
-          '也能看到这些记录。取消后将暂停自动同步。';
+          '本机有 ${info.pendingCommits} 条待上传记录，是否上传并同步？冲突以较晚修改为准。取消则暂停自动同步。';
     } else {
-      content =
-          '本机已有学习记录，云端为空，将上传本机全部学习记录。同步后，同一条记录'
-          '以修改时间较晚的内容为准，其他登录此账号的设备也能看到这些记录。'
-          '取消后将暂停自动同步。';
+      content = '云端为空，是否上传本机全部记录？冲突以较晚修改为准。取消则暂停自动同步。';
     }
     final confirmed = await confirmZhixin(
       context: context,
@@ -108,7 +98,7 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
 
 String syncResultNotice(SyncResult? result) => result == null
     ? '已取消同步'
-    : '同步完成，拉取 ${result.pulledCommits} 条记录，推送 ${result.pushedCommits} 条记录，上传 ${result.uploadedAssets} 个附件，下载 ${result.downloadedAssets} 个附件。';
+    : '同步完成：拉取 ${result.pulledCommits} 条、推送 ${result.pushedCommits} 条，上传附件 ${result.uploadedAssets} 个、下载 ${result.downloadedAssets} 个。';
 
 Future<bool> confirmEnableAutoSync(
   BuildContext context, {
@@ -118,8 +108,7 @@ Future<bool> confirmEnableAutoSync(
     context: context,
     title: '开启自动同步',
     content: Text(
-      '开启之后，本机写入会在后台推送到${accountLabel.isEmpty ? '当前账号' : ' $accountLabel 对应的账号'}；'
-      '首次同步时，如果本机已有记录，会先请你确认上传或备份后接收云端记录。',
+      '开启后将自动向${accountLabel.isEmpty ? '当前账号' : ' $accountLabel '}同步改动；若本机已有记录，首次会先请你确认。',
     ),
     confirmLabel: '开启',
   );
@@ -168,14 +157,14 @@ class _DeviceAliasDialogState extends State<_DeviceAliasDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('别名用来在提交来源与设备列表里区分这台设备，不影响同步，也不改写已经推送的记录。'),
+          const Text('用于在设备列表中区分本机，不修改已同步记录。'),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
             control: .managed(controller: _alias),
             autofocus: true,
             maxLength: 64,
             label: const Text('设备名'),
-            description: const Text('0–64 个字符，留空表示清除别名。'),
+            description: const Text('最多 64 个字符，留空即清除。'),
             onSubmit: (_) => _submit(),
           ),
         ],

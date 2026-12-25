@@ -182,7 +182,7 @@ void main() {
     await tester.enterText(fields().at(1), '111111');
     await tapButton(tester, '登录');
     await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 150);
-    expect(find.textContaining('本机记录没有改动'), findsOneWidget);
+    expect(find.textContaining('请检查邮箱与网络后重新获取验证码'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -196,8 +196,8 @@ void main() {
     await tester.enterText(fields().at(0), registered);
     client.offline = true;
     await tapButton(tester, '获取验证码');
-    await waitFor(tester, find.textContaining('本机记录没有改动'), rounds: 150);
-    expect(find.textContaining('无法连接服务端'), findsOneWidget);
+    await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 150);
+    expect(find.textContaining('请检查邮箱、密码与网络后重试'), findsOneWidget);
     expect(
       tester.widget<EditableText>(fields().at(0)).controller.text,
       registered,

@@ -365,8 +365,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           stack,
           action: action ?? '查找记录',
           kind: kind ?? 'search',
-          kept: '已经保存的记录没有改动',
-          next: next,
+          next: next ?? retryNext,
           loadingMore: loadingMore,
         );
       }
@@ -534,9 +533,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       fetch: (offset) => _fetchPage(
         query,
         offset,
-        action: _semanticKeywordOnly ? '合并关键词找到的结果' : '合并按意思找到的结果',
+        action: _semanticKeywordOnly ? '合并关键词结果' : '合并语义结果',
         kind: 'search_fusion',
-        next: '可以再按一次“按意思找”',
+        next: '可重试“按意思找”',
       ),
     );
   }
@@ -581,7 +580,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           stack,
           action: '读取这条记录',
           kind: 'records_search_record_read',
-          kept: '这条记录没有改动',
           next: retryAgain,
         ),
       );
@@ -606,21 +604,19 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
 
   /// 一条状态行，说明语义这一步正在做什么、为什么没有补充结果。
   String? get _semanticStatus {
-    if (_semanticLoading) return '正在检索…';
-    if (_semanticFailed) return '检索索引没有完成，下面是原文与关键词结果';
+    if (_semanticLoading) return '正在按意思查找…';
+    if (_semanticFailed) return '语义查找未完成，当前显示文字匹配结果';
     if (_semanticTextFailure != IndexFailure.none) {
-      return '只按语义查找：全文这一路这次没有完成，可以再按一次“按意思找”';
+      return '文字匹配未完成，当前仅显示语义结果';
     }
-    if (_semanticEmptyIndex) return '检索索引还没有内容，暂时按原文与关键词查找';
+    if (_semanticEmptyIndex) return '暂无语义数据，当前显示文字匹配结果';
     if (_semanticKeywordOnly) {
-      // 查询向量没算出来与向量集合这一份没读出来是两回事：前者看网络与凭据，
-      // 后者看索引本身，状态行分开说，不把两种原因混成一句。
       if (_semanticVectorFailure != IndexFailure.none) {
-        return '只按关键词查找：向量索引这一份这次没有读完，可以再按一次“按意思找”';
+        return '本地语义数据读取未完成，当前仅按关键词查找';
       }
-      return '只按关键词查找：这次没有取到查询向量，可以再按一次“按意思找”';
+      return '语义服务暂不可用，当前仅按关键词查找';
     }
-    if (_semanticAttempted && _semanticHits.isEmpty) return '索引里没有其他相关的记录';
+    if (_semanticAttempted && _semanticHits.isEmpty) return '未找到其他相关记录';
     return null;
   }
 
@@ -727,8 +723,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
               ? '${widget.range.label}里没有找到‘$_appliedQuery’'
               : '${widget.range.label}里没有找到符合条件的内容',
           description: scoped
-              ? '当前只在$_scopeLabel里查找；可以清除筛选，回到本机全部记录再试。'
-              : (hasQuery ? '可以换一段原句，或换几个关键词再试。' : null),
+              ? '当前范围：$_scopeLabel。'
+              : (hasQuery ? '可换用原句或更短的关键词。' : null),
           action: scoped
               ? forui.FButton(
                   variant: forui.FButtonVariant.secondary,
@@ -753,17 +749,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         SearchRange.discussions => _discussionTile(context, entry),
         _ => _questionTile(context, entry),
       },
-      trailing: _semanticHits.isEmpty
-          ? null
-          : Padding(
-              padding: EdgeInsets.only(top: theme.space.xs),
-              child: Center(
-                child: Text(
-                  '按意思查找最多读取前 ${SearchService.fusionWindow} 条本地候选。',
-                  style: theme.text.bodySmall,
-                ),
-              ),
-            ),
     );
   }
 
@@ -783,8 +768,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           SizedBox(width: theme.space.xs),
           Expanded(
             child: Text(
-              '已加入 ${AppScope.of(context).broughtSources.length} 条来源，'
-              '只对下一次回答有效。',
+              '已加入 ${AppScope.of(context).broughtSources.length} 条来源（仅下次回答有效）',
               style: theme.text.bodySmall,
             ),
           ),
@@ -821,7 +805,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         if (!configured)
           Padding(
             padding: EdgeInsets.only(top: theme.space.xs),
-            child: Text('配置语义索引后可以按意思找', style: theme.text.bodySmall),
+            child: Text('配置语义服务后可用', style: theme.text.bodySmall),
           ),
         if (status != null)
           Padding(
@@ -980,7 +964,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           ),
         if (conversationId != null)
           ZhixinContextAction(
-            label: '改归属',
+            label: '改标签',
             icon: FLucideIcons.folderInput,
             onSelected: () => _changeGoal(entry),
           ),
@@ -1048,7 +1032,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
 
   /// 一条题目命中：题干、标签与下次复习日期，右侧掌握度四格与文字。
   ///
-  /// 点按进入题目页；长按与左右滑保留继续作答、复查、改归属与清空等现有动作。
+  /// 点按进入题目页；长按与左右滑保留继续作答、重做、改标签与清空等现有动作。
   Widget _questionTile(BuildContext context, SearchEntry entry) {
     final theme = context.zhixin;
     final questionHit = entry.hits
@@ -1124,7 +1108,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             answers.isNotEmpty &&
             widget.onOpenFreshAttempt != null)
           ZhixinContextAction(
-            label: '复查（先不看上次）',
+            label: '重做',
             icon: FLucideIcons.rotateCcw,
             onSelected: () => _openFreshAttempt(entry),
           ),
@@ -1136,7 +1120,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           ),
         if (conversationId != null)
           ZhixinContextAction(
-            label: '改归属',
+            label: '改标签',
             icon: FLucideIcons.folderInput,
             onSelected: () => _changeGoal(entry),
           ),

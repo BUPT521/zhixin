@@ -15,7 +15,6 @@ Future<QuickCreateKind?> showQuickCreateSheet(BuildContext context) {
   return showZhixinSheet<QuickCreateKind>(
     context: context,
     title: '新建',
-    subtitle: '新建一份材料、一条讨论或一道题目。',
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(
@@ -31,7 +30,7 @@ Future<QuickCreateKind?> showQuickCreateSheet(BuildContext context) {
               key: const ValueKey('quick-create-discussion'),
               icon: FLucideIcons.messageSquarePlus,
               title: '新建讨论',
-              subtitle: '从一个问题开始，可以附带图片与文件',
+              subtitle: '从一个问题开始，可附带图片与文件',
               onPress: () =>
                   Navigator.of(sheet).pop(QuickCreateKind.discussion),
             ),
@@ -39,7 +38,7 @@ Future<QuickCreateKind?> showQuickCreateSheet(BuildContext context) {
               key: const ValueKey('quick-create-question'),
               icon: FLucideIcons.squarePen,
               title: '新建题目',
-              subtitle: '写下题干或添加题图，保存后进入学习',
+              subtitle: '写下题干或添加题图',
               onPress: () => Navigator.of(sheet).pop(QuickCreateKind.question),
             ),
           ],

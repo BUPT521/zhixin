@@ -274,6 +274,26 @@ class _SearchTopBar extends StatelessWidget {
                   size: forui.FButtonSizeVariant.sm,
                   mainAxisSize: MainAxisSize.min,
                   onPress: onCancel,
+                  style: forui.FButtonStyleDelta.delta(
+                    decoration: .delta([
+                      .all(const forui.DecorationDelta.value(BoxDecoration())),
+                    ]),
+                    contentStyle: .delta(
+                      padding: const .value(
+                        EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      textStyle: .delta([
+                        .all(
+                          forui.TextStyleDelta.value(
+                            theme.text.control.copyWith(
+                              fontWeight: FontWeight.w500,
+                              color: theme.colors.primary,
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
                   child: const Text('取消'),
                 ),
               ],
@@ -309,8 +329,8 @@ class _RangeBar extends StatelessWidget {
   );
 }
 
-const searchFailureText = '查找没有完成，可以再试一次。';
-const searchPageFailureText = '继续读取查找结果没有完成，已显示的结果仍然保留。';
+const searchFailureText = '查找失败，请重试。';
+const searchPageFailureText = '加载下一页失败，已保留当前结果。';
 
 /// 一次查找失败时的说明：首查与翻页两种说法、诊断类型与保留范围只在这里拼。
 ///
@@ -324,7 +344,7 @@ String describeSearchFailure(
   StackTrace stack, {
   required String action,
   required String kind,
-  required String kept,
+  String? kept,
   String? next = retryNext,
   bool loadingMore = false,
 }) => describeFailure(

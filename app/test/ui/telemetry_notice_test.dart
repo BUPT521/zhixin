@@ -59,7 +59,8 @@ void main() {
     await openApp(tester);
     expect(find.text('关于使用统计与诊断'), findsOneWidget);
     expect(find.textContaining('不含学习内容'), findsOneWidget);
-    expect(find.textContaining('随机安装标识'), findsOneWidget);
+    expect(find.textContaining('匿名活跃信息'), findsOneWidget);
+    expect(find.textContaining('不关联账号'), findsOneWidget);
 
     await tester.tap(find.text('保持关闭'));
     await tester.pumpAndSettle();

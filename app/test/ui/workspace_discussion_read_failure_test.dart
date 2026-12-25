@@ -88,8 +88,7 @@ void main() {
     // 首读失败不再停在骨架屏：说明里写清哪一步没有完成、已有内容是否还在。
     await waitFor(tester, find.textContaining('读取这条讨论没有完成'));
     await settle(tester);
-    expect(find.textContaining('已经保存的消息没有改动'), findsOneWidget);
-    expect(find.textContaining('可以点重试再读一次'), findsOneWidget);
+    expect(find.text('读取这条讨论没有完成，请重试。'), findsOneWidget);
     expect(find.byType(forui.FCircularProgress), findsNothing);
     expect(fake.watches, 1);
 

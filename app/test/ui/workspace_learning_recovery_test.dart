@@ -43,7 +43,7 @@ void main() {
     // 题目不存在：说明里写清哪一步没有完成与可以再读一次，不再是空骨架。
     await waitFor(tester, find.textContaining('未找到这道题'));
     expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.textContaining('可以点重试再读一次'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     final retry = find.text('重试');
     expect(retry, findsOneWidget);
 
@@ -74,7 +74,7 @@ void main() {
     await tester.enterText(draftField(), '写完了准备提交');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
 
     // 写库失败：答案留在订正页上，说明旁边给重试确认，不回到草稿。
@@ -89,7 +89,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitFor(tester, find.textContaining('记录这次作答没有完成'));
     await settle(tester);
-    expect(find.textContaining('答案还留在订正页上'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(find.text('我的作答'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('learning-retry-confirm')),
@@ -162,7 +162,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('learning-hint-button')));
     await waitFor(tester, find.text('登录后使用模型'));
     await settle(tester);
-    expect(find.text('重试这次回答'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
 
     await tester.ensureVisible(find.text('登录后使用模型'));
     await tester.tap(find.text('登录后使用模型'));

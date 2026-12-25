@@ -104,7 +104,6 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
           stack,
           action: '读取这张图片',
           kind: 'question_crop_read',
-          kept: '原图还在',
           next: '可以重新拍一张或换一张',
         ),
       );
@@ -196,9 +195,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  widget.allowRetake
-                      ? '拖动四角框住一道题，框外的部分不会保存；拍糊了点底栏的重拍。'
-                      : '拖动四角框住一道题，框外的部分不会保存。',
+                  widget.allowRetake ? '拖动四角框住一道题，拍糊了可点重拍。' : '拖动四角框住一道题。',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),

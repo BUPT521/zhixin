@@ -202,7 +202,7 @@ void main() {
 
     // 讨论页签：说明写明保留状态与下一步，重试就在同一张说明里。
     await pumpUntil(tester, find.textContaining('读取学习库讨论没有完成'));
-    expect(find.textContaining('当前筛选和已经读出的内容保持不变'), findsOneWidget);
+    expect(find.text('读取学习库讨论没有完成，请重试。'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '重试'), findsOneWidget);
 
     // 题目页签与材料页签各有一份说明，文案按各自的动作写。
@@ -210,7 +210,7 @@ void main() {
     await pumpUntil(tester, find.textContaining('读取学习库题目没有完成'));
     await selectTab(tester, recordsTabMaterials);
     await pumpUntil(tester, find.textContaining('读取材料列表没有完成'));
-    expect(find.textContaining('已有的材料没有改动'), findsOneWidget);
+    expect(find.text('读取材料列表没有完成，请重试。'), findsOneWidget);
 
     // 恢复真实服务，三个页签各自重试一次，内容都读回来。
     replaceServices(
@@ -302,8 +302,7 @@ void main() {
       await settleFrames(tester, scope, rounds: 4);
       await tester.pump(const Duration(milliseconds: 200));
     }
-    expect(find.textContaining('读取更多讨论没有完成'), findsOneWidget);
-    expect(find.textContaining('已经读出的内容保持不变'), findsOneWidget);
+    expect(find.text('读取更多讨论没有完成，请重试。'), findsOneWidget);
     expect(find.text('读取更早的讨论'), findsNothing);
     expect(rowCount(), rowsBefore, reason: '翻页失败不改已经读出的行');
     expect(find.text('分页讨论 01'), findsNothing);
@@ -390,8 +389,7 @@ void main() {
     await tester.enterText(field, '甲');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
-    expect(find.textContaining('查找记录没有完成'), findsOneWidget);
-    expect(find.textContaining('已经保存的记录没有改动'), findsOneWidget);
+    expect(find.text('查找记录没有完成，请重试。'), findsOneWidget);
 
     // 点重试：按当前关键词重查，这次读到结果。
     await tester.tap(find.widgetWithText(forui.FButton, '重试'));
@@ -405,7 +403,7 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
     expect(find.textContaining('题目里没有找到‘乙’'), findsOneWidget);
-    expect(find.text('可以换一段原句，或换几个关键词再试。'), findsOneWidget);
+    expect(find.text('可换用原句或更短的关键词。'), findsOneWidget);
     await tester.tap(find.text('清除查询'));
     await tester.pumpAndSettle();
     expect(find.text('输入要查找的文字'), findsOneWidget);
@@ -466,7 +464,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('清空记录'));
     await settle(tester);
-    expect(find.textContaining('可以在“我的 → 回收站”还原'), findsOneWidget);
+    expect(find.textContaining('可在“我的 → 回收站”还原'), findsOneWidget);
     await tester.tap(
       find.descendant(
         of: find.byType(forui.FDialog),

@@ -147,7 +147,7 @@ void main() {
     await openSettingsFromHome(tester);
 
     expect(find.text('系统通知未开启'), findsOneWidget);
-    expect(find.textContaining('不开启也能在对话中查看回答'), findsOneWidget);
+    expect(find.text('前往系统设置开启'), findsOneWidget);
     await tester.tap(find.text('系统通知未开启'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -167,7 +167,7 @@ void main() {
     await openSettingsFromHome(tester);
 
     expect(find.text('实时更新（流体云）'), findsOneWidget);
-    expect(find.textContaining('不开启仍可在通知栏查看'), findsOneWidget);
+    expect(find.text('在状态栏与流体云显示进度'), findsOneWidget);
     await tester.tap(find.text('实时更新（流体云）'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -176,7 +176,7 @@ void main() {
       1,
       reason: '动作行要真的去打开实时活动设置',
     );
-    expect(find.text('请在系统设置的通知页里打开“流体云显示实时活动”'), findsOneWidget);
+    expect(find.text('请在系统设置的通知页中开启实时更新'), findsOneWidget);
     await clearToasts(tester);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

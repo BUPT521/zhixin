@@ -280,7 +280,7 @@ void main() {
     await pushMemoryPage(tester);
     await tester.longPress(find.text('过期的困难记忆'));
     await settle(tester);
-    await tester.tap(find.text('恢复（延长有效期）'));
+    await tester.tap(find.text('延长有效期'));
     await settle(tester);
     await tester.tap(find.text('确定'));
     await waitForReceipt(tester);
@@ -312,7 +312,7 @@ void main() {
 
     await tester.longPress(find.text('过期的困难记忆'));
     await settle(tester);
-    await tester.tap(find.text('恢复（延长有效期）'));
+    await tester.tap(find.text('延长有效期'));
     await settle(tester);
     expect(find.text('选择日期'), findsOneWidget);
 
@@ -342,7 +342,7 @@ void main() {
     await pushMemoryPage(tester);
 
     expect(find.textContaining('读取记忆没有完成'), findsOneWidget);
-    expect(find.textContaining('屏幕上已经显示的记忆保持不变'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(find.text('已经存下的记忆'), findsNothing);
 
     failing.failReads = false;
@@ -457,7 +457,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await waitForReceipt(tester);
     expect(find.textContaining('保存这条记忆没有完成'), findsOneWidget);
-    expect(find.textContaining('记忆没有写入'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(fieldText(tester), '新记忆');
     await tester.tap(find.text('取消'));
     await settle(tester);
@@ -472,7 +472,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await waitForReceipt(tester);
     expect(find.textContaining('修改这条记忆没有完成'), findsOneWidget);
-    expect(find.textContaining('记忆仍是修改前的内容'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(fieldText(tester), '改过的记忆');
     await tester.tap(find.text('取消'));
     await settle(tester);
@@ -486,7 +486,7 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '删除'));
     await waitForReceipt(tester);
     expect(find.textContaining('删除这条记忆没有完成'), findsOneWidget);
-    expect(find.textContaining('这条记忆还在'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(find.text('已有的记忆'), findsOneWidget);
     await clearToasts(tester);
     expect(tester.takeException(), isNull);

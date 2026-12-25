@@ -205,7 +205,7 @@ void main() {
 
     await waitFor(tester, find.text('还没有 API Key'), rounds: 200);
     expect(
-      find.textContaining('申请之后完整密钥只显示一次'),
+      find.text('密钥仅在签发时显示一次，撤销后立即失效。'),
       findsOneWidget,
       reason: '空状态说明完整密钥只显示一次',
     );

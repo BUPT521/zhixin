@@ -320,12 +320,12 @@ void main() {
     // 未知 kind：需要新版本处理的只读灰卡。
     expect(find.text('需要新版本处理'), findsOneWidget);
     expect(find.text('关联到课程'), findsOneWidget);
-    expect(find.text('这条提案需要新版本处理，当前版本只读展示。'), findsOneWidget);
+    expect(find.text('这条建议需要新版本处理，当前版本只读展示。'), findsOneWidget);
     // 未知 status：已知种类按已处理只读展示。
     expect(find.text('记忆建议'), findsOneWidget);
     expect(find.text('已处理'), findsOneWidget);
     expect(find.text('旧版本写下的一条记忆'), findsOneWidget);
-    expect(find.text('这条提案的状态无法识别，按已处理只读展示。'), findsOneWidget);
+    expect(find.text('这条建议的状态无法识别，按已处理只读展示。'), findsOneWidget);
     // 只读卡片没有任何操作入口。
     expect(find.text('收进题库'), findsNothing);
     expect(find.text('记下'), findsNothing);
@@ -693,12 +693,12 @@ void main() {
     expect(find.text('识别出 2 道题'), findsOneWidget);
     expect(find.text('《习题集》第 1 页'), findsOneWidget);
     expect(find.text('《习题集》第 2 页'), findsOneWidget);
-    expect(find.bySemanticsLabel('查看提案题图'), findsOneWidget);
+    expect(find.bySemanticsLabel('查看题图'), findsOneWidget);
 
     // 取消第二道题，只收第 1 页的那一道；连点“收进题库”只提交一次。
     await tester.tap(find.text('求极限').last);
     await tester.pump();
-    expect(find.text('已勾选 1 道，未勾选的不会收入。'), findsOneWidget);
+    expect(find.text('已选 1 道'), findsOneWidget);
     await tester.ensureVisible(find.text('收进题库'));
     await tester.tap(find.text('收进题库'));
     await tester.tap(find.text('收进题库'));
@@ -730,7 +730,7 @@ void main() {
     await reopen();
     expect(find.byType(QuestionProposalCard), findsOneWidget);
     expect(find.text('识别出 2 道题'), findsOneWidget);
-    expect(find.text('已收编 1 道，余 1 道待确认'), findsOneWidget);
+    expect(find.text('已收入 1 道，余 1 道待确认'), findsOneWidget);
     expect(find.text('《习题集》第 2 页'), findsOneWidget);
     expect(find.text('《习题集》第 1 页'), findsNothing);
 

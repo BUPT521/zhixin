@@ -182,7 +182,7 @@ class StudySurface {
   static Future<void> openPromotionSettings(BuildContext context) async {
     final opened = await _invoke<bool>('promotionSettings');
     if (opened != true && context.mounted) {
-      showToast(context, '请在系统设置的通知页里打开“流体云显示实时活动”');
+      showToast(context, '请在系统设置的通知页中开启实时更新');
     }
   }
 

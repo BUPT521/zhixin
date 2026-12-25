@@ -21,11 +21,8 @@ Future<void> showReportingNoticeIfNeeded(
     context: context,
     title: '关于使用统计与诊断',
     content: const Text(
-      '知新每天最多向服务端上报一次活跃：一个$telemetryCollected；'
-      '$telemetryDeviceActive'
-      '崩溃报告只含错误类型、分类与代码位置，不含学习内容。\n\n'
-      '采集范围、用途与保存期限见《隐私政策》；默认关闭，可以随时在'
-      '“设置 → 诊断与隐私”里打开或关闭。',
+      '默认关闭。开启后每天最多上报一次$telemetryCollected和崩溃报告（仅含错误类型与代码位置）。\n\n'
+      '详情见《隐私政策》，可随时在“设置 → 隐私与更新”中打开或关闭。',
     ),
     actions: [
       forui.FButton(

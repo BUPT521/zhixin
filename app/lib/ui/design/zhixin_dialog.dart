@@ -55,19 +55,45 @@ Future<T?> showZhixinDialog<T>({
   );
 }
 
-/// 对话框里的取消按钮：幽灵样式、靠右排在这一组的最前面，点了返回空值。
+/// 对话框里的取消按钮：透明无底色、无阴影，靠右排在这一组的最前面，点了返回空值。
 ///
 /// 确认框与输入框都用这一份，不再各写一遍 `FButton(variant: ghost)`。
 forui.FButton cancelZhixinButton(
   BuildContext context, {
   String label = '取消',
   bool enabled = true,
-}) => forui.FButton(
-  variant: forui.FButtonVariant.ghost,
-  mainAxisSize: MainAxisSize.min,
-  onPress: enabled ? () => Navigator.of(context).pop() : null,
-  child: Text(label),
-);
+}) {
+  final theme = context.zhixin;
+  final fColors = forui.FTheme.of(context).colors;
+  final baseText = theme.text.control.copyWith(
+    fontWeight: theme.text.labelLarge.fontWeight,
+    color: theme.colors.primary,
+  );
+  return forui.FButton(
+    variant: forui.FButtonVariant.ghost,
+    mainAxisSize: MainAxisSize.min,
+    onPress: enabled ? () => Navigator.of(context).pop() : null,
+    style: forui.FButtonStyleDelta.delta(
+      decoration: .delta([
+        .all(const forui.DecorationDelta.value(BoxDecoration())),
+      ]),
+      contentStyle: .delta(
+        textStyle: .delta([
+          .all(forui.TextStyleDelta.value(baseText)),
+          .exact(
+            {.disabled},
+            forui.TextStyleDelta.value(
+              baseText.copyWith(
+                color: fColors.disable(fColors.secondaryForeground),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    ),
+    child: Text(label),
+  );
+}
 
 /// 对话框里的确认按钮：主按钮，排在取消之后，点了返回真值。
 ///

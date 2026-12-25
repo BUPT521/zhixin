@@ -119,7 +119,7 @@ void main() {
     await tester.tap(find.widgetWithText(ZhixinChip, '记忆'));
     await settle(tester);
     expect(find.text('没有这一类内容'), findsOneWidget);
-    expect(find.text('换一个类型看看，或返回继续学习。'), findsOneWidget);
+    expect(find.text('换一个类型看看。'), findsOneWidget);
     expect(find.text('待删讲义'), findsNothing);
 
     // 回到“全部”时两条都在。
@@ -178,7 +178,7 @@ void main() {
 
     await openMineEntry(tester, '回收站');
     expect(find.text('带附件的讲义'), findsOneWidget);
-    expect(find.textContaining('本机缺少 1 个附件，请先从备份恢复后再还原'), findsOneWidget);
+    expect(find.textContaining('缺少 1 个附件，需先从备份恢复'), findsOneWidget);
     final restore = tester.widget<forui.FButton>(inCard('带附件的讲义', '还原'));
     expect(restore.onPress, isNull, reason: '附件不全时不能还原');
     await settle(tester);
@@ -213,7 +213,7 @@ void main() {
     await pumpBrief(tester);
 
     expect(find.textContaining('这条记录已变化，请刷新回收站'), findsOneWidget);
-    expect(find.textContaining('这条内容仍在回收站'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     final left = await tester.runAsync(() => scope!.data.trash.entries());
     expect(
       left!.map((entry) => entry.id),

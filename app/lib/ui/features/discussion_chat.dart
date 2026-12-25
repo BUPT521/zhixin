@@ -55,7 +55,7 @@ class DiscussionChat extends StatefulWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
-    this.emptyHint = '提出问题、拍一道题或导入一份材料即可开始。上方可以先选标签和材料，不选也行。',
+    this.emptyHint = '提出问题、拍一道题或导入一份材料即可开始。',
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
@@ -475,7 +475,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
               mainAxisSize: MainAxisSize.min,
               onPress: () => _controller.retry(context),
               prefix: const Icon(FLucideIcons.refreshCw),
-              child: const Text('重试这次回答'),
+              child: const Text('重试'),
             ),
         ],
       );
@@ -493,7 +493,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       actions: [
         if (recovery)
           _recoveryButtons(
-            label: failed || unfinished ? '重试这次回答' : '用模型重新回答',
+            label: failed || unfinished ? '重试' : '重新回答',
             saved: saved,
           ),
       ],
