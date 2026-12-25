@@ -1068,11 +1068,13 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final needsSpans = citationRange != null || _find.hasQuery;
     final hasPageFindMatch =
         _find.hasQuery && _find.matches.any((m) => m.pageNo == pageNo);
+    final currentMatchOnPage =
+        _find.hasQuery && _find.current?.pageNo == pageNo;
     final mdHighlight = (isMarkdownSource && needsSpans && hasContent)
         ? annotateMaterialMarkdown(
             content,
             findQuery: _find.hasQuery ? _find.query : null,
-            currentMatchOffset: _find.current?.pageNo == pageNo
+            currentMatchOffset: currentMatchOnPage
                 ? _find.current?.start
                 : null,
             citationQuote: widget.citationQuote,
@@ -1080,6 +1082,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         : null;
     final useHighlightedMarkdown =
         mdHighlight != null &&
+        (!currentMatchOnPage || mdHighlight.currentMatchHighlighted) &&
         ((hasPageFindMatch && mdHighlight.findMatchCount > 0) ||
             (!hasPageFindMatch &&
                 citationRange != null &&

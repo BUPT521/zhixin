@@ -109,10 +109,24 @@ void main() {
         currentMatchOffset: second,
       );
       expect(result.findMatchCount, 3);
+      expect(result.currentMatchHighlighted, isTrue);
       expect(
         result.markdown,
         '$_otherOpen导数$_otherClose定义与$_currentOpen导数$_currentClose应用，以及$_otherOpen导数$_otherClose几何意义。',
       );
+    });
+
+    test('当前命中位于不可展开区域而同页另有安全命中时，currentMatchHighlighted 为 false', () {
+      const source = '正文导数\n\n```\n代码导数\n```';
+      final codeOffset = source.lastIndexOf('导数');
+      final result = annotateMaterialMarkdown(
+        source,
+        findQuery: '导数',
+        currentMatchOffset: codeOffset,
+      );
+      expect(result.findMatchCount, 1);
+      expect(result.currentMatchHighlighted, isFalse);
+      expect(result.markdown, '正文$_otherOpen导数$_otherClose\n\n```\n代码导数\n```');
     });
 
     test('重叠时优先级为当前命中 > 其余命中 > 引文', () {

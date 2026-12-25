@@ -1798,6 +1798,7 @@ class _RecordsPageState extends State<RecordsPage>
       builder: (_) => _NewNoteDialog(goals: goals, initialGoalId: _goalId),
     );
     if (id == null || !mounted) return;
+    _revealMaterialKind(MaterialSourceKind.manual);
     showToast(context, '已保存笔记');
     await _openMaterial(id);
   }
@@ -1836,7 +1837,7 @@ class _RecordsPageState extends State<RecordsPage>
             ),
         ],
       );
-      await _openImportedMaterial(id);
+      await _openImportedMaterial(id, kind: first.kind);
     } catch (error, stack) {
       if (!mounted) return;
       final message = describeFailure(
@@ -1886,7 +1887,7 @@ class _RecordsPageState extends State<RecordsPage>
         goalId: selection.goalId,
         expectedEpoch: expectedEpoch,
       );
-      await _openImportedMaterial(id);
+      await _openImportedMaterial(id, kind: MaterialSourceKind.docx);
     } catch (error, stack) {
       if (!mounted) return;
       showToast(context, describeDocxImportFailure(context, error, stack));
@@ -1941,7 +1942,10 @@ class _RecordsPageState extends State<RecordsPage>
       );
       if (!mounted) return;
       showToast(context, '已导入 ${parsed.pageCount} 页 PDF');
-      await _openImportedMaterial(parsed.materialId);
+      await _openImportedMaterial(
+        parsed.materialId,
+        kind: MaterialSourceKind.pdf,
+      );
     } on UserFailure catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
@@ -2006,7 +2010,9 @@ class _RecordsPageState extends State<RecordsPage>
         goalId: choice.goalId,
         expectedEpoch: epoch,
       );
-      if (mounted) await _openImportedMaterial(id);
+      if (mounted) {
+        await _openImportedMaterial(id, kind: MaterialSourceKind.text);
+      }
     } catch (error, stack) {
       if (mounted) {
         showToast(
@@ -2072,7 +2078,7 @@ class _RecordsPageState extends State<RecordsPage>
       );
       if (!mounted) return;
       showToast(context, '已导入 ${document.pages.length} 页 PPT');
-      await _openImportedMaterial(id);
+      await _openImportedMaterial(id, kind: MaterialSourceKind.pptx);
     } on UserFailure catch (error) {
       if (!mounted) return;
       showToast(context, error.message);
@@ -2097,9 +2103,20 @@ class _RecordsPageState extends State<RecordsPage>
     }
   }
 
-  /// 打开刚导入的材料；列表由订阅刷新，返回之后不再重读。
-  Future<void> _openImportedMaterial(String id) async {
+  void _revealMaterialKind(MaterialSourceKind kind) {
+    if (_materialFilter != _MaterialTypeFilter.all &&
+        !_materialFilter.matchesKind(kind)) {
+      setState(() => _materialFilter = _MaterialTypeFilter.all);
+    }
+  }
+
+  /// 打开刚导入的材料；列表由订阅刷新，若当前类型筛选会隐藏它则自动回到全部。
+  Future<void> _openImportedMaterial(
+    String id, {
+    MaterialSourceKind? kind,
+  }) async {
     if (!mounted) return;
+    if (kind != null) _revealMaterialKind(kind);
     await _openMaterial(id);
   }
 
@@ -2426,11 +2443,13 @@ enum _MaterialTypeFilter {
   final String label;
   final String keyName;
 
-  bool matches(Material material) => switch (this) {
+  bool matches(Material material) => matchesKind(material.sourceKind);
+
+  bool matchesKind(MaterialSourceKind kind) => switch (this) {
     all => true,
-    note => material.sourceKind == MaterialSourceKind.manual,
-    pdf => material.sourceKind == MaterialSourceKind.pdf,
-    doc => switch (material.sourceKind) {
+    note => kind == MaterialSourceKind.manual,
+    pdf => kind == MaterialSourceKind.pdf,
+    doc => switch (kind) {
       MaterialSourceKind.docx ||
       MaterialSourceKind.pptx ||
       MaterialSourceKind.markdown ||

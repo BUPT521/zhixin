@@ -131,17 +131,20 @@ final List<InlinePattern> zhixinMaterialHighlightPatterns =
 /// [annotateMaterialMarkdown] 的标注结果。
 ///
 /// [findMatchCount] 只统计在安全 Markdown 正文中实际加上查找高亮的命中次数；
+/// [currentMatchHighlighted] 表示当前聚焦的查找命中是否在安全正文里实际加上了高亮；
 /// [citationHighlighted] 表示引文是否在安全正文里实际加上了引用底纹（如果引文
 /// 仅位于代码、公式等跳过区域，或被查找命中完全覆盖，则为 `false`）。
 class MaterialHighlightResult {
   const MaterialHighlightResult({
     required this.markdown,
     required this.findMatchCount,
+    required this.currentMatchHighlighted,
     required this.citationHighlighted,
   });
 
   final String markdown;
   final int findMatchCount;
+  final bool currentMatchHighlighted;
   final bool citationHighlighted;
 }
 
@@ -172,6 +175,7 @@ MaterialHighlightResult annotateMaterialMarkdown(
     return MaterialHighlightResult(
       markdown: clean,
       findMatchCount: 0,
+      currentMatchHighlighted: false,
       citationHighlighted: false,
     );
   }
@@ -216,6 +220,7 @@ MaterialHighlightResult annotateMaterialMarkdown(
     return MaterialHighlightResult(
       markdown: clean,
       findMatchCount: 0,
+      currentMatchHighlighted: false,
       citationHighlighted: false,
     );
   }
@@ -334,6 +339,7 @@ MaterialHighlightResult _applyHighlights(
   if (minStart > 0) buffer.write(source.substring(0, minStart));
 
   final highlightedFinds = <int>{};
+  var currentMatchHighlighted = false;
   var citationHighlighted = false;
   var unsafeCursor = 0;
 
@@ -372,6 +378,9 @@ MaterialHighlightResult _applyHighlights(
       if (pendingKind == _HighlightKind.citation) {
         citationHighlighted = true;
       } else {
+        if (pendingKind == _HighlightKind.currentFind) {
+          currentMatchHighlighted = true;
+        }
         highlightedFinds.addAll(pendingFinds);
       }
     }
@@ -433,6 +442,7 @@ MaterialHighlightResult _applyHighlights(
   return MaterialHighlightResult(
     markdown: buffer.toString(),
     findMatchCount: highlightedFinds.length,
+    currentMatchHighlighted: currentMatchHighlighted,
     citationHighlighted: citationHighlighted,
   );
 }

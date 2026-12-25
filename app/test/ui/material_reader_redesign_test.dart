@@ -9,6 +9,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/features/material_page_widgets.dart';
 import 'package:zhixin/ui/features/material_pdf_view.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
@@ -319,7 +320,7 @@ void main() {
         '若函数在点 x₀ 的某邻域内有定义，且差商极限存在，则称函数在该点可导。\n\n'
         '<table><thead><tr><th>函数</th><th>导数</th></tr></thead>'
         '<tbody><tr><td>x²</td><td>2x</td></tr></tbody></table>\n\n'
-        '```dart\nfinal onlyInCode = 42;\n```\n\n'
+        '```dart\nfinal onlyInCode = 42;\n// 邻域内\n```\n\n'
         r'$$f^{\prime}(x) = 2x$$';
     await tester.runAsync(() async {
       pdfId = await scope!.library.material.importMaterial(
@@ -395,13 +396,43 @@ void main() {
     );
     await tester.enterText(findField, '邻域内');
     await tester.testTextInput.receiveAction(TextInputAction.search);
-    await pumpUntil(tester, find.text('第 1 处 / 共 1 处'));
+    await pumpUntil(tester, find.text('第 1 处 / 共 2 处'));
     expect(
       find.byKey(const ValueKey('material-page-markdown-1')),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('material-page-content-1')), findsNothing);
     expect(hasSpanColor(colors.attentionContainer), isTrue);
+
+    // 等 ExpandReveal 展开动画落定后再点“下一处”。
+    await tester.pumpAndSettle();
+    // 切到第 2 处（位于围栏代码块内）时退回纯文本高亮，确保当前命中仍清晰可见。
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinIconButton && widget.tooltip == '下一处',
+      ),
+    );
+    await pumpUntil(tester, find.text('第 2 处 / 共 2 处'));
+    await pumpUntil(
+      tester,
+      find.byKey(const ValueKey('material-page-content-1')),
+    );
+    expect(
+      find.byKey(const ValueKey('material-page-markdown-1')),
+      findsNothing,
+    );
+    final codeMatchPlain = tester.widget<Text>(
+      find.byKey(const ValueKey('material-page-content-1')),
+    );
+    expect(
+      (codeMatchPlain.textSpan as TextSpan).children!.any(
+        (span) =>
+            span is TextSpan &&
+            span.text == '邻域内' &&
+            span.style?.backgroundColor == colors.attentionContainer,
+      ),
+      isTrue,
+    );
 
     // 查找词只出现在围栏代码块内时，退回纯文本高亮，确保命中仍可见。
     await tester.enterText(findField, 'onlyInCode');

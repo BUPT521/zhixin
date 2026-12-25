@@ -402,7 +402,39 @@ void main() {
       await pumpUntil(tester, find.text('随机变量讲义'));
       expect(find.text('纯文本讲义'), findsOneWidget);
       expect(find.text('其他标签PDF'), findsNothing);
+
+      // 筛选到 PDF 时新建笔记，返回列表后自动回到“全部”以免新建项被隐藏。
+      await tester.tap(
+        find.byKey(const ValueKey('records-material-filter-pdf')),
+      );
+      await finishTransition(tester);
+      await tester.tap(find.byKey(const ValueKey('records-add-entry')));
+      await finishTransition(tester);
+      await tester.tap(find.byKey(const ValueKey('material-new-note')));
+      await pumpUntil(tester, find.byKey(const ValueKey('note-title-field')));
+      await finishTransition(tester);
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('note-title-field')),
+          matching: editableFields(),
+        ),
+        '新建复盘笔记',
+      );
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('note-content-field')),
+          matching: editableFields(),
+        ),
+        '记录导数易错点。',
+      );
+      await tester.tap(find.text('保存'));
+      await pumpUntil(tester, find.byType(MaterialDetailPage));
+      await tester.binding.handlePopRoute();
+      await finishTransition(tester);
+      await pumpUntil(tester, find.text('新建复盘笔记'));
+      expect(find.text('随机变量讲义'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await clearToasts(tester);
     });
 
     testWidgets('材料与笔记导入面板按创作与文件分组并带图标，保留既有键值', (tester) async {
