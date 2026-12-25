@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../data/backup/data_package_service.dart';
+import '../data/cloud/server_client.dart';
 import '../domain/models/server_models.dart';
 import '../domain/rules/package_budget.dart';
 import '../domain/rules/schema_version.dart';
@@ -14,7 +15,7 @@ import 'account_service.dart';
 /// 云端整库备份：将 `.zhixin.zip` 本地导出包上传至服务端、列出、下载与删除。
 ///
 /// 上传与下载都不把整包读进内存：上传先分块算哈希再从文件流发送，下载边收边写
-/// 临时文件并在流上核对校验值。临时文件在成功与失败路径上都会删除。
+/// 临时文件并在流上核对校验值。大包中断时保留快照供用户选择续传。
 class CloudBackupService {
   CloudBackupService({
     required this.account,
@@ -37,15 +38,59 @@ class CloudBackupService {
       account.call((client, token) => client.backupList(token));
 
   /// 上传当前空间整库 `.zhixin.zip` 备份：先导出本地包，再按文件流上传。
-  Future<ServerBackup> upload() async {
+  Directory get _parts => Directory(p.join(filesDir, '.sync-transfer'));
+  File get _pending => File(p.join(_parts.path, 'backup.zip'));
+  File get _pendingHash => File(p.join(_parts.path, 'backup.sha256'));
+  Future<void> _clearPending() async {
+    await _deleteQuietly(_pending);
+    await _deleteQuietly(_pendingHash);
+  }
+
+  Future<bool> hasPendingUpload() async {
+    if (!await _pending.exists()) return false;
+    if (!await _pendingHash.exists() ||
+        (await _pending.lastModified()).isBefore(
+          clock().subtract(const Duration(hours: 2)),
+        )) {
+      if (!_activePaths.contains(_pathKey(_pending.path))) {
+        await _clearPending();
+      }
+      return false;
+    }
+    return true;
+  }
+
+  Future<ServerBackup> upload({bool resume = false}) async {
+    final epoch = account.identityEpoch;
     await _sweepTemporaryFiles();
-    final file = File(_temporaryPath('cloud_backup'));
+    var file = File(_temporaryPath('cloud_backup'));
+    final lock = _pathKey(_pending.path);
+    if (!_activePaths.add(lock)) throw StateError('正在上传备份');
     final key = _pathKey(file.path);
     _activePaths.add(key);
     try {
-      await packages.exportPackageTo(file.path);
-      final sha = await _sha256OfFile(file);
-      return await account.call(
+      final String sha;
+      if (resume) {
+        if (!await hasPendingUpload()) throw StateError('上次的备份已经过期，请重新上传当前数据');
+        file = _pending;
+        sha = await _sha256OfFile(file);
+        if (await _pendingHash.readAsString() != sha) {
+          await _clearPending();
+          throw const FormatException('暂存的备份已损坏，请重新上传当前数据');
+        }
+      } else {
+        await packages.exportPackageTo(file.path);
+        sha = await _sha256OfFile(file);
+        await _clearPending();
+        if (await file.length() > ServerClient.resumableUploadThreshold) {
+          await _parts.create(recursive: true);
+          await _pendingHash.writeAsString(sha, flush: true);
+          file = await file.rename(_pending.path);
+        }
+      }
+      final bytes = await file.length();
+      if (epoch != account.identityEpoch) throw StateError('账号已变化，请重新备份');
+      final result = await account.call(
         (client, token) => client.backupUpload(
           token,
           file: file,
@@ -54,14 +99,26 @@ class CloudBackupService {
           deviceName: account.deviceName,
         ),
       );
+      if (result.sha256 != sha ||
+          result.size != bytes ||
+          result.schemaVersion != zhixinSchemaVersion ||
+          result.id.isEmpty) {
+        throw const FormatException('云端备份回执与本机文件不一致');
+      }
+      if (file.path == _pending.path) await _clearPending();
+      return result;
     } finally {
-      await _deleteQuietly(file);
+      _activePaths.remove(lock);
+      if (file.path != _pending.path) await _deleteQuietly(file);
       _activePaths.remove(key);
     }
   }
 
   /// 下载一份备份到临时文件，边收边核对校验值，超过本机接收上限时提前停下。
-  Future<File> download(String id) async {
+  Future<File> download(String id, {ServerBackup? expected}) async {
+    if (expected != null && expected.id != id) {
+      throw const FormatException("备份编号不匹配");
+    }
     await _sweepTemporaryFiles();
     final file = File(_temporaryPath('cloud_download'));
     final key = _pathKey(file.path);
@@ -73,6 +130,8 @@ class CloudBackupService {
           id,
           file,
           maxBytes: dataPackageMaxBytes,
+          expected: expected,
+          resumeDir: _parts,
         ),
       );
       return file;

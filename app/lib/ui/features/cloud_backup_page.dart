@@ -37,6 +37,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
   List<ServerBackup>? _backups;
   bool _signedIn = false;
   bool _loading = true;
+  bool _pendingUpload = false;
   bool _busy = false;
 
   /// 正在做的一步；一次长时间的下载、校验或上传期间留在页面上。
@@ -102,10 +103,12 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       }
       signedIn = true;
       final backups = await scope.accountServices.backups.list();
+      final pending = await scope.accountServices.backups.hasPendingUpload();
       if (!mounted) return;
       setState(() {
         _signedIn = true;
         _backups = backups;
+        _pendingUpload = pending;
         _loading = false;
         _retry = null;
         _notice = null;
@@ -166,19 +169,22 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
 
   /// 上传前先做一次完整性检查：上传的字节与“备份数据”生成的是同一份快照，
   /// 发现不一致时先说明，再由用户决定是否继续（方案 3.10）。
-  Future<void> _upload() async {
+  Future<void> _upload({bool resume = false}) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      _setProgress('正在生成并上传整库备份…');
+      _setProgress(resume ? '正在续传上次的备份…' : '正在生成并上传整库备份…');
       final backup = await AppScope.of(context).accountServices.backups
-          .upload();
+          .upload(resume: resume);
       _report(
         '已上传备份：${formatBytes(backup.size)}'
         '${backup.createdAt == null ? '' : '，${shortTime(backup.createdAt!)}'}',
       );
       await _load(completedAction: '备份已上传，无需重复上传');
     } catch (error, stack) {
+      if (!mounted) return;
+      _pendingUpload = await AppScope.of(context).accountServices.backups
+          .hasPendingUpload();
       if (!mounted) return;
       _fail(
         describeFailure(
@@ -188,9 +194,9 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           action: '上传云端备份',
           kind: 'cloud_backup_upload',
           kept: '本机数据与已有备份没有改动',
-          next: '点“重试”重新上传当前数据',
+          next: _pendingUpload ? '点“重试”续传上次的快照，不包含之后的修改' : '点“重试”重新上传当前数据',
         ),
-        retry: _upload,
+        retry: () => _upload(resume: _pendingUpload),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -204,7 +210,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     File? package;
     try {
       package = await AppScope.of(context).accountServices.backups
-          .download(backup.id);
+          .download(backup.id, expected: backup);
       if (!mounted) return;
       _setProgress('正在校验云端备份…');
       final message = await runPackageRestore(
@@ -394,6 +400,17 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
                   status: _progress ?? (_busy ? '正在处理，请稍候…' : null),
                 ),
                 SizedBox(height: theme.space.md),
+                if (_pendingUpload) ...[
+                  Text(
+                    '上次的快照尚未传完。续传不包含之后的修改，上传当前数据会丢弃旧快照。',
+                    style: theme.text.bodySmall,
+                  ),
+                  forui.FButton(
+                    onPress: _busy ? null : () => _upload(resume: true),
+                    child: const Text('续传上次的备份'),
+                  ),
+                  SizedBox(height: theme.space.md),
+                ],
                 Align(
                   alignment: Alignment.centerLeft,
                   child: forui.FButton(

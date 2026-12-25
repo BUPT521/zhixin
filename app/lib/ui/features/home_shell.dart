@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show MethodChannel;
+
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -62,6 +64,22 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final ScrollToTopController _scrollToTop = ScrollToTopController();
   final BackdropKey _backdropKey = BackdropKey();
   Timer? _preloadTimer;
+  Timer? _cloudTimer;
+  static const _network = MethodChannel('com.zhixin.app/network');
+  int _idleTicks = 0;
+  void _activity(PointerEvent event) {
+    if (event is PointerDownEvent) _idleTicks = 0;
+  }
+
+  void _watchCloud() {
+    _cloudTimer?.cancel();
+    _idleTicks = 0;
+    _cloudTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (!mounted) return;
+      _idleTicks++;
+      if (_idleTicks <= 6 || _idleTicks % 3 == 0) _refreshCloud();
+    });
+  }
 
   /// 系统分享与分屏拖拽通道：读取冷启动分享并在运行期接收新分享与拖拽，弹窗不重叠。
   late final _shareChannel = ShareIntakeChannel(onShare: _enqueueShare);
@@ -102,6 +120,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.pointerRouter.addGlobalRoute(_activity);
+    _network.setMethodCallHandler((call) async {
+      if (mounted &&
+          call.method == 'online' &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _refreshCloud(online: true);
+      }
+    });
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _watchCloud();
+    }
     _shareChannel.dragActive.addListener(_onDragActiveChanged);
     unawaited(_shareChannel.attach());
   }
@@ -167,6 +196,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    WidgetsBinding.instance.pointerRouter.removeGlobalRoute(_activity);
+    _network.setMethodCallHandler(null);
+    _cloudTimer?.cancel();
     // 当前面板负责清理自己的临时文件，其余内容不能随空间切换带给下一个账号。
     for (final payload in _shares.values.skip(_handlingShare ? 1 : 0)) {
       unawaited(cleanupSharePayloadFiles(payload));
@@ -184,7 +216,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
+    if (state != AppLifecycleState.resumed) {
+      _cloudTimer?.cancel();
+      if (state == AppLifecycleState.paused && mounted) {
+        final scope = AppScope.of(context);
+        if (scope.networkAllowed) {
+          unawaited(scope.accountServices.sync.flushEdits());
+        }
+      }
+      return;
+    }
+    _watchCloud();
     _refreshCloud();
     // 分享面板只在回到前台之后创建：在后台创建的面板不会可靠地显示在当前页
     // 上方，看起来就像没有收到分享；返回首页时又会被发现。
@@ -320,10 +362,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     await showStartupUpdateCheck(context, updates);
   }
 
-  void _refreshCloud() {
+  void _refreshCloud({bool online = false}) {
     final scope = AppScope.of(context);
     if (scope.networkAllowed) {
-      unawaited(scope.accountServices.sync.refreshIfStale());
+      unawaited(
+        scope.accountServices.sync.refreshIfStale(
+          minAge: const Duration(seconds: 3),
+          online: online,
+        ),
+      );
     }
   }
 

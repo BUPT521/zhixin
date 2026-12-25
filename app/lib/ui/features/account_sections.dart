@@ -442,7 +442,7 @@ extension _AccountSections on _AccountPageState {
               SizedBox(height: theme.space.sm),
               ZhixinSwitch(
                 label: const Text('自动同步'),
-                description: const Text('写入之后在后台推送；关闭后只在上面的“立即同步”里执行。'),
+                description: const Text('写入后自动推送，前台定期检查其他设备的更新。关闭后可以手动同步。'),
                 value: snapshot.autoSync,
                 onChange: _state.busy || !networkAllowed ? null : _setAutoSync,
               ),
@@ -454,7 +454,13 @@ extension _AccountSections on _AccountPageState {
         title: '同步',
         subtitle: '多台设备修改同一条记录时，以修改时间较晚的整条记录为准。',
         action: StatusTag(
-          syncActive ? '同步中' : (sync?.lastError == null ? '空闲' : '上次失败'),
+          syncActive
+              ? '同步中'
+              : sync?.offline == true
+              ? '等待联网'
+              : sync != null && (sync.serverHead ?? 0) > sync.localHead
+              ? '云端有更新'
+              : (sync?.lastError == null ? '空闲' : '上次失败'),
           tone: sync?.lastError != null ? TagTone.attention : TagTone.muted,
         ),
       ),
@@ -512,6 +518,18 @@ extension _AccountSections on _AccountPageState {
                         ? null
                         : () => openCloudBackup(context),
                     child: const Text('云端备份'),
+                  ),
+                  forui.FButton(
+                    variant: forui.FButtonVariant.secondary,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: canSync && !syncActive ? _audit : null,
+                    child: const Text('检查两端数据'),
+                  ),
+                  forui.FButton(
+                    variant: forui.FButtonVariant.secondary,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _state.busy ? null : _viewDrafts,
+                    child: const Text('查看正文副本'),
                   ),
                 ],
               ),

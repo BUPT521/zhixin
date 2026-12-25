@@ -770,6 +770,7 @@ class _AccountCard extends StatelessWidget {
     final sync = this.sync;
     if (syncing) return const StatusTag('同步中', tone: TagTone.accent);
     if (sync == null) return const StatusTag('状态未知', tone: TagTone.muted);
+    if (sync.offline) return const StatusTag('等待联网', tone: TagTone.attention);
     if (sync.lastError != null) {
       return const StatusTag('同步失败', tone: TagTone.attention);
     }
@@ -784,6 +785,9 @@ class _AccountCard extends StatelessWidget {
     }
     if (sync.pendingAssets > 0) {
       return const StatusTag('附件待同步', tone: TagTone.neutral);
+    }
+    if ((sync.serverHead ?? 0) > sync.localHead) {
+      return const StatusTag('云端有更新', tone: TagTone.neutral);
     }
     return const StatusTag('已同步', tone: TagTone.accent);
   }

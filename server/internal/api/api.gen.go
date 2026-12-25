@@ -1192,8 +1192,11 @@ type BlobExistsResult struct {
 
 // BlobUploadStartRequest defines model for BlobUploadStartRequest.
 type BlobUploadStartRequest struct {
-	Sha256 string `json:"sha256"`
-	Size   int64  `json:"size"`
+	// BackupSchema 提供当前结构版本时将文件保存为整库备份
+	BackupSchema *int    `json:"backup_schema,omitempty"`
+	DeviceName   *string `json:"device_name,omitempty"`
+	Sha256       string  `json:"sha256"`
+	Size         int64   `json:"size"`
 }
 
 // BlobUploadState defines model for BlobUploadState.
@@ -1965,7 +1968,9 @@ type GetV1BackupsIdParams struct {
 
 // PatchV1BlobsUploadsUploadIdParams defines parameters for PatchV1BlobsUploadsUploadId.
 type PatchV1BlobsUploadsUploadIdParams struct {
-	UploadOffset int64 `json:"Upload-Offset"`
+	// XChunkSHA256 分片的 SHA-256，校验失败时保留原偏移量。
+	XChunkSHA256 *string `json:"X-Chunk-SHA256,omitempty"`
+	UploadOffset int64   `json:"Upload-Offset"`
 }
 
 // GetV1BlobsSha256Params defines parameters for GetV1BlobsSha256.
@@ -4397,6 +4402,25 @@ func (siw *ServerInterfaceWrapper) PatchV1BlobsUploadsUploadId(w http.ResponseWr
 	var params PatchV1BlobsUploadsUploadIdParams
 
 	headers := r.Header
+
+	// ------------- Optional header parameter "X-Chunk-SHA256" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Chunk-SHA256")]; found {
+		var XChunkSHA256 string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Chunk-SHA256", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Chunk-SHA256", valueList[0], &XChunkSHA256, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Chunk-SHA256", Err: err})
+			return
+		}
+
+		params.XChunkSHA256 = &XChunkSHA256
+
+	}
 
 	// ------------- Required header parameter "Upload-Offset" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("Upload-Offset")]; found {

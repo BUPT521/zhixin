@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Intent
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -175,8 +178,35 @@ class MainActivity : FlutterFragmentActivity() {
         handleShareIntent(intent, fromNewIntent = true)
     }
 
+    private var onlineCallback: ConnectivityManager.NetworkCallback? = null
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        onlineCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        onlineCallback = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val online = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.zhixin.app/network")
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private var validated: Network? = null
+            override fun onLost(network: Network) {
+                if (validated == network) validated = null
+            }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    validated = null
+                } else if (validated != network) {
+                    validated = network
+                    runOnUiThread {
+                        if (onlineCallback === this) online.invokeMethod("online", null)
+                    }
+                }
+            }
+        }
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback)
+        onlineCallback = callback
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.zhixin.app/startup")
             .setMethodCallHandler { call, result ->
                 if (call.method == "isFinishing") {

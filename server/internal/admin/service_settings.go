@@ -106,6 +106,7 @@ func (s *ServiceSettings) preview(values map[string]string) (config.Config, []ap
 		return cfg, nil, err
 	}
 	resolved["ZHIXIN_"+parserProvider] = cfg.LLM.PDFParserProvider
+	resolved["ZHIXIN_UPLOAD_SESSION_DIR"] = cfg.UploadSessionDir
 	resolved["ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES"] = strconv.FormatInt(cfg.UploadTempBudgetBytes, 10)
 	fields := make([]api.ServiceField, 0, len(serviceOptions))
 	for _, o := range serviceOptions {

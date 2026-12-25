@@ -438,6 +438,40 @@ class ServerClient {
     void Function(int sent, int total)? onProgress,
     RequestCancelToken? cancelToken,
   }) async {
+    final length = await file.length();
+    if (length > resumableUploadThreshold) {
+      try {
+        await _blobUploadResumable(
+          accessToken,
+          sha256,
+          file,
+          length,
+          backupSchema: schemaVersion,
+          device: deviceName,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        );
+      } on ServerProblem catch (e) {
+        if (e.status != 404 && e.status != 0) rethrow;
+        final list = await backupList(accessToken);
+        for (final item in list) {
+          if (item.sha256 == sha256 &&
+              item.size == length &&
+              item.schemaVersion == schemaVersion) {
+            return item;
+          }
+        }
+        rethrow;
+      }
+      final list = await backupList(accessToken);
+      return list.firstWhere(
+        (b) =>
+            b.sha256 == sha256 &&
+            b.size == length &&
+            b.schemaVersion == schemaVersion,
+        orElse: () => throw const FormatException('未找到校验一致的备份回执'),
+      );
+    }
     final response = await _sendFile(
       'POST',
       '/v1/backups',
@@ -478,6 +512,8 @@ class ServerClient {
   _getStreamFollowingSameOriginRedirects(
     Uri initialUri,
     String accessToken, {
+    int offset = 0,
+    String? validator,
     RequestCancelToken? cancelToken,
   }) async {
     final origin = Uri.parse(baseUrl).origin;
@@ -490,6 +526,10 @@ class ServerClient {
         ..followRedirects = false;
       if (accessToken.trim().isNotEmpty) {
         request.headers['Authorization'] = 'Bearer ${accessToken.trim()}';
+      }
+      if (offset > 0 && validator != null) {
+        request.headers['Range'] = 'bytes=$offset-';
+        request.headers['If-Range'] = validator;
       }
       final response = await _sendStreamedRequest(
         request,
@@ -523,11 +563,42 @@ class ServerClient {
         uri = next;
         continue;
       }
-      if (response.statusCode != 200) {
+      if (offset > 0 && response.statusCode == 416) {
+        await response.stream.listen(null).cancel();
+        offset = 0;
+        continue;
+      }
+      if (offset > 0 && response.statusCode == 206) {
+        _checkRange(response, offset, validator!, null);
+      } else if (response.statusCode != 200) {
         throw await _downloadProblem(response, cancelToken);
       }
       return (uri: uri, response: response);
     }
+  }
+
+  static int _checkRange(
+    http.StreamedResponse response,
+    int offset,
+    String validator,
+    int? length,
+  ) {
+    final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
+        .firstMatch(response.headers['content-range'] ?? '');
+    final total = int.tryParse(range?.group(3) ?? '');
+    if (total == null ||
+        total <= offset ||
+        (length != null && length != total) ||
+        int.tryParse(range!.group(1)!) != offset ||
+        int.tryParse(range.group(2)!) != total - 1 ||
+        (response.contentLength != null &&
+            response.contentLength != total - offset) ||
+        response.headers['etag'] != validator) {
+      unawaited(response.stream.listen(null).cancel());
+      throw const ServerProblem.offline('下载续传区间不匹配');
+    }
+
+    return total;
   }
 
   Future<BackupDownload> backupDownloadTo(
@@ -537,25 +608,111 @@ class ServerClient {
     int? maxBytes,
     void Function(int received, int total)? onProgress,
     RequestCancelToken? cancelToken,
+    ServerBackup? expected,
+    Directory? resumeDir,
+  }) => _download(
+    _uri('/v1/backups/$id'),
+    accessToken,
+    target,
+    maxBytes: maxBytes,
+    onProgress: onProgress,
+    cancelToken: cancelToken,
+    hash: expected?.sha256,
+    size: expected?.size,
+    resumeDir: resumeDir,
+  );
+
+  static final _writers = <String>{};
+  static Future<void> cleanPartials(Directory dir) async {
+    if (!await dir.exists()) return;
+    final cutoff = DateTime.now().subtract(const Duration(days: 1));
+    await for (final file in dir.list(followLinks: false)) {
+      if (file is File &&
+          file.path.endsWith('.part') &&
+          !_writers.contains(file.path) &&
+          (await file.stat()).modified.isBefore(cutoff)) {
+        await _deleteQuietly(file);
+      }
+    }
+  }
+
+  Future<BackupDownload> _download(
+    Uri uri,
+    String token,
+    File target, {
+    int? maxBytes,
+    void Function(int, int)? onProgress,
+    RequestCancelToken? cancelToken,
+    String? hash,
+    int? size,
+    Directory? resumeDir,
   }) async {
+    if (hash != null && !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
+      throw const FormatException('文件摘要无效');
+    }
+    final durable = resumeDir != null && hash != null;
+    final part = durable
+        ? File(
+            '${resumeDir.path}/${sha256.convert(utf8.encode('$uri|$hash'))}.part',
+          )
+        : target;
+    if (!_writers.add(part.path)) throw StateError('文件正在下载');
+    var keep = durable;
     try {
+      if (durable) await resumeDir.create(recursive: true);
+      var offset = durable && await part.exists() ? await part.length() : 0;
+      if (offset >= (size ?? maxBytes ?? dataPackageMaxBytes)) offset = 0;
       final fetched = await _getStreamFollowingSameOriginRedirects(
-        _uri('/v1/backups/$id'),
-        accessToken,
+        uri,
+        token,
+        offset: offset,
+        validator: '"$hash"',
         cancelToken: cancelToken,
       );
-      return await _writeDownloadResumable(
+      keep =
+          durable &&
+          fetched.response.headers['etag'] == '"$hash"' &&
+          (fetched.response.headers['accept-ranges']?.toLowerCase().contains(
+                'bytes',
+              ) ??
+              false);
+      final result = await _writeDownloadResumable(
         fetched.uri,
-        accessToken,
+        token,
         fetched.response,
-        target,
+        part,
+        initialOffset: offset,
         maxBytes: maxBytes,
         onProgress: onProgress,
         cancelToken: cancelToken,
+        expectedSha256: hash,
       );
-    } catch (_) {
+      if ((hash != null && result.sha256 != hash) ||
+          (size != null && result.length != size)) {
+        throw const FormatException('文件与清单的长度或摘要不一致');
+      }
+      if (durable) {
+        await part.copy(target.path);
+        if ((await sha256.bind(target.openRead()).first).toString() != hash) {
+          throw const FormatException('文件落盘校验失败');
+        }
+        await _deleteQuietly(part);
+      }
+      return result;
+    } catch (e) {
       await _deleteQuietly(target);
+      if (durable &&
+          (!keep ||
+              !(e is ServerProblem &&
+                  (e.status == 0 && !e.isCancelled ||
+                      e.status == 401 ||
+                      e.status == 429 ||
+                      e.status >= 500)))) {
+        await _deleteQuietly(part);
+      }
       rethrow;
+    } finally {
+      _writers.remove(part.path);
     }
   }
 
@@ -618,30 +775,18 @@ class ServerClient {
     File target, {
     void Function(int received, int total)? onProgress,
     RequestCancelToken? cancelToken,
+    Directory? resumeDir,
   }) async {
-    try {
-      final fetched = await _getStreamFollowingSameOriginRedirects(
-        _uri('/v1/blobs/$hash'),
-        token,
-        cancelToken: cancelToken,
-      );
-      final result = await _writeDownloadResumable(
-        fetched.uri,
-        token,
-        fetched.response,
-        target,
-        maxBytes: dataPackageMaxAttachmentBytes,
-        onProgress: onProgress,
-        cancelToken: cancelToken,
-        expectedSha256: hash,
-      );
-      if (result.sha256 != hash) {
-        throw const FormatException('附件校验失败');
-      }
-    } catch (_) {
-      await _deleteQuietly(target);
-      rethrow;
-    }
+    await _download(
+      _uri('/v1/blobs/$hash'),
+      token,
+      target,
+      hash: hash,
+      maxBytes: dataPackageMaxAttachmentBytes,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      resumeDir: resumeDir,
+    );
   }
 
   Future<Uint8List> blobDownload(String accessToken, String sha256) async {
@@ -712,6 +857,8 @@ class ServerClient {
     String hash,
     File file,
     int fileSize, {
+    int? backupSchema,
+    String? device,
     void Function(int sent, int total)? onProgress,
     RequestCancelToken? cancelToken,
   }) async {
@@ -719,7 +866,12 @@ class ServerClient {
       'POST',
       '/v1/blobs/uploads',
       accessToken: token,
-      body: {'sha256': hash, 'size': fileSize},
+      body: {
+        'sha256': hash,
+        'size': fileSize,
+        'backup_schema': ?backupSchema,
+        'device_name': ?device,
+      },
       cancelToken: cancelToken,
     );
     if (start['exists'] == true) {
@@ -747,6 +899,8 @@ class ServerClient {
       }
       final end = (offset + chunkSize).clamp(offset, fileSize);
       final chunkLength = end - offset;
+      final chunkHash = (await sha256.bind(file.openRead(offset, end)).first)
+          .toString();
       try {
         final response = await _sendStreamChunk(
           'PATCH',
@@ -757,6 +911,7 @@ class ServerClient {
           headers: {
             'Content-Type': 'application/offset+octet-stream',
             'Upload-Offset': '$offset',
+            'X-Chunk-SHA256': chunkHash,
           },
           onProgress: (sent) => onProgress?.call(offset + sent, fileSize),
           cancelToken: cancelToken,
@@ -799,7 +954,9 @@ class ServerClient {
           response.headers,
           body,
         );
-        if (_isTransientStatus(problem.status) && retries < 2) {
+        if ((_isTransientStatus(problem.status) ||
+                problem.detail == 'chunk checksum mismatch') &&
+            retries < 2) {
           retries++;
           await Future<void>.delayed(Duration(milliseconds: 250 * retries));
           offset = await _syncUploadOffset(
@@ -1561,6 +1718,7 @@ class ServerClient {
     void Function(int received, int total)? onProgress,
     RequestCancelToken? cancelToken,
     String? expectedSha256,
+    int initialOffset = 0,
   }) async {
     var response = initialResponse;
     var declared = response.headers['x-content-sha256'] ?? expectedSha256;
@@ -1571,10 +1729,18 @@ class ServerClient {
         validator != null;
     var totalLength = response.contentLength;
     if (maxBytes != null && totalLength != null && totalLength > maxBytes) {
+      await response.stream.listen(null).cancel();
       throw DataPackageTooLarge(totalLength);
     }
-    var offset = 0;
-    var resumed = false;
+    var offset = response.statusCode == 206 ? initialOffset : 0;
+    var resumed = offset > 0;
+    if (resumed) {
+      totalLength = _checkRange(response, offset, '"$expectedSha256"', null);
+      if (maxBytes != null && totalLength > maxBytes) {
+        await response.stream.listen(null).cancel();
+        throw DataPackageTooLarge(totalLength);
+      }
+    }
     var retries = 0;
     while (true) {
       final append = response.statusCode == 206 && offset > 0;
@@ -1674,20 +1840,7 @@ class ServerClient {
             rethrow;
           }
           if (response.statusCode == 206) {
-            final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
-                .firstMatch(response.headers['content-range'] ?? '');
-            final total = int.tryParse(range?.group(3) ?? '');
-            if (total == null ||
-                total <= offset ||
-                (totalLength != null && totalLength != total) ||
-                int.tryParse(range!.group(1)!) != offset ||
-                int.tryParse(range.group(2)!) != total - 1 ||
-                (response.contentLength != null &&
-                    response.contentLength != total - offset) ||
-                response.headers['etag'] != validator) {
-              await response.stream.listen(null).cancel();
-              throw const ServerProblem.offline('下载续传区间不匹配');
-            }
+            final total = _checkRange(response, offset, validator, totalLength);
             totalLength = total;
             break;
           }
@@ -1720,7 +1873,7 @@ class ServerClient {
     }
   }
 
-  Future<void> _deleteQuietly(File file) async {
+  static Future<void> _deleteQuietly(File file) async {
     try {
       if (await file.exists()) await file.delete();
     } catch (_) {

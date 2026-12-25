@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import '../../domain/models/sync_conflict.dart';
 import '../../domain/models/server_models.dart';
 import '../asset_store.dart';
@@ -70,6 +72,17 @@ String? _constraintReason(Object error) {
   return '不符合本机表的约束';
 }
 
+typedef SyncDraft = ({String key, String label, String text, DateTime savedAt});
+const _draftFields = {
+  'material_page': ('材料页', 'content'),
+  'attempt': ('作答', 'answer_text'),
+  'question': ('题目', 'stem'),
+  'memory': ('记忆', 'content'),
+  'message': ('讨论', 'content'),
+};
+String _editKey(String table, String id) =>
+    'sync_edit_${sha256.convert(utf8.encode(jsonEncode([table, id])))}';
+
 /// 待推送的行与本地游标（01 `sync_outbox`、`app_meta`）。
 ///
 /// 客户端只保存待推送行的主键队列：推送时按表依赖顺序读出当前整行，与服务端
@@ -136,15 +149,15 @@ class SyncRepository {
       await _db.selectGenerated((db) => db.outboxPendingCount().getSingle());
 
   /// 读取一行业务数据；行已被物理删除或不存在时返回空。
+  Future<List<Map<String, Object?>>> _rowsById(
+    RawExecutor db,
+    String table,
+    String id,
+  ) => selectRows(db, table, where: 'id = ?', whereArgs: [id]);
+
   Future<Map<String, Object?>?> rowPayload(String table, String rowId) async {
     if (!syncedTableNames.contains(table)) return null;
-    final rows = await selectRows(
-      _db,
-      table,
-      where: 'id = ?',
-      whereArgs: [rowId],
-      limit: 1,
-    );
+    final rows = await _rowsById(_db, table, rowId);
     return rows.isEmpty ? null : rows.first;
   }
 
@@ -326,22 +339,49 @@ class SyncRepository {
         payload: row['deleted_at'] == null ? row : null,
       );
 
-  Future<List<SyncPushRowInput>> snapshot({bool all = false}) =>
-      _db.transaction((db) async {
-        final rows = <SyncPushRowInput>[];
-        for (final table in syncedTableNames) {
-          final records = await selectRows(
-            db,
-            table,
-            where: all
-                ? null
-                : 'id IN (SELECT row_id FROM sync_outbox WHERE table_name = ?)',
-            whereArgs: all ? null : [table],
-          );
-          rows.addAll(records.map((row) => _input(table, row)));
+  Stream<SyncPushRowInput> auditRows() async* {
+    for (final table in syncedTableNames) {
+      String? last;
+      while (true) {
+        final page = await selectRows(
+          _db,
+          table,
+          where: last == null ? null : 'id > ?',
+          whereArgs: last == null ? null : [last],
+          orderBy: 'id',
+          limit: 64,
+        );
+        for (final row in page) {
+          yield _input(table, row);
         }
-        return rows;
-      });
+        if (page.length < 64) break;
+        last = page.last['id'] as String;
+      }
+    }
+  }
+
+  Future<List<SyncPushRowInput>> snapshot({
+    bool all = false,
+    bool onlyIndependent = false,
+  }) => _db.transaction((db) async {
+    final rows = <SyncPushRowInput>[];
+    for (final table in syncedTableNames) {
+      if (onlyIndependent &&
+          !const {'plan_item', 'tag', 'setting', 'memory'}.contains(table)) {
+        continue;
+      }
+      final records = await selectRows(
+        db,
+        table,
+        where: all
+            ? null
+            : 'id IN (SELECT row_id FROM sync_outbox WHERE table_name = ?)',
+        whereArgs: all ? null : [table],
+      );
+      rows.addAll(records.map((row) => _input(table, row)));
+    }
+    return rows;
+  });
 
   /// 只有当前行与发送时的快照相同时才出队，同一毫秒内再次编辑也会保留。
   Future<void> acknowledge(
@@ -368,6 +408,19 @@ class SyncRepository {
       }
       // 服务端保留旧行时，即使它位于已读游标之前，也要重新拉取。
       if (!ack.accepted && ack.serverSeq <= seq) seq = ack.serverSeq - 1;
+      final field = _draftFields[row.tableName];
+      // 只标记本机实际发过的正文。回执丢失后重发的同一版本要与拉回的内容比较。
+      if (field != null &&
+          row.payload != null &&
+          (!ack.accepted || row.updatedAt != row.payload!['created_at'])) {
+        await txn.executor.writeGenerated(
+          (db) => db.saveAppMetadata(
+            _editKey(row.tableName, row.rowId),
+            row.updatedAt,
+            txn.stamp,
+          ),
+        );
+      }
       await _removeUnchanged(txn, row);
     }
     await _save(txn, seq, generation);
@@ -381,12 +434,7 @@ class SyncRepository {
     if (!syncedTableNames.contains(sent.tableName)) {
       throw const FormatException('未知同步表');
     }
-    final current = await selectRows(
-      txn.executor,
-      sent.tableName,
-      where: 'id = ?',
-      whereArgs: [sent.rowId],
-    );
+    final current = await _rowsById(txn.executor, sent.tableName, sent.rowId);
     if (current.isEmpty) {
       // 行已经不在本机（例如关联关系已删除或被清空）：对应的待推记录也
       // 不能留下，否则它会永远等待一个查不到的主键。
@@ -687,7 +735,46 @@ class SyncRepository {
     }
   }
 
+  String get _draftCutoff =>
+      formatDateTime(_clock().subtract(const Duration(hours: 72)));
+  Future<List<SyncDraft>> drafts() async {
+    final rows = await _db.selectGenerated(
+      (db) => db.syncDraftsSince(_draftCutoff).get(),
+    );
+    return rows
+        .map((item) {
+          final data = jsonDecode(item.value) as List;
+          return (
+            key: item.key,
+            label: data[0] as String,
+            text: data[1] as String,
+            savedAt: requiredDateTime(item.updatedAt),
+          );
+        })
+        .toList(growable: false);
+  }
+
+  Future<void> pruneDrafts() => _tx.run((txn) async {
+    await txn.executor.writeGenerated((db) => db.pruneSyncDrafts(_draftCutoff));
+  });
+
   Future<void> _apply(WriteTransaction txn, SyncRowData row) async {
+    final field = _draftFields[row.tableName];
+    final marker = _editKey(row.tableName, row.rowId);
+    final version = field == null
+        ? null
+        : await txn.executor.selectGenerated(
+            (db) => db.appMetaValue(marker).getSingleOrNull(),
+          );
+    String? previous;
+    if (version != null && field != null) {
+      final local = await _rowsById(txn.executor, row.tableName, row.rowId);
+      if (local.isNotEmpty &&
+          local.single['updated_at'] == version &&
+          local.single['deleted_at'] == null) {
+        previous = local.single[field.$2] as String?;
+      }
+    }
     final table = quoteSqlName(row.tableName);
     final updatedAt = formatDateTime(requiredDateTime(row.updatedAt));
     if (row.isDeleted) {
@@ -720,6 +807,31 @@ class SyncRepository {
         'INSERT INTO $table (${columnNames.join(",")}) VALUES (${List.filled(columnNames.length, "?").join(",")}) ON CONFLICT(id) DO UPDATE SET ${updates.join(",")}',
         fields.values.toList(),
       );
+    }
+    // 本机先上传成功，另一端稍后才上线时仍可能覆盖本机正文。
+    // 收到原样回显时保留标记，直到有不同版本或标记到期。
+    if (version != null &&
+        field != null &&
+        (version != updatedAt || previous != row.payload?[field.$2])) {
+      if (previous != null &&
+          previous.trim().isNotEmpty &&
+          previous != row.payload?[field.$2]) {
+        final key =
+            'sync_draft_${sha256.convert(utf8.encode(jsonEncode([marker, version, previous])))}';
+        final label =
+            row.tableName == 'material_page' && row.payload?['page_no'] != null
+            ? '材料第 ${row.payload!['page_no']} 页'
+            : field.$1;
+        await txn.executor.writeGenerated(
+          (db) => db.saveAppMetadata(
+            key,
+            jsonEncode([label, previous]),
+            formatDateTime(_clock()),
+          ),
+        );
+      }
+      await txn.executor.writeGenerated((db) => db.deleteMetadata(marker));
+      txn.touchTable('app_meta');
     }
     txn.touchRow(row.tableName, row.rowId);
   }

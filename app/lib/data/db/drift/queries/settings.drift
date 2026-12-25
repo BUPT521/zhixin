@@ -2,6 +2,15 @@
 
 import '../tables.dart';
 
+syncDraftsSince:
+SELECT a."key" AS draft_key, a."value" AS draft_json, a.updated_at AS saved_at
+FROM app_meta a WHERE a."key" GLOB 'sync_draft_*' AND a.updated_at > :cutoff
+ORDER BY a.updated_at DESC;
+
+pruneSyncDrafts:
+DELETE FROM app_meta WHERE ("key" GLOB 'sync_draft_*' OR "key" GLOB 'sync_edit_*')
+AND updated_at <= :cutoff;
+
 appMetaValue:
 SELECT a."value" AS meta_value FROM app_meta a WHERE a."key" = :metaKey LIMIT 1;
 

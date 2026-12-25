@@ -107,6 +107,7 @@ class AppMaintenance {
       // 过了保留期的软删除行先清理正文与回执；待推删除未确认时这一条留到
       // 下一轮，附件回收会在之后的执行里跟上（01 第 8.2 节）。
       await _composition.trash.purgeExpired();
+      await _composition.sync?.repo.pruneDrafts();
     } catch (error, stack) {
       _composition.crashLog.record(error, stack, kind: 'cleanup_trash');
     }
@@ -179,7 +180,7 @@ class AppMaintenance {
         sync != null &&
         _composition.networkAllowed) {
       unawaited(
-        sync.schedule().then<void>(
+        sync.scheduleEdit().then<void>(
           (_) {},
           onError: (Object error, StackTrace stack) {
             _composition.crashLog.record(error, stack, kind: 'sync_schedule');

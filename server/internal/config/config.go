@@ -78,6 +78,7 @@ type Config struct {
 	MaxAttachmentBytes int64
 	// UploadTempBudgetBytes caps the space reserved by concurrent backup and attachment uploads.
 	UploadTempBudgetBytes int64
+	UploadSessionDir      string
 	// SyncMaxConcurrent caps sync commit pulls and pushes together per instance.
 	SyncMaxConcurrent int64
 	// MaxAccountAttachmentBytes 是一个账号全部附件的总量上限；超过时上传返回
@@ -598,6 +599,7 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 	glitchURL, glitchToken, glitchErrs := parseGlitchTipConfig(getenv)
 	cfg.GlitchTipURL, cfg.GlitchTipToken = glitchURL, glitchToken
 	errs = append(errs, glitchErrs...)
+	cfg.UploadSessionDir = get("ZHIXIN_UPLOAD_SESSION_DIR", "")
 	const uploadBudgetKey = "ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES"
 	const defaultUploadConcurrency = 4
 	maxUploadBytes := max(cfg.MaxBackupBytes, cfg.MaxAttachmentBytes)

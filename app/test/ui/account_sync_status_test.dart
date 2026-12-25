@@ -124,6 +124,7 @@ void main() {
       () => scope!.accountServices.sync.syncNow(confirmBaseline: true),
     );
 
+    await tester.runAsync(() => scope!.memory.edit.add(content: '触发拉取失败'));
     server.onPull = () => Future<void>.error(Exception('网络中断'));
     await openMinePage(tester);
     await waitFor(tester, find.text('立即同步'), rounds: 150);
@@ -191,6 +192,7 @@ void main() {
       messenger.setMockMethodCallHandler(StudySurface.channel, null);
     });
     await tester.runAsync(() async {
+      await scope!.memory.edit.add(content: '触发长同步');
       gate = Completer<void>.sync();
       server.onPull = () => gate.future;
       running = scope!.accountServices.sync.syncNow();

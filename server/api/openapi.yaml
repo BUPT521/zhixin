@@ -829,6 +829,10 @@ paths:
         不一致时返回 409 并回写当前 `Upload-Offset`。未传完时返回 204，全部传完且哈希
         一致并写入对象存储后返回 201。
       parameters:
+        - name: X-Chunk-SHA256
+          in: header
+          description: 分片的 SHA-256，校验失败时保留原偏移量。
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
         - name: Upload-Offset
           in: header
           required: true
@@ -2325,6 +2329,8 @@ components:
       properties:
         sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
         size: { type: integer, format: int64, minimum: 1 }
+        backup_schema: { type: integer, description: 提供当前结构版本时将文件保存为整库备份 }
+        device_name: { type: string, maxLength: 256 }
     BlobUploadState:
       type: object
       required: [exists, sha256, size, offset, chunk_size]

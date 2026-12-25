@@ -326,6 +326,12 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	}
 	blobUploads := blobs.NewUploadManager(st.Blobs, blobSvc, cfg.UploadTempBudgetBytes, log)
 	blobHandler := blobs.NewHandler(st.Blobs, blobSvc, log)
+	blobUploads.SetBackups(backupSvc)
+	if !setup {
+		if err := blobUploads.Restore(cfg.UploadSessionDir); err != nil {
+			return nil, nil, err
+		}
+	}
 	blobHandler.SetUploads(blobUploads)
 	authSvc.SetAccountDataDeleter(func(ctx context.Context, userID string) error {
 		blobUploads.PurgeUser(userID)
@@ -487,6 +493,17 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		// 附件索引行在、对象存储里没有字节的行按对象存在性核对并删行释放配额；
 		// 与对象对账共用同一个总开关（Z10）。
 		if cfg.ReconcileEnabled {
+			if sampler, ok := st.Backups.(interface{ CheckObjectSample(context.Context) error }); ok {
+				startBG(func() {
+					periodic.Run(ctx, 6*time.Hour, func() {
+						run, cancel := context.WithTimeout(ctx, 5*time.Minute)
+						defer cancel()
+						if err := sampler.CheckObjectSample(run); err != nil && ctx.Err() == nil {
+							log.Error("object integrity check", "error", err)
+						}
+					})
+				})
+			}
 			startBG(func() {
 				periodic.Run(ctx, attachmentRowPruneInterval, func() {
 					runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)

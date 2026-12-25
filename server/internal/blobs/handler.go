@@ -232,11 +232,22 @@ func (h *Handler) StartUpload(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "size must be positive")
 		return
 	}
-	if req.Size > h.svc.MaxBytes() {
+	schema, device := 0, ""
+	if req.BackupSchema != nil {
+		schema = *req.BackupSchema
+		if schema <= 0 || h.uploads.limit(schema) == 0 {
+			httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, "backup schema mismatch")
+			return
+		}
+		if req.DeviceName != nil {
+			device = httpx.CleanDeviceName(*req.DeviceName)
+		}
+	}
+	if req.Size > h.uploads.limit(schema) {
 		httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "attachment is too large")
 		return
 	}
-	exists, info, err := h.uploads.Start(r.Context(), p.UserID, sha, req.Size)
+	exists, info, err := h.uploads.start(r.Context(), p.UserID, sha, req.Size, schema, device)
 	if err != nil {
 		var full *StorageFullError
 		switch {
@@ -317,7 +328,7 @@ func (h *Handler) PatchUpload(w http.ResponseWriter, r *http.Request, uploadID s
 		return
 	}
 	p := auth.MustPrincipal(r.Context())
-	info, completed, err := h.uploads.Append(r.Context(), w, p.UserID, uploadID, params.UploadOffset, r.Body, r.ContentLength)
+	info, completed, err := h.uploads.Append(r.Context(), w, p.UserID, uploadID, params.UploadOffset, r.Body, r.ContentLength, r.Header.Values("X-Chunk-SHA256")...)
 	if err != nil {
 		var mismatch *OffsetMismatchError
 		var full *StorageFullError
@@ -333,6 +344,8 @@ func (h *Handler) PatchUpload(w http.ResponseWriter, r *http.Request, uploadID s
 			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "upload chunk must not be empty")
 		case errors.Is(err, ErrChunkTooLarge):
 			httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "upload chunk exceeds limit")
+		case errors.Is(err, ErrChunkHash):
+			httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, "chunk checksum mismatch")
 		case errors.Is(err, ErrHashMismatch):
 			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "body does not match the sha256")
 		case errors.Is(err, httpx.ErrBodyRead):
