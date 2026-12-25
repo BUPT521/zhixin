@@ -12,7 +12,7 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_form.dart';
 import '../design/zhixin_header.dart';
-import '../design/zhixin_icon_button.dart';
+
 import '../design/zhixin_list_actions.dart';
 import '../design/zhixin_toast.dart';
 
@@ -250,7 +250,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
     );
   }
 
-  /// 一把 API Key：点按、左滑与长按都走撤销，先弹确认；已撤销的条目只留说明。
+  /// 有效密钥的行和更多按钮都先打开菜单，撤销后只显示状态。
   Widget _keyRow(ModelApiKey key) {
     final theme = context.zhixin;
     final status = key.revoked ? '已撤销' : '有效';
@@ -265,15 +265,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
       rowKey: ValueKey('api-key-row-${key.id}'),
       previewTitle: key.name,
       previewSubtitle: subtitle,
-      trailingSwipe: key.revoked
-          ? null
-          : ZhixinSwipeAction(
-              label: '撤销',
-              icon: FLucideIcons.ban,
-              destructive: true,
-              onTriggered: () => _revoke(key),
-            ),
-      contextActions: key.revoked
+      contextActions: key.revoked || _busy
           ? const []
           : [
               ZhixinContextAction(
@@ -283,19 +275,21 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
                 onSelected: () => _revoke(key),
               ),
             ],
-      child: GroupRow(
-        icon: FLucideIcons.keyRound,
-        iconColor: key.revoked ? null : theme.colors.primary,
-        title: key.name,
-        subtitle: subtitle,
-        onPress: key.revoked || _busy ? null : () => _revoke(key),
-        suffix: key.revoked
-            ? const StatusTag('已撤销', tone: TagTone.muted)
-            : ZhixinIconButton(
-                tooltip: '撤销',
-                icon: FLucideIcons.ban,
-                onPressed: _busy ? null : () => _revoke(key),
-              ),
+      child: Builder(
+        builder: (rowContext) => GroupRow(
+          icon: FLucideIcons.keyRound,
+          iconColor: key.revoked ? null : theme.colors.primary,
+          title: key.name,
+          subtitle: subtitle,
+          onPress: key.revoked || _busy
+              ? null
+              : () => ZhixinRowMenuButton.show(rowContext),
+          suffix: key.revoked
+              ? const StatusTag('已撤销', tone: TagTone.muted)
+              : _busy
+              ? null
+              : ZhixinRowMenuButton(label: '密钥更多操作，${key.name}'),
+        ),
       ),
     );
   }

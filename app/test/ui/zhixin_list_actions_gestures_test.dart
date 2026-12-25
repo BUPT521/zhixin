@@ -168,6 +168,11 @@ void main() {
     await tester.longPress(find.text('行内容'));
     await tester.pumpAndSettle();
     expect(find.text('编辑条目'), findsOneWidget);
+    final action = find
+        .ancestor(of: find.text('编辑条目'), matching: find.byType(InkWell))
+        .first;
+    expect(tester.getSize(action).width, 296);
+    expect(tester.getSize(action).height, greaterThanOrEqualTo(44));
 
     await tester.tapAt(const Offset(8, 8));
     await tester.pumpAndSettle();
@@ -203,6 +208,39 @@ void main() {
     await tester.tap(find.text('编辑条目'));
     await tester.pumpAndSettle();
     expect(selected, 1);
+  });
+
+  testWidgets('矮屏大字下长菜单可滚到最后一项并选中', (tester) async {
+    tester.view.physicalSize = const Size(320, 300);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    var selected = 0;
+    await tester.pumpWidget(
+      _host(
+        Center(
+          child: _row(
+            actions: [
+              for (var i = 1; i <= 5; i++)
+                ZhixinContextAction(
+                  label: '操作 $i',
+                  onSelected: () => selected = i,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.longPress(find.text('行内容'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('操作 5'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('操作 5'));
+    await tester.pumpAndSettle();
+    expect(selected, 5);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('菜单的缩放中心跟着长按行在屏幕上的位置走', (tester) async {

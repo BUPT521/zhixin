@@ -671,7 +671,8 @@ class ZhixinGlass {
     final base = tokens.fTheme.popoverMenuStyle;
 
     return base.copyWith(
-      maxWidth: maxWidth ?? base.maxWidth,
+      minWidth: 140,
+      maxWidth: maxWidth ?? 232,
       motion: popoverMotion(),
       decoration: forui.DecorationDelta.value(tokens.decoration),
       backgroundFilter: tokens.reduceTransparency

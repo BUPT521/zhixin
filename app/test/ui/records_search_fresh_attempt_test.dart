@@ -10,6 +10,7 @@ import 'package:zhixin/domain/models/search.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 
 import 'workspace_support.dart';
 
@@ -180,9 +181,22 @@ void main() {
     ids = (await createRecord(tester))!;
     await search(tester);
 
+    // 命中先显示，批量读完已提交作答和草稿后才允许重做。
+    final ready = find.byWidgetPredicate(
+      (widget) =>
+          widget is ZhixinInteractiveRow && widget.leadingSwipe?.label == '重做',
+    );
+    for (var i = 0; i < 40 && ready.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(ready, findsOneWidget);
     await tester.longPress(find.text('二次根式'));
     await tester.pumpAndSettle();
     expect(find.text('重做'), findsOneWidget);
+    expect(find.text('清空记录'), findsNothing);
     await tester.tap(find.text('重做'));
     for (var round = 0; round < 40 && opened.isEmpty; round++) {
       await tester.runAsync(

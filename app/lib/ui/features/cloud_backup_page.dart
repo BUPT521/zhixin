@@ -18,7 +18,7 @@ import 'navigation.dart';
 import 'restore_flow.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_list_actions.dart';
-import '../design/zhixin_menu.dart';
+
 import '../design/zhixin_toast.dart';
 import '../shared/workspace_widgets.dart';
 
@@ -457,7 +457,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     );
   }
 
-  /// 一份云端备份：点按或右滑下载并恢复，左滑删除；长按预览给出同样两项动作。
+  /// 点按进入下载与恢复流程，删除只从菜单发起。
   Widget _backupRow(ServerBackup backup) {
     final title = backupTimeText(backup.createdAt);
     final subtitle =
@@ -467,47 +467,27 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       rowKey: ValueKey('cloud-backup-row-${backup.id}'),
       previewTitle: title,
       previewSubtitle: subtitle,
-      leadingSwipe: ZhixinSwipeAction(
-        label: '下载并恢复',
-        icon: FLucideIcons.cloudDownload,
-        onTriggered: () => _restore(backup),
-      ),
-      trailingSwipe: ZhixinSwipeAction(
-        label: '删除这份备份',
-        icon: FLucideIcons.trash2,
-        destructive: true,
-        onTriggered: () => _delete(backup),
-      ),
-      contextActions: [
-        ZhixinContextAction(
-          label: '下载并恢复',
-          icon: FLucideIcons.cloudDownload,
-          onSelected: () => _restore(backup),
-        ),
-        ZhixinContextAction(
-          label: '删除这份备份',
-          icon: FLucideIcons.trash2,
-          destructive: true,
-          onSelected: () => _delete(backup),
-        ),
-      ],
+      contextActions: _busy
+          ? const []
+          : [
+              ZhixinContextAction(
+                label: '下载并恢复',
+                icon: FLucideIcons.cloudDownload,
+                onSelected: () => _restore(backup),
+              ),
+              ZhixinContextAction(
+                label: '删除这份备份',
+                icon: FLucideIcons.trash2,
+                destructive: true,
+                onSelected: () => _delete(backup),
+              ),
+            ],
       child: GroupRow(
         icon: FLucideIcons.cloud,
         title: title,
         subtitle: subtitle,
         onPress: _busy ? null : () => _restore(backup),
-        suffix: moreMenu(
-          items: [
-            ZhixinMenuItem(
-              label: '下载并恢复',
-              onSelected: _busy ? null : () => _restore(backup),
-            ),
-            ZhixinMenuItem(
-              label: '删除这份备份',
-              onSelected: _busy ? null : () => _delete(backup),
-            ),
-          ],
-        ),
+        suffix: _busy ? null : const ZhixinRowMenuButton(label: '更多'),
       ),
     );
   }

@@ -1501,38 +1501,10 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 改一道题的标签：题干、作答与复习安排保留，多选写入并留撤销回执。
-  Future<void> _moveQuestionGoal(Question question) async {
-    final picked = await showTagPickerFor(
-      context,
-      selected: question.tags,
-      title: '这道题的标签',
-    );
-    if (picked == null || !mounted) return;
-    final before = {for (final tag in question.tags) tag.id};
-    final after = {for (final tag in picked) tag.id};
-    if (before.length == after.length && before.containsAll(after)) return;
-    try {
-      final result = await AppScope.of(context).chat.learning
-          .setQuestionTagList(question.id, picked);
-      if (!mounted) return;
-      final receiptId = result.receiptId;
-      if (receiptId == null) {
-        showToast(context, result.skippedReason ?? '已更新题目标签');
-        return;
-      }
-      showUndoToast(context, '已更新题目标签', receiptId);
-    } catch (error, stack) {
-      if (!mounted) return;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '修改这道题的标签',
-        kind: 'question_move_goal',
-      );
-    }
-  }
+  Future<void> _moveQuestionGoal(Question question) => RecordActions(
+    context: context,
+    goals: _goals,
+  ).changeQuestionTags(question);
 
   /// 材料页签：抬头留白、导入进度与说明，下面按行列出材料与阅读进度。
   Widget _materialsTab(ZhixinTheme theme) {

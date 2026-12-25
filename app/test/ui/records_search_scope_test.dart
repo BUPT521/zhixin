@@ -6,6 +6,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/ui/design/zhixin_chip.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
@@ -116,6 +117,54 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
   }
+
+  testWidgets('左滑命中只修改当前题目的标签，不改关联讨论，撤销后查找结果刷新', (tester) async {
+    await openApp(tester, size: const Size(390, 1100));
+    final ids = (await tester.runAsync(() async {
+      final tag = await scope!.testing.tasks.createGoal(title: '课后复习');
+      final conversation = await scope!.chat.discussion.createConversation(
+        title: '函数讨论',
+      );
+      final question = await scope!.chat.learning.capture(
+        stem: '求函数在原点的极限',
+        conversationId: conversation,
+      );
+      return (tag: tag, conversation: conversation, question: question);
+    }))!;
+    await openSearch(tester, SearchRange.questions);
+    await searchKeyword(tester, SearchRange.questions, '原点');
+    await pumpUntil(tester, find.text('求函数在原点的极限'));
+    final row = find.byType(ZhixinInteractiveRow);
+    await tester.tap(
+      find.descendant(of: row, matching: find.byType(ZhixinRowMenuButton)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('改标签'), findsOneWidget);
+    expect(find.text('清空记录'), findsNothing);
+    expect(find.text('重做'), findsNothing);
+    await preview(tester, 'search-actions');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.drag(row, const Offset(-160, 0));
+    await pumpUntil(tester, find.text('这道题的标签'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('tag-picker-option-${ids.tag}')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
+    final tagInRow = find.descendant(of: row, matching: find.text('课后复习'));
+    await pumpUntil(tester, tagInRow);
+    final conversation = await tester.runAsync(
+      () => scope!.chat.discussion.byId(ids.conversation),
+    );
+    expect(conversation!.tags, isEmpty);
+    await tester.tap(find.text('撤销').hitTestable());
+    await pumpUntilGone(tester, tagInRow);
+    final question = await tester.runAsync(
+      () => scope!.chat.learning.questions.byId(ids.question),
+    );
+    expect(question!.tags, isEmpty);
+    await clearToasts(tester);
+  });
 
   testWidgets('范围筛选把题目与材料限定在选定的标签或材料里', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
@@ -271,6 +320,10 @@ void main() {
     await pumpUntil(tester, find.text('线性代数讲义 · 第 2 页'));
     expect(find.text('概率论讲义 · 第 1 页'), findsOneWidget);
 
+    await tester.drag(find.text('概率论讲义 · 第 1 页'), const Offset(-160, 0));
+    await pumpUntil(tester, find.text('这份材料的标签'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     // 从材料命中带入下一次回答：长按菜单里的动作仍可用，清除后通知条消失。
     await tester.longPress(find.text('概率论讲义 · 第 1 页'));
     await tester.pumpAndSettle();

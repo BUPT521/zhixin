@@ -20,7 +20,9 @@ import '../../domain/models/study.dart';
 import '../../domain/rules/text.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
+import 'materials_list.dart' show changeMaterialGoal;
 import 'navigation.dart';
+import 'plan_rows.dart' show libraryTags, planMetaStyle;
 import 'record_actions.dart';
 import 'records_search_filter_sheet.dart';
 import '../shared/search_page_frame.dart';
@@ -71,7 +73,7 @@ class RecordsSearchPanel extends StatefulWidget {
   final Future<void> Function(String questionId) onOpenLearning;
   final Future<void> Function(String conversationId) onOpenDiscussion;
 
-  /// 从一条记录直接清掉旧草稿，开始一次新作答；为空时结果行不提供这项动作。
+  /// 已提交且没有草稿时开始一次新作答，未提供回调时不显示重做。
   final Future<void> Function(String questionId)? onOpenFreshAttempt;
 
   /// 查找读法；为空时走应用根里的检索服务，测试可以换一份。
@@ -144,6 +146,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
 
   /// 题目行要带掌握度与下次复习日期，只读一次题目与标签，再按编号取用。
   List<Question> _questions = const [];
+  final Set<String> _redoIds = {};
 
   /// 讨论行要带关联题数与最后消息摘要；按会话编号缓存这次读到的记录。
   final Map<String, ConversationRecord?> _conversations = {};
@@ -175,6 +178,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     if (!mounted) return;
     // 条件变化时立即失效，防抖期间也不接收旧任务的回写。
     _pendingPage = null;
+    if (_searchState.items.isEmpty) _redoIds.clear();
     _publishPreview();
     setState(() {});
   }
@@ -352,6 +356,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           page.items.isNotEmpty) {
         if (widget.range == SearchRange.questions) {
           unawaited(_ensureQuestionMeta(page.items));
+          if (widget.onOpenFreshAttempt != null) {
+            unawaited(_loadRedoIds(page.items));
+          }
         } else if (widget.range == SearchRange.discussions) {
           unawaited(_ensureConversationMeta(page.items));
         }
@@ -401,6 +408,27 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       semanticHits: _semanticHits,
       countAll: widget.preview != null,
     );
+  }
+
+  /// 关键词可能只命中题干。按本页题号批量核对作答与草稿，不逐行查询。
+  Future<void> _loadRedoIds(List<SearchEntry> entries) async {
+    final ids = entries.map(_questionIdOf).whereType<String>().toSet();
+    if (ids.isEmpty) return;
+    try {
+      final attempts = AppScope.of(context).chat.learning.attempts;
+      final (submitted, open) = await (
+        attempts.latestSubmittedByQuestion(ids),
+        attempts.openByQuestion(ids),
+      ).wait;
+      // 分页结果发布后 pending 已清空，依据当前列表是否仍含这一页判断。
+      if (!mounted || !_searchState.items.contains(entries.first)) return;
+      setState(() {
+        _redoIds.removeAll(ids);
+        _redoIds.addAll(submitted.keys.where((id) => !open.containsKey(id)));
+      });
+    } catch (_) {
+      // 读取失败时仍可正常打开题目。
+    }
   }
 
   /// 题目行要的掌握度、下次复习日期与标签归属：缺哪道题就补读一次题目列表。
@@ -586,11 +614,12 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       return;
     }
     if (!mounted) return;
-    if (view.openAttempt != null) {
+    if (view.openAttempt != null || !view.hasSubmittedAttempt) {
       await widget.onOpenLearning(questionId);
       return;
     }
     await openFreshAttempt(questionId);
+    if (mounted) unawaited(_loadRedoIds([entry]));
   }
 
   String get _scopeLabel {
@@ -840,7 +869,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
 
   /// 一条材料命中：标题与页码、两行摘录，点按定位材料页。
   ///
-  /// 摘录里命中的词用主色加粗，不加底色；整行仍支持长按菜单与右滑打开。
+  /// 摘录里命中的词用主色加粗，不加底色；页码只写在标题里。
   Widget _materialTile(BuildContext context, SearchEntry entry) {
     final theme = context.zhixin;
     final hit = entry.hits
@@ -854,22 +883,21 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     final titleText = pageNo == null ? title : '$title · 第 $pageNo 页';
     final snippet = hit.snippet.trim().isNotEmpty ? hit.snippet : hit.text;
     void open() => _openMaterial(hit);
+    final materialId = hit.location.materialId;
+    void editTags() => _editTags(materialId: materialId);
     return ZhixinInteractiveRow(
       rowKey: ValueKey('records-search-row-${entry.key}'),
       previewTitle: titleText,
       previewSubtitle: snippet,
       clipRadius: BorderRadius.zero,
-      leadingSwipe: ZhixinSwipeAction(
-        label: '打开材料',
-        icon: FLucideIcons.bookOpen,
-        onTriggered: open,
-      ),
+      trailingSwipe: materialId == null ? null : _tagSwipe(theme, editTags),
       contextActions: [
         ZhixinContextAction(
           label: '打开材料',
           icon: FLucideIcons.bookOpen,
           onSelected: open,
         ),
+        if (materialId != null) _tagAction(editTags),
         ZhixinContextAction(
           label: '加入本次回答',
           icon: FLucideIcons.listPlus,
@@ -897,14 +925,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             height: 1.5,
           ),
         ),
-        trailing: pageNo == null
-            ? null
-            : Text(
-                'p.$pageNo',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
+        trailing: ZhixinRowMenuButton(label: '材料更多操作，$titleText'),
         onTap: open,
       ),
     );
@@ -940,21 +961,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       previewTitle: title,
       previewSubtitle: meta,
       clipRadius: BorderRadius.zero,
-      leadingSwipe: conversationId == null
-          ? null
-          : ZhixinSwipeAction(
-              label: '打开讨论',
-              icon: FLucideIcons.messageCircle,
-              onTriggered: open,
-            ),
       trailingSwipe: conversationId == null
           ? null
-          : ZhixinSwipeAction(
-              label: '清空',
-              icon: FLucideIcons.trash2,
-              destructive: true,
-              onTriggered: () => _clearEntry(entry),
-            ),
+          : _tagSwipe(theme, () => _changeGoal(entry)),
       contextActions: [
         if (conversationId != null)
           ZhixinContextAction(
@@ -962,11 +971,12 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             icon: FLucideIcons.messageCircle,
             onSelected: open,
           ),
-        if (conversationId != null)
+        if (conversationId != null) _tagAction(() => _changeGoal(entry)),
+        if (entry.hits.isNotEmpty)
           ZhixinContextAction(
-            label: '改标签',
-            icon: FLucideIcons.folderInput,
-            onSelected: () => _changeGoal(entry),
+            label: '加入本次回答',
+            icon: FLucideIcons.listPlus,
+            onSelected: () => _bring(entry.hits.first),
           ),
         if (conversationId != null)
           ZhixinContextAction(
@@ -974,12 +984,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             icon: FLucideIcons.trash2,
             destructive: true,
             onSelected: () => _clearEntry(entry),
-          ),
-        if (entry.hits.isNotEmpty)
-          ZhixinContextAction(
-            label: '加入本次回答',
-            icon: FLucideIcons.listPlus,
-            onSelected: () => _bring(entry.hits.first),
           ),
       ],
       child: SearchResultRow(
@@ -1019,20 +1023,13 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
               ),
           ],
         ),
-        trailing: Text(
-          '讨论',
-          style: theme.text.bodySmall.copyWith(
-            color: theme.colors.onSurfaceVariant,
-          ),
-        ),
+        trailing: ZhixinRowMenuButton(label: '讨论更多操作，$title'),
         onTap: conversationId == null ? null : open,
       ),
     );
   }
 
-  /// 一条题目命中：题干、标签与下次复习日期，右侧掌握度四格与文字。
-  ///
-  /// 点按进入题目页；长按与左右滑保留继续作答、重做、改标签与清空等现有动作。
+  /// 题目行只整理题目本身。关联讨论通过菜单打开。
   Widget _questionTile(BuildContext context, SearchEntry entry) {
     final theme = context.zhixin;
     final questionHit = entry.hits
@@ -1047,56 +1044,40 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         : ((meta?.displayTitle.trim().isNotEmpty ?? false)
               ? meta!.displayTitle.trim()
               : '未命名题目');
-    final goal = meta == null ? null : goalNameOf(_goals, meta.goalId);
+    final tags = meta == null ? '' : libraryTags(meta.tagNames);
     final due = meta?.nextReviewAt;
     final subline = [
-      if (goal != null && goal.isNotEmpty) goal,
+      if (tags.isNotEmpty) tags,
       if (due != null) '下次复习 ${_dayText(due)}',
     ].join(' · ');
-    final answers = entry.hits
-        .where((hit) => hit.kind == EvidenceKind.answer)
-        .toList(growable: false);
+    final canRedo =
+        widget.onOpenFreshAttempt != null && _redoIds.contains(questionId);
+    void editTags() => _editTags(questionId: questionId);
     final conversationId = _conversationIdOf(entry);
     final open = questionId == null
         ? null
-        : () => widget.onOpenLearning(questionId);
+        : () async {
+            await widget.onOpenLearning(questionId);
+            if (mounted && widget.onOpenFreshAttempt != null) {
+              unawaited(_loadRedoIds([entry]));
+            }
+          };
     final mastery = meta?.mastery;
-    final trailing = mastery == null
-        ? null
-        : Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              ZhixinMasteryTicks(mastery: mastery, compact: true),
-              const SizedBox(height: 4),
-              Text(
-                mastery == QuestionMastery.unknown ? '未掌握' : mastery.label,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          );
+    final muted = planMetaStyle(theme);
+
     return ZhixinInteractiveRow(
       rowKey: ValueKey('records-search-row-${entry.key}'),
       previewTitle: title,
       previewSubtitle: subline.isEmpty ? null : subline,
       clipRadius: BorderRadius.zero,
-      leadingSwipe: open == null
-          ? null
-          : ZhixinSwipeAction(
-              label: '去作答',
-              icon: FLucideIcons.notebookPen,
-              onTriggered: open,
-            ),
-      trailingSwipe: conversationId == null
-          ? null
-          : ZhixinSwipeAction(
-              label: '清空',
-              icon: FLucideIcons.trash2,
-              destructive: true,
-              onTriggered: () => _clearEntry(entry),
-            ),
+      leadingSwipe: canRedo
+          ? ZhixinSwipeAction(
+              label: '重做',
+              icon: FLucideIcons.rotateCcw,
+              onTriggered: () => _openFreshAttempt(entry),
+            )
+          : null,
+      trailingSwipe: questionId == null ? null : _tagSwipe(theme, editTags),
       contextActions: [
         if (questionId != null)
           ZhixinContextAction(
@@ -1104,9 +1085,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             icon: FLucideIcons.notebookPen,
             onSelected: open!,
           ),
-        if (questionId != null &&
-            answers.isNotEmpty &&
-            widget.onOpenFreshAttempt != null)
+        if (canRedo)
           ZhixinContextAction(
             label: '重做',
             icon: FLucideIcons.rotateCcw,
@@ -1118,19 +1097,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             icon: FLucideIcons.messageCircle,
             onSelected: () => widget.onOpenDiscussion(conversationId),
           ),
-        if (conversationId != null)
-          ZhixinContextAction(
-            label: '改标签',
-            icon: FLucideIcons.folderInput,
-            onSelected: () => _changeGoal(entry),
-          ),
-        if (conversationId != null)
-          ZhixinContextAction(
-            label: '清空记录',
-            icon: FLucideIcons.trash2,
-            destructive: true,
-            onSelected: () => _clearEntry(entry),
-          ),
+        if (questionId != null) _tagAction(editTags),
         if (entry.hits.isNotEmpty)
           ZhixinContextAction(
             label: '加入本次回答',
@@ -1148,19 +1115,34 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
                 child: _semanticTag(theme),
               ),
             SearchHighlightText(title, query: _appliedQuery, maxLines: 2),
-            if (subline.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  subline,
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
           ],
         ),
-        trailing: trailing,
+        subtitle: subline.isEmpty && mastery == null
+            ? null
+            : Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (subline.isNotEmpty) Text(subline, style: muted),
+                  if (mastery != null)
+                    Wrap(
+                      spacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ZhixinMasteryTicks(mastery: mastery, compact: true),
+                        Text(
+                          mastery == QuestionMastery.unknown
+                              ? '未掌握'
+                              : mastery.label,
+                          style: muted,
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+        trailing: ZhixinRowMenuButton(label: '题目更多操作，$title'),
         onTap: open,
       ),
     );
@@ -1193,7 +1175,64 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       .whereType<String>()
       .firstOrNull;
 
-  /// 改归属：先读这条记录当前的归属，再复用记录页的标签选择器。
+  ZhixinSwipeAction _tagSwipe(ZhixinTheme theme, VoidCallback edit) =>
+      ZhixinSwipeAction(
+        label: '改标签',
+        icon: FLucideIcons.folderInput,
+        backgroundColor: theme.colors.onSurfaceVariant,
+        onTriggered: edit,
+      );
+
+  ZhixinContextAction _tagAction(VoidCallback edit) => ZhixinContextAction(
+    label: '改标签',
+    icon: FLucideIcons.folderInput,
+    onSelected: edit,
+  );
+
+  /// 结果可能来自“全部”的预览，打开选择器时读取当前条目的完整标签。
+  Future<void> _editTags({String? questionId, String? materialId}) async {
+    final scope = AppScope.of(context);
+    void changed() {
+      if (!mounted) return;
+      unawaited(_loadOptions());
+      unawaited(_refreshResults());
+    }
+
+    try {
+      if (questionId != null) {
+        final question = await scope.chat.learning.questions.byId(questionId);
+        if (!mounted) return;
+        if (question == null || question.deletedAt != null) {
+          showToast(context, '这道题已经删除');
+          return;
+        }
+        await RecordActions(
+          context: context,
+          goals: _goals,
+          onChanged: changed,
+        ).changeQuestionTags(question);
+      } else if (materialId != null) {
+        final material = await scope.library.material.byId(materialId);
+        if (!mounted) return;
+        if (material == null || material.deleted) {
+          showToast(context, '这份材料已经删除');
+          return;
+        }
+        await changeMaterialGoal(context, material, onChanged: changed);
+      }
+    } catch (error, stack) {
+      if (!mounted) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '读取标签',
+        kind: 'search_entry_tags',
+      );
+    }
+  }
+
+  /// 改讨论标签时读取这条讨论的当前选择。
   Future<void> _changeGoal(SearchEntry entry) async {
     final conversationId = _conversationIdOf(entry);
     if (conversationId == null) return;

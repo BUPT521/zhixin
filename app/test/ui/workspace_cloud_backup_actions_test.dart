@@ -149,7 +149,14 @@ void main() {
       find.byKey(const ValueKey('cloud-backup-row-seed-0')),
     );
 
-    await tester.tap(find.byKey(const ValueKey('cloud-backup-row-seed-0')));
+    final row = find.byKey(const ValueKey('cloud-backup-row-seed-0'));
+    await tester.drag(row, const Offset(-180, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditableText), findsNothing);
+    await tester.drag(row, const Offset(180, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('确认整库恢复？'), findsNothing);
+    await tester.tap(row);
     await waitFor(tester, find.text('确认整库恢复？'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('来源：云端备份（'), findsOneWidget);

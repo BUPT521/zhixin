@@ -124,7 +124,11 @@ Future<void> addMaterialPage(BuildContext context, Material material) async {
 ///
 /// 两处原先各写一遍同样的读取、选择与写入，诊断分类和保留说明已经分叉；现在只
 /// 留一处，失败时两处给同一句说明，标签保持修改前的选择。
-Future<void> changeMaterialGoal(BuildContext context, Material material) async {
+Future<void> changeMaterialGoal(
+  BuildContext context,
+  Material material, {
+  VoidCallback? onChanged,
+}) async {
   final scope = AppScope.of(context);
   final picked = await showTagPickerFor(
     context,
@@ -145,9 +149,10 @@ Future<void> changeMaterialGoal(BuildContext context, Material material) async {
     final receiptId = result.receiptId;
     if (receiptId == null) {
       showToast(context, '已更新材料标签');
-      return;
+    } else {
+      showUndoToast(context, '已更新材料标签', receiptId, onUndone: onChanged);
     }
-    showUndoToast(context, '已更新材料标签', receiptId);
+    onChanged?.call();
   } catch (error, stack) {
     if (!context.mounted) return;
     showToast(

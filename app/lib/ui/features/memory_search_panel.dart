@@ -20,8 +20,6 @@ import '../shared/search_panel_shell.dart';
 import '../shared/search_result_widgets.dart';
 import '../shared/search_state.dart';
 import '../shared/workspace_widgets.dart';
-import '../design/zhixin_list_actions.dart';
-import '../design/zhixin_menu.dart';
 
 /// 记忆查找：按正文、置顶常驻与删除状态筛选，只查本机。
 ///
@@ -290,121 +288,17 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     BuildContext context,
     Memory memory, {
     required String query,
-  }) {
-    final theme = context.zhixin;
-    final now = AppScope.of(context).timePolicy.now;
-    final expired = memory.active && !memory.isValidAt(now);
-    final label = _snippet(memory.content, query);
-    final validLine = '有效期：${memory.validLabel}';
-    final sourceLine = _sourceText(memory);
-    Future<void> run(Future<bool> Function() action) async {
-      final changed = await action();
-      if (!changed || !context.mounted) return;
-      await _search();
-    }
-
-    void restore() =>
-        run(() => restoreMemory(context, memory, reload: _search));
-    void edit() => run(() => editMemory(context, memory, reload: _search));
-    void remove() => run(() => deleteMemory(context, memory, reload: _search));
-    final canRestore = memory.deleted || expired;
-    return ZhixinInteractiveRow(
-      rowKey: ValueKey('memory-search-row-${memory.id}'),
-      previewTitle: memory.content,
-      previewSubtitle: validLine,
-      clipRadius: BorderRadius.zero,
-      leadingSwipe: ZhixinSwipeAction(
-        label: canRestore ? '恢复' : '修改',
-        icon: canRestore ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
-        onTriggered: canRestore ? restore : edit,
-      ),
-      trailingSwipe: memory.deleted
-          ? null
-          : ZhixinSwipeAction(
-              label: '删除',
-              icon: FLucideIcons.trash2,
-              destructive: true,
-              onTriggered: remove,
-            ),
-      contextActions: [
-        if (canRestore)
-          ZhixinContextAction(
-            label: memory.deleted ? '恢复' : '延长有效期',
-            icon: FLucideIcons.rotateCcw,
-            onSelected: restore,
-          ),
-        if (!memory.deleted)
-          ZhixinContextAction(
-            label: '修改',
-            icon: FLucideIcons.pencil,
-            onSelected: edit,
-          ),
-        if (!memory.deleted)
-          ZhixinContextAction(
-            label: '删除',
-            icon: FLucideIcons.trash2,
-            destructive: true,
-            onSelected: remove,
-          ),
-      ],
-      child: SearchResultRow(
-        key: ValueKey('memory-search-row-${memory.id}'),
-        title: SearchHighlightText(label, query: query, maxLines: 3),
-        subtitle: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                if (memory.isPinned)
-                  const StatusTag('置顶', tone: TagTone.accent, animated: false),
-                StatusTag(
-                  memory.sourceLabel,
-                  tone: memory.hasLink ? TagTone.attention : TagTone.neutral,
-                ),
-                if (memory.deleted)
-                  const StatusTag('已删除', tone: TagTone.muted, animated: false)
-                else if (expired)
-                  const StatusTag('已过期', tone: TagTone.muted, animated: false),
-              ],
-            ),
-            if (sourceLine.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                sourceLine,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-            const SizedBox(height: 2),
-            Text(
-              validLine,
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-        trailing: moreMenu(
-          label: '更多记忆操作',
-          items: [
-            if (canRestore)
-              ZhixinMenuItem(
-                label: memory.deleted ? '恢复' : '延长有效期',
-                onSelected: restore,
-              ),
-            if (!memory.deleted) ...[
-              ZhixinMenuItem(label: '修改', onSelected: edit),
-              ZhixinMenuItem(label: '删除', onSelected: remove),
-            ],
-          ],
-        ),
-        onTap: memory.deleted ? restore : edit,
-      ),
-    );
-  }
+  }) => memoryRow(
+    context,
+    memory,
+    searchTitle: SearchHighlightText(
+      _snippet(memory.content, query),
+      query: query,
+      maxLines: 3,
+    ),
+    sourceLine: _sourceText(memory),
+    reload: _search,
+  );
 
   String _sourceText(Memory memory) {
     final date = memory.createdAt ?? memory.updatedAt;

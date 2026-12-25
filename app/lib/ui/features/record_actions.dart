@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../domain/models/conversation.dart';
+import '../../domain/models/question.dart';
 import '../../domain/models/study.dart';
 import '../../domain/models/write_result.dart';
 import '../shared/failure_feedback.dart';
@@ -89,6 +90,34 @@ class RecordActions {
       return;
     }
     _showResult('已更新讨论标签', result.receiptId);
+  }
+
+  /// 改一道题的标签：题干、作答与复习安排保留，多选写入并留撤销回执。
+  Future<void> changeQuestionTags(Question question) async {
+    final picked = await showTagPickerFor(
+      context,
+      selected: question.tags,
+      title: '这道题的标签',
+    );
+    if (picked == null || !context.mounted) return;
+    final before = {for (final tag in question.tags) tag.id};
+    final after = {for (final tag in picked) tag.id};
+    if (before.length == after.length && before.containsAll(after)) return;
+    try {
+      final result = await AppScope.of(context).chat.learning
+          .setQuestionTagList(question.id, picked);
+      if (!context.mounted) return;
+      _showResult(result.skippedReason ?? '已更新题目标签', result.receiptId);
+    } catch (error, stack) {
+      if (!context.mounted) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '修改这道题的标签',
+        kind: 'question_move_goal',
+      );
+    }
   }
 
   /// 清空一条学习记录；消息与作答一起删除，确认之后才写。

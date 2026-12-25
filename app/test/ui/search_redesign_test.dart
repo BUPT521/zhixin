@@ -7,6 +7,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
 import 'package:zhixin/ui/features/search_page.dart';
 import 'package:zhixin/ui/shared/search_page_frame.dart';
@@ -264,16 +265,16 @@ void main() {
       expect(above, lessThan(below));
     }
 
-    // 题目行：题干、目标、下次复习日期，右侧掌握度四格与文字。
+    // 题目行：题干、标签、下次复习日期和掌握度。
     expect(find.text('用泰勒展开估计 e^0.1 的误差'), findsOneWidget);
     expect(find.textContaining('高等数学'), findsWidgets);
     expect(find.textContaining('下次复习'), findsOneWidget);
     expect(find.text('基本掌握'), findsOneWidget);
     expect(find.byType(ZhixinMasteryTicks), findsOneWidget);
 
-    // 材料行：标题 + 页码、两行摘录与右侧页码。
+    // 材料页码只在标题中出现，右侧留给更多按钮。
     expect(find.text('高等数学讲义 · 第 41 页'), findsOneWidget);
-    expect(find.text('p.41'), findsOneWidget);
+    expect(find.text('p.41'), findsNothing);
     expect(find.textContaining('泰勒公式'), findsWidgets);
 
     // 讨论行：日期、关联题数与最后消息摘要。
@@ -284,6 +285,8 @@ void main() {
     // 记忆行：正文与来源降级说明。
     expect(find.text('泰勒展开到几阶容易拿不准，喜欢先看一个反例'), findsOneWidget);
     expect(find.text('来源已删除'), findsOneWidget);
+    expect(find.byType(ZhixinRowMenuButton), findsNWidgets(4));
+    await preview(tester, 'search-results');
 
     // 命中字用主色加粗，不加底色。
     final context = tester.element(find.byType(SearchHighlightText).first);

@@ -10,7 +10,7 @@ import '../shared/undo_feedback.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_list_actions.dart';
-import '../design/zhixin_menu.dart';
+import '../shared/search_result_widgets.dart';
 import '../design/zhixin_toast.dart';
 
 /// 记忆页与记忆查找页共用的写入入口：新增、修改、恢复、删除与撤销回执。
@@ -207,25 +207,17 @@ void showMemoryReceipt(
   showUndoToast(context, message, receiptId, reload: reload);
 }
 
-/// 一条记忆：左滑恢复或修改，右滑删除，长按预览与行尾菜单给出同样三条动作。
-///
-/// 记忆页与记忆查找页原先各写一份同样的行，动作、确认框与提示条都在上面这一组
-/// 函数里，只有外观上的两处差别留在这里：查找页多出状态标签与来源详情
-/// （[withSourceDetail]），标题可以换成命中位置附近的一段（[title]）。
-///
-/// 写入之后要不要重读由 [reload] 给出：记忆页的内容由订阅带回，查找页按当前
-/// 条件重查一次，撤销也走这一份重读。
+/// 记忆页和查找结果共用同一份操作与状态，只在查找时显示高亮摘录和来源详情。
 Widget memoryRow(
   BuildContext context,
   Memory memory, {
-  required bool withSourceDetail,
-  String? title,
+  Widget? searchTitle,
+  String? sourceLine,
   Future<void> Function()? reload,
 }) {
   final theme = context.zhixin;
-  final now = AppScope.of(context).timePolicy.now;
-  final expired = memory.active && !memory.isValidAt(now);
-  final label = title ?? memory.content;
+  final expired =
+      memory.active && !memory.isValidAt(AppScope.of(context).timePolicy.now);
   // 写入成功之后重读一次自己的结果；撤销也从提示条走同一次重读。
   Future<void> run(Future<bool> Function() action) async {
     final changed = await action();
@@ -237,32 +229,53 @@ Widget memoryRow(
   void edit() => run(() => editMemory(context, memory, reload: reload));
   void remove() => run(() => deleteMemory(context, memory, reload: reload));
   final canRestore = memory.deleted || expired;
-  final sourceTag = StatusTag(
-    memory.sourceLabel,
-    tone: memory.hasLink ? TagTone.attention : TagTone.neutral,
+  final validLine = '有效期：${memory.validLabel}';
+  final muted = theme.text.bodySmall.copyWith(
+    color: theme.colors.onSurfaceVariant,
   );
+  final subtitle = Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      TagRow(
+        children: [
+          if (memory.isPinned)
+            const StatusTag('置顶', tone: TagTone.accent, animated: false),
+          StatusTag(
+            memory.sourceLabel,
+            tone: memory.hasLink ? TagTone.attention : TagTone.neutral,
+          ),
+          if (memory.deleted)
+            const StatusTag('已删除', tone: TagTone.muted, animated: false)
+          else if (expired)
+            const StatusTag('已过期', tone: TagTone.muted, animated: false),
+        ],
+      ),
+      if (sourceLine != null && sourceLine.isNotEmpty) ...[
+        SizedBox(height: theme.space.xs),
+        Text(sourceLine, style: muted),
+      ],
+      SizedBox(height: theme.space.xs),
+      Text(validLine, style: muted),
+    ],
+  );
+  const more = ZhixinRowMenuButton(label: '更多记忆操作');
+  final open = memory.deleted ? restore : edit;
   return ZhixinInteractiveRow(
     rowKey: ValueKey(
-      withSourceDetail
-          ? 'memory-search-row-${memory.id}'
-          : 'memory-row-${memory.id}',
+      searchTitle == null
+          ? 'memory-row-${memory.id}'
+          : 'memory-search-row-${memory.id}',
     ),
-    previewTitle: label,
-    previewSubtitle: '有效期：${memory.validLabel}',
+    previewTitle: memory.content,
+    previewSubtitle: validLine,
     clipRadius: BorderRadius.zero,
-    leadingSwipe: ZhixinSwipeAction(
-      label: canRestore ? '恢复' : '修改',
-      icon: canRestore ? FLucideIcons.rotateCcw : FLucideIcons.pencil,
-      onTriggered: canRestore ? restore : edit,
-    ),
-    trailingSwipe: memory.deleted
-        ? null
-        : ZhixinSwipeAction(
-            label: '删除',
-            icon: FLucideIcons.trash2,
-            destructive: true,
-            onTriggered: remove,
-          ),
+    leadingSwipe: expired
+        ? ZhixinSwipeAction(
+            label: '延长有效期',
+            icon: FLucideIcons.rotateCcw,
+            onTriggered: restore,
+          )
+        : null,
     contextActions: [
       if (canRestore)
         ZhixinContextAction(
@@ -284,50 +297,19 @@ Widget memoryRow(
           onSelected: remove,
         ),
     ],
-    child: GroupRow(
-      icon: FLucideIcons.brain,
-      title: label,
-      titleWidget: withSourceDetail
-          ? Text(label, maxLines: 3, overflow: TextOverflow.ellipsis)
-          : null,
-      subtitleWidget: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TagRow(
-            children: [
-              if (memory.isPinned)
-                const StatusTag('置顶', tone: TagTone.accent, animated: false),
-              sourceTag,
-              if (memory.deleted)
-                const StatusTag('已删除', tone: TagTone.muted, animated: false)
-              else if (expired)
-                const StatusTag('已过期', tone: TagTone.muted, animated: false),
-            ],
+    child: searchTitle == null
+        ? GroupRow(
+            icon: FLucideIcons.brain,
+            title: memory.content,
+            subtitleWidget: subtitle,
+            suffix: more,
+            onPress: open,
+          )
+        : SearchResultRow(
+            title: searchTitle,
+            subtitle: subtitle,
+            trailing: more,
+            onTap: open,
           ),
-          SizedBox(height: theme.space.xs),
-          Text(
-            '有效期：${memory.validLabel}',
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-      suffix: moreMenu(
-        items: [
-          if (canRestore)
-            ZhixinMenuItem(
-              label: memory.deleted ? '恢复' : '延长有效期',
-              onSelected: restore,
-            ),
-          if (!memory.deleted) ...[
-            ZhixinMenuItem(label: '修改', onSelected: edit),
-            ZhixinMenuItem(label: '删除', onSelected: remove),
-          ],
-        ],
-      ),
-      onPress: null,
-      mutedWhenDisabled: false,
-    ),
   );
 }

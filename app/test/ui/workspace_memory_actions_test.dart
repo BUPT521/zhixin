@@ -12,6 +12,7 @@ import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/ui/features/memory_page.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -167,9 +168,10 @@ void main() {
     await seedMemory(tester, id: 'memory-1', content: '先给提示，再看完整解答');
     await pushMemoryPage(tester);
 
-    await tester.longPress(find.text('先给提示，再看完整解答'));
+    await tester.drag(find.text('先给提示，再看完整解答'), const Offset(-180, 0));
     await settle(tester);
-    await tester.tap(find.text('修改'));
+    expect(find.text('删除这条记忆'), findsNothing);
+    await tester.tap(find.text('先给提示，再看完整解答'));
     await settle(tester);
     expect(find.text('修改记忆'), findsOneWidget);
     expect(fieldText(tester), '先给提示，再看完整解答');
@@ -492,7 +494,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('置顶常驻超过六条时逐条成卡片，逐条都能滑出动作', (tester) async {
+  testWidgets('置顶常驻超过六条时逐条成卡片，每条都有更多操作', (tester) async {
     await openApp(tester, size: const Size(390, 1800));
     await tester.runAsync(() async {
       for (var index = 1; index <= 7; index++) {
@@ -510,6 +512,7 @@ void main() {
 
     expect(find.text('置顶常驻'), findsOneWidget);
     expect(find.byType(GroupCardSlice), findsNWidgets(7));
+    expect(find.byType(ZhixinRowMenuButton), findsNWidgets(7));
     expect(find.text('置顶记忆 1'), findsOneWidget);
     expect(find.text('置顶记忆 7'), findsOneWidget);
     expect(tester.takeException(), isNull);

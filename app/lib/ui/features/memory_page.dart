@@ -176,8 +176,7 @@ class _MemoryPageState extends State<MemoryPage>
         builders.add(
           (context) => GroupCard(
             children: [
-              for (final memory in ordered)
-                memoryRow(context, memory, withSourceDetail: false),
+              for (final memory in ordered) memoryRow(context, memory),
             ],
           ),
         );
@@ -190,7 +189,7 @@ class _MemoryPageState extends State<MemoryPage>
             (context) => GroupCardSlice(
               index: sliceIndex,
               count: sliceCount,
-              child: memoryRow(context, memory, withSourceDetail: false),
+              child: memoryRow(context, memory),
             ),
           );
         }

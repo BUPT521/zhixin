@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/features/model_api_keys_page.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/fake_server.dart';
@@ -315,15 +316,29 @@ void main() {
     expect(find.textContaining('最近使用'), findsOneWidget, reason: '用过的密钥写最近使用时间');
     expect(find.textContaining('尚未使用'), findsOneWidget);
 
-    // 点行进入撤销确认：取消之后密钥仍然有效。
+    // 滑动不撤销，点行或更多先打开菜单。
+    await tester.drag(find.text('本机脚本'), const Offset(-180, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('撤销 API Key'), findsNothing);
     await tester.tap(find.text('本机脚本'));
+    await tester.pumpAndSettle();
+    expect(find.text('撤销 API Key'), findsNothing);
+    await tester.tap(find.text('撤销'));
     await waitFor(tester, find.text('撤销 API Key'));
     expect(find.textContaining('“本机脚本”会立即失效'), findsOneWidget);
     await tester.tap(button('取消'));
     await waitForGone(tester, find.text('撤销 API Key'));
+    await tester.pumpAndSettle();
     expect(backend.keys.first.revoked, isFalse);
 
-    await tester.tap(find.text('本机脚本'));
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('api-key-row-key-a')),
+        matching: find.byType(ZhixinRowMenuButton),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('撤销'));
     await waitFor(tester, find.text('撤销 API Key'));
     await tester.tap(button('撤销'));
     await waitFor(tester, find.text('已撤销'));
@@ -374,6 +389,8 @@ void main() {
 
     // 列表里还有一把有效密钥，撤销全部仍然可点。
     await tester.tap(find.text('本机脚本'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('撤销'));
     await waitFor(tester, find.text('撤销 API Key'));
   });
 }
