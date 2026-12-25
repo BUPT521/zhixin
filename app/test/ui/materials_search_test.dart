@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
 
@@ -104,14 +105,12 @@ void main() {
     await tester.tap(find.text('导数讲义'));
     await pumpUntil(tester, find.textContaining('导数的定义'));
 
-    // 页内查找收在顶栏的更多菜单里。
+    // 页内查找直接放在顶栏动作胶囊里。
     await tester.tap(
       find.byWidgetPredicate(
-        (widget) => widget is ZhixinIconButton && widget.tooltip == '更多',
+        (widget) => widget is ZhixinHeaderAction && widget.tooltip == '页内查找',
       ),
     );
-    await pumpUntil(tester, find.text('页内查找'));
-    await tester.tap(find.text('页内查找'));
     await pumpUntil(tester, find.byKey(const ValueKey('material-find-entry')));
     final entryRect = tester.getRect(
       find.byKey(const ValueKey('material-find-entry')),

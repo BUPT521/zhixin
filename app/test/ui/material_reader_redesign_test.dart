@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
+import 'package:pdfrx/pdfrx.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/features/material_page_widgets.dart';
@@ -16,6 +17,10 @@ import 'workspace_support.dart';
 
 void main() {
   registerWorkspaceTests();
+
+  setUpAll(() async {
+    await pdfrxInitialize();
+  });
 
   Future<void> pumpUntil(
     WidgetTester tester,
@@ -229,7 +234,17 @@ void main() {
       find.byKey(const ValueKey('material-pdf-mode-switcher')),
     );
     expect(find.byType(MaterialPdfPageView), findsOneWidget);
-    expect(find.text('点按原件可全屏缩放阅读'), findsOneWidget);
+    expect(find.text('点按原件可全屏缩放阅读'), findsNothing);
+    await pumpUntil(
+      tester,
+      find.byKey(const ValueKey('material-pdf-expand-badge')),
+      rounds: 80,
+    );
+    expect(
+      find.byKey(const ValueKey('material-pdf-expand-badge')),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('PDF 原件第 2 页，点按全屏缩放阅读'), findsOneWidget);
 
     // 切到正文后仍可一键切回原件。
     await tester.tap(find.text('正文'));
