@@ -768,7 +768,7 @@ void main() {
         of: find.byType(MaterialPageScrubber),
         matching: find.text('原文已核对'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(tester.takeException(), isNull);
   });
@@ -813,7 +813,7 @@ void main() {
         of: find.byType(MaterialPageScrubber),
         matching: find.text('待核实'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     // 对不上时说明没有标出位置，不假装高亮。
     expect(find.text('未在本页找到匹配引文'), findsOneWidget);

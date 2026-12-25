@@ -4,6 +4,7 @@ import 'learning_question_widgets.dart' show QuizAttemptImages;
 
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
@@ -36,12 +37,6 @@ import '../design/zhixin_header.dart';
 import '../design/zhixin_icon_button.dart';
 import '../design/zhixin_menu.dart';
 import '../design/zhixin_toast.dart';
-
-/// 底部页码滑条为正文与提问输入条让出的高度。
-///
-/// 常规字号下滑条本体约 106；大字号时页码、核对状态与提问按钮会折成两行，
-/// 这里按两行加滑条与间距留足 200，正文最后几行不会被悬浮条盖住。
-const double _scrubReserve = 200;
 
 /// 一份材料的阅读页：逐页查看原文、补充与纠正，并从当前页直接提问。
 ///
@@ -140,6 +135,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   /// 已经写进 `material.last_read_page` 的页码，避免同一页反复写。
   String? _markedMaterialId;
   int? _markedPageNo;
+
+  /// 底部悬浮页码条的实测高度；首次测量前按字号与是否展开提问估算。
+  double? _measuredScrubberHeight;
 
   @override
   void initState() {
@@ -580,7 +578,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         builder: (sheetContext) => SingleChildScrollView(
           padding: EdgeInsets.only(bottom: theme.space.xs),
           child: pageReceipts.isEmpty
-              ? Text('这一页暂无可撤销的近期更正。', style: theme.text.bodyMedium)
+              ? const EmptyCard(
+                  icon: FLucideIcons.history,
+                  title: '暂无更正记录',
+                  description: '这一页暂无可撤销的近期更正。',
+                )
               : GroupCard(
                   children: [
                     for (final receipt in pageReceipts)
@@ -659,24 +661,23 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         showToast(context, '第 $page 页暂无关联题目');
         return;
       }
+      final theme = context.zhixin;
       final selected = await showTaskPage<String>(
         context: context,
         title: '第 $page 页的题目',
-        builder: (sheet) => ListView(
-          children: [
-            for (final q in matches)
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                onPress: () => Navigator.pop(sheet, q.id),
-                child: Flexible(
-                  child: Text(
-                    q.displayTitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+        builder: (sheet) => SingleChildScrollView(
+          padding: EdgeInsets.only(bottom: theme.space.xs),
+          child: GroupCard(
+            children: [
+              for (final q in matches)
+                GroupRow(
+                  icon: FLucideIcons.circleDot,
+                  title: q.displayTitle,
+                  subtitle: q.mastery.value.isEmpty ? null : q.mastery.label,
+                  onPress: () => Navigator.pop(sheet, q.id),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       );
       if (mounted && selected != null) {
@@ -690,39 +691,41 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
-  /// 顶栏更多菜单：页内查找、编辑笔记或更正这一页、更正记录、归属与删除都收在这里。
+  /// 顶栏更多菜单：按导航、解析、编辑与记录、标签和删除分组。
   List<ZhixinMenuItem> _menuItems(Material material) {
     final page = _currentPage;
     final isNote = material.sourceKind == MaterialSourceKind.manual;
+    final isPdf = material.sourceKind == MaterialSourceKind.pdf;
     return [
       ZhixinMenuItem(
         label: '本页题目',
+        icon: FLucideIcons.fileQuestion,
         enabled: page != null,
         onSelected: () {
           if (page != null) _pageQuestions(material.id, page.pageNo);
         },
       ),
-      ZhixinMenuItem(
-        label: '页内查找',
-        enabled: _pages.isNotEmpty,
-        onSelected: _openFind,
-      ),
-      if (material.sourceKind == MaterialSourceKind.pdf)
+      if (isPdf) ...[
         ZhixinMenuItem(
           label: '精细解析这一页',
+          icon: FLucideIcons.scanText,
+          dividerBefore: true,
           enabled: page != null && !_refiningPage,
           onSelected: () {
             if (page != null) _refinePage(material, page);
           },
         ),
-      if (material.sourceKind == MaterialSourceKind.pdf)
         ZhixinMenuItem(
           label: '按范围精细解析与进度',
+          icon: FLucideIcons.slidersHorizontal,
           enabled: !_refiningPage,
           onSelected: () => _showRange(material),
         ),
+      ],
       ZhixinMenuItem(
         label: isNote ? '编辑笔记' : '更正这一页',
+        icon: FLucideIcons.penLine,
+        dividerBefore: true,
         enabled: page != null,
         onSelected: () {
           if (page != null) _editContent(material, page);
@@ -731,11 +734,13 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       if (material.sourceFileHash case final hash?)
         ZhixinMenuItem(
           label: '原件传输',
+          icon: FLucideIcons.arrowLeftRight,
           onSelected: () =>
               openTransfers(context, hash: hash, name: material.title),
         ),
       ZhixinMenuItem(
         label: '更正记录',
+        icon: FLucideIcons.history,
         enabled: page != null,
         onSelected: () {
           if (page != null) _showCorrections(material, page);
@@ -743,9 +748,17 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       ),
       ZhixinMenuItem(
         label: '改标签',
+        icon: FLucideIcons.tag,
+        dividerBefore: true,
         onSelected: () => changeMaterialGoal(context, material),
       ),
-      ZhixinMenuItem(label: '删除材料', onSelected: () => _delete(material)),
+      ZhixinMenuItem(
+        label: '删除材料',
+        icon: FLucideIcons.trash2,
+        destructive: true,
+        dividerBefore: true,
+        onSelected: () => _delete(material),
+      ),
     ];
   }
 
@@ -771,8 +784,17 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 ),
           showBack: widget.onPage == null,
           actions: [
-            if (material != null)
+            if (material != null) ...[
+              ZhixinHeaderAction(
+                icon: FLucideIcons.search,
+                tooltip: '页内查找',
+                active: _findOpen,
+                onPressed: _pages.isEmpty
+                    ? null
+                    : (_findOpen ? _closeFind : _openFind),
+              ),
               moreMenu(label: '更多', items: _menuItems(material)),
+            ],
           ],
         ),
         child: Builder(
@@ -894,21 +916,24 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
     final topInset = MediaQuery.paddingOf(context).top;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final bottomGap = bottomInset > 0 ? theme.space.md : theme.space.lg;
+    final textScale = MediaQuery.textScalerOf(context).scale(13) / 13;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final reserve =
-            constraints.maxWidth - 24 >= MaterialPageScrubber.rowWidth
-            ? MaterialPageScrubber.rowReserve
-            : _scrubReserve;
+        final barWidth = constraints.maxWidth - theme.space.lg * 2;
+        final isRowLayout =
+            _askOpen || barWidth >= MaterialPageScrubber.rowWidth;
+        final estimatedHeight = isRowLayout
+            ? (_askOpen ? 48.0 : 52.0) + (textScale - 1.0).clamp(0, 1.5) * 16
+            : (total > 1 ? 88.0 : 48.0) + (textScale - 1.0).clamp(0, 1.5) * 28;
+        final scrubberHeight = _measuredScrubberHeight ?? estimatedHeight;
+        final scrubberOccupancy = scrubberHeight + bottomGap + bottomInset;
         // 键盘或分屏压缩阅读区后，优先留出页首、两行正文与提问框的高度。
         // 收起输入条或可用高度恢复之后，仍可用原来的滑条翻页。
         final available = constraints.maxHeight - topInset - bottomInset;
         final hideScrubber =
-            _askOpen && (total == 1 || available - reserve < 320);
-        // 窄屏单页没有滑条，仍为大字号下折行的页码和提问按钮留出位置。
-        final closedReserve = total == 1 && reserve == _scrubReserve
-            ? _scrubReserve - 48
-            : reserve;
+            _askOpen &&
+            (total == 1 || available - (estimatedHeight + bottomGap) < 320);
         return _pageStack(
           context,
           theme,
@@ -919,14 +944,19 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           unit,
           topInset: topInset,
           bottomInset: bottomInset,
-          scrubReserve: hideScrubber
-              ? 0
-              : _askOpen
-              ? MaterialPageScrubber.rowReserve
-              : closedReserve,
+          bottomGap: bottomGap,
+          showScrubber: !hideScrubber,
+          scrubberOccupancy: hideScrubber ? bottomInset : scrubberOccupancy,
         );
       },
     );
+  }
+
+  void _updateScrubberHeight(Size size) {
+    final next = size.height;
+    final current = _measuredScrubberHeight;
+    if (current != null && (next - current).abs() < 0.5) return;
+    setState(() => _measuredScrubberHeight = next);
   }
 
   Widget _pageStack(
@@ -939,12 +969,17 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     String unit, {
     required double topInset,
     required double bottomInset,
-    required double scrubReserve,
+    required double bottomGap,
+    required bool showScrubber,
+    required double scrubberOccupancy,
   }) {
+    final scrollBottomPadding = _askOpen
+        ? theme.space.xl
+        : scrubberOccupancy + theme.space.md;
     return Stack(
       children: [
         Padding(
-          padding: EdgeInsets.only(bottom: scrubReserve + bottomInset),
+          padding: EdgeInsets.only(bottom: _askOpen ? scrubberOccupancy : 0),
           child: Column(
             children: [
               if (_findOpen) _findBar(theme, topInset),
@@ -957,7 +992,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                     theme.space.page,
                     _findOpen ? theme.space.xs : topInset + theme.space.xs,
                     theme.space.page,
-                    24,
+                    scrollBottomPadding,
                   ),
                   child: _pageView(
                     context,
@@ -980,20 +1015,22 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             ],
           ),
         ),
-        if (scrubReserve > 0)
+        if (showScrubber)
           Positioned(
-            left: 12,
-            right: 12,
-            bottom: 14 + bottomInset,
-            child: MaterialPageScrubber(
-              totalPages: total,
-              currentPageNo: pageNo,
-              citationVerified: widget.citationVerified,
-              unit: unit,
-              onPreviewPage: _previewPage,
-              onCommitPage: _commitPage,
-              onAsk: _askOpen ? null : _expandAsk,
-              hasDraft: _askField.text.trim().isNotEmpty,
+            left: theme.space.lg,
+            right: theme.space.lg,
+            bottom: bottomGap + bottomInset,
+            child: _MeasuredSize(
+              onChange: _updateScrubberHeight,
+              child: MaterialPageScrubber(
+                totalPages: total,
+                currentPageNo: pageNo,
+                unit: unit,
+                onPreviewPage: _previewPage,
+                onCommitPage: _commitPage,
+                onAsk: _askOpen ? null : _expandAsk,
+                hasDraft: _askField.text.trim().isNotEmpty,
+              ),
             ),
           ),
       ],
@@ -1046,6 +1083,16 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
     final onRefine = page == null ? null : () => _refinePage(material, page);
     final onRefineRange = total > 1 ? () => _showRange(material) : null;
+    final statusTag = assessment == null ? null : pdfPageStatusTag(assessment);
+    final inlinePdfMode =
+        hasLocalPdf &&
+        widget.citationVerified == null &&
+        statusTag == null &&
+        MediaQuery.textScalerOf(context).scale(14) <= 18;
+    final pageLabel = page?.label.trim() ?? '';
+    final pdfModeBar = hasLocalPdf
+        ? PdfModeBar(mode: effectivePdfMode, onChanged: _setPdfMode)
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1064,32 +1111,48 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           pageNo: pageNo,
           totalPages: total,
           citationVerified: widget.citationVerified,
-          trailing: assessment == null ? null : pdfPageStatusTag(assessment),
+          trailing: inlinePdfMode ? pdfModeBar : statusTag,
           // 笔记也是材料的一种来源：页首写明类型，正文仍按页码定位与引用。
           caption:
               widget.stepTitle ??
               (material.sourceKind == MaterialSourceKind.manual ? '笔记' : null),
           unit: unit,
         ),
-        if (page != null && page.label.trim().isNotEmpty)
+        if (!inlinePdfMode && pdfModeBar != null)
           Padding(
-            padding: const EdgeInsets.only(top: 18),
+            padding: EdgeInsets.only(top: theme.space.sm),
+            child: Wrap(
+              alignment: pageLabel.isEmpty
+                  ? WrapAlignment.end
+                  : WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: theme.space.sm,
+              runSpacing: theme.space.xs,
+              children: [
+                if (pageLabel.isNotEmpty)
+                  Text(
+                    pageLabel,
+                    style: theme.text.labelLarge.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
+                pdfModeBar,
+              ],
+            ),
+          )
+        else if (pageLabel.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: theme.space.sm),
             child: Text(
-              page.label.trim(),
-              style: theme.text.materialBody.copyWith(
-                height: 1.5,
-                fontWeight: FontWeight.w600,
+              pageLabel,
+              style: theme.text.labelLarge.copyWith(
+                color: theme.colors.onSurfaceVariant,
               ),
             ),
           ),
-        if (hasLocalPdf)
-          Padding(
-            padding: const EdgeInsets.only(top: 14),
-            child: PdfModeBar(mode: effectivePdfMode, onChanged: _setPdfMode),
-          ),
         if (isPdf && assessment != null && !assessment.isNormal)
           Padding(
-            padding: const EdgeInsets.only(top: 12),
+            padding: EdgeInsets.only(top: theme.space.sm),
             child: PdfPageStateBanner(
               assessment: assessment,
               hasLocalPdf: hasLocalPdf,
@@ -1105,7 +1168,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           ),
         if (needsCitationNotice)
           Padding(
-            padding: const EdgeInsets.only(top: 10),
+            padding: EdgeInsets.only(top: theme.space.sm),
             child: Text(
               '未在本页找到匹配引文',
               style: theme.text.bodySmall.copyWith(
@@ -1114,7 +1177,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             ),
           ),
         if (showingOriginal) ...[
-          const SizedBox(height: 12),
+          SizedBox(height: theme.space.md),
           MaterialPdfPageView(
             filePath: localPdfPath,
             pageNo: pageNo,
@@ -1122,20 +1185,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             onTap: () =>
                 _openPdfFullscreen(material, localPdfPath, pageNo, total),
           ),
-          const SizedBox(height: 8),
-          Text(
-            '点按原件可全屏缩放阅读',
-            textAlign: TextAlign.center,
-            style: theme.text.caption.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
         ] else ...[
           if (material.sourceKind == MaterialSourceKind.manual &&
               page != null &&
               page.imageHashes.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 12),
+              padding: EdgeInsets.only(top: theme.space.md),
               child: QuizAttemptImages(
                 hashes: page.imageHashes,
                 label: '查看笔记图片',
@@ -1143,11 +1198,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             )
           else if (imageHash.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 12),
+              padding: EdgeInsets.only(top: theme.space.md),
               child: _pageImage(context, theme, pageNo, imageHash),
             ),
           if (hasContent) ...[
-            const SizedBox(height: 12),
+            SizedBox(height: theme.space.md),
             if (isMarkdownSource && !needsSpans)
               MaterialMarkdownBody(
                 content,
@@ -1163,7 +1218,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           ] else if (isPdf) ...[
             if (hasLocalPdf)
               Padding(
-                padding: const EdgeInsets.only(top: 12),
+                padding: EdgeInsets.only(top: theme.space.md),
                 child: Text(
                   '切换回“原件”可直接浏览这一页的 PDF 内容。',
                   style: theme.text.bodySmall.copyWith(
@@ -1172,7 +1227,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 ),
               ),
           ] else if (imageHash.isEmpty) ...[
-            const SizedBox(height: 12),
+            SizedBox(height: theme.space.md),
             Text(
               '这一页还没有原文。',
               style: theme.text.bodyMedium.copyWith(
@@ -1180,7 +1235,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               ),
             ),
             if (material.sourceKind != MaterialSourceKind.docx) ...[
-              const SizedBox(height: 8),
+              SizedBox(height: theme.space.sm),
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: forui.FButton(
@@ -1195,7 +1250,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           ],
         ],
         if (isPdf && assessment != null && assessment.isNormal) ...[
-          const SizedBox(height: 24),
+          SizedBox(height: theme.space.xl),
           PdfNormalFooter(
             assessment: assessment,
             refining: _refiningPage,
@@ -1203,7 +1258,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             onRefineRange: onRefineRange,
           ),
         ],
-        if (material.sourceKind == MaterialSourceKind.manual && pageNo == 1)
+        if (material.sourceKind == MaterialSourceKind.manual)
           _noteOrigins(theme),
       ],
     );
@@ -1219,12 +1274,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       return _originsNotice == null
           ? const SizedBox.shrink()
           : Padding(
-              padding: const EdgeInsets.only(top: 28),
+              padding: EdgeInsets.only(top: theme.space.section),
               child: InlineNotice(message: _originsNotice!, onRetry: _reload),
             );
     }
     return Padding(
-      padding: const EdgeInsets.only(top: 28),
+      padding: EdgeInsets.only(top: theme.space.section),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1731,93 +1786,210 @@ class _RangeDialogState extends State<_RangeDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<void>(
-    stream: job.changes,
-    builder: (context, _) => ZhixinDialogLayout(
-      title: const Text('按范围精细解析'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '上传原 PDF 逐页解析；相同文件已有结果时复用且不扣积分，新识别成功的页扣积分。关闭窗口不影响后台任务；取消后不再解析新页。',
-          ),
-          const SizedBox(height: 12),
-          if (!job.running) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: forui.FTextField(
-                    label: const Text('起始页'),
-                    keyboardType: TextInputType.number,
-                    control: .managed(
-                      controller: first,
-                      onChange: (_) {
-                        if (error != null) setState(() => error = null);
-                      },
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: forui.FTextField(
-                    label: const Text('结束页'),
-                    keyboardType: TextInputType.number,
-                    control: .managed(
-                      controller: last,
-                      onChange: (_) {
-                        if (error != null) setState(() => error = null);
-                      },
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            FormMessage(error: error, reserveLine: true),
-          ],
-          if (job.from > 0) ...[
-            const SizedBox(height: 12),
-            Text(
-              refineRangeProgressText(
-                from: job.from,
-                to: job.to,
-                completed: job.completed,
-                total: job.total,
-                chargedPoints: job.cost,
-              ),
-            ),
-            if (job.reused > 0) Text(refineRangeReuseText(job.reused)),
-            if (job.running)
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    return StreamBuilder<void>(
+      stream: job.changes,
+      builder: (context, _) {
+        final uploading =
+            job.uploadTotal > 0 && job.uploadSent < job.uploadTotal;
+        final ratio = uploading
+            ? (job.uploadSent / job.uploadTotal).clamp(0.0, 1.0)
+            : (job.total > 0
+                  ? (job.completed / job.total).clamp(0.0, 1.0)
+                  : 0.0);
+        final notice = job.notice;
+        final isInfoNotice =
+            notice != null &&
+            (notice.startsWith('已取消') || notice == '这份材料正在精细解析');
+        return ZhixinDialogLayout(
+          title: const Text('按范围精细解析'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(
-                job.cancelling
-                    ? '正在取消'
-                    : job.uploadTotal > 0 && job.uploadSent < job.uploadTotal
-                    ? '正在上传原件 ${(job.uploadSent * 100 ~/ job.uploadTotal)}%（${formatBytes(job.uploadSent)} / ${formatBytes(job.uploadTotal)}）'
-                    : job.current > 0
-                    ? '正在解析第 ${job.current} 页'
-                    : '正在准备',
+                '上传原 PDF 逐页解析；相同文件已有结果时复用且不扣积分，新识别成功的页扣积分。关闭窗口不影响后台任务；取消后不再解析新页。',
+                style: theme.text.bodySmall.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
               ),
-            if (!job.pending && !job.running) const Text('已完成'),
+              SizedBox(height: theme.space.md),
+              if (!job.running) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: forui.FTextField(
+                        label: const Text('起始页'),
+                        keyboardType: TextInputType.number,
+                        control: .managed(
+                          controller: first,
+                          onChange: (_) {
+                            if (error != null) setState(() => error = null);
+                          },
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: theme.space.md),
+                    Expanded(
+                      child: forui.FTextField(
+                        label: const Text('结束页'),
+                        keyboardType: TextInputType.number,
+                        control: .managed(
+                          controller: last,
+                          onChange: (_) {
+                            if (error != null) setState(() => error = null);
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                FormMessage(error: error, reserveLine: true),
+              ],
+              if (job.from > 0) ...[
+                SizedBox(height: theme.space.md),
+                ClipRRect(
+                  borderRadius: kCapsuleRadius,
+                  child: SizedBox(
+                    height: 6,
+                    width: double.infinity,
+                    child: ColoredBox(
+                      color: colors.surfaceContainerHigh,
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FractionallySizedBox(
+                          widthFactor: ratio,
+                          child: ColoredBox(color: colors.primary),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(height: theme.space.sm),
+                Text(
+                  refineRangeProgressText(
+                    from: job.from,
+                    to: job.to,
+                    completed: job.completed,
+                    total: job.total,
+                    chargedPoints: job.cost,
+                  ),
+                  style: theme.text.figureSmall.copyWith(
+                    color: colors.onSurface,
+                  ),
+                ),
+                if (job.reused > 0)
+                  Padding(
+                    padding: EdgeInsets.only(top: theme.space.xs),
+                    child: Text(
+                      refineRangeReuseText(job.reused),
+                      style: theme.text.bodySmall.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                if (job.running)
+                  Padding(
+                    padding: EdgeInsets.only(top: theme.space.xs),
+                    child: Text(
+                      job.cancelling
+                          ? '正在取消'
+                          : uploading
+                          ? '正在上传原件 ${(job.uploadSent * 100 ~/ job.uploadTotal)}%（${formatBytes(job.uploadSent)} / ${formatBytes(job.uploadTotal)}）'
+                          : job.current > 0
+                          ? '正在解析第 ${job.current} 页'
+                          : '正在准备',
+                      style: theme.text.figureSmall.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                if (!job.pending && !job.running)
+                  Padding(
+                    padding: EdgeInsets.only(top: theme.space.xs),
+                    child: Text(
+                      '已完成',
+                      style: theme.text.bodySmall.copyWith(
+                        color: colors.primary,
+                      ),
+                    ),
+                  ),
+              ],
+              if (notice != null)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.sm),
+                  child: Text(
+                    notice,
+                    style: theme.text.bodySmall.copyWith(
+                      color: isInfoNotice
+                          ? colors.onSurfaceVariant
+                          : colors.error,
+                    ),
+                  ),
+                ),
+              if (job.canPurchasePoints)
+                Padding(
+                  padding: EdgeInsets.only(top: theme.space.sm),
+                  child: forui.FButton(
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => openAccount(context),
+                    child: const Text('购买积分'),
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            cancelZhixinButton(context, label: '关闭'),
+            if (!job.running)
+              confirmZhixinButton(
+                context,
+                label: job.pending ? '继续解析' : '开始解析',
+                onPress: _start,
+              )
+            else if (!job.cancelling)
+              confirmZhixinButton(context, label: '取消解析', onPress: job.cancel),
           ],
-          if (job.notice != null) Text(job.notice!),
-          if (job.canPurchasePoints)
-            forui.FButton(
-              onPress: () => openAccount(context),
-              child: const Text('购买积分'),
-            ),
-        ],
-      ),
-      actions: [
-        cancelZhixinButton(context, label: '关闭'),
-        if (!job.running)
-          confirmZhixinButton(
-            context,
-            label: job.pending ? '继续解析' : '开始解析',
-            onPress: _start,
-          )
-        else if (!job.cancelling)
-          confirmZhixinButton(context, label: '取消解析', onPress: job.cancel),
-      ],
-    ),
-  );
+        );
+      },
+    );
+  }
+}
+
+/// 布局后把实际尺寸回调给父级，供悬浮页码条动态让出正文与输入框的底部空间。
+class _MeasuredSize extends SingleChildRenderObjectWidget {
+  const _MeasuredSize({required this.onChange, required super.child});
+
+  final ValueChanged<Size> onChange;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMeasuredSize(onChange);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderMeasuredSize renderObject,
+  ) {
+    renderObject.onChange = onChange;
+  }
+}
+
+class _RenderMeasuredSize extends RenderProxyBox {
+  _RenderMeasuredSize(this.onChange);
+
+  ValueChanged<Size> onChange;
+  Size? _lastSize;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final current = size;
+    if (_lastSize == current) return;
+    _lastSize = current;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (attached) onChange(current);
+    });
+  }
 }

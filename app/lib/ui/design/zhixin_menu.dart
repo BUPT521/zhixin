@@ -3,11 +3,12 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
+import 'theme.dart';
 import 'zhixin_glass.dart';
 import 'zhixin_icon_button.dart';
 import '../shared/workspace_widgets.dart';
 
-/// 一项菜单：文字、选中状态与禁用时仍要显示的说明。
+/// 一项菜单：文字、选中状态、图标、危险标识、分组分隔与禁用说明。
 class ZhixinMenuItem {
   const ZhixinMenuItem({
     required this.label,
@@ -15,6 +16,9 @@ class ZhixinMenuItem {
     this.enabled = true,
     this.selected = false,
     this.subtitle,
+    this.icon,
+    this.destructive = false,
+    this.dividerBefore = false,
   });
 
   final String label;
@@ -22,6 +26,9 @@ class ZhixinMenuItem {
   final bool enabled;
   final bool selected;
   final String? subtitle;
+  final IconData? icon;
+  final bool destructive;
+  final bool dividerBefore;
 }
 
 /// 用 FPopoverMenu 承担原 PopupMenuButton 的菜单：触发器由调用方给，菜单项按顺序排。
@@ -47,36 +54,77 @@ class ZhixinMenu extends StatelessWidget {
   /// 菜单显示与否的控制方式；默认自己管，点开与关掉都交给浮层控制器。
   final forui.FPopoverControl control;
 
+  static List<List<ZhixinMenuItem>> _groupItems(List<ZhixinMenuItem> items) {
+    final groups = <List<ZhixinMenuItem>>[];
+    var current = <ZhixinMenuItem>[];
+    for (final item in items) {
+      if (item.dividerBefore && current.isNotEmpty) {
+        groups.add(current);
+        current = <ZhixinMenuItem>[];
+      }
+      current.add(item);
+    }
+    if (current.isNotEmpty) groups.add(current);
+    return groups;
+  }
+
   @override
   Widget build(BuildContext context) {
     final resolved = itemsBuilder?.call() ?? items;
+    final groups = _groupItems(resolved);
+    final hasIcons = resolved.any((item) => item.icon != null);
+    final grouped = groups.length > 1;
+    final theme = context.zhixin;
+    final colors = theme.colors;
+    final fColors = forui.FTheme.of(context).colors;
     return forui.FPopoverMenu.tiles(
       control: control,
-      style: ZhixinGlass.popoverMenuStyle(context),
+      style: ZhixinGlass.popoverMenuStyle(
+        context,
+        maxWidth: hasIcons ? 248 : null,
+      ),
       semanticsLabel: semanticsLabel,
       barrierSemanticsLabel: '关闭$semanticsLabel',
       menuAnchor: AlignmentDirectional.topEnd,
       childAnchor: AlignmentDirectional.bottomEnd,
       builder: (context, controller, _) => triggerBuilder(context, controller),
       menuBuilder: (context, controller, _) => [
-        forui.FTileGroup(
-          children: [
-            for (final item in resolved)
-              GroupMenuRow(
-                title: item.label,
-                subtitle: item.subtitle,
-                enabled: item.enabled,
-                selected: item.selected,
-                onPress: item.enabled
-                    ? () {
-                        ZhixinHaptics.selection();
-                        controller.hide();
-                        item.onSelected?.call();
-                      }
-                    : null,
-              ),
-          ],
-        ),
+        for (final group in groups)
+          forui.FTileGroup(
+            divider: grouped
+                ? forui.FItemDivider.none
+                : forui.FItemDivider.indented,
+            children: [
+              for (final item in group)
+                GroupMenuRow(
+                  leading: item.icon == null
+                      ? null
+                      : Icon(
+                          item.icon,
+                          size: 18,
+                          color: !item.enabled
+                              ? fColors.disable(colors.onSurfaceVariant)
+                              : item.destructive
+                              ? colors.error
+                              : colors.onSurfaceVariant,
+                        ),
+                  title: item.label,
+                  titleStyle: item.destructive
+                      ? theme.text.bodyLarge.copyWith(color: colors.error)
+                      : null,
+                  subtitle: item.subtitle,
+                  enabled: item.enabled,
+                  selected: item.selected,
+                  onPress: item.enabled
+                      ? () {
+                          ZhixinHaptics.selection();
+                          controller.hide();
+                          item.onSelected?.call();
+                        }
+                      : null,
+                ),
+            ],
+          ),
       ],
     );
   }

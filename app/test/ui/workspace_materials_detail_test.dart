@@ -8,6 +8,7 @@ import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/write_result.dart';
+import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
@@ -115,13 +116,20 @@ void main() {
       await material.addPage(materialId: noteId, pageNo: 1, content: '笔记的正文。');
     });
 
-    // 普通材料：更正这一页；没有 PDF 才有的两项，也没有编辑笔记。
+    // 普通材料：页内查找在顶栏动作里；更多菜单里有更正这一页，没有 PDF 才有的两项，也没有编辑笔记。
     await pushDetail(tester, navigator, textId);
     await pumpUntil(tester, find.text('纯文本的第一页正文。'));
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinHeaderAction && widget.tooltip == '页内查找',
+      ),
+      findsOneWidget,
+    );
     await openMoreMenu(tester);
-    for (final label in ['本页题目', '页内查找', '更正这一页', '更正记录', '改标签', '删除材料']) {
+    for (final label in ['本页题目', '更正这一页', '更正记录', '改标签', '删除材料']) {
       expect(find.text(label), findsOneWidget, reason: '菜单里没有 $label');
     }
+    expect(find.text('页内查找'), findsNothing);
     expect(find.text('精细解析这一页'), findsNothing);
     expect(find.text('编辑笔记'), findsNothing);
     await dismissMenu(tester);
@@ -339,6 +347,47 @@ void main() {
     // 点来源回到它所在的讨论，笔记页留在下一层。
     await tester.tap(find.text('讨论《来源讨论》里的一条回答'));
     await pumpUntil(tester, find.byType(DiscussionPage));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('多页笔记在第 2 页同样显示来源卡片', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String noteId;
+    await tester.runAsync(() async {
+      final conversationId = await scope!.chat.discussion.createConversation(
+        title: '多页来源讨论',
+      );
+      final message = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.user,
+        content: '这条回答要转存成多页笔记。',
+      );
+      final note = await scope!.library.material.writeNote(
+        title: '多页笔记',
+        content: '第一页正文。',
+        originTable: 'message',
+        originId: message.id,
+        summary: '存为笔记：多页笔记',
+      );
+      noteId = note.materialId;
+      await scope!.library.material.addPage(
+        materialId: noteId,
+        pageNo: 2,
+        content: '第二页正文。',
+      );
+    });
+    unawaited(
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => MaterialDetailPage(materialId: noteId, pageFrom: 2),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await pumpUntil(tester, find.text('第二页正文。'));
+    await pumpUntil(tester, find.text('来源'));
+    expect(find.text('讨论《多页来源讨论》里的一条回答'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

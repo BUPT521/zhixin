@@ -63,7 +63,6 @@ class _MaterialPdfPageViewState extends State<MaterialPdfPageView> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final colors = theme.colors;
     return PdfDocumentViewBuilder(
       documentRef: _documentRef,
       loadingBuilder: (context) => _placeholder(
@@ -101,41 +100,66 @@ class _MaterialPdfPageViewState extends State<MaterialPdfPageView> {
             ? width / height
             : _defaultPdfAspectRatio;
         // 滚动视图纵轴无界；先按原页宽高比锁定尺寸，确保 PdfPageView 拿到有限约束。
+        final onTap = widget.onTap;
         final sheet = RepaintBoundary(
-          child: ClipRSuperellipse(
-            borderRadius: theme.radius.control,
-            child: DecoratedBox(
-              position: DecorationPosition.foreground,
-              decoration: ShapeDecoration(
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: theme.radius.control,
-                  side: BorderSide(color: colors.outlineVariant, width: 0.75),
-                ),
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: Colors.white,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: theme.radius.control,
               ),
-              child: ColoredBox(
-                color: Colors.white,
-                child: AspectRatio(
-                  aspectRatio: aspectRatio,
-                  child: PdfPageView(
-                    document: document,
-                    pageNumber: widget.pageNo,
-                    maximumDpi: 240,
-                    backgroundColor: Colors.white,
-                    decoration: const BoxDecoration(color: Colors.white),
+              shadows: [theme.pdfPageShadow],
+            ),
+            child: ClipRSuperellipse(
+              borderRadius: theme.radius.control,
+              child: Stack(
+                children: [
+                  AspectRatio(
+                    aspectRatio: aspectRatio,
+                    child: PdfPageView(
+                      document: document,
+                      pageNumber: widget.pageNo,
+                      maximumDpi: 240,
+                      backgroundColor: Colors.white,
+                      decoration: const BoxDecoration(color: Colors.white),
+                    ),
                   ),
-                ),
+                  if (onTap != null)
+                    Positioned(
+                      top: theme.space.sm,
+                      right: theme.space.sm,
+                      child: ExcludeSemantics(
+                        child: DecoratedBox(
+                          key: const ValueKey('material-pdf-expand-badge'),
+                          decoration: ShapeDecoration(
+                            color: Colors.black.withValues(alpha: 0.52),
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: theme.radius.inline,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.all(theme.space.tight),
+                            child: const Icon(
+                              FLucideIcons.maximize2,
+                              size: 15,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
         );
-        final onTap = widget.onTap;
         return Semantics(
           key: const ValueKey('material-pdf-original-view'),
           image: true,
           button: onTap != null,
           label: onTap == null
               ? 'PDF 原件第 ${widget.pageNo} 页'
-              : 'PDF 原件第 ${widget.pageNo} 页，点按全屏缩放查看',
+              : 'PDF 原件第 ${widget.pageNo} 页，点按全屏缩放阅读',
           child: onTap == null
               ? sheet
               : GestureDetector(
@@ -152,10 +176,7 @@ class _MaterialPdfPageViewState extends State<MaterialPdfPageView> {
       DecoratedBox(
         decoration: ShapeDecoration(
           color: theme.colors.surfaceContainerHigh,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: theme.radius.control,
-            side: BorderSide(color: theme.colors.outlineVariant, width: 0.75),
-          ),
+          shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
         ),
         child: AspectRatio(
           aspectRatio: _defaultPdfAspectRatio,
