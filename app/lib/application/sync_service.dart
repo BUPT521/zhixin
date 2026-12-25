@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 
 import '../data/asset_store.dart';
@@ -18,6 +19,7 @@ import 'account_service.dart';
 
 export '../domain/rules/account_scope.dart' show syncScopeFor;
 
+part 'sync_audit.dart';
 part 'sync_transfers.dart';
 part 'sync_push.dart';
 
@@ -129,6 +131,7 @@ class SyncStatus {
     this.restoreNeedsConfirmation = false,
     this.lastSyncedAt,
     this.lastError,
+    this.offline = false,
     this.conflictCount = 0,
     this.conflictReason,
     this.conflictsTruncated = false,
@@ -155,6 +158,7 @@ class SyncStatus {
 
   final DateTime? lastSyncedAt;
   final String? lastError;
+  final bool offline;
 
   /// 本机隔离的冲突行条数；这些行没有写入本机，游标已经越过它们。
   final int conflictCount;
@@ -408,6 +412,7 @@ class SyncService {
   DateTime? _last;
   String? _error;
   bool _pullRequested = false;
+  bool _offline = false;
 
   bool get syncing => _running != null;
   List<SyncRosterDevice> devices = const [];
@@ -465,6 +470,7 @@ class SyncService {
       firstPushInterrupted: firstPushInterrupted,
       lastSyncedAt: lastSyncedAt,
       lastError: _error,
+      offline: _offline,
       conflictCount: conflicts.count,
       conflictReason: conflicts.latest?.reason,
       conflictsTruncated: conflicts.truncated,
@@ -484,7 +490,10 @@ class SyncService {
 
   /// 回到前台或打开学习库时，另一台设备可能已有改动。首轮由启动流程安排，
   /// 已排期的写入与失败重试沿用原定时间，连续切换页面也不重复拉取。
-  Future<void> refreshIfStale() async {
+  Future<void> refreshIfStale({
+    Duration minAge = const Duration(seconds: 30),
+    bool online = false,
+  }) async {
     final last = _last;
     if (_closed ||
         !_canUseNetwork ||
@@ -495,15 +504,39 @@ class SyncService {
     }
     if (last != null) {
       final age = clock().difference(last);
-      if (!age.isNegative && age < const Duration(seconds: 30)) return;
+      if (!age.isNegative && !online && age < minAge) return;
     }
+    if (_error != null && !_offline && !online && _retryCount >= 3) return;
     _pullRequested = true;
-    if (_timer?.isActive ?? false) return;
+    if (!online && (_timer?.isActive ?? false)) return;
     try {
       await schedule(delay: Duration.zero);
     } catch (error, stack) {
       recordFailure(error, stack, kind: 'sync_schedule');
     }
+  }
+
+  Directory get _parts => Directory(
+    '${assets.filesDir ?? account.syncPreferences.filesDir}/.sync-transfer',
+  );
+
+  DateTime? _firstEdit;
+
+  Future<void> flushEdits() async {
+    if (_firstEdit != null &&
+        _paused == 0 &&
+        !_closed &&
+        _canUseNetwork &&
+        _nextRetryDelay == null) {
+      await schedule(delay: Duration.zero);
+    }
+  }
+
+  Future<void> scheduleEdit() async {
+    final now = clock();
+    final elapsed = now.difference(_firstEdit ??= now);
+    final delay = (10000 - elapsed.inMilliseconds).clamp(0, 750);
+    await schedule(delay: Duration(milliseconds: delay));
   }
 
   /// 安排一轮自动同步。
@@ -528,6 +561,7 @@ class SyncService {
     Future<void> attempt() async {
       var started = false;
       try {
+        if (valid()) _firstEdit = null;
         while (valid()) {
           final running = _running;
           if (running != null) {
@@ -591,6 +625,8 @@ class SyncService {
     _cancelSchedule();
     _retryCount = 0;
     _nextRetryDelay = null;
+    _firstEdit = null;
+    _offline = false;
     devices = const [];
     _head = null;
     _last = null;
@@ -859,6 +895,7 @@ class SyncService {
   /// 常规同步只校验并下载清单内的附件，不再每轮把所有存量文件读一遍
   /// 算哈希；存量核对交给后台维护定时调用这里，网络不可用或未登录时直接跳过。
   Future<int> verifyAssets() async {
+    if (!_closed && _paused == 0) await ServerClient.cleanPartials(_parts);
     if (!_canUseNetwork ||
         _closed ||
         _paused > 0 ||
@@ -1025,6 +1062,7 @@ class SyncService {
             c.syncState(t, deviceId: device, cancelToken: _transferCancel),
       );
       _checkSyncVersions(state);
+      _offline = false;
       if (restore != await repo.needsRebaseline()) {
         throw StateError('恢复后请先确认重建云端');
       }
@@ -1279,6 +1317,7 @@ class SyncService {
       }
       // 账号卡与账号管理直接展示这条状态说明。异常原文只交给调用方写诊断，
       // 这里保留面向用户的说明，避免把 ServerProblem(0 offline) 一类文本画上屏。
+      _offline = e.status == 0;
       _error = e.userMessage;
       rethrow;
     } catch (e) {

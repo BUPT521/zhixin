@@ -19,6 +19,8 @@ class SyncEventWatcher {
   late final StreamSubscription<void> _settings;
   RequestCancelToken? _connection;
   Timer? _retry;
+  RequestCancelToken? _stream;
+  bool get connected => _stream != null && !_stream!.isCancelled;
   bool _active = false;
   bool _disposed = false;
   int _failures = 0;
@@ -65,6 +67,7 @@ class SyncEventWatcher {
           cancelToken: cancel,
         )) {
           if (!current()) return;
+          _stream = cancel;
           received = true;
           await sync.onCloudChange(
             generation: event.generation,

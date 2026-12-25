@@ -7067,6 +7067,29 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_action_receipt_created',
     'CREATE INDEX idx_action_receipt_created ON action_receipt (created_at)',
   );
+  Selectable<AppMetaRow> syncDraftsSince(String cutoff) {
+    return customSelect(
+      'SELECT a."key" AS draft_key, a.value AS draft_json, a.updated_at AS saved_at FROM app_meta AS a WHERE a."key" GLOB \'sync_draft_*\' AND a.updated_at > ?1 ORDER BY a.updated_at DESC',
+      variables: [Variable<String>(cutoff)],
+      readsFrom: {this.appMeta},
+    ).asyncMap(
+      (QueryRow row) async => this.appMeta.mapFromRowWithAlias(row, const {
+        'draft_key': 'key',
+        'draft_json': 'value',
+        'saved_at': 'updated_at',
+      }),
+    );
+  }
+
+  Future<int> pruneSyncDrafts(String cutoff) {
+    return customUpdate(
+      'DELETE FROM app_meta WHERE ("key" GLOB \'sync_draft_*\' OR "key" GLOB \'sync_edit_*\') AND updated_at <= ?1',
+      variables: [Variable<String>(cutoff)],
+      updates: {this.appMeta},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
   Selectable<String> appMetaValue(String metaKey) {
     return customSelect(
       'SELECT a.value AS meta_value FROM app_meta AS a WHERE a."key" = ?1 LIMIT 1',

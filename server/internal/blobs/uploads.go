@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sync/semaphore"
 
+	"github.com/BUPT521/zhixin/server/internal/backup"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
@@ -75,6 +76,8 @@ type uploadSession struct {
 	closed    bool
 	direct    bool
 	charged   bool
+	schema    int
+	device    string
 }
 
 // UploadManager coordinates disk-backed resumable attachment uploads in a single instance.
@@ -88,6 +91,8 @@ type UploadManager struct {
 	now           func() time.Time
 	signer        objectstore.UploadSigner
 	reserveUpload DownloadBudget
+	backups       *backup.Service
+	dir           string
 
 	mu       sync.Mutex
 	sessions map[string]*uploadSession
@@ -154,16 +159,18 @@ func (m *UploadManager) TempBudget() *semaphore.Weighted { return m.tempBudget }
 // Start either confirms the attachment already exists, resumes an active session
 // for the same (userID, sha, size), or creates a new session.
 func (m *UploadManager) Start(ctx context.Context, userID, sha string, size int64) (exists bool, info UploadInfo, err error) {
-	return m.start(ctx, userID, sha, size, false)
+	return m.start(ctx, userID, sha, size, 0, "", false)
 }
 
-func (m *UploadManager) start(ctx context.Context, userID, sha string, size int64, direct bool) (exists bool, info UploadInfo, err error) {
-	if !httpx.ValidSHA256(sha) || size <= 0 || size > m.svc.MaxBytes() {
+func (m *UploadManager) SetBackups(b *backup.Service) { m.backups = b }
+
+func (m *UploadManager) start(ctx context.Context, userID, sha string, size int64, schema int, device string, direct bool) (bool, UploadInfo, error) {
+	if !httpx.ValidSHA256(sha) || size <= 0 || size > m.limit(schema) {
 		return false, UploadInfo{}, errors.New("invalid sha256 or size")
 	}
 	m.sweep()
 	for attempt := 0; attempt < 3; attempt++ {
-		session, storedSize, err := m.findOrCreate(ctx, userID, sha, size, direct && m.signer != nil && m.reserveUpload != nil)
+		session, storedSize, err := m.findOrCreate(ctx, userID, sha, size, schema, device, schema == 0 && direct && m.signer != nil && m.reserveUpload != nil)
 		if err != nil {
 			return false, UploadInfo{}, err
 		}
@@ -200,29 +207,41 @@ func (m *UploadManager) start(ctx context.Context, userID, sha string, size int6
 
 // findOrCreate shares Service.Put's key lock so a completed upload cannot disappear
 // from the registry between a negative Stat and the creation of a new session.
-func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, size int64, direct bool) (*uploadSession, int64, error) {
+func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, size int64, schema int, device string, direct bool) (*uploadSession, int64, error) {
 	unlock, err := objectstore.LockKey(ctx, objectstore.AttachmentKey(userID, sha))
 	if err != nil {
 		return nil, 0, err
 	}
 	defer unlock()
-	existingSize, err := m.store.Stat(ctx, userID, sha)
-	if err == nil {
-		return nil, existingSize, nil
-	}
-	if !errors.Is(err, ErrNotFound) {
-		return nil, 0, err
-	}
-	if m.svc.accountBytes > 0 {
-		used, err := m.store.Used(ctx, userID)
+	if schema != 0 {
+		items, err := m.backups.List(ctx, userID)
 		if err != nil {
 			return nil, 0, err
 		}
-		if used+size > m.svc.accountBytes {
-			return nil, 0, &StorageFullError{Used: used, Limit: m.svc.accountBytes}
+		for _, b := range items {
+			if b.SHA256 == sha && b.Size == size && b.SchemaVersion == schema {
+				return nil, size, nil
+			}
 		}
-	}
+	} else {
+		existingSize, err := m.store.Stat(ctx, userID, sha)
+		if err == nil {
+			return nil, existingSize, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return nil, 0, err
+		}
+		if m.svc.accountBytes > 0 {
+			used, err := m.store.Used(ctx, userID)
+			if err != nil {
+				return nil, 0, err
+			}
+			if used+size > m.svc.accountBytes {
+				return nil, 0, &StorageFullError{Used: used, Limit: m.svc.accountBytes}
+			}
+		}
 
+	}
 	now := m.nowTime()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -232,7 +251,7 @@ func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, si
 			continue
 		}
 		userCount++
-		if s.sha256 == sha && s.size == size && (s.direct == direct || !s.direct) {
+		if s.sha256 == sha && s.size == size && s.schema == schema && (s.direct == direct || !s.direct) {
 			return s, 0, nil
 		}
 	}
@@ -244,14 +263,15 @@ func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, si
 	}
 	var file *os.File
 	if !direct {
-		file, err = os.CreateTemp("", "zhixin-upload-*")
+		file, err = os.CreateTemp(m.dir, "zhixin-upload-*")
 		if err != nil {
 			return nil, 0, err
 		}
 	}
 	session := &uploadSession{
-		id:        newUploadID(),
-		direct:    direct,
+		id:     newUploadID(),
+		direct: direct,
+		schema: schema, device: device,
 		userID:    userID,
 		sha256:    sha,
 		size:      size,
@@ -286,7 +306,7 @@ func (m *UploadManager) Get(userID, id string) (UploadInfo, error) {
 
 // Append writes the next contiguous chunk at offset and commits the attachment once offset == size.
 // Returns (info, completed, err). When completed is true, the session and staged file are removed.
-func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userID, id string, offset int64, body io.ReadCloser, declaredLen int64) (UploadInfo, bool, error) {
+func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userID, id string, offset int64, body io.ReadCloser, declaredLen int64, checksum ...string) (UploadInfo, bool, error) {
 	if !validUploadID(id) {
 		return UploadInfo{}, false, ErrUploadNotFound
 	}
@@ -356,7 +376,12 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 			return s.info(), false, err
 		}
 		limited := http.MaxBytesReader(w, body, reserve)
-		n, copyErr := httpx.CopyToSpool(s.file, s.hash, limited)
+		chunk := sha256.New()
+		n, copyErr := httpx.CopyToSpool(io.MultiWriter(s.file, chunk), s.hash, limited)
+		if copyErr == nil && len(checksum) > 0 && checksum[0] != hex.EncodeToString(chunk.Sum(nil)) {
+			rollback()
+			return s.info(), false, ErrChunkHash
+		}
 		if copyErr != nil {
 			rollback()
 			if errors.Is(copyErr, httpx.ErrBodyTooLarge) {
@@ -382,6 +407,10 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 	}
 
 	if s.offset < s.size {
+		if err := m.save(s); err != nil {
+			m.removeSessionLocked(s)
+			return UploadInfo{}, false, err
+		}
 		return s.info(), false, nil
 	}
 
@@ -395,10 +424,16 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 		m.removeSessionLocked(s)
 		return s.info(), false, err
 	}
-	if err := m.svc.Put(ctx, userID, s.sha256, s.size, s.file); err != nil {
+	var err error
+	if s.schema != 0 {
+		_, err = m.backups.Upload(ctx, userID, s.sha256, s.schema, s.device, s.size, s.file)
+	} else {
+		err = m.svc.Put(ctx, userID, s.sha256, s.size, s.file)
+	}
+	if err != nil {
 		// 暂存已完整，临时故障后从文件头重新提交即可。配额不足时释放占用，
 		// 其余错误沿用原到期时间，空请求不能续期。
-		if errors.Is(err, ErrStorageFull) {
+		if s.schema != 0 || errors.Is(err, ErrStorageFull) {
 			m.removeSessionLocked(s)
 		}
 		return s.info(), false, err
@@ -470,7 +505,7 @@ func (m *UploadManager) CloseAll() {
 func (m *UploadManager) SweepLoop(ctx context.Context) {
 	ticker := time.NewTicker(uploadSweepEvery)
 	defer ticker.Stop()
-	defer m.CloseAll()
+	defer m.shutdown()
 	var nextScan time.Time
 	for {
 		select {
@@ -511,6 +546,9 @@ func (m *UploadManager) removeSessionLocked(s *uploadSession) {
 		// Keep the slot and the byte reservation until cleanup succeeds.
 		m.log.Warn("could not remove staged upload; will retry")
 		return
+	}
+	if m.dir != "" {
+		_ = os.Remove(s.file.Name() + ".json")
 	}
 	s.file = nil
 	m.mu.Lock()

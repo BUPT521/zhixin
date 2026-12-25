@@ -43,7 +43,7 @@ const (
 	// AttachmentObjectPrefix 是全部附件对象共用的键前缀。
 	AttachmentObjectPrefix = "attachments/"
 	// UploadStagingPrefix 下的键只用于直传，任何正式附件查询均不能读到它们。
-	UploadStagingPrefix = "upload-staging/"
+	UploadStagingPrefix = AttachmentObjectPrefix + ".upload-staging/"
 	// QuarantinePrefix 是对象对账把待删遗留对象移入隔离区时使用的键前缀（Z10）。
 	QuarantinePrefix = "quarantine/"
 )

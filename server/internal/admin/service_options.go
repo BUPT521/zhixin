@@ -42,6 +42,7 @@ var serviceOptions = []serviceOption{
 	{"TRANSFER_PER_IP", "来源地址单向传输并发数", "同步与备份", "restart", "number"},
 	{"TRANSFER_GLOBAL", "全站单向传输并发数", "同步与备份", "restart", "number"},
 	{"MAX_ACCOUNT_ATTACHMENT_BYTES", "账号附件总量（字节）", "同步与备份", "restart", "number"},
+	{"UPLOAD_SESSION_DIR", "单实例续传目录", "同步与备份", "restart", "text"},
 	{"UPLOAD_TEMP_BUDGET_BYTES", "上传临时空间（字节）", "同步与备份", "restart", "number"},
 	{"SYNC_MAX_CONCURRENT", "同步并发上限", "同步与备份", "restart", "number"},
 	{"SYNC_PULL_MAX_BYTES", "单次拉取上限（字节）", "同步与备份", "restart", "number"},

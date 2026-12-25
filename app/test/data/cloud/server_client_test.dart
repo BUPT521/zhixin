@@ -1547,6 +1547,105 @@ void main() {
     expect(progress.last, payload.length);
   });
 
+  test('响应头和正文一致但不匹配备份列表时拒绝落盘', () async {
+    final file = await Directory.systemTemp.createTemp('zhixin_integrity_');
+    addTearDown(() => file.delete(recursive: true));
+    final target = File(p.join(file.path, 'backup.zip'));
+    final bytes = Uint8List.fromList([4, 5, 6]);
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient(
+        (request) async => http.Response.bytes(
+          bytes,
+          200,
+          headers: {'x-content-sha256': _sha256Of(bytes)},
+        ),
+      ),
+    );
+    final expected = ServerBackup(
+      id: 'backup',
+      size: 3,
+      sha256: _sha256Of(Uint8List(3)),
+      schemaVersion: 43,
+      deviceName: 'test',
+    );
+    await expectLater(
+      client.backupDownloadTo(
+        'tok',
+        'backup',
+        target,
+        expected: expected,
+        resumeDir: file,
+      ),
+      throwsFormatException,
+    );
+    expect(await file.list().isEmpty, isTrue);
+  });
+
+  test('blobDownloadFile 在下次下载时从持久化断点继续', () async {
+    final payload = Uint8List.fromList(
+      List<int>.generate(1000, (i) => i % 256),
+    );
+    final hash = _sha256Of(payload);
+    final dir = await Directory.systemTemp.createTemp('zhixin_range_dl_');
+    addTearDown(() => dir.delete(recursive: true));
+    final target = File(p.join(dir.path, 'blob.bin'));
+    var attempts = 0;
+    final progress = <int>[];
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, _) async {
+        attempts++;
+        if (attempts == 1) {
+          return http.StreamedResponse(
+            Stream<List<int>>.multi((controller) {
+              controller.add(payload.sublist(0, 400));
+              controller.addError(const SocketException('dropped'));
+              controller.close();
+            }),
+            200,
+            contentLength: payload.length,
+            headers: {
+              'accept-ranges': 'bytes',
+              'etag': '"$hash"',
+              'x-content-sha256': hash,
+            },
+          );
+        }
+        if (attempts <= 3) throw const SocketException('retry dropped');
+        expect(request.headers['range'], 'bytes=400-');
+        expect(request.headers['if-range'], '"$hash"');
+        return http.StreamedResponse(
+          Stream.value(payload.sublist(400)),
+          206,
+          contentLength: 600,
+          headers: {
+            'content-range': 'bytes 400-999/1000',
+            'accept-ranges': 'bytes',
+            'etag': '"$hash"',
+            'x-content-sha256': hash,
+          },
+        );
+      }),
+    );
+    await expectLater(
+      client.blobDownloadFile('tok', hash, target, resumeDirectory: dir),
+      throwsA(isA<ServerProblem>()),
+    );
+    expect(await target.exists(), isFalse);
+    expect(await File('${dir.path}/$hash.part').length(), 400);
+    await client.blobDownloadFile(
+      'tok',
+      hash,
+      target,
+      resumeDirectory: dir,
+      onProgress: (received, _) => progress.add(received),
+    );
+    expect(attempts, 4);
+    expect(await target.readAsBytes(), payload);
+    expect(progress.last, payload.length);
+  });
+
   test('缺少强 ETag 时不发送 Range 续传，避免按合成 SHA 校验误判 206 不匹配', () async {
     final payload = Uint8List.fromList(List<int>.generate(200, (i) => i));
     final hash = _sha256Of(payload);

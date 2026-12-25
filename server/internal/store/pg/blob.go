@@ -109,7 +109,8 @@ func (b *BlobStore) PresignGet(ctx context.Context, userID, sha string) (string,
 	if !ok {
 		return "", "", false, nil
 	}
-	return presigner.PresignGet(ctx, objectstore.AttachmentKey(userID, sha), "application/octet-stream")
+	// OSS 不允许签名地址覆盖 Content-Type，保留对象写入时的响应类型。
+	return presigner.PresignGet(ctx, objectstore.AttachmentKey(userID, sha), "")
 }
 
 // Save 完成对象写入后再确认索引，失败时由调用方回滚预留。

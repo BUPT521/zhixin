@@ -208,14 +208,29 @@ void main() {
     expect(timers.last.delay, Duration.zero);
     timers.last.fire();
     await _waitForRound(sync, () => counting.requests.length > afterRound);
-    expect(counting.requests.skip(afterRound), contains('GET /v2/sync/pull'));
+    expect(
+      counting.requests.skip(afterRound),
+      equals(['GET /v2/sync/state', 'GET /v2/sync/pull']),
+    );
+    final afterPull = counting.requests.length;
     await sync.refreshIfStale();
     expect(timers.last.isActive, isFalse);
 
+    await sync.scheduleEdit();
+    expect(timers.last.delay, const Duration(milliseconds: 750));
+    now = now.add(const Duration(milliseconds: 9600));
+    await sync.scheduleEdit();
+    expect(timers.last.delay, const Duration(milliseconds: 400));
+    await sync.refreshIfStale(online: true);
+    expect(timers.last.delay, Duration.zero);
+    timers.last.fire();
+    await _waitForRound(sync, () => counting.requests.length > afterPull);
+    expect(counting.requests.skip(afterPull), equals(['GET /v2/sync/state']));
+    final afterOnline = timers.length;
     await account.setAutoSync(false);
     now = now.add(const Duration(minutes: 1));
     await sync.refreshIfStale();
-    expect(timers, hasLength(beforeRefresh + 1), reason: '关闭自动同步后不再排期');
+    expect(timers, hasLength(afterOnline), reason: '关闭自动同步后不再排期');
   });
 
   test('同步成功时刻落库，服务重建后仍可显示且重置游标时清除', () async {

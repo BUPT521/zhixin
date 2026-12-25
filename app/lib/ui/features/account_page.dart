@@ -378,6 +378,95 @@ class _AccountPageState extends State<AccountPage>
     return result;
   });
 
+  Future<void> _audit() async {
+    final confirmed = await showZhixinDialog<bool>(
+      context: context,
+      builder: (context) => ZhixinDialogLayout(
+        title: const Text('检查两端数据'),
+        content: const Text(
+          '将逐页读取云端记录、核对本机附件和云端附件索引。大库需要较长时间并消耗下载额度，检查期间请暂停编辑。',
+        ),
+        actions: [
+          cancelZhixinButton(context),
+          forui.FButton(
+            onPress: () => Navigator.of(context).pop(true),
+            child: const Text('开始检查'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _run(AccountAction.sync, () async {
+      final report = await AppScope.of(context).accountServices.sync.audit();
+      if (!mounted) return null;
+      await showZhixinDialog<void>(
+        context: context,
+        builder: (context) => ZhixinDialogLayout(
+          title: const Text('同步检查结果'),
+          content: Text(report),
+          actions: [
+            forui.FButton(
+              onPress: () => Navigator.of(context).pop(),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      );
+      return null;
+    });
+  }
+
+  Future<void> _viewDrafts() => _run(AccountAction.sync, () async {
+    final scope = AppScope.of(context);
+    final sync = scope.accountServices.sync;
+    final drafts = await sync.repo.drafts();
+    if (!mounted) return null;
+    if (drafts.isEmpty) return AccountActionResult.ok('近 72 小时没有被覆盖的正文');
+    var i = 0;
+    final chosen = await showZhixinDialog<int>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          final draft = drafts[i];
+          return ZhixinDialogLayout(
+            title: Text('本机正文副本 ${i + 1}/${drafts.length}'),
+            content: Text(
+              '${draft.label} · ${shortTime(draft.savedAt)}\n仅在本机保留 72 小时，另存为笔记不会覆盖原记录。\n\n${draft.text}',
+            ),
+            actions: [
+              cancelZhixinButton(context),
+              if (drafts.length > 1)
+                forui.FButton(
+                  variant: forui.FButtonVariant.secondary,
+                  onPress: () => update(() => i = (i + 1) % drafts.length),
+                  child: const Text('下一条'),
+                ),
+              forui.FButton(
+                onPress: () => Navigator.of(context).pop(i),
+                child: const Text('另存为笔记'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || chosen == null || scope.accountServices.sync != sync) {
+      return null;
+    }
+    final selected = drafts[chosen];
+    final current = await sync.repo.drafts();
+    if (!mounted ||
+        !current.contains(selected) ||
+        scope.accountServices.sync != sync) {
+      return null;
+    }
+    await scope.library.material.writeNote(
+      title: '${selected.label} · 同步前的正文',
+      content: selected.text,
+    );
+    return AccountActionResult.ok('正文副本已另存为笔记', reload: true);
+  });
+
   Future<void> _syncNow() => _run(AccountAction.sync, () async {
     final result = await runCloudSync(
       context,

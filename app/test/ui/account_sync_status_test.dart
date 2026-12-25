@@ -196,6 +196,7 @@ void main() {
       messenger.setMockMethodCallHandler(StudySurface.channel, null);
     });
     await tester.runAsync(() async {
+      await scope!.memory.edit.add(content: '触发长同步');
       gate = Completer<void>.sync();
       server.putSyncedTag(
         (await scope!.accountServices.account.snapshot()).session!.userId,

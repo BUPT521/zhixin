@@ -47,7 +47,7 @@ func TestDirectUploadConfirmAndResume(t *testing.T) {
 	// 账号接口通过生成的路由处理，本机 HTTP 端点模拟对象存储的 PUT。
 	oss := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.URL.Path, "/zhixin/")
-		if r.Method != "PUT" || r.Header.Get("Authorization") != "" || !strings.HasPrefix(key, "upload-staging/u1/") ||
+		if r.Method != "PUT" || r.Header.Get("Authorization") != "" || !strings.HasPrefix(key, objectstore.UploadStagingPrefix+"u1/") ||
 			r.URL.Query().Get("X-Amz-SignedHeaders") != "content-length;host" || r.URL.Query().Get("X-Amz-Signature") == "" {
 			w.WriteHeader(http.StatusForbidden)
 			return

@@ -511,6 +511,40 @@ class ServerClient {
     void Function(int sent, int total)? onProgress,
     RequestCancelToken? cancelToken,
   }) async {
+    final length = await file.length();
+    if (length > resumableUploadThreshold) {
+      try {
+        await _blobUploadResumable(
+          accessToken,
+          sha256,
+          file,
+          length,
+          backupSchema: schemaVersion,
+          device: deviceName,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        );
+      } on ServerProblem catch (e) {
+        if (e.status != 404 && e.status != 0) rethrow;
+        final list = await backupList(accessToken);
+        for (final item in list) {
+          if (item.sha256 == sha256 &&
+              item.size == length &&
+              item.schemaVersion == schemaVersion) {
+            return item;
+          }
+        }
+        rethrow;
+      }
+      final list = await backupList(accessToken);
+      return list.firstWhere(
+        (b) =>
+            b.sha256 == sha256 &&
+            b.size == length &&
+            b.schemaVersion == schemaVersion,
+        orElse: () => throw const FormatException('未找到校验一致的备份回执'),
+      );
+    }
     final response = await _sendFile(
       'POST',
       '/v1/backups',
@@ -700,26 +734,114 @@ class ServerClient {
     int? maxBytes,
     void Function(int received, int total)? onProgress,
     RequestCancelToken? cancelToken,
+    ServerBackup? expected,
+    Directory? resumeDir,
+  }) => _download(
+    _uri('/v1/backups/$id'),
+    accessToken,
+    target,
+    maxBytes: maxBytes,
+    onProgress: onProgress,
+    cancelToken: cancelToken,
+    hash: expected?.sha256,
+    size: expected?.size,
+    resumeDir: resumeDir,
+  );
+
+  static final _writers = <String>{};
+  static Future<void> cleanPartials(Directory dir) async {
+    if (!await dir.exists()) return;
+    final cutoff = DateTime.now().subtract(const Duration(days: 1));
+    await for (final file in dir.list(followLinks: false)) {
+      if (file is File &&
+          file.path.endsWith('.part') &&
+          !_writers.contains(file.path) &&
+          (await file.stat()).modified.isBefore(cutoff)) {
+        await _deleteQuietly(file);
+      }
+    }
+  }
+
+  Future<BackupDownload> _download(
+    Uri uri,
+    String token,
+    File target, {
+    int? maxBytes,
+    void Function(int, int)? onProgress,
+    RequestCancelToken? cancelToken,
+    String? hash,
+    int? size,
+    Directory? resumeDir,
   }) async {
+    if (hash != null && !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
+      throw const FormatException('文件摘要无效');
+    }
+    final durable = resumeDir != null && hash != null;
+    final part = durable
+        ? File(
+            '${resumeDir.path}/${sha256.convert(utf8.encode('$uri|$hash'))}.part',
+          )
+        : target;
+    if (!_writers.add(part.path)) throw StateError('文件正在下载');
+    var keep = durable;
     try {
+      if (durable) await resumeDir.create(recursive: true);
+      var offset = durable && await part.exists() ? await part.length() : 0;
+      if (offset >= (size ?? maxBytes ?? dataPackageMaxBytes)) offset = 0;
+      final resume = _BlobResume(part, null)
+        ..offset = offset
+        ..total = size
+        ..etag = '"$hash"';
       final fetched = await _getStreamFollowingSameOriginRedirects(
-        _uri('/v1/backups/$id'),
-        accessToken,
+        uri,
+        token,
+        resume: resume,
         cancelToken: cancelToken,
       );
-      return await _writeDownloadResumable(
+      keep =
+          durable &&
+          fetched.response.headers['etag'] == '"$hash"' &&
+          (fetched.response.headers['accept-ranges']?.toLowerCase().contains(
+                'bytes',
+              ) ??
+              false);
+      final result = await _writeDownloadResumable(
         fetched.uri,
-        fetched.accessToken,
+        token,
         fetched.response,
-        target,
+        part,
+        resume: resume,
         maxBytes: maxBytes,
         onProgress: onProgress,
         cancelToken: cancelToken,
-        extraHeaders: fetched.extraHeaders,
+        expectedSha256: hash,
       );
-    } catch (_) {
+      if ((hash != null && result.sha256 != hash) ||
+          (size != null && result.length != size)) {
+        throw const FormatException('文件与清单的长度或摘要不一致');
+      }
+      if (durable) {
+        await part.copy(target.path);
+        if ((await sha256.bind(target.openRead()).first).toString() != hash) {
+          throw const FormatException('文件落盘校验失败');
+        }
+        await _deleteQuietly(part);
+      }
+      return result;
+    } catch (e) {
       await _deleteQuietly(target);
+      if (durable &&
+          (!keep ||
+              !(e is ServerProblem &&
+                  (e.status == 0 && !e.isCancelled ||
+                      e.status == 401 ||
+                      e.status == 429 ||
+                      e.status >= 500)))) {
+        await _deleteQuietly(part);
+      }
       rethrow;
+    } finally {
+      _writers.remove(part.path);
     }
   }
 
@@ -1006,6 +1128,8 @@ class ServerClient {
     String hash,
     File file,
     int fileSize, {
+    int? backupSchema,
+    String? device,
     void Function(int sent, int total)? onProgress,
     RequestCancelToken? cancelToken,
   }) async {
@@ -1017,7 +1141,13 @@ class ServerClient {
         'POST',
         '/v1/blobs/uploads',
         accessToken: token,
-        body: {'sha256': hash, 'size': fileSize, 'direct': true},
+        body: {
+          'sha256': hash,
+          'size': fileSize,
+          if (backupSchema == null) 'direct': true,
+          'backup_schema': ?backupSchema,
+          'device_name': ?device,
+        },
         cancelToken: cancelToken,
       );
       if (start['exists'] == true) {
@@ -1038,7 +1168,9 @@ class ServerClient {
       onProgress?.call(offset, fileSize);
       try {
         if (start['direct_url'] case final String url) {
-          if (offset != 0) throw const FormatException('直传会话偏移量无效');
+          if (backupSchema != null || offset != 0) {
+            throw const FormatException('直传会话偏移量无效');
+          }
           final referer = _validatedDirectReferer(
             start['direct_referer'] as String?,
           );
@@ -1076,6 +1208,10 @@ class ServerClient {
             headers: {
               'Content-Type': 'application/offset+octet-stream',
               'Upload-Offset': '$offset',
+              if (end > offset)
+                'X-Chunk-SHA256':
+                    (await sha256.bind(file.openRead(offset, end)).first)
+                        .toString(),
             },
             onProgress: (sent) => onProgress?.call(offset + sent, fileSize),
             cancelToken: cancelToken,
@@ -1117,6 +1253,8 @@ class ServerClient {
         if (attempts >= 2 ||
             !(error.status == 404 ||
                 error.code == 'offline' ||
+                (error.status == 400 &&
+                    error.detail == 'chunk checksum mismatch') ||
                 error.status >= 500)) {
           rethrow;
         }
@@ -2005,7 +2143,7 @@ class ServerClient {
     }
   }
 
-  Future<void> _deleteQuietly(File file) async {
+  static Future<void> _deleteQuietly(File file) async {
     try {
       if (await file.exists()) await file.delete();
     } catch (_) {

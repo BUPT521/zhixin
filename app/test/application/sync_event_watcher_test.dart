@@ -95,7 +95,10 @@ class _Sync implements SyncService {
   }
 
   @override
-  Future<void> refreshIfStale() async {
+  Future<void> refreshIfStale({
+    Duration minAge = const Duration(seconds: 30),
+    bool online = false,
+  }) async {
     fallbacks.add(null);
   }
 

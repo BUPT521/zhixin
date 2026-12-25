@@ -122,3 +122,28 @@ func TestQuarantineOrphansByPageSkipsFreshAndAbortsOnError(t *testing.T) {
 		t.Fatalf("stale object must not be moved on query error: %v", statErr)
 	}
 }
+
+func TestReconcileIgnoresDirectUploadStaging(t *testing.T) {
+	ctx := t.Context()
+	mem := NewMemory()
+	keys := []string{UploadStagingPrefix + "u/session.part", AttachmentKey("u", strings.Repeat("a", 64))}
+	for _, key := range keys {
+		if err := mem.Put(ctx, key, strings.NewReader("a"), Info{Size: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checked := 0
+	now := time.Now().Add(90 * time.Minute)
+	_, err := QuarantineOrphansByPage(ctx, mem, AttachmentObjectPrefix, func(_ context.Context, keys []string) (map[string]bool, error) {
+		checked += len(keys)
+		for _, key := range keys {
+			if strings.HasPrefix(key, UploadStagingPrefix) {
+				t.Fatal("staged data reached attachment lookup")
+			}
+		}
+		return map[string]bool{keys[0]: true}, nil
+	}, now.Add(-ReconcileGrace), now, nil, 1)
+	if err != nil || checked != 1 {
+		t.Fatalf("checked=%d, error=%v", checked, err)
+	}
+}

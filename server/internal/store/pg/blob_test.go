@@ -281,3 +281,14 @@ func TestAttachmentProbeRejectsStaleDeletion(t *testing.T) {
 		t.Fatalf("used %d: %v", used, err)
 	}
 }
+
+func TestBlobPresignKeepsOSSContentType(t *testing.T) {
+	objects, err := objectstore.NewS3(objectstore.S3Config{Endpoint: "oss-cn-beijing-internal.aliyuncs.com", PublicEndpoint: "oss-cn-beijing.aliyuncs.com", Bucket: "example", AccessKey: "ak", SecretKey: "sk", Region: "cn-beijing", UseSSL: true, PublicUseSSL: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _, ok, err := NewBlobStore(&Store{objects: objects}).PresignGet(t.Context(), "u", strings.Repeat("a", 64))
+	if err != nil || !ok || !strings.Contains(link, "X-Amz-Signature=") || strings.Contains(link, "response-content-type") {
+		t.Fatalf("unexpected download signing options, ok=%v err=%v", ok, err)
+	}
+}

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -88,6 +89,94 @@ void main() {
       await (await rig.assets.fileFor(rig.raw, hash)).delete();
     }
     server.blobDownloadAttempts = 0;
+  });
+
+  test('只写待办时不核对存量教材附件', () async {
+    final before = server.blobExistsRequests;
+    await rig.transactions.run(
+      (txn) => txn.insertValues('plan_item', {'id': 'one', 'title': '先写待办'}),
+    );
+    await sync.syncNow();
+    expect(server.blobExistsRequests, before);
+    expect(await sync.repo.pendingCount(), 0);
+  });
+
+  test('新待办无需等待在途附件上传完成', () async {
+    final bytes = Uint8List.fromList([1, 2, 3, 4]);
+    final hash = sha256.convert(bytes).toString();
+    await rig.assets.putBytes(rig.raw, hash, bytes);
+    await rig.transactions.run(
+      (txn) => txn.insertValues('material', {
+        'id': 'slow',
+        'title': '新资料',
+        'source_kind': 'pdf',
+        'source_file_hash': hash,
+      }),
+    );
+    final gate = Completer<void>();
+    server.delayBlobUpload = gate.future;
+    final job = sync.syncNow();
+    Future<void> until(bool Function() done) async {
+      final end = DateTime.now().add(const Duration(seconds: 10));
+      while (!done()) {
+        if (DateTime.now().isAfter(end)) fail('等待服务器请求超时');
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    try {
+      await until(() => server.blobUploadAttempts > 0);
+      await rig.transactions.run(
+        (txn) => txn.insertValues('plan_item', {'id': 'quick', 'title': '复习'}),
+      );
+      await sync.schedule(delay: Duration.zero);
+      await until(
+        () => server.v2Rows.values.single.containsKey('plan_item|quick'),
+      );
+      expect(server.v2Rows.values.single.containsKey('material|slow'), isFalse);
+    } finally {
+      gate.complete();
+      await job;
+    }
+    expect(await sync.repo.pendingCount(), 0);
+  });
+
+  test('相同游标仍能发现正文差异，检查不写游标，也不改写本机', () async {
+    await sync.verifyAssets();
+    expect(await sync.audit(), contains('业务记录一致'));
+    final before = await sync.repo.cursor();
+    final row = server.v2Rows.values.single['material|m1']!;
+    (row['payload'] as Map)['title'] = '同游标异文';
+    expect(await sync.audit(), contains('material/m1'));
+    expect(await sync.repo.cursor(), before);
+    expect((await sync.repo.rowPayload('material', 'm1'))!['title'], '讲义1');
+  });
+
+  test('离线记忆正文被其他设备覆盖后可找回，重复接收不重复保存', () async {
+    await rig.transactions.run(
+      (txn) => txn.insertValues('memory', {'id': 'memo', 'content': '原文'}),
+    );
+    await sync.syncNow();
+    await rig.transactions.run(
+      (txn) => txn.updateValues('memory', 'memo', {'content': '本机写下的正文'}),
+    );
+    final user = server.v2Rows.keys.single;
+    final row = server.v2Rows[user]!['memory|memo']!;
+    final stamp = DateTime.now()
+        .toUtc()
+        .add(const Duration(minutes: 1))
+        .toIso8601String();
+    row['server_seq'] = server.v2Heads[user] = server.v2HeadOf(user) + 1;
+    row['updated_at'] = stamp;
+    (row['payload'] as Map<String, Object?>).addAll({
+      'content': '另一个版本',
+      'updated_at': stamp,
+    });
+    await sync.syncNow();
+    expect((await sync.repo.rowPayload('memory', 'memo'))!['content'], '另一个版本');
+    expect((await sync.repo.drafts()).single.text, '本机写下的正文');
+    await sync.syncNow();
+    expect(await sync.repo.drafts(), hasLength(1));
   });
 
   test('常规同步不再全量核对存量附件，低频核对补回缺失文件', () async {

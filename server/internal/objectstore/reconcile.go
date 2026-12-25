@@ -149,6 +149,10 @@ func QuarantineOrphansByPage(
 		}
 		stale := make([]string, 0, len(page))
 		for _, obj := range page {
+			// 直传会话有独立的有效期和清理任务，不能按正式附件的宽限期隔离。
+			if strings.HasPrefix(obj.Key, UploadStagingPrefix) {
+				continue
+			}
 			total++
 			if obj.ModTime.IsZero() || !obj.ModTime.Before(cutoff) {
 				continue
@@ -162,7 +166,7 @@ func QuarantineOrphansByPage(
 			}
 			for _, obj := range page {
 				key := obj.Key
-				if obj.ModTime.IsZero() || !obj.ModTime.Before(cutoff) || live[key] {
+				if strings.HasPrefix(key, UploadStagingPrefix) || obj.ModTime.IsZero() || !obj.ModTime.Before(cutoff) || live[key] {
 					continue
 				}
 				// 超过上限之后不再收集键名，但准确累计孤儿总数用于告警日志与比例判断。
