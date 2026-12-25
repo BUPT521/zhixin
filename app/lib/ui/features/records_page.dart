@@ -32,7 +32,12 @@ import '../shared/format.dart';
 import '../shared/goal_picker.dart';
 import '../shared/live_view.dart';
 import 'materials_list.dart'
-    show addMaterialPage, changeMaterialGoal, deleteLibraryMaterial;
+    show
+        ImportMaterialDialog,
+        MaterialDraft,
+        addMaterialPage,
+        changeMaterialGoal,
+        deleteLibraryMaterial;
 import '../shared/search_page_frame.dart';
 import 'navigation.dart';
 import '../shared/paged_list.dart';
@@ -159,8 +164,9 @@ class _RecordsPageState extends State<RecordsPage>
     shown: _tab == RecordsTab.materials,
   );
 
-  /// 标签筛选条在三个页签间共享；其余三项只作用于题目。
+  /// 标签筛选条在三个页签间共享；掌握度、标签与到期只作用于题目，类型只作用于材料。
   String? _goalId;
+  _MaterialTypeFilter _materialFilter = _MaterialTypeFilter.all;
   QuestionMastery? _mastery;
   String? _tagId;
   RecordsDueFilter? _due;
@@ -1224,7 +1230,9 @@ class _RecordsPageState extends State<RecordsPage>
           dense: compact,
           onPressed: _addGoal,
         ),
-        // 高度不足时不再单独占一行放题目筛选，接在标签条后面横向滑动可达。
+        // 高度不足时不再单独占一行放页签筛选，接在标签条后面横向滑动可达。
+        if (compact && _tab == RecordsTab.materials)
+          ..._materialFilters(dense: true),
         if (compact && _tab == RecordsTab.questions)
           ..._questionFilters(dense: true),
         ZhixinChip(
@@ -1236,6 +1244,23 @@ class _RecordsPageState extends State<RecordsPage>
       ],
     );
   }
+
+  /// 材料页签的轻量类型筛选，在已订阅的材料列表上按来源类型本地过滤。
+  List<Widget> _materialFilters({bool dense = false}) => [
+    for (final filter in _MaterialTypeFilter.values)
+      ZhixinChip(
+        key: ValueKey(filter.keyName),
+        label: filter.label,
+        selected: _materialFilter == filter,
+        exclusive: true,
+        dense: dense,
+        onPressed: () {
+          if (_materialFilter == filter) return;
+          ZhixinHaptics.selection();
+          setState(() => _materialFilter = filter);
+        },
+      ),
+  ];
 
   /// 题目页签特有的筛选：标签、掌握度与到期，筛过之后末尾多一枚“清除”。
   List<Widget> _questionFilters({bool dense = false}) => [
@@ -1505,10 +1530,11 @@ class _RecordsPageState extends State<RecordsPage>
     goals: _goals,
   ).changeQuestionTags(question);
 
-  /// 材料页签：抬头留白、导入进度与说明，下面按行列出材料与阅读进度。
+  /// 材料页签：类型筛选、导入进度与说明，下面按行列出材料与阅读进度。
   Widget _materialsTab(ZhixinTheme theme) {
     return Column(
       children: [
+        if (!_compactViewport) ZhixinChipBar(children: _materialFilters()),
         BusyLine(
           visible: _importingDocument || _importingPaste || _importingPdf,
         ),
@@ -1519,9 +1545,15 @@ class _RecordsPageState extends State<RecordsPage>
             onError: _onMaterialsError,
             onData: (_) => _materialsNotice = null,
             builder: (context, materials, loading) {
-              final list = materials ?? const <Material>[];
+              final all = materials ?? const <Material>[];
+              final list = _materialFilter == _MaterialTypeFilter.all
+                  ? all
+                  : [
+                      for (final item in all)
+                        if (_materialFilter.matches(item)) item,
+                    ];
               return FadeIn(
-                trigger: (loading, list.isEmpty),
+                trigger: (loading, list.isEmpty, _materialFilter),
                 playOnInit: false,
                 child: loading && _materialsNotice != null
                     ? const SizedBox.shrink()
@@ -1535,7 +1567,19 @@ class _RecordsPageState extends State<RecordsPage>
                               theme.space.xl +
                               MediaQuery.paddingOf(context).bottom,
                         ),
-                        child: _goalId != null
+                        child: _materialFilter != _MaterialTypeFilter.all
+                            ? EmptyCard.filtered(
+                                compact: _compactViewport,
+                                title: '没有符合筛选的材料',
+                                description: _goalId != null
+                                    ? '当前标签下没有这类材料，可清除类型筛选。'
+                                    : '可切换类型、清除筛选或导入新材料。',
+                                onClear: () => setState(
+                                  () =>
+                                      _materialFilter = _MaterialTypeFilter.all,
+                                ),
+                              )
+                            : _goalId != null
                             ? EmptyCard.filtered(
                                 compact: _compactViewport,
                                 title: '这个标签下还没有材料',
@@ -1668,36 +1712,47 @@ class _RecordsPageState extends State<RecordsPage>
       title: '材料与笔记',
       builder: (sheet) => ZhixinSheetList(
         children: [
+          const ZhixinSheetSection(title: '创作与粘贴', first: true),
           GroupCard(
             children: [
               ZhixinSheetOption(
                 key: const ValueKey('material-new-note'),
+                icon: FLucideIcons.notebookPen,
                 title: '新建笔记',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.note),
               ),
               ZhixinSheetOption(
                 key: const ValueKey('material-import-paste'),
+                icon: FLucideIcons.clipboardPaste,
                 title: '粘贴原文',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.paste),
               ),
-              ZhixinSheetOption(
-                key: const ValueKey('material-import-word'),
-                title: '从 Word 导入',
-                subtitle: '支持 .docx，确认片段后保存',
-                onPress: () =>
-                    Navigator.of(sheet).pop(_MaterialImportChoice.word),
-              ),
+            ],
+          ),
+          const ZhixinSheetSection(title: '从文件导入'),
+          GroupCard(
+            children: [
               ZhixinSheetOption(
                 key: const ValueKey('material-import-pdf'),
+                icon: FLucideIcons.fileText,
                 title: '从 PDF 导入',
                 subtitle: '支持 .pdf，本机提取文字',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.pdf),
               ),
               ZhixinSheetOption(
+                key: const ValueKey('material-import-word'),
+                icon: FLucideIcons.fileType2,
+                title: '从 Word 导入',
+                subtitle: '支持 .docx，确认片段后保存',
+                onPress: () =>
+                    Navigator.of(sheet).pop(_MaterialImportChoice.word),
+              ),
+              ZhixinSheetOption(
                 key: const ValueKey('material-import-pptx'),
+                icon: FLucideIcons.presentation,
                 title: '从 PPT 导入',
                 subtitle: '支持 .pptx，每张幻灯片一页',
                 onPress: () =>
@@ -1705,6 +1760,7 @@ class _RecordsPageState extends State<RecordsPage>
               ),
               ZhixinSheetOption(
                 key: const ValueKey('material-import-text'),
+                icon: FLucideIcons.fileCode,
                 title: '从文本或 Markdown 导入',
                 subtitle: '支持 .txt、.md',
                 onPress: () =>
@@ -1754,10 +1810,10 @@ class _RecordsPageState extends State<RecordsPage>
   Future<void> _importPaste() async {
     final goals = await _loadGoals();
     if (goals == null || !mounted) return;
-    final drafts = await showZhixinDialog<List<_MaterialDraft>>(
+    final drafts = await showZhixinDialog<List<MaterialDraft>>(
       context: context,
       builder: (_) =>
-          _ImportMaterialDialog(goals: goals, initialGoalId: _goalId),
+          ImportMaterialDialog(goals: goals, initialGoalId: _goalId),
     );
     if (drafts == null || drafts.isEmpty || !mounted) return;
     // 进度只在真正写入时出现；对话框还开着时页面停在原样，不在后面转圈。
@@ -2358,187 +2414,36 @@ class _RecordsPageState extends State<RecordsPage>
   }
 }
 
+/// 材料页签的来源类型筛选项：全部、笔记、PDF 与其余文档。
+enum _MaterialTypeFilter {
+  all('全部', 'records-material-filter-all'),
+  note('笔记', 'records-material-filter-note'),
+  pdf('PDF', 'records-material-filter-pdf'),
+  doc('文档', 'records-material-filter-doc');
+
+  const _MaterialTypeFilter(this.label, this.keyName);
+
+  final String label;
+  final String keyName;
+
+  bool matches(Material material) => switch (this) {
+    all => true,
+    note => material.sourceKind == MaterialSourceKind.manual,
+    pdf => material.sourceKind == MaterialSourceKind.pdf,
+    doc => switch (material.sourceKind) {
+      MaterialSourceKind.docx ||
+      MaterialSourceKind.pptx ||
+      MaterialSourceKind.markdown ||
+      MaterialSourceKind.text ||
+      MaterialSourceKind.image ||
+      MaterialSourceKind.unknown => true,
+      MaterialSourceKind.manual || MaterialSourceKind.pdf => false,
+    },
+  };
+}
+
 /// 标题栏加号打开的新建方式：新建笔记或导入一份材料。
 enum _MaterialImportChoice { note, paste, word, pdf, pptx, text }
-
-/// 粘贴原文时填的一份材料草稿。
-class _MaterialDraft {
-  const _MaterialDraft({
-    required this.title,
-    required this.kind,
-    required this.pageNo,
-    required this.content,
-    this.sourceRef,
-    this.label,
-    this.goalId,
-  });
-
-  final String title;
-  final MaterialSourceKind kind;
-  final int pageNo;
-  final String content;
-  final String? sourceRef;
-  final String? label;
-  final String? goalId;
-}
-
-/// 导入一份材料：标题、类型、出处与第一页；也可以先只建材料。
-///
-/// 与材料页原来的导入对话框同一套字段与校验；归属默认选中学习库当前筛选的
-/// 标签，用户仍可以在下拉框里改。
-class _ImportMaterialDialog extends StatefulWidget {
-  const _ImportMaterialDialog({required this.goals, this.initialGoalId});
-
-  final List<({String id, String title, bool active})> goals;
-  final String? initialGoalId;
-
-  @override
-  State<_ImportMaterialDialog> createState() => _ImportMaterialDialogState();
-}
-
-class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
-  final _title = TextEditingController();
-  final _source = TextEditingController();
-  final _pageNo = TextEditingController(text: '1');
-  final _label = TextEditingController();
-  final _content = TextEditingController();
-  MaterialSourceKind _kind = MaterialSourceKind.text;
-  GoalChoice _goal = GoalChoice.unassigned;
-  String? _titleError;
-  String? _contentError;
-
-  @override
-  void initState() {
-    super.initState();
-    final initial = widget.initialGoalId;
-    if (initial != null &&
-        widget.goals.any((goal) => goal.id == initial && goal.active)) {
-      _goal = GoalChoice(initial);
-    }
-  }
-
-  @override
-  void dispose() {
-    _title.dispose();
-    _source.dispose();
-    _pageNo.dispose();
-    _label.dispose();
-    _content.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final title = _title.text.trim();
-    final content = _content.text.trim();
-    setState(() {
-      _titleError = title.isEmpty ? '请填写材料名称。' : null;
-      _contentError = content.isEmpty ? '请粘贴页面原文。' : null;
-    });
-    if (_titleError != null || _contentError != null) return;
-    final pageNo = int.tryParse(_pageNo.text.trim()) ?? 1;
-    Navigator.of(context).pop([
-      _MaterialDraft(
-        title: title,
-        kind: _kind,
-        pageNo: pageNo <= 0 ? 1 : pageNo,
-        content: content,
-        sourceRef: nullableText(_source.text),
-        label: nullableText(_label.text),
-        goalId: _goal.goalId,
-      ),
-    ]);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return ZhixinDialogLayout(
-      title: const Text('导入材料'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          forui.FTextField(
-            control: .managed(
-              controller: _title,
-              onChange: (_) {
-                if (_titleError != null) setState(() => _titleError = null);
-              },
-            ),
-            label: ZhixinFieldLabel('材料名称', error: _titleError),
-            hint: '概率论第 12 讲课件',
-            error: fieldErrorMarker(_titleError),
-          ),
-          SizedBox(height: theme.space.gap),
-          ZhixinSelect<MaterialSourceKind>(
-            value: _kind,
-            label: '类型',
-            options: const {
-              MaterialSourceKind.text: '纯文本',
-              MaterialSourceKind.markdown: 'Markdown',
-              MaterialSourceKind.manual: '笔记',
-            },
-            onChange: (value) =>
-                setState(() => _kind = value ?? MaterialSourceKind.text),
-          ),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(controller: _source),
-            label: const Text('出处（可选）'),
-            hint: '教材第 8 章，或文件与页码说明',
-          ),
-          SizedBox(height: theme.space.gap),
-          ZhixinSelect<GoalChoice>(
-            value: _goal,
-            label: goalSelectLabel,
-            options: goalChoiceOptionsFrom(widget.goals),
-            onChange: (value) =>
-                setState(() => _goal = value ?? GoalChoice.unassigned),
-          ),
-          SizedBox(height: theme.space.gap),
-          Row(
-            children: [
-              SizedBox(
-                width: 104,
-                child: forui.FTextField(
-                  control: .managed(controller: _pageNo),
-                  keyboardType: TextInputType.number,
-                  label: const Text('页码'),
-                ),
-              ),
-              SizedBox(width: theme.space.sm),
-              Expanded(
-                child: forui.FTextField(
-                  control: .managed(controller: _label),
-                  label: const Text('章节或标题（可选）'),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(
-              controller: _content,
-              onChange: (_) {
-                if (_contentError != null) {
-                  setState(() => _contentError = null);
-                }
-              },
-            ),
-            minLines: 4,
-            maxLines: 10,
-            label: ZhixinFieldLabel('页面原文', error: _contentError),
-            hint: '粘贴当前页原文',
-            error: fieldErrorMarker(_contentError),
-          ),
-        ],
-      ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(context, label: '保存', onPress: _save),
-      ],
-    );
-  }
-}
 
 /// 新建一条笔记：只填标题、正文与可选标签；保存时写一份 `manual` 材料与第 1 页。
 ///

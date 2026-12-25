@@ -110,12 +110,17 @@ class MaterialProgressRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final muted = planMetaStyle(theme);
+    final figureStyle = theme.text.figureSmall.copyWith(
+      color: theme.colors.onSurfaceVariant,
+    );
     final isDocx = material.sourceKind == MaterialSourceKind.docx;
     final unit = isDocx ? '个片段' : '页';
     final total = material.effectiveTotalPages;
     final read = material.lastReadPage;
     // 还没有任何一页时不写“第 1 / 0 页”，也不画进度线，只说明还没有原文。
     final empty = total <= 0;
+    // 单页材料（如单页笔记）默认已停在第 1 页，不再画占满整行的进度线。
+    final showProgress = total > 1;
     final ratio = empty ? 0.0 : (read / total).clamp(0.0, 1.0);
     final tags = libraryTags(material.tagNames);
     final meta = [
@@ -123,6 +128,23 @@ class MaterialProgressRow extends StatelessWidget {
       if (empty) '还没有原文',
       if (tags.isNotEmpty) tags,
     ].join(' · ');
+    final pageSpan = empty
+        ? null
+        : TextSpan(
+            style: muted,
+            children: [
+              const TextSpan(text: '第 '),
+              TextSpan(text: '${read.clamp(1, total)}', style: figureStyle),
+              TextSpan(text: ' / $total', style: figureStyle),
+              TextSpan(text: ' $unit'),
+            ],
+          );
+    final metaText = Text(
+      meta,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: muted,
+    );
     return LibraryEntryRow(
       key: ValueKey('material-progress-row-${material.id}'),
       title: material.title,
@@ -132,28 +154,53 @@ class MaterialProgressRow extends StatelessWidget {
       footer: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              Text(
-                meta,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: muted,
-              ),
-              if (!empty)
-                Text(
-                  '第 ${read.clamp(1, total)} / $total $unit',
-                  style: muted.copyWith(
-                    fontFeatures: theme.text.figures.fontFeatures,
-                  ),
-                ),
-            ],
-          ),
-          if (!empty) ...[
-            const SizedBox(height: 8),
+          if (pageSpan == null)
+            metaText
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final textScaler = MediaQuery.textScalerOf(context);
+                final textDirection = Directionality.of(context);
+                final pagePainter = TextPainter(
+                  text: pageSpan,
+                  maxLines: 1,
+                  textScaler: textScaler,
+                  textDirection: textDirection,
+                )..layout();
+                final pageWidth = pagePainter.width;
+                pagePainter.dispose();
+                // 窄屏或大字号下为元信息留不下可读宽度时改为两行堆叠，避免挤压截断。
+                final minMetaWidth =
+                    textScaler.scale(theme.text.caption.fontSize ?? 13) * 5.5;
+                final stack =
+                    pageWidth + theme.space.sm + minMetaWidth >
+                    constraints.maxWidth;
+                final pageText = Text.rich(
+                  pageSpan,
+                  maxLines: 1,
+                  textAlign: stack ? TextAlign.start : TextAlign.end,
+                );
+                if (stack) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      metaText,
+                      SizedBox(height: theme.space.xs),
+                      pageText,
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: metaText),
+                    SizedBox(width: theme.space.sm),
+                    pageText,
+                  ],
+                );
+              },
+            ),
+          if (showProgress) ...[
+            SizedBox(height: theme.space.sm),
             _ProgressLine(value: ratio),
           ],
         ],
@@ -166,21 +213,42 @@ class MaterialProgressRow extends StatelessWidget {
 class _ProgressLine extends StatelessWidget {
   const _ProgressLine({required this.value});
 
+  static const double _height = 4;
+  static const double _minThumbWidth = 4;
+
   final double value;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final clamped = value.clamp(0.0, 1.0);
+    final radius = BorderRadius.circular(_height / 2);
     return SizedBox(
-      height: 4,
+      height: _height,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(2),
+        borderRadius: radius,
         child: ColoredBox(
           color: theme.colors.surfaceContainerHigh,
-          child: FractionallySizedBox(
-            alignment: Alignment.centerLeft,
-            widthFactor: value,
-            child: ColoredBox(color: theme.colors.primary),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final minFactor = clamped > 0 && width.isFinite && width > 0
+                  ? (_minThumbWidth / width).clamp(0.0, 1.0)
+                  : 0.0;
+              final widthFactor = clamped > 0 && clamped < minFactor
+                  ? minFactor
+                  : clamped;
+              return FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: widthFactor,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: theme.colors.primary,
+                    borderRadius: radius,
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),

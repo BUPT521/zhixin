@@ -92,7 +92,13 @@ void main() {
     await tester.binding.handlePopRoute();
     await settle(tester);
     await pumpUntil(tester, find.text('极值的判别步骤'));
-    expect(find.text('笔记'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('records-materials-list')),
+        matching: find.text('笔记'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('第 1 / 1 页'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);

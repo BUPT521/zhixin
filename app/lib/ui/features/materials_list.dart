@@ -1,32 +1,18 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:forui/forui.dart' as forui;
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
-import '../../domain/models/user_format_exception.dart';
 import '../../app_scope.dart';
-import '../../application/docx_import.dart';
-import '../../application/pdf_import.dart';
-import '../../application/pptx_import.dart';
-import '../../application/user_failure.dart';
 import '../../domain/models/material.dart';
 import '../../domain/rules/text.dart';
-import '../shared/copy.dart';
-import 'docx_review_dialog.dart';
-import '../shared/failure_feedback.dart';
-import '../shared/goal_picker.dart';
-import 'tag_picker.dart';
-import '../shared/live_view.dart';
-import '../shared/undo_feedback.dart';
-import 'navigation.dart';
 import '../design/theme.dart';
-import '../design/zhixin_form.dart';
-import '../shared/workspace_widgets.dart';
 import '../design/zhixin_dialog.dart';
-import '../design/zhixin_list_actions.dart';
-import '../design/zhixin_menu.dart';
+import '../design/zhixin_form.dart';
 import '../design/zhixin_select.dart';
 import '../design/zhixin_toast.dart';
+import '../shared/failure_feedback.dart';
+import '../shared/goal_picker.dart';
+import '../shared/undo_feedback.dart';
+import 'tag_picker.dart';
 
 /// 删除材料：材料与页码一起进入回收站，提示条提供撤销。
 Future<bool> deleteLibraryMaterial(
@@ -170,509 +156,9 @@ Future<void> changeMaterialGoal(
   }
 }
 
-/// 记录页的材料分组：按材料查看页码，导入新的一份或补充一页。
-class MaterialList extends StatefulWidget {
-  const MaterialList({super.key, this.controller});
-
-  /// 材料页签的滚动控制器，由记录页交给 [TabScaffold]；为空时列表跟随所在页
-  /// 面的主滚动控制器。
-  final ScrollController? controller;
-
-  @override
-  State<MaterialList> createState() => MaterialListState();
-}
-
-class MaterialListState extends State<MaterialList>
-    with FailureReporting<MaterialList> {
-  /// 材料列表的订阅：材料、页码与标签任一被写入之后由数据层整份重读。
-  ///
-  /// 导入、加页、更正与从详情返回之后不再由页面重读，刷新按钮与切回材料页签
-  /// 只是换一条新流（ADR-0014）。
-  Stream<List<Material>>? _stream;
-  bool _started = false;
-  bool _importingDocument = false;
-  bool _importingPaste = false;
-
-  /// 读取失败时就地说明；有内容时仍显示上一次读到的列表。
-  String? _notice;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // 没显示的页签不提前读取；等这一栏第一次建出来再订阅。
-    if (_started) return;
-    _started = true;
-    _stream = _createStream();
-  }
-
-  Stream<List<Material>> _createStream() =>
-      AppScope.of(context).library.material.watchList();
-
-  /// 换一条新流重新订阅材料列表；首读失败之后就地点重试走这里。
-  ///
-  /// 切回材料页签不再调用它：页签常驻，列表按写入推送更新。
-  void reload() {
-    if (!mounted) return;
-    setState(() {
-      _notice = null;
-      _stream = _createStream();
-    });
-  }
-
-  void _reportReadFailure(Object error, StackTrace stack) => reportFailure(
-    error,
-    stack,
-    action: '读取材料列表',
-    kind: 'materials_read',
-    next: retryInline,
-    show: (message) => _notice = message,
-  );
-
-  void _clearNotice() => clearNotice(_notice, () => _notice = null);
-
-  /// 打开导入对话框之前读一次标签列表；归属选项只在打开对话框时用得到。
-  Future<List<({String id, String title, bool active})>?> _loadGoals() =>
-      loadMaterialGoalChoices(context);
-
-  Future<void> _importPdf() async {
-    final scope = AppScope.of(context);
-    final service = scope.library.material;
-    try {
-      final picked = await FilePicker.pickFile(
-        dialogTitle: '选择 PDF 文件',
-        type: FileType.custom,
-        allowedExtensions: const ['pdf'],
-      );
-      if (picked == null || !mounted) return;
-      final size = await picked.length();
-      if (!mounted) return;
-      if (size != null && size > maxPdfBytes) {
-        showToast(context, 'PDF 文件超过 512 MB 限制');
-        return;
-      }
-
-      if (!mounted) return;
-      final goals = await scope.study.plan.goals();
-      if (!mounted) return;
-      final choice = await showGoalChoice(
-        context,
-        goals: goals,
-        title: '这份 PDF 属于哪个标签',
-        note: '将在本机逐页提取文本，不上传、不扣积分；扫描页保留为空。',
-      );
-      if (choice == null || !mounted) return;
-      final task = PdfImportTask();
-      showActionToast(
-        context,
-        '正在本机解析 PDF…',
-        label: '取消',
-        onPressed: task.cancel,
-      );
-      setState(() => _importingDocument = true);
-      final parsed = await service.importPdf(
-        fileName: picked.name,
-        stream: picked.readAsByteStream(),
-        goalId: choice.goalId,
-        expectedEpoch: service.dataEpoch,
-        task: task,
-      );
-      if (!mounted) return;
-      showToast(context, '已导入 ${parsed.pageCount} 页 PDF');
-      await _openImportedMaterial(parsed.materialId);
-    } on UserFailure catch (error) {
-      if (!mounted) return;
-      showToast(context, error.message);
-    } on PdfImportCancelled {
-      if (!mounted) return;
-      showToast(context, '已取消 PDF 导入');
-    } on UserFormatException catch (error) {
-      if (!mounted) return;
-      showToast(context, error.message);
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '导入 PDF 材料',
-          kind: 'materials_import_pdf',
-          next: '请检查文件完整性后重试',
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _importingDocument = false);
-    }
-  }
-
-  /// 从节标题发起导入：支持粘贴原文、Word 或 PDF 文件，导入成功之后打开新的一份。
-  Future<void> _importFromHeading({required bool word}) async {
-    if (word) {
-      await _importWord();
-    } else {
-      await _import();
-    }
-  }
-
-  Future<void> _import() async {
-    await _importPaste(AppScope.of(context));
-  }
-
-  Future<void> _importPaste(AppScopeState scope) async {
-    final goals = await _loadGoals();
-    if (goals == null || !mounted) return;
-    final drafts = await showZhixinDialog<List<_MaterialDraft>>(
-      context: context,
-      builder: (_) => _ImportMaterialDialog(goals: goals),
-    );
-    if (drafts == null || drafts.isEmpty || !mounted) return;
-    // 进度只在真正写入时出现；对话框还开着时页面停在原样，不在后面转圈。
-    setState(() => _importingPaste = true);
-    try {
-      final first = drafts.first;
-      final id = await scope.library.material.importMaterial(
-        title: first.title,
-        kind: first.kind,
-        sourceRef: first.sourceRef,
-        goalId: first.goalId,
-        pages: [
-          for (final draft in drafts)
-            (
-              pageNo: draft.pageNo,
-              content: draft.content,
-              label: draft.label,
-              imageHash: null,
-              semanticBlocks: null,
-            ),
-        ],
-      );
-      await _openImportedMaterial(id);
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '导入材料',
-        kind: 'materials_import',
-        next: '可以检查内容后重试',
-      );
-      showToast(context, message);
-    } finally {
-      if (mounted) setState(() => _importingPaste = false);
-    }
-  }
-
-  Future<void> _importWord() async {
-    final scope = AppScope.of(context);
-    final service = scope.library.material;
-    final expectedEpoch = service.dataEpoch;
-    try {
-      final file = await FilePicker.pickFile(
-        dialogTitle: '选择 Word 文件',
-        type: FileType.custom,
-        allowedExtensions: const ['docx'],
-      );
-      if (file == null || !mounted) return;
-      final document = await DocxImport.read(
-        file.name,
-        file.readAsByteStream(),
-      );
-      if (!mounted) return;
-      final goals = await _loadGoals();
-      if (goals == null || !mounted) return;
-      final selection = await showDocxReview(
-        context,
-        document: document,
-        goals: goals,
-      );
-      if (selection == null || !mounted) return;
-      // 选完文件、确认片段之后才写入，进度只覆盖写入这一段。
-      setState(() => _importingDocument = true);
-      final id = await service.importDocx(
-        document: document,
-        title: selection.title,
-        goalId: selection.goalId,
-        expectedEpoch: expectedEpoch,
-      );
-      await _openImportedMaterial(id);
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(context, describeDocxImportFailure(context, error, stack));
-    } finally {
-      if (mounted) setState(() => _importingDocument = false);
-    }
-  }
-
-  Future<void> _importPptx() async {
-    final scope = AppScope.of(context);
-    final service = scope.library.material;
-    final expectedEpoch = service.dataEpoch;
-    try {
-      final picked = await FilePicker.pickFile(
-        dialogTitle: '选择 PPT 文件',
-        type: FileType.custom,
-        allowedExtensions: const ['pptx'],
-      );
-      if (picked == null || !mounted) return;
-      final size = await picked.length();
-      if (!mounted) return;
-      if (size != null && size > maxPptxBytes) {
-        showToast(context, 'PPT 文件超过 16 MB');
-        return;
-      }
-      final document = await PptxImport.read(
-        picked.name,
-        picked.readAsByteStream(),
-      );
-      if (!mounted) return;
-      final goals = await scope.study.plan.goals();
-      if (!mounted) return;
-      final choice = await showGoalChoice(
-        context,
-        goals: goals,
-        title: '这份 PPT 属于哪个标签',
-        note: '每张幻灯片算一页，在本机提取正文、表格与备注。',
-      );
-      if (choice == null || !mounted) return;
-      setState(() => _importingDocument = true);
-      final title = picked.name
-          .replaceAll(RegExp(r'\.pptx$', caseSensitive: false), '')
-          .trim();
-      final id = await service.importPptx(
-        document: document,
-        title: title.isEmpty ? 'PPT 演示文稿' : title,
-        goalId: choice.goalId,
-        expectedEpoch: expectedEpoch,
-      );
-      if (!mounted) return;
-      showToast(context, '已导入 ${document.pages.length} 页 PPT');
-      await _openImportedMaterial(id);
-    } on UserFailure catch (error) {
-      if (!mounted) return;
-      showToast(context, error.message);
-    } on UserFormatException catch (error) {
-      if (!mounted) return;
-      showToast(context, error.message);
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '导入 PPT 材料',
-          kind: 'materials_import_pptx',
-          next: '请检查文件后重试',
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _importingDocument = false);
-    }
-  }
-
-  /// 打开刚导入的材料；列表由订阅刷新，返回之后不再重读。
-  Future<void> _openImportedMaterial(String id) async {
-    if (!mounted) return;
-    await openMaterial(context, id);
-  }
-
-  /// 材料页签的节标题：右侧的“导入材料”与安排页的“新建”同一种写法，导入入口
-  /// 只放在这一处，空态里不再放按钮。
-  Widget _heading(ZhixinTheme theme, {required bool canImport}) {
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-      child: SectionHeading(
-        first: true,
-        title: recordsTabMaterials,
-        action: ZhixinMenu(
-          semanticsLabel: '导入材料',
-          items: [
-            ZhixinMenuItem(
-              label: '粘贴原文',
-              onSelected: () => _importFromHeading(word: false),
-            ),
-            ZhixinMenuItem(
-              label: '从 Word 导入',
-              onSelected: () => _importFromHeading(word: true),
-            ),
-            ZhixinMenuItem(label: '从 PDF 导入', onSelected: _importPdf),
-            ZhixinMenuItem(label: '从 PPT 导入', onSelected: _importPptx),
-          ],
-          triggerBuilder: (context, controller) => SectionLink(
-            label: '导入材料',
-            icon: FLucideIcons.upload,
-            onPressed: canImport ? controller.toggle : null,
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 一条材料：左侧类型图标，标题下用标签写清类型、出处与页数，与学习记录、
-  /// 事项的列表行同一套写法；行尾的菜单放低频的“添加一页”。
-  Widget _materialTile(Material material) {
-    final isDocx = material.sourceKind == MaterialSourceKind.docx;
-    final unit = isDocx ? '个片段' : '页';
-    final subtitle = [
-      material.kindLabel,
-      ?material.sourceFileName,
-      '${material.pageCount} $unit',
-    ].join(' · ');
-    return ZhixinInteractiveRow(
-      rowKey: ValueKey('material-row-${material.id}'),
-      previewTitle: material.title,
-      previewSubtitle: subtitle,
-      clipRadius: BorderRadius.zero,
-      leadingSwipe: ZhixinSwipeAction(
-        label: '打开材料',
-        icon: FLucideIcons.bookOpen,
-        onTriggered: () => openMaterial(context, material.id),
-      ),
-      trailingSwipe: ZhixinSwipeAction(
-        label: '改标签',
-        icon: FLucideIcons.folderInput,
-        backgroundColor: context.zhixin.colors.onSurfaceVariant,
-        onTriggered: () => changeMaterialGoal(context, material),
-      ),
-      contextActions: [
-        ZhixinContextAction(
-          label: '打开材料',
-          icon: FLucideIcons.bookOpen,
-          onSelected: () => openMaterial(context, material.id),
-        ),
-        ZhixinContextAction(
-          label: '改标签',
-          icon: FLucideIcons.folderInput,
-          onSelected: () => changeMaterialGoal(context, material),
-        ),
-        if (!isDocx)
-          ZhixinContextAction(
-            label: '添加一页',
-            icon: FLucideIcons.filePlus,
-            onSelected: () => addMaterialPage(context, material),
-          ),
-      ],
-      child: GroupRow(
-        leading: const LeadingIcon(FLucideIcons.bookOpen, tone: TagTone.muted),
-        title: material.title,
-        titleWidget: ZhixinHero(
-          tag: ZhixinHeroTags.materialTitle(material.id),
-          child: Text(
-            material.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        subtitleWidget: TagRow(
-          children: [
-            StatusTag(material.kindLabel, animated: false),
-            if (material.sourceFileName case final source?)
-              StatusTag(source, icon: FLucideIcons.bookmark, animated: false),
-            StatusTag('${material.pageCount} $unit'),
-            for (final tag in material.tags.take(2))
-              StatusTag(tag.title, icon: FLucideIcons.tag, animated: false),
-            if (material.tags.length > 2)
-              StatusTag('等 ${material.tags.length} 个', animated: false),
-          ],
-        ),
-        suffix: isDocx
-            ? null
-            : moreMenu(
-                items: [
-                  ZhixinMenuItem(
-                    label: '添加一页',
-                    onSelected: () => addMaterialPage(context, material),
-                  ),
-                ],
-              ),
-        onPress: () => openMaterial(context, material.id),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return LiveView<List<Material>>(
-      stream: _stream,
-      onError: _reportReadFailure,
-      onData: (_) => _clearNotice(),
-      builder: (context, materials, loading) {
-        final list = materials ?? const <Material>[];
-        final canImport = !loading && !_importingDocument && !_importingPaste;
-        return Column(
-          children: [
-            _heading(theme, canImport: canImport),
-            BusyLine(visible: _importingDocument || _importingPaste),
-            if (_notice != null)
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-                child: InlineNotice(message: _notice!, onRetry: reload),
-              ),
-            Expanded(
-              child: FadeIn(
-                trigger: (loading, list.isEmpty),
-                playOnInit: false,
-                child: loading && _notice != null
-                    ? const SizedBox.shrink()
-                    : loading
-                    ? SingleChildScrollView(
-                        child: DelayedListSkeleton(
-                          rows: 3,
-                          padding: theme.space.pageInsets(
-                            top: theme.space.xs,
-                            bottom:
-                                theme.space.page +
-                                MediaQuery.paddingOf(context).bottom,
-                          ),
-                        ),
-                      )
-                    : list.isEmpty
-                    ? SingleChildScrollView(
-                        padding: theme.space.pageInsets(
-                          top: theme.space.xs,
-                          bottom:
-                              theme.space.page +
-                              MediaQuery.paddingOf(context).bottom,
-                        ),
-                        child: EmptyCard(
-                          icon: FLucideIcons.bookOpenText,
-                          title: '还没有材料',
-                          description: '导入粘贴文本、Word、PDF 或 PPT。',
-                        ),
-                      )
-                    : ListView.builder(
-                        controller: widget.controller,
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        padding: theme.space.pageInsets(
-                          top: theme.space.xs,
-                          bottom:
-                              theme.space.page +
-                              MediaQuery.paddingOf(context).bottom,
-                        ),
-                        itemCount: list.length,
-                        itemBuilder: (context, index) => GroupCardSlice(
-                          index: index,
-                          count: list.length,
-                          dividerIndent: LeadingIcon.indentOf(context),
-                          child: _materialTile(list[index]),
-                        ),
-                      ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _MaterialDraft {
-  const _MaterialDraft({
+/// 粘贴原文时填的一份材料草稿。
+class MaterialDraft {
+  const MaterialDraft({
     required this.title,
     required this.kind,
     required this.pageNo,
@@ -699,17 +185,22 @@ class _PageDraft {
   final String? label;
 }
 
-/// 导入一份材料：标题、类型、出处与第一页；也可以先只建材料。
-class _ImportMaterialDialog extends StatefulWidget {
-  const _ImportMaterialDialog({required this.goals});
+/// 导入一份材料：标题、类型、出处、标签与第一页；归属默认选中 [initialGoalId]。
+class ImportMaterialDialog extends StatefulWidget {
+  const ImportMaterialDialog({
+    super.key,
+    required this.goals,
+    this.initialGoalId,
+  });
 
   final List<({String id, String title, bool active})> goals;
+  final String? initialGoalId;
 
   @override
-  State<_ImportMaterialDialog> createState() => _ImportMaterialDialogState();
+  State<ImportMaterialDialog> createState() => _ImportMaterialDialogState();
 }
 
-class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
+class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
   final _title = TextEditingController();
   final _source = TextEditingController();
   final _pageNo = TextEditingController(text: '1');
@@ -719,6 +210,16 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
   GoalChoice _goal = GoalChoice.unassigned;
   String? _titleError;
   String? _contentError;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialGoalId;
+    if (initial != null &&
+        widget.goals.any((goal) => goal.id == initial && goal.active)) {
+      _goal = GoalChoice(initial);
+    }
+  }
 
   @override
   void dispose() {
@@ -734,13 +235,13 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
     final title = _title.text.trim();
     final content = _content.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '填一个材料名称再保存。' : null;
-      _contentError = content.isEmpty ? '粘贴至少一页原文后保存。' : null;
+      _titleError = title.isEmpty ? '请填写材料名称。' : null;
+      _contentError = content.isEmpty ? '请粘贴页面原文。' : null;
     });
     if (_titleError != null || _contentError != null) return;
     final pageNo = int.tryParse(_pageNo.text.trim()) ?? 1;
     Navigator.of(context).pop([
-      _MaterialDraft(
+      MaterialDraft(
         title: title,
         kind: _kind,
         pageNo: pageNo <= 0 ? 1 : pageNo,
@@ -830,7 +331,7 @@ class _ImportMaterialDialogState extends State<_ImportMaterialDialog> {
             minLines: 4,
             maxLines: 10,
             label: ZhixinFieldLabel('页面原文', error: _contentError),
-            hint: '粘贴本页原文',
+            hint: '粘贴当前页原文',
             error: fieldErrorMarker(_contentError),
           ),
         ],
