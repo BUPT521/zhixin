@@ -182,6 +182,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         onlineCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        stopService(Intent(this, TransferService::class.java))
         onlineCallback = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
@@ -189,12 +190,43 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val online = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.zhixin.app/network")
+        val manager = getSystemService(ConnectivityManager::class.java)
+        online.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isUnmetered" -> {
+                    val caps = manager.getNetworkCapabilities(manager.activeNetwork)
+                    result.success(caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                }
+                "setTransferActive" -> {
+                    val service = Intent(this, TransferService::class.java)
+                    try {
+                        if (call.arguments == true) startForegroundService(service) else stopService(service)
+                        result.success(true)
+                    } catch (_: IllegalStateException) {
+                        result.success(false)
+                    } catch (_: SecurityException) {
+                        result.success(false)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         val callback = object : ConnectivityManager.NetworkCallback() {
+            private var unmetered: Boolean? = null
             private var validated: Network? = null
             override fun onLost(network: Network) {
                 if (validated == network) validated = null
             }
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                val free = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (unmetered != null && unmetered != free) {
+                    runOnUiThread {
+                        if (onlineCallback === this) online.invokeMethod("meteringChanged", null)
+                    }
+                }
+                unmetered = free
                 if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                     validated = null
                 } else if (validated != network) {

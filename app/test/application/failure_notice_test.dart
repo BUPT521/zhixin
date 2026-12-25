@@ -30,7 +30,7 @@ void main() {
       next: '检查登录状态与模型名后重试',
     );
 
-    expect(text, contains('模型调用失败（登录已失效或没有访问权限）'));
+    expect(text, contains('回答失败（登录已失效或没有访问权限）'));
     expect(text, contains('题目与本地回答已经保存'));
     expect(text, isNot(contains('sk-secret')));
     expect(text, isNot(contains('401')));
@@ -131,7 +131,7 @@ void main() {
       next: '可以重新加载重试，或复制地址用浏览器打开',
     );
 
-    expect(text, contains('法律文档读不出来（请求超时）'));
+    expect(text, contains('无法加载协议（请求超时）'));
     expect(text, contains('没有显示旧版正文'));
     expect(text, contains('重新加载重试'));
     expect(text, contains('用浏览器打开'));

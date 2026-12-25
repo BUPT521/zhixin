@@ -374,7 +374,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('删除标签'));
     await settle(tester);
-    expect(find.textContaining('删除标签不清空下属讨论、题目与材料'), findsOneWidget);
+    expect(find.text('关联的讨论、题目与材料会保留，仅移除此标签。'), findsOneWidget);
     await tester.tap(find.text('删除'));
     await settle(tester);
     await pumpUntilGone(tester, find.text('高数复习'));

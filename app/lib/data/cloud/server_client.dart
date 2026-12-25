@@ -16,12 +16,22 @@ import '../../domain/rules/schema_version.dart';
 import '../atomic_file.dart';
 
 part 'blob_download.dart';
+part 'blob_upload.dart';
 part 'sync_events.dart';
 
 /// 可传给上传、下载与精细解析请求的取消信号；调用 [cancel] 后会立即中止
 /// 仍在进行的 HTTP 请求，而不是等当前请求超时。
 class RequestCancelToken {
   final _completer = Completer<void>();
+  bool _paused = false;
+  bool get isPaused => _paused;
+
+  /// 暂停会中止当前请求，但保留可在新请求中接续的分片。
+  void pause() {
+    if (isCancelled) return;
+    _paused = true;
+    cancel();
+  }
 
   bool get isCancelled => _completer.isCompleted;
 
@@ -82,6 +92,8 @@ class ServerClient {
   final Duration timeout;
   final http.Client _http;
   final bool _ownsHttpClient;
+  final _uploadTuning = _TransferTuning();
+  final _downloadTuning = _TransferTuning();
 
   /// 规范化服务地址：去掉末尾斜杠，只接受 http 与 https。
   ///
@@ -587,6 +599,7 @@ class ServerClient {
       http.StreamedResponse response,
       String accessToken,
       Map<String, String> extraHeaders,
+      int? firstEnd,
     })
   >
   _getStreamFollowingSameOriginRedirects(
@@ -598,12 +611,15 @@ class ServerClient {
     _BlobResume? resume,
     BlobDownloadTicket? ticket,
   }) async {
+    final proxy = resume?.proxy == true;
+    var knownSize = ticket?.size ?? resume?.total;
     var uri = ticket?._uri ?? initialUri;
     var directHopped = ticket != null;
     var origin = uri.origin;
     var currentToken = directHopped ? '' : accessToken;
     var extraHeaders = <String, String>{
       if (ticket?._referer case final String referer) 'Referer': referer,
+      if (proxy) 'X-Zhixin-Download-Ticket': resume!.ticket!,
     };
     for (var redirects = 0; ; redirects++) {
       if (cancelToken?.isCancelled == true) {
@@ -615,9 +631,21 @@ class ServerClient {
         request.headers['Authorization'] = 'Bearer ${currentToken.trim()}';
       }
       request.headers.addAll(extraHeaders);
-      final renew = !directHopped && resume?.ticket != null;
+      final renew = !proxy && !directHopped && resume?.ticket != null;
+      // 先按带签名的大小发限长请求。普通附件代理未知总长时仍走一次流式下载。
+      int? rangeEnd;
       if (renew) {
         request.headers['X-Zhixin-Download-Ticket'] = resume!.ticket!;
+      } else if (resume != null &&
+          knownSize != null &&
+          !proxy &&
+          (directHopped || !allowDirectDownload) &&
+          knownSize - resume.offset >= 4 * _mib &&
+          (maxBytes == null || knownSize <= maxBytes)) {
+        final chunk = _downloadTuning.bytes.clamp(2 * _mib, 8 * _mib);
+        rangeEnd = (resume.offset + chunk).clamp(resume.offset, knownSize);
+        request.headers['Range'] = 'bytes=${resume.offset}-${rangeEnd - 1}';
+        if (resume.offset > 0) request.headers['If-Range'] = resume.etag!;
       } else if (resume != null && resume.offset > 0) {
         request.headers['Range'] = 'bytes=${resume.offset}-';
         request.headers['If-Range'] = resume.etag!;
@@ -665,6 +693,7 @@ class ServerClient {
               declaredSize > maxBytes) {
             throw DataPackageTooLarge(declaredSize);
           }
+          knownSize = declaredSize ?? knownSize;
           final referer = _validatedDirectReferer(
             response.headers['x-zhixin-direct-referer'],
           );
@@ -686,7 +715,30 @@ class ServerClient {
         uri = next;
         continue;
       }
-      if (response.statusCode == 206 && !renew && (resume?.offset ?? 0) > 0) {
+      if (response.statusCode == 206 && rangeEnd != null && resume != null) {
+        final etag = resume.offset > 0
+            ? resume.etag
+            : _strongEtag(response.headers['etag']);
+        try {
+          if (etag == null || !RegExp(r'^"[!#-~]*"$').hasMatch(etag)) {
+            throw const ServerProblem.offline('范围下载缺少有效的文件标识');
+          }
+          _checkedRange(
+            response,
+            resume.offset,
+            knownSize,
+            etag,
+            end: rangeEnd,
+          );
+          resume.etag = etag;
+          resume.total = knownSize;
+        } catch (_) {
+          await response.stream.listen(null).cancel();
+          rethrow;
+        }
+      } else if (response.statusCode == 206 &&
+          !renew &&
+          (resume?.offset ?? 0) > 0) {
         try {
           _checkedRange(response, resume!.offset, resume.total, resume.etag!);
         } on ServerProblem {
@@ -710,6 +762,7 @@ class ServerClient {
         response: response,
         accessToken: currentToken,
         extraHeaders: extraHeaders,
+        firstEnd: response.statusCode == 206 ? rangeEnd : null,
       );
     }
   }
@@ -785,6 +838,9 @@ class ServerClient {
     if (!_writers.add(part.path)) throw StateError('文件正在下载');
     var keep = durable;
     try {
+      if (maxBytes != null && size != null && size > maxBytes) {
+        throw DataPackageTooLarge(size);
+      }
       if (durable) await resumeDir.create(recursive: true);
       var offset = durable && await part.exists() ? await part.length() : 0;
       if (offset >= (size ?? maxBytes ?? dataPackageMaxBytes)) offset = 0;
@@ -796,6 +852,7 @@ class ServerClient {
         uri,
         token,
         resume: resume,
+        maxBytes: maxBytes,
         cancelToken: cancelToken,
       );
       keep =
@@ -810,6 +867,7 @@ class ServerClient {
         token,
         fetched.response,
         part,
+        firstEnd: fetched.firstEnd,
         resume: resume,
         maxBytes: maxBytes,
         onProgress: onProgress,
@@ -833,7 +891,8 @@ class ServerClient {
       if (durable &&
           (!keep ||
               !(e is ServerProblem &&
-                  (e.status == 0 && !e.isCancelled ||
+                  (e.status == 0 &&
+                          (!e.isCancelled || cancelToken?.isPaused == true) ||
                       e.status == 401 ||
                       e.status == 429 ||
                       e.status >= 500)))) {
@@ -903,6 +962,17 @@ class ServerClient {
   static Future<bool> hasBlobResume(Directory directory, String hash) =>
       File(_BlobResume.inDirectory(directory, hash).sidecar!.path).exists();
 
+  /// 调用方已等正在写入的任务退出；只清除当前账号、指定哈希的断点。
+  static Future<void> discardBlobDownload(
+    Directory directory,
+    String hash,
+  ) async {
+    final state = _BlobResume.inDirectory(directory, hash);
+    for (final file in [state.file, File(state.sidecar!.path)]) {
+      if (await file.exists()) await file.delete();
+    }
+  }
+
   /// 仅清理下载清单使用的文件。临时文件与元数据独立计时，异常退出也可回收。
   static Future<void> pruneBlobDownloads(Directory directory) async {
     if (!await directory.exists()) return;
@@ -945,7 +1015,11 @@ class ServerClient {
       '/v1/blobs/downloads',
       accessToken: token,
       cancelToken: cancelToken,
-      body: {'hashes': keys.toList(), if (prior.isNotEmpty) 'tickets': prior},
+      body: {
+        'hashes': keys.toList(),
+        'partial': true,
+        if (prior.isNotEmpty) 'tickets': prior,
+      },
     );
     final result = <String, BlobDownloadTicket>{};
     for (final item in (data['items'] as List? ?? const [])) {
@@ -975,6 +1049,12 @@ class ServerClient {
         await state.save();
       }
     }
+    for (final hash in (data['denied'] as List? ?? const [])) {
+      if (hash is! String || !keys.contains(hash) || result.containsKey(hash)) {
+        throw const FormatException('下载额度响应无效');
+      }
+      result[hash] = BlobDownloadTicket._denied(hash);
+    }
     return result;
   }
 
@@ -990,17 +1070,32 @@ class ServerClient {
     if (ticket != null && ticket.hash != hash) {
       throw const FormatException('下载凭证与附件不符');
     }
+    if (ticket?.denied == true) {
+      throw const ServerProblem(
+        status: 429,
+        code: 'rate_limited',
+        extra: {
+          'reason': 'transfer_daily_limit',
+          'resource': 'download',
+          'partial': true,
+        },
+      );
+    }
     final resume = resumeDirectory == null
         ? _BlobResume(target, null)
         : _BlobResume.inDirectory(resumeDirectory, hash);
     await resume.load();
-    if (ticket != null) resume.ticket = ticket._ticket;
+    final retries = _FileRetries();
+    if (ticket != null) {
+      resume.ticket = ticket._ticket;
+      resume.proxy = false;
+    }
     try {
       for (var attempt = 0; ; attempt++) {
         if (cancelToken?.isCancelled == true) {
           throw const ServerProblem.cancelled();
         }
-        if (resume.offset == resume.total) {
+        if (resume.offset > 0 && resume.offset == resume.total) {
           final actual = (await sha256.bind(resume.file.openRead()).first)
               .toString();
           if (actual == hash) {
@@ -1010,16 +1105,21 @@ class ServerClient {
           await _deleteQuietly(resume.file);
           resume.offset = 0;
         }
+        var receiving = false;
         try {
           final fetched = await _getStreamFollowingSameOriginRedirects(
-            _uri('/v1/blobs/$hash', const {'direct': '1'}),
+            _uri(
+              '/v1/blobs/$hash',
+              resume.proxy ? null : const {'direct': '1'},
+            ),
             token,
             cancelToken: cancelToken,
-            allowDirectDownload: true,
+            allowDirectDownload: !resume.proxy,
             maxBytes: dataPackageMaxAttachmentBytes,
             resume: resume,
             ticket: attempt == 0 ? ticket : null,
           );
+          receiving = true;
           final result = await _writeDownloadResumable(
             fetched.uri,
             fetched.accessToken,
@@ -1030,17 +1130,47 @@ class ServerClient {
             cancelToken: cancelToken,
             expectedSha256: hash,
             extraHeaders: fetched.extraHeaders,
+            firstEnd: fetched.firstEnd,
+            budget: retries,
             resume: resume,
           );
+          if (cancelToken?.isCancelled == true) {
+            throw const ServerProblem.cancelled();
+          }
           if (result.sha256 != hash) throw const FormatException('附件校验失败');
           break;
         } on ServerProblem catch (error) {
-          if (error.code != 'direct_expired' ||
-              resume.ticket == null ||
-              attempt > 0) {
+          if (error.extra['reason'] == 'download_ticket_invalid') {
+            resume.ticket = null;
+            resume.proxy = false;
+            await resume.save();
             rethrow;
           }
-          await resume.measure();
+          final canRetry =
+              !error.isCancelled &&
+              (error.code == 'direct_expired' ||
+                  (!receiving && (error.status >= 500 || error.status == 0)));
+          if (!canRetry ||
+              resume.ticket == null ||
+              resume.proxy ||
+              !retries.available ||
+              (error.retryAfterSeconds ?? 0) > 30) {
+            throw retries.mark(error);
+          }
+          final fallback = retries.used != 0;
+          await retries.wait(cancelToken, retryAfter: error.retryAfterSeconds);
+          if (fallback) {
+            // OSS 与服务端的 ETag 不同，切换后只接受服务端返回的新版本。
+            await _deleteQuietly(resume.file);
+            resume
+              ..proxy = true
+              ..offset = 0
+              ..etag = null
+              ..total = null;
+            await resume.save();
+          } else {
+            await resume.measure();
+          }
         }
       }
       if (resume.sidecar != null) {
@@ -1070,8 +1200,9 @@ class ServerClient {
     return response.bodyBytes;
   }
 
-  /// 超过该阈值的附件使用分片续传，每片默认 8 MiB。
-  static const int resumableUploadThreshold = 16 * 1024 * 1024;
+  /// 超过该阈值的附件使用分片续传；16 MiB 及以下默认每片 2 MiB，更大的文件默认
+  /// 从 8 MiB 起并按吞吐在 2–16 MiB 之间自适应调整。
+  static const int resumableUploadThreshold = 2 * 1024 * 1024;
   static const int defaultUploadChunkBytes = 8 * 1024 * 1024;
 
   Future<void> blobUploadFile(
@@ -1121,147 +1252,6 @@ class ServerClient {
       throw await _downloadProblem(response, cancelToken);
     }
     await response.stream.listen(null).cancel();
-  }
-
-  Future<void> _blobUploadResumable(
-    String token,
-    String hash,
-    File file,
-    int fileSize, {
-    int? backupSchema,
-    String? device,
-    void Function(int sent, int total)? onProgress,
-    RequestCancelToken? cancelToken,
-  }) async {
-    var attempts = 0;
-    while (true) {
-      // Start 按账号、摘要和大小找回暂存会话。最后一片回执丢失时，
-      // 已入库的原件返回 exists，尚未入库的完整暂存只需补交空 PATCH。
-      final start = await _json(
-        'POST',
-        '/v1/blobs/uploads',
-        accessToken: token,
-        body: {
-          'sha256': hash,
-          'size': fileSize,
-          if (backupSchema == null) 'direct': true,
-          'backup_schema': ?backupSchema,
-          'device_name': ?device,
-        },
-        cancelToken: cancelToken,
-      );
-      if (start['exists'] == true) {
-        onProgress?.call(fileSize, fileSize);
-        return;
-      }
-      final uploadId = start['upload_id'];
-      if (uploadId is! String || !RegExp(r'^[\w-]+$').hasMatch(uploadId)) {
-        throw const FormatException('附件上传缺少会话编号');
-      }
-      var offset = (start['offset'] as num?)?.toInt() ?? 0;
-      if (offset < 0 || offset > fileSize) {
-        throw const FormatException('附件上传偏移量无效');
-      }
-      final chunkSize =
-          ((start['chunk_size'] as num?)?.toInt() ?? defaultUploadChunkBytes)
-              .clamp(64 * 1024, defaultUploadChunkBytes);
-      onProgress?.call(offset, fileSize);
-      try {
-        if (start['direct_url'] case final String url) {
-          if (backupSchema != null || offset != 0) {
-            throw const FormatException('直传会话偏移量无效');
-          }
-          final referer = _validatedDirectReferer(
-            start['direct_referer'] as String?,
-          );
-          final response = await _sendStreamChunk(
-            'PUT',
-            '',
-            directUri: _directUri(url),
-            streamFactory: file.openRead,
-            length: fileSize,
-            headers: {
-              'Content-Type': 'application/octet-stream',
-              'Referer': ?referer,
-            },
-            onProgress: (sent) => onProgress?.call(sent, fileSize),
-            cancelToken: cancelToken,
-          );
-          await response.stream.listen(null).cancel();
-          if (response.statusCode < 200 || response.statusCode >= 300) {
-            // 向应用服务重新申请同一会话，令牌刷新流程不处理对象存储的拒绝。
-            throw const ServerProblem(code: 'upstream_failed', status: 502);
-          }
-          offset = fileSize;
-        }
-        var conflicts = 0;
-        while (true) {
-          final end = (offset + chunkSize).clamp(offset, fileSize);
-          final response = await _sendStreamChunk(
-            'PATCH',
-            '/v1/blobs/uploads/$uploadId',
-            accessToken: token,
-            streamFactory: () => offset == fileSize
-                ? const Stream.empty()
-                : file.openRead(offset, end),
-            length: end - offset,
-            headers: {
-              'Content-Type': 'application/offset+octet-stream',
-              'Upload-Offset': '$offset',
-              if (end > offset)
-                'X-Chunk-SHA256':
-                    (await sha256.bind(file.openRead(offset, end)).first)
-                        .toString(),
-            },
-            onProgress: (sent) => onProgress?.call(offset + sent, fileSize),
-            cancelToken: cancelToken,
-          );
-          if (response.statusCode == 201 || response.statusCode == 204) {
-            await response.stream.listen(null).cancel();
-            if (response.statusCode == 201) {
-              if (end != fileSize) {
-                throw const FormatException('附件上传提前完成');
-              }
-              onProgress?.call(fileSize, fileSize);
-              return;
-            }
-            if (end == offset ||
-                int.tryParse(response.headers['upload-offset'] ?? '') != end) {
-              throw const FormatException('附件上传偏移量未按分片长度推进');
-            }
-            offset = end;
-            onProgress?.call(offset, fileSize);
-            continue;
-          }
-          final problem = await _downloadProblem(response, cancelToken);
-          if (problem.isConflict && conflicts++ < 3) {
-            final corrected =
-                int.tryParse(response.headers['upload-offset'] ?? '') ??
-                (problem.extra['offset'] as num?)?.toInt();
-            if (corrected != null && corrected >= 0 && corrected <= fileSize) {
-              offset = corrected;
-              continue;
-            }
-          }
-          throw problem;
-        }
-      } on ServerProblem catch (error) {
-        if (error.isCancelled) {
-          unawaited(_deleteUploadQuietly(token, uploadId));
-          rethrow;
-        }
-        if (attempts >= 2 ||
-            !(error.status == 404 ||
-                error.code == 'offline' ||
-                (error.status == 400 &&
-                    error.detail == 'chunk checksum mismatch') ||
-                error.status >= 500)) {
-          rethrow;
-        }
-        attempts++;
-        await Future<void>.delayed(Duration(milliseconds: 250 * attempts));
-      }
-    }
   }
 
   Future<void> _deleteUploadQuietly(String token, String uploadId) async {
@@ -1968,7 +1958,24 @@ class ServerClient {
     String? expectedSha256,
     Map<String, String> extraHeaders = const {},
     _BlobResume? resume,
+    int? firstEnd,
+    _FileRetries? budget,
   }) async {
+    final retries = budget ?? _FileRetries();
+    if (firstEnd != null && resume != null) {
+      return _downloadRanges(
+        uri,
+        accessToken,
+        initialResponse,
+        firstEnd,
+        resume,
+        retries,
+        extraHeaders,
+        expectedSha256,
+        cancelToken,
+        onProgress,
+      );
+    }
     var response = initialResponse;
     var declared = response.headers['x-content-sha256'] ?? expectedSha256;
     var validator = _strongEtag(response.headers['etag']);
@@ -1981,7 +1988,6 @@ class ServerClient {
     if (appending) supportsRange = true;
     var offset = appending ? resume.offset : 0;
     var resumed = appending;
-    var retries = 0;
     while (true) {
       final append = response.statusCode == 206 && offset > 0;
       if (!append) {
@@ -2018,9 +2024,15 @@ class ServerClient {
       final input = digest == null
           ? null
           : sha256.startChunkedConversion(digest);
-      final sink = target.openWrite(
-        mode: append ? FileMode.append : FileMode.write,
-      );
+      final RandomAccessFile sink;
+      try {
+        sink = await target.open(
+          mode: append ? FileMode.append : FileMode.write,
+        );
+      } catch (_) {
+        await response.stream.listen(null).cancel();
+        rethrow;
+      }
       var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
       Object? streamError;
       try {
@@ -2032,8 +2044,8 @@ class ServerClient {
           if (maxBytes != null && offset > maxBytes) {
             throw DataPackageTooLarge(offset);
           }
+          await sink.writeFrom(chunk);
           input?.add(chunk);
-          sink.add(chunk);
           if (onProgress != null) {
             final now = DateTime.now();
             if ((totalLength != null && offset >= totalLength) ||
@@ -2041,9 +2053,6 @@ class ServerClient {
               lastReport = now;
               onProgress(offset, totalLength ?? -1);
             }
-          }
-          if (offset % (16 * 1024 * 1024) < chunk.length) {
-            await sink.flush();
           }
         }
         input?.close();
@@ -2065,17 +2074,17 @@ class ServerClient {
             ? const ServerProblem.cancelled()
             : ServerProblem.offline(error.message);
       } finally {
-        try {
-          await sink.close();
-        } catch (_) {}
+        await sink.close();
       }
       if (streamError != null) {
         if (streamError is ServerProblem && streamError.isCancelled) {
           throw streamError;
         }
-        if (!supportsRange || offset == 0 || retries >= 2) throw streamError;
+        if (!supportsRange || offset == 0 || !retries.available) {
+          throw streamError;
+        }
         while (true) {
-          retries++;
+          await retries.wait(cancelToken);
           resumed = true;
           final resumeReq = _buildRequest('GET', uri, cancelToken: cancelToken)
             ..followRedirects = false;
@@ -2091,7 +2100,7 @@ class ServerClient {
               cancelToken: cancelToken,
             );
           } on ServerProblem catch (error) {
-            if (error.code == 'offline' && retries < 2) continue;
+            if (error.code == 'offline' && retries.available) continue;
             rethrow;
           }
           if (response.statusCode == 206) {
@@ -2115,7 +2124,7 @@ class ServerClient {
             throw const ServerProblem(code: 'direct_expired', status: 403);
           }
           if (response.statusCode == 200) break;
-          if (_isTransientStatus(response.statusCode) && retries < 2) {
+          if (_isTransientStatus(response.statusCode) && retries.available) {
             await response.stream.listen(null).cancel();
             continue;
           }

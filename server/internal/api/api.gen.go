@@ -1190,12 +1190,14 @@ type BlobDownload struct {
 // BlobDownloadsRequest defines model for BlobDownloadsRequest.
 type BlobDownloadsRequest struct {
 	Hashes  []string           `json:"hashes"`
+	Partial *bool              `json:"partial,omitempty"`
 	Tickets *map[string]string `json:"tickets,omitempty"`
 }
 
 // BlobDownloadsResult defines model for BlobDownloadsResult.
 type BlobDownloadsResult struct {
-	Items []BlobDownload `json:"items"`
+	Denied *[]string      `json:"denied,omitempty"`
+	Items  []BlobDownload `json:"items"`
 }
 
 // BlobExistsRequest defines model for BlobExistsRequest.
@@ -1210,27 +1212,40 @@ type BlobExistsResult struct {
 	Existing []string `json:"existing"`
 }
 
+// BlobUploadPart defines model for BlobUploadPart.
+type BlobUploadPart struct {
+	Number int    `json:"number"`
+	Offset int64  `json:"offset"`
+	Size   int64  `json:"size"`
+	Url    string `json:"url"`
+}
+
 // BlobUploadStartRequest defines model for BlobUploadStartRequest.
 type BlobUploadStartRequest struct {
 	// BackupSchema 提供当前结构版本时将文件保存为整库备份
-	BackupSchema *int    `json:"backup_schema,omitempty"`
-	DeviceName   *string `json:"device_name,omitempty"`
-	Direct       *bool   `json:"direct,omitempty"`
-	Sha256       string  `json:"sha256"`
-	Size         int64   `json:"size"`
+	BackupSchema     *int    `json:"backup_schema,omitempty"`
+	DeviceName       *string `json:"device_name,omitempty"`
+	Direct           *bool   `json:"direct,omitempty"`
+	FallbackUploadId *string `json:"fallback_upload_id,omitempty"`
+	Multipart        *bool   `json:"multipart,omitempty"`
+	PartSize         *int64  `json:"part_size,omitempty"`
+	Sha256           string  `json:"sha256"`
+	Size             int64   `json:"size"`
 }
 
 // BlobUploadState defines model for BlobUploadState.
 type BlobUploadState struct {
-	ChunkSize     int64      `json:"chunk_size"`
-	DirectReferer *string    `json:"direct_referer,omitempty"`
-	DirectUrl     *string    `json:"direct_url,omitempty"`
-	Exists        bool       `json:"exists"`
-	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
-	Offset        int64      `json:"offset"`
-	Sha256        string     `json:"sha256"`
-	Size          int64      `json:"size"`
-	UploadId      *string    `json:"upload_id,omitempty"`
+	ChunkSize     int64             `json:"chunk_size"`
+	DirectReferer *string           `json:"direct_referer,omitempty"`
+	DirectUrl     *string           `json:"direct_url,omitempty"`
+	Exists        bool              `json:"exists"`
+	ExpiresAt     *time.Time        `json:"expires_at,omitempty"`
+	MoreParts     *bool             `json:"more_parts,omitempty"`
+	Offset        int64             `json:"offset"`
+	Parts         *[]BlobUploadPart `json:"parts,omitempty"`
+	Sha256        string            `json:"sha256"`
+	Size          int64             `json:"size"`
+	UploadId      *string           `json:"upload_id,omitempty"`
 }
 
 // Credentials defines model for Credentials.
@@ -2903,6 +2918,9 @@ type ServerInterface interface {
 	// PutAdminV1SettingsService 更新指定配置，空字符串清除凭据，reset 恢复部署值
 	// (PUT /admin/v1/settings/service)
 	PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request)
+	// GetAdminV1TransferStats 读取本实例传输耗时、流量与恢复次数，不含账号和文件信息
+	// (GET /admin/v1/transfer-stats)
+	GetAdminV1TransferStats(w http.ResponseWriter, r *http.Request)
 	// GetHealthz 进程存活
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
@@ -3956,6 +3974,20 @@ func (siw *ServerInterfaceWrapper) PutAdminV1SettingsService(w http.ResponseWrit
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutAdminV1SettingsService(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1TransferStats operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1TransferStats(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1TransferStats(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5892,6 +5924,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/models/{name}", wrapper.DeleteAdminV1ModelsName)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/models/{name}", wrapper.PutAdminV1ModelsName)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/models/{name}/test", wrapper.PostAdminV1ModelsNameTest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/transfer-stats", wrapper.GetAdminV1TransferStats)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/settings/service", wrapper.GetAdminV1SettingsService)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/settings/service", wrapper.PutAdminV1SettingsService)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/settings", wrapper.GetAdminV1Settings)

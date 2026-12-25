@@ -47,9 +47,8 @@ class RecordActions {
           context,
           error,
           stack,
-          action: '读取这条记录的归属',
+          action: '读取讨论标签',
           kind: 'records_goal_read',
-          kept: '这条记录没有改动',
           next: retryAgain,
         ),
       );
@@ -76,9 +75,8 @@ class RecordActions {
           context,
           error,
           stack,
-          action: '更改讨论的标签',
+          action: '更改讨论标签',
           kind: 'records_goal',
-          kept: '原来的标签没有改动',
           next: retryReselect,
         ),
       );
@@ -103,10 +101,7 @@ class RecordActions {
     final confirmed = await confirmZhixin(
       context: context,
       title: '清空这条记录',
-      content: Text(
-        '清空“$title”后，这条记录的消息与作答会移入回收站并保留 14 天，'
-        '可以在“我的 → 回收站”还原。确定清空这条记录？',
-      ),
+      content: const Text('将移入回收站保留 14 天，可在“我的 → 回收站”还原。'),
       confirmLabel: '清空',
       destructive: true,
     );
@@ -124,8 +119,6 @@ class RecordActions {
           stack,
           action: '清空这条记录',
           kind: 'records_clear',
-          kept: '这条记录还在',
-          next: retryNext,
         ),
       );
       return false;

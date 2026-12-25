@@ -55,7 +55,7 @@ void main() {
   testWidgets('开启自动同步确认点名账号，取消保持暂停', (tester) async {
     await open(tester, '开启自动同步');
     expect(find.byType(ZhixinDialogLayout), findsOneWidget);
-    expect(find.textContaining('a@example.com 对应的账号'), findsOneWidget);
+    expect(find.textContaining('自动向 a@example.com 同步改动'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await tester.pumpAndSettle();
@@ -93,7 +93,7 @@ void main() {
           downloadedAssets: 4,
         ),
       ),
-      '同步完成，拉取 2 条记录，推送 3 条记录，上传 1 个附件，下载 4 个附件。',
+      '同步完成：拉取 2 条、推送 3 条，上传附件 1 个、下载 4 个。',
     );
   });
 }

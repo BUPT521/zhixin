@@ -14,6 +14,9 @@ function syncControls() {
 }
 
 export function resetSettings() {
+  transfers?.abort();
+  transfers = null;
+  $('#transfer-stats').replaceChildren();
   resetService();
   request?.abort();
   request = null;
@@ -52,7 +55,44 @@ async function updateSettings(domains) {
   }
 }
 
+let transfers = null;
+const requestLabels = { sync: '同步', upload: '中转上传', download: '中转下载', confirm: '完成确认' };
+const eventLabels = {
+  direct_start: '直传签发', direct_upload: '直传完成', multipart_upload: '分片完成',
+  fallback_upload: '转为中转', direct_download: '下载签发', ticket_reuse: '复用票据',
+  dedup: '免传', resume_upload: '上传续传', range_download: '分段下载',
+};
+const mib = n => (n / 1048576).toFixed(2);
+
+async function loadTransferStats() {
+  transfers?.abort();
+  transfers = new AbortController();
+  const { signal } = transfers;
+  const area = $('#transfer-stats');
+  try {
+    const data = await api('GET', '/transfer-stats', undefined, signal);
+    if (signal.aborted) return;
+    const start = new Date(data.since).toLocaleString();
+    area.replaceChildren(element('p', `自 ${start} 服务启动起累计。耗时取每类最近 512 次请求，直连签发量不代表实际网络流量。`, 'hint'));
+    for (const [key, name] of Object.entries(requestLabels)) {
+      const r = data.requests[key];
+      if (r) area.append(element('p', `${name} · ${r.count} 次，失败 ${r.failed} 次，${mib(r.bytes)} MiB，平均 ${mib(r.bytes_per_second)} MiB/s，P50 / P95 为 ${r.p50_ms} / ${r.p95_ms} ms`));
+    }
+    const events = Object.entries(eventLabels).map(([key, name]) => {
+      const e = data.events[key];
+      return e ? `${name} ${e.count} 次（${mib(e.bytes)} MiB）` : '';
+    }).filter(Boolean);
+    if (events.length) area.append(element('p', events.join('，')));
+    else if (!Object.keys(data.requests).length) area.append(element('p', '暂无传输记录'));
+  } catch {
+    if (!signal.aborted) area.textContent = '未能读取传输统计，请稍后刷新。';
+  }
+}
+
+$('#refresh-transfers').addEventListener('click', loadTransferStats);
+
 export function loadSettings() {
+  loadTransferStats();
   if (!serviceDirty()) updateService();
   if (saved === null || field.value === saved) return updateSettings();
 }

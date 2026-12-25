@@ -157,7 +157,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
     } on FeedbackConsentRequired catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = '${error.userMessage}。已经填写的内容还在';
+        _error = error.userMessage;
         _retryable = false;
       });
     } on ServerProblem catch (error) {
@@ -179,7 +179,6 @@ class _FeedbackPageState extends State<FeedbackPage> {
           stack,
           action: '提交反馈',
           kind: 'feedback_submit',
-          kept: '已经填写的内容还在',
           next: retryNext,
         );
         _retryable = true;
@@ -208,16 +207,16 @@ class _FeedbackPageState extends State<FeedbackPage> {
     });
   }
 
-  String _cooldownMessage(int seconds) => '提交过于频繁，请 $seconds 秒后再试。已经填写的内容还在';
+  String _cooldownMessage(int seconds) => '提交过于频繁，请 $seconds 秒后再试。';
 
   /// 服务端拒绝时按契约的 `code` 说明；限流带上服务端给的等待秒数。
   String _problemMessage(ServerProblem error) => switch (error.code) {
-    'rate_limited' => '提交过于频繁，可以稍后再试。已经填写的内容还在',
-    'offline' => '无法连接服务端，反馈没有提交。已经填写的内容还在，检查网络后可以重试',
-    'invalid_request' => '服务端没有接受这次反馈，请检查正文与联系邮箱',
-    'payload_too_large' => '反馈内容超过服务端允许的大小，请精简之后再提交',
-    'unavailable' || 'upstream_failed' => '服务端暂时不可用，反馈没有提交。可以稍后再试',
-    _ => '服务端没有完成这次提交。已经填写的内容还在',
+    'rate_limited' => '提交过于频繁，请稍后再试。',
+    'offline' => '无法连接服务端，请检查网络后重试。',
+    'invalid_request' => '请检查正文与联系邮箱后重试。',
+    'payload_too_large' => '内容过长，请精简后提交。',
+    'unavailable' || 'upstream_failed' => '服务暂时不可用，请稍后再试。',
+    _ => '提交未完成，请稍后再试。',
   };
 
   @override
@@ -243,7 +242,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
             ),
             SectionHeading(
               title: '问题与建议',
-              subtitle: '写清遇到的情况与期望的结果；不要求登录，也不绑定账号。',
+              subtitle: '无需登录，不绑定账号。',
               // 回执卡出现时标题不再算页面第一节，上方留白跟着换成节间的一档。
               first: _receipt == null,
             ),
@@ -285,7 +284,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                       hint: 'you@example.com',
                       description: FormMessage(
                         error: _contactError,
-                        helper: '可以不填，填写时只用于回复这条反馈。',
+                        helper: '仅用于回复这条反馈。',
                       ),
                       error: fieldErrorMarker(_contactError),
                     ),
@@ -293,8 +292,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     ZhixinSwitch(
                       label: const Text('附带本机诊断摘要'),
                       description: const Text(
-                        '只提交下面预览的几行：启动次数与最近几条错误的来源、时间与摘要；'
-                        '不含学习内容、文件路径与密钥，也不上传整份诊断记录。',
+                        '仅提交下方预览的启动次数与最近错误摘要，不含学习内容、路径与密钥。',
                       ),
                       value: _includeDiagnostics,
                       onChange: (value) {
@@ -326,7 +324,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     ),
                     SizedBox(height: theme.space.md),
                     Text(
-                      '提交时会自动附带版本 $appVersionLabel 与平台 android。',
+                      '将附带版本 $appVersionLabel 与系统平台信息。',
                       style: theme.text.bodySmall.copyWith(
                         color: theme.colors.onSurfaceVariant,
                       ),
@@ -334,7 +332,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     if (!networkAllowed) ...[
                       SizedBox(height: theme.space.md),
                       InlineNotice(
-                        message: '同意《用户须知》与《隐私政策》之后才能提交反馈。已经填写的内容还在。',
+                        message: '同意《用户须知》与《隐私政策》后才能提交反馈。',
                         tone: NoticeTone.info,
                         margin: EdgeInsets.zero,
                         actions: [
@@ -366,10 +364,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
               ),
             ),
             SizedBox(height: theme.space.md),
-            FormMessage(
-              error: _error,
-              helper: '反馈由维护者按保留期查看。反馈不关联账号，删除账号后仍会保留。',
-            ),
+            FormMessage(error: _error, helper: '按保留期查看，不关联账号，删号后仍保留。'),
           ],
         ),
       ),
@@ -401,7 +396,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
           ),
           SizedBox(height: theme.space.sm),
           Text(
-            '如果填了联系邮箱，维护者可能按这个地址追问；没有填时只作为记录保留。',
+            '若留了邮箱，维护者可能通过该地址回复。',
             style: theme.text.bodySmall.copyWith(
               color: theme.colors.onSurfaceVariant,
             ),

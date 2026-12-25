@@ -105,7 +105,6 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
         stack,
         action: '打开文件选择器',
         kind: 'document_pick',
-        kept: '这次提问没有变动',
         next: retryNext,
       ),
     );
@@ -115,7 +114,7 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
   final title = _materialTitle(file.name);
   try {
     if (isPdfFile(file.name) && (await file.length() ?? 0) > maxPdfBytes) {
-      throw const UserFormatException('PDF 文件超过 512 MB 限制');
+      throw const UserFormatException('PDF 文件超过 512 MB 上限');
     }
     if (isPptxFile(file.name) && (await file.length() ?? 0) > maxPptxBytes) {
       throw const UserFormatException('PPTX 文件超过 16 MB 上限');
@@ -161,7 +160,6 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
             stack,
             action: '导入这个文件',
             kind: 'document_import',
-            kept: '已有材料与这次提问都没有变动',
             next: '可以换一个文件再试',
           );
     showToast(context, message);
@@ -177,7 +175,7 @@ Future<String> _importText({
 }) async {
   final document = await TextImport.read(file.name, file.readAsByteStream());
   if (material.dataEpoch != epoch) {
-    throw const UserFailure('当前本机记录已切换或更新，请重新选择文件');
+    throw const UserFailure('当前资料库已切换或更新，请重新选择文件');
   }
   return material.importMaterial(
     title: title,

@@ -17,7 +17,7 @@ import '../design/zhixin_toast.dart';
 /// 导入材料前读取可选标签列表；失败时就地提示并返回空，避免材料页与分享导入各写一遍。
 Future<List<({String id, String title, bool active})>?> loadMaterialGoalChoices(
   BuildContext context, {
-  String kept = '材料没有改动',
+  String? kept,
 }) async {
   try {
     final goals = await AppScope.of(context).study.plan.goals();
@@ -46,7 +46,7 @@ String describeDocxImportFailure(
   BuildContext context,
   Object error,
   StackTrace stack, {
-  String kept = '已有材料未受影响',
+  String? kept,
   String next = '可以重新选择文件后再试',
 }) {
   if (error is UserFormatException) return error.message;

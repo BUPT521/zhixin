@@ -452,7 +452,7 @@ void main() {
       const ValueKey('records-filter-mastery-vague'),
     );
     await pumpUntil(tester, find.text('没有符合筛选的题目'));
-    expect(find.text('可以调整筛选条件，或清除筛选查看全部题目。'), findsOneWidget);
+    expect(find.text('可调整或清除筛选条件。'), findsOneWidget);
     await tester.tap(find.text('清除筛选'));
     await settle(tester);
     await pumpUntil(tester, find.text('已经过期的题'));

@@ -27,7 +27,7 @@ class AccountActionCopy {
   const AccountActionCopy({
     required this.action,
     required this.kind,
-    required this.kept,
+    this.kept,
     required this.next,
   });
 
@@ -37,8 +37,8 @@ class AccountActionCopy {
   /// 诊断记录的种类。
   final String kind;
 
-  /// 失败之后保留了什么。
-  final String kept;
+  /// 失败之后保留了什么；仅在部分完成或状态不确定时填写。
+  final String? kept;
 
   /// 下一步可以做什么。
   final String next;
@@ -49,13 +49,11 @@ AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
   AccountAction.sendResetCode => const AccountActionCopy(
     action: '发送重设验证码',
     kind: 'account_reset_code',
-    kept: '登录状态与密码没有改动',
     next: '可以检查邮箱与服务地址后重试',
   ),
   AccountAction.resetPassword => const AccountActionCopy(
     action: '重设密码',
     kind: 'account_reset',
-    kept: '密码没有改动',
     next: '可以重新获取验证码再试',
   ),
   AccountAction.sync => const AccountActionCopy(
@@ -67,19 +65,17 @@ AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
   AccountAction.logout => const AccountActionCopy(
     action: '退出登录',
     kind: 'account_logout',
-    kept: '登录状态没有改动',
     next: retryNext,
   ),
   AccountAction.switchAccount => const AccountActionCopy(
     action: '切换账号',
     kind: 'account_switch',
-    kept: '各账号的本机记录均保留',
     next: '请重新选择账号或登录',
   ),
   AccountAction.forgetAccount => const AccountActionCopy(
     action: '移除登录',
     kind: 'account_forget',
-    kept: '本机记录与云端数据均保留',
+    kept: '本机与云端数据保留',
     next: retryNext,
   ),
   AccountAction.clearAllData => const AccountActionCopy(
@@ -91,19 +87,16 @@ AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
   AccountAction.deleteAccount => const AccountActionCopy(
     action: '删除账号',
     kind: 'account_delete',
-    kept: '账号与云端数据没有改动',
     next: '可以检查网络后重试',
   ),
   AccountAction.deleteLocalSpace => const AccountActionCopy(
     action: '删除本机空间',
     kind: 'account_delete_local_space',
-    kept: '云端数据保留',
     next: '可以稍后重试',
   ),
   AccountAction.renameDevice => const AccountActionCopy(
     action: '改设备名',
     kind: 'account_device_rename',
-    kept: '设备名没有改动',
     next: '可以稍后再试',
   ),
 };
@@ -308,7 +301,7 @@ class AccountActions {
     await account.requestPasswordReset(identifier);
     _set(_state.withCodeSent(true));
     _startCooldown(resendCooldownSeconds);
-    return AccountActionResult.ok('如果这个邮箱已注册，请查收重设密码的验证码，十分钟内有效。');
+    return AccountActionResult.ok('如果这个邮箱已注册，请查收重设密码的验证码，10 分钟内有效。');
   }
 
   /// 用验证码重设密码：成功后本机登录状态被清掉，页面重读账号摘要。
@@ -361,10 +354,7 @@ class AccountActions {
     // 退出之后同步位置不再继续推进，不能一直挡住“清理历史”；位置与账号归属
     // 保留，重新登录同一账号时仍从原位置继续增量同步（同步方案 3.3）。
     await sync.clearState();
-    return AccountActionResult.ok(
-      '已退出登录；本机记录仍在，云端数据保留，重新登录同一账号可以接着同步',
-      reload: true,
-    );
+    return AccountActionResult.ok('已退出登录，本机记录与云端数据均保留。', reload: true);
   }
 
   /// 清空当前本机空间与这个账号在服务端的数据，账号与登录状态保留。
@@ -417,7 +407,7 @@ class AccountActions {
     } on ServerProblem catch (error) {
       // 只是重新认证失败：会话与页面保持原样，可以再输入一次密码。
       if (error.code == 'invalid_credentials') {
-        return const AccountActionResult.rejected('密码不正确；账号与云端数据没有改动，登录状态保留');
+        return const AccountActionResult.rejected('密码不正确，账号未删除');
       }
       rethrow;
     }

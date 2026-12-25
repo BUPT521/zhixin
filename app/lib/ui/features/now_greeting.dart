@@ -11,12 +11,7 @@ import '../../domain/models/time_values.dart';
 import '../shared/format.dart';
 
 /// 首读期间和失败后都保留时段问候，失败原因与重试只在内容区说明。
-String nowGreeting(NowHome? home, DateTime now) {
-  final time = _timeGreeting(now.hour);
-  if (home == null) return time;
-  if (home.libraryEmpty) return '$time从一道题、一份讲义或一个问题开始。';
-  return time;
-}
+String nowGreeting(NowHome? home, DateTime now) => _timeGreeting(now.hour);
 
 /// 最近讨论的标题：记录标题，其次最后一条用户消息的首行，最后回退显示名。
 String nowDiscussionTitle(ConversationRecord record) {

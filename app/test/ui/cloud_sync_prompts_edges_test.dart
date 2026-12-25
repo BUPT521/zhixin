@@ -229,7 +229,7 @@ void main() {
       (context) async => result = await runCloudSync(context, sync),
     );
     expect(find.text('继续首次同步'), findsOneWidget);
-    expect(find.textContaining('上次首次同步没有完成'), findsOneWidget);
+    expect(find.textContaining('上次首次同步未完成'), findsOneWidget);
 
     await tester.tap(dialogButton('取消'));
     await tester.pumpAndSettle();
@@ -276,7 +276,10 @@ void main() {
         (context) async => result = await runCloudSync(context, sync),
       );
       expect(find.text('备份本机并接收云端记录'), findsOneWidget);
-      expect(find.textContaining('云端当前的同步序号为 5'), findsOneWidget);
+      expect(
+        find.textContaining('先备份本机数据，再以云端记录替换本机。未上传记录不会合并，撤销记录会清除；取消则暂停自动同步。'),
+        findsOneWidget,
+      );
 
       await tester.tap(dialogButton('备份并接收'));
       await tester.pumpAndSettle();
@@ -330,7 +333,7 @@ void main() {
       (context) async => result = await runCloudSync(context, sync),
     );
     expect(find.text('首次同步'), findsOneWidget);
-    expect(find.textContaining('本机已有学习记录，云端为空'), findsOneWidget);
+    expect(find.textContaining('云端为空，是否上传本机全部记录'), findsOneWidget);
 
     await tester.tap(dialogButton('上传并同步'));
     await tester.pumpAndSettle();
@@ -358,7 +361,7 @@ void main() {
     await pumpRunner(tester, (context) async {
       await confirmEnableAutoSync(context, accountLabel: '');
     });
-    expect(find.textContaining('推送到当前账号'), findsOneWidget);
+    expect(find.textContaining('自动向当前账号同步改动'), findsOneWidget);
     await tester.tap(dialogButton('取消'));
     await tester.pumpAndSettle();
   });

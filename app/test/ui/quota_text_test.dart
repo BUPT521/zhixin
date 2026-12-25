@@ -26,7 +26,7 @@ void main() {
     );
     expect(
       pointsQuotaText(chargedPoints: 0, remainingPoints: 1000),
-      '今天还没有从积分扣除，剩余 1,000 分。',
+      '今日未扣积分，剩余 1,000 分。',
     );
   });
 
@@ -35,10 +35,7 @@ void main() {
       pointsQuotaText(chargedPoints: 5, remainingPoints: null),
       '今天已从积分扣除 5 分。',
     );
-    expect(
-      pointsQuotaText(chargedPoints: 0, remainingPoints: null),
-      '今天还没有从积分扣除。',
-    );
+    expect(pointsQuotaText(chargedPoints: 0, remainingPoints: null), '今日未扣积分。');
     expect(
       pointsQuotaText(chargedPoints: null, remainingPoints: 27),
       '剩余 27 分。',

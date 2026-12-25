@@ -62,7 +62,7 @@ void main() {
 
     await tester.tap(find.text('记下这条记忆'));
     await waitFor(tester, find.textContaining('保存这条记忆没有完成'));
-    expect(probe.notices.single, '保存这条记忆没有完成，这条记忆仍在待确认。可以再点一次「记下」。');
+    expect(probe.notices.single, '保存这条记忆没有完成，请再点一次「记下」。');
     expect(probe.reloads, 0, reason: '没有写入就不重读');
     expect(find.text('已记下这条记忆'), findsNothing);
     expect(probe.kinds.single, 'now_memory_accept');
@@ -70,7 +70,7 @@ void main() {
     probe.dismissFails = true;
     await tester.tap(find.text('不记这条记忆'));
     await waitFor(tester, find.textContaining('收起这条记忆没有完成'));
-    expect(probe.notices.last, '收起这条记忆没有完成，记忆卡片还在页面上。可以再试一次。');
+    expect(probe.notices.last, '收起这条记忆没有完成，请重试。');
     expect(probe.kinds.last, 'now_memory_dismiss');
     expect(probe.reloads, 0, reason: '没有写成功就不重读');
   });
@@ -81,7 +81,7 @@ void main() {
 
     await tester.tap(find.text('撤销这条记忆'));
     await waitFor(tester, find.textContaining('这条操作的撤销记录已清理'));
-    expect(probe.notices.single, '这条操作的撤销记录已清理，这条记忆仍在页面上。请查看当前内容后再编辑。');
+    expect(probe.notices.single, '这条操作的撤销记录已清理，请查看当前内容后再编辑。');
     expect(probe.kinds.single, 'now_memory_undo');
     expect(probe.reloads, 0);
 
@@ -106,9 +106,9 @@ void main() {
     await clearToasts(tester);
     probe.receiptId = 'missing-receipt';
     await tester.tap(find.text('撤销这次操作'));
-    await waitFor(tester, find.textContaining('这条操作的撤销记录已清理，原来的内容保持不变'));
+    await waitFor(tester, find.textContaining('这条操作的撤销记录已清理，请查看当前内容后再编辑'));
     expect(
-      find.text('这条操作的撤销记录已清理，原来的内容保持不变。请查看当前内容后再编辑。'),
+      find.text('这条操作的撤销记录已清理，请查看当前内容后再编辑。'),
       findsOneWidget,
       reason: '失败说明落在短提示上',
     );
@@ -132,7 +132,7 @@ void main() {
     // 失败原因已经是给人看的说明，不再套“某一步没有完成”；没有补充时只补句号。
     await tester.tap(find.text('说明失败原因'));
     await tester.pumpAndSettle();
-    expect(find.text('备份文件读不出来，原来的数据保持不变。可以再试一次。'), findsOneWidget);
+    expect(find.text('备份文件读不出来，原来的数据保持不变。请重试。'), findsOneWidget);
 
     await tester.tap(find.text('说明失败原因（没有补充）'));
     await tester.pumpAndSettle();

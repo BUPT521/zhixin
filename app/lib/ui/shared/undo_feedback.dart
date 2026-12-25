@@ -73,7 +73,6 @@ Future<void> undoCommitWithFeedback(
       stack,
       action: '撤销这次操作',
       kind: 'undo',
-      kept: '原来的内容保持不变',
       next: error is UserFailure ? '请查看当前内容后再编辑' : retryNext,
     );
     showToast(context, message);

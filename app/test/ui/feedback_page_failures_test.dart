@@ -101,13 +101,9 @@ void main() {
     await tester.enterText(contentField(), '提交失败也要留下内容');
     await tester.pump();
 
-    // 同意状态要求重新同意：说明里带上已经填写的内容还在。
+    // 同意状态要求重新同意：说明与表单都保留。
     await submit(tester);
-    await waitFor(
-      tester,
-      find.text('同意《用户须知》与《隐私政策》之后才能提交反馈。已经填写的内容还在'),
-      rounds: 100,
-    );
+    await waitFor(tester, find.text('同意《用户须知》与《隐私政策》之后才能提交反馈'), rounds: 100);
     expect(
       find.widgetWithText(forui.FButton, '重试'),
       findsNothing,
@@ -116,14 +112,13 @@ void main() {
 
     // 服务端拒绝的几种原因各有一句说明，按钮都还能再点。
     await submit(tester);
-    await waitFor(tester, find.text('反馈内容超过服务端允许的大小，请精简之后再提交'), rounds: 100);
+    await waitFor(tester, find.text('内容过长，请精简后提交。'), rounds: 100);
     await submit(tester);
-    await waitFor(tester, find.text('服务端暂时不可用，反馈没有提交。可以稍后再试'), rounds: 100);
+    await waitFor(tester, find.text('服务暂时不可用，请稍后再试。'), rounds: 100);
 
     // 未知异常给统一说明，原提交按钮可重试。
     await submit(tester);
-    await waitFor(tester, find.textContaining('提交反馈没有完成'), rounds: 100);
-    expect(find.textContaining('已经填写的内容还在'), findsOneWidget);
+    await waitFor(tester, find.text('提交反馈没有完成，请重试。'), rounds: 100);
     expect(
       tester.widget<EditableText>(contentField()).controller.text,
       '提交失败也要留下内容',
@@ -163,7 +158,7 @@ void main() {
     await tester.ensureVisible(find.widgetWithText(forui.FButton, '重试'));
     await tester.tap(find.widgetWithText(forui.FButton, '重试'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('同意《用户须知》与《隐私政策》之后才能提交反馈'), findsWidgets);
+    expect(find.textContaining('同意《用户须知》与《隐私政策》后才能提交反馈'), findsWidgets);
     expect(attempts, 1, reason: '没有同意时不再发请求');
 
     // 没有同意时页面给出打开用户须知的入口，点开就是应用内的文档页。

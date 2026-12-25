@@ -108,7 +108,7 @@ void main() {
         fetch: (offset) async => throw StateError('读不到'),
       );
       await tester.pumpWidget(_host(_view(state)));
-      expect(find.text('查找没有完成，可以再试一次。'), findsOneWidget);
+      expect(find.text('查找失败，请重试。'), findsOneWidget);
       expect(find.text('重试'), findsNothing);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -360,7 +360,7 @@ void main() {
         ),
       );
       expect(find.text('题目'), findsOneWidget);
-      expect(find.text('查找没有完成，可以再试一次。'), findsOneWidget);
+      expect(find.text('查找失败，请重试。'), findsOneWidget);
       expect(find.text('重试'), findsOneWidget);
 
       // 没有给重试入口时，说明条上的按钮直接进这一组。

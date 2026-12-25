@@ -20,9 +20,8 @@ void main() {
       expect(nowGreeting(home(), DateTime(2026, 12, 17, 2)), '这么晚还在学。');
     });
 
-    test('空库说从一道题或一份讲义开始', () {
-      final greeting = nowGreeting(home(libraryEmpty: true), now);
-      expect(greeting, contains('从一道题、一份讲义或一个问题开始'));
+    test('空库只显示时段问候，起步引导交给内容区', () {
+      expect(nowGreeting(home(libraryEmpty: true), now), '早上好。');
     });
 
     test('非空库只给时段问候，不重复待办数量', () {

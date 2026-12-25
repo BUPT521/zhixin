@@ -118,7 +118,6 @@ Future<String?> runPackageRestore(
               stack,
               action: '读取备份包',
               kind: 'backup_pick',
-              kept: '本机当前学习数据未改动',
               next: '请选择有效的 .zhixin.zip 备份包',
             );
             final retry = await _showRejectedPackage(
@@ -156,7 +155,7 @@ Future<String?> runPackageRestore(
           title: '确认整库恢复？',
           sourceLines: [
             '来源：$sourceLabel',
-            '版本：v${inspection.appVersion}（数据格式 ${inspection.schemaVersion}）',
+            '版本：v${inspection.appVersion}',
             '导出时间：${backupTimeText(DateTime.tryParse(inspection.exportedAt))}',
           ],
           impactLines: [
@@ -164,7 +163,7 @@ Future<String?> runPackageRestore(
             '备份将替换本机当前空间的全部数据。尚未同步的改动和撤销记录不会保留。',
           ],
           reportLines: reportLines,
-          rollbackLine: '若已登录，恢复后会暂停同步。只有另行确认后，本机数据才会替换云端记录。',
+          rollbackLine: '恢复后会暂停同步，确认后才会替换云端记录。',
         ),
       );
       if (!confirmed) return null;
@@ -182,7 +181,7 @@ Future<String?> runPackageRestore(
           stack,
           action: '恢复备份包',
           kind: 'backup_restore',
-          kept: '已自动保留或退回原来的数据',
+          kept: error is BackupException ? null : '已保留原有数据',
           next: retryNext,
         );
       }
@@ -206,7 +205,7 @@ List<String> _referenceReportLines(RestoreInspection inspection) {
   final manifest = inspection.manifestReferenceReport;
   final staged = inspection.referenceReport;
   if (manifest.isEmpty && staged.isEmpty) {
-    return const ['引用检查：外键与关联两端都没有发现问题。'];
+    return const [];
   }
   return [
     if (!manifest.isEmpty) '导出时引用检查：${manifest.summary}',
@@ -225,7 +224,7 @@ String _referenceReportTail(RestoreInspection inspection) {
   if (!manifest.isEmpty) {
     return '；导出时引用检查发现 ${manifest.count} 处问题，数据保持原样';
   }
-  return '；引用检查未发现问题';
+  return '';
 }
 
 /// 把没有本地路径的选择结果按块写到临时包，超过接收上限就停止并删除半成品。
@@ -282,7 +281,6 @@ Future<_InspectionAttempt> _inspectPlainPackage(
       stack,
       action: '校验备份包',
       kind: 'backup_inspect',
-      kept: '本机当前学习数据未改动',
       next: allowReselect ? '请选择有效的 .zhixin.zip 备份包' : '请重新下载或选择另一份备份',
     );
     final retry = await _showRejectedPackage(

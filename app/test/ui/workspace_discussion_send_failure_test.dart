@@ -203,8 +203,8 @@ void main() {
     await waitFor(tester, find.textContaining('发送这条消息没有完成'));
     await settle(tester);
 
-    expect(find.textContaining('输入的文字和图片还在页面上'), findsOneWidget);
-    expect(find.text('重试这次回答'), findsNothing, reason: '问题没保存，重试无从接续');
+    expect(find.text('发送这条消息没有完成，请重试。'), findsOneWidget);
+    expect(find.text('重试'), findsNothing, reason: '问题没保存，重试无从接续');
     expect(
       tester.widget<EditableText>(composerField()).controller.text,
       '这一问会失败',
@@ -267,14 +267,14 @@ void main() {
     await tester.enterText(composerField(), '看这张图');
     await tester.pump();
     await tester.tap(find.bySemanticsLabel('发送'));
-    await waitFor(tester, find.textContaining('输入的文字和图片还在页面上'));
+    await waitFor(tester, find.text('发送这条消息没有完成，请重试。'));
     await settle(tester);
     expect(await tester.runAsync(photo.exists), isTrue);
     expect(find.bySemanticsLabel('已选图片 1'), findsOneWidget);
 
     fake.saveBeforeFailing = true;
     await tester.tap(find.bySemanticsLabel('发送'));
-    await waitFor(tester, find.textContaining('问题已经保存在这条讨论里'));
+    await waitFor(tester, find.textContaining('问题已保存'));
     await settle(tester);
     expect(find.bySemanticsLabel('已选图片 1'), findsNothing);
     expect(await tester.runAsync(photo.exists), isFalse);
@@ -303,13 +303,14 @@ void main() {
     await settle(tester);
 
     // 问题已经落库并显示，输入框随发送清空，失败说明指出可以重试这次回答。
-    expect(find.textContaining('问题已经保存在这条讨论里'), findsOneWidget);
+    expect(find.textContaining('问题已保存'), findsOneWidget);
+    expect(find.textContaining('可以点下方「重试」'), findsOneWidget);
     expect(find.text('这一问会存下来'), findsWidgets);
     expect(
       tester.widget<EditableText>(composerField()).controller.text,
       isEmpty,
     );
-    final retry = find.text('重试这次回答');
+    final retry = find.text('重试');
     expect(retry, findsOneWidget);
 
     // 没有登录时不重复请求，先去账号页；回来之后输入区仍可用。

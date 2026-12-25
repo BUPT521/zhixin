@@ -152,7 +152,6 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
             stack,
             action: '查找记忆',
             kind: 'memory_search',
-            kept: '已经保存的记忆没有改动',
             loadingMore: loadingMore,
           );
         }
@@ -235,7 +234,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       entry: const EmptyCard(
         icon: FLucideIcons.search,
         title: '输入要查找的文字',
-        description: '可以按正文关键词、置顶与状态查找；查找只在本机完成，不调用模型。',
+        description: '按关键词、置顶或状态查找。',
       ),
       empty: (context) {
         final keyword = query.text.trim();
@@ -249,7 +248,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
           }
           return EmptyCard.filtered(
             title: '没有找到符合条件的记忆',
-            description: '可以换一个关键词，或清除筛选后查看有效与已过期的记忆。',
+            description: '换个关键词，或清除筛选重试。',
             onClear: _resetFilters,
           );
         }
@@ -272,12 +271,10 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       leading: page == null
           ? null
           : Padding(
-              padding: EdgeInsets.only(
-                bottom: query.isDefault ? theme.space.sm : theme.space.xs,
-              ),
+              padding: EdgeInsets.only(bottom: theme.space.xs),
               child: Text(
                 query.isDefault
-                    ? '没有输入关键词，先列出有效与已过期的记忆；输入关键词或选择筛选可以缩小范围。'
+                    ? '共 ${page.total ?? page.length} 条'
                     : '共 ${page.total ?? page.length} 条命中',
                 style: theme.text.bodySmall.copyWith(
                   color: theme.colors.onSurfaceVariant,
@@ -332,7 +329,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       contextActions: [
         if (canRestore)
           ZhixinContextAction(
-            label: memory.deleted ? '恢复记忆' : '恢复（延长有效期）',
+            label: memory.deleted ? '恢复' : '延长有效期',
             icon: FLucideIcons.rotateCcw,
             onSelected: restore,
           ),
@@ -395,7 +392,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
           items: [
             if (canRestore)
               ZhixinMenuItem(
-                label: memory.deleted ? '恢复记忆' : '恢复（延长有效期）',
+                label: memory.deleted ? '恢复' : '延长有效期',
                 onSelected: restore,
               ),
             if (!memory.deleted) ...[

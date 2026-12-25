@@ -65,7 +65,7 @@ void main() {
 
       await tester.tap(find.text('掌握度'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('学习库里的题目'), findsOneWidget);
+      expect(find.text('全部掌握度'), findsOneWidget);
       expect(
         selected(tester, const ValueKey('records-filter-mastery-all')),
         isTrue,
@@ -117,7 +117,7 @@ void main() {
       await tester.tap(find.text('调整'));
       await tester.pumpAndSettle();
       expect(find.text('调整掌握度'), findsOneWidget);
-      expect(find.text('选择后立即更新复习安排，已掌握的题目不再自动复习。'), findsOneWidget);
+      expect(find.text('已掌握的题目不再自动复习。'), findsOneWidget);
       expect(find.text('全部掌握度'), findsNothing);
       expect(
         selected(tester, const ValueKey('records-filter-mastery-unmastered')),
@@ -244,13 +244,13 @@ void main() {
 
       await tester.tap(find.text('筛选记录'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('只影响这一次查找'), findsOneWidget);
+      expect(find.text('仅作用于本次查找'), findsOneWidget);
       expect(find.text('清除'), findsNothing);
       expect(
         selected(tester, const ValueKey('records-search-filter-scope-all')),
         isTrue,
       );
-      expect(find.text('按材料筛选时只返回这份材料的页。'), findsOneWidget);
+      expect(find.text('查找范围'), findsOneWidget);
 
       await tester.tap(option(const ValueKey('records-search-filter-goal-g1')));
       await tester.pumpAndSettle();

@@ -88,8 +88,7 @@ void main() {
     await waitFor(tester, find.textContaining('读取较早讨论没有完成'));
     await settle(tester);
 
-    expect(find.textContaining('已经看到的消息保持不变'), findsOneWidget);
-    expect(find.textContaining('可以再点一次读取较早讨论'), findsOneWidget);
+    expect(find.text('读取较早讨论没有完成，可以再点一次读取较早讨论。'), findsOneWidget);
     expect(find.byType(forui.FCircularProgress), findsNothing);
     // 失败不丢已经显示的消息，仍停在最新一条附近。
     expect(find.text('第 59 条消息', findRichText: true), findsOneWidget);

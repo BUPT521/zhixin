@@ -188,7 +188,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
             children: [
               const SectionHeading(
                 title: '模型代理密钥',
-                subtitle: '供脚本和第三方工具调用知新模型，与当前账号共用额度。密钥一直有效，直到撤销。',
+                subtitle: '供脚本和第三方工具调用，与账号共用额度，撤销前长期有效。',
                 first: true,
               ),
               if (firstLoad)
@@ -231,14 +231,14 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
                   const EmptyCard(
                     icon: FLucideIcons.keyRound,
                     title: '还没有 API Key',
-                    description: '申请之后完整密钥只显示一次，可以复制给脚本或第三方工具；撤销之后立即失效。',
+                    description: '密钥仅在签发时显示一次，撤销后立即失效。',
                   )
                 else if (keys != null && keys.isNotEmpty)
                   GroupCard(children: [for (final key in keys) _keyRow(key)]),
                 if (_serverBaseUrl.isNotEmpty) ...[
                   const SectionHeading(
                     title: '调用地址',
-                    subtitle: '把密钥写进请求头 Authorization: Bearer <API Key>；地址随“知新服务地址”变化。',
+                    subtitle: '请求头：Authorization: Bearer <API Key>',
                   ),
                   _endpointCard(theme),
                 ],

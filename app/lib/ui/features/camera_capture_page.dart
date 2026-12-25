@@ -39,15 +39,15 @@ class CameraCapturePage extends StatefulWidget {
 /// 取图方式，错误码留给诊断记录，不把设备内部说法直接摆到界面上。
 String cameraErrorText(Object error) {
   if (error is! CameraException) {
-    return '相机没有打开，可以改用系统相机或从相册选择图片。';
+    return '无法打开相机，请从相册选择或检查权限';
   }
   return switch (error.code) {
     'CameraAccessDenied' ||
     'CameraAccessDeniedWithoutPrompt' ||
     'cameraPermission' => '没有相机权限，可以从相册选择图片，或在系统设置中允许知新拍照。',
-    'CameraAccessRestricted' => '系统限制了相机使用，请检查设备策略后再试。',
+    'CameraAccessRestricted' => '系统限制了相机使用，请在系统设置中检查权限。',
     'cameraNotFound' => '这台设备没有可用的相机，可以从相册选择图片。',
-    _ => '相机没有打开，可以改用系统相机或从相册选择图片。',
+    _ => '无法打开相机，请从相册选择或检查权限',
   };
 }
 

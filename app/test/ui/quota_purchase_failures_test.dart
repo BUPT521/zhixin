@@ -276,7 +276,7 @@ void main() {
     await pumpPanel(tester);
 
     await tapPurchase(tester);
-    expect(find.text('服务端暂时无法查询即刻收商品，请稍后再试。'), findsOneWidget);
+    expect(find.text('暂时无法查询商品，请稍后再试。'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     await settle(tester);
   });
@@ -316,7 +316,7 @@ void main() {
     await pumpPanel(tester);
 
     await tapPurchase(tester);
-    expect(find.text('登录状态已经变化，请重新登录之后再购买。'), findsOneWidget);
+    expect(find.text('登录状态已变化，请重新登录。'), findsOneWidget);
     expect(launchedUrls, isEmpty);
     await settle(tester);
   });
@@ -325,7 +325,7 @@ void main() {
     const cases = {
       'NOT_CONFIGURED': '商品还没有配置，暂时不能购买。',
       'PENDING': '商品正在审核，暂时不能购买。',
-      'ACTION_REQUIRED': '商品还需要商户处理，暂时不能购买。',
+      'ACTION_REQUIRED': '商品暂不可购买。',
       'DISABLED': '商品已下架，已有积分仍可使用。',
       'TERMINATED': '商品已归档，已有积分仍可使用。',
       'SOMETHING_NEW': '暂时不能购买。',

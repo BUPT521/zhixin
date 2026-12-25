@@ -1,10 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
 import 'package:zhixin/ui/features/search_page.dart';
 import 'package:zhixin/ui/shared/search_page_frame.dart';
@@ -503,6 +505,105 @@ void main() {
     expect(find.text('泰勒展开先看一个反例'), findsOneWidget);
     expect(find.text('另一条泰勒相关记忆'), findsNothing);
     await drainSearch(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('搜索页与对话框取消按钮在各状态均无底色阴影，字号取 15', (tester) async {
+    await openApp(tester, size: const Size(390, 900));
+    await openSearch(tester);
+
+    final cancelFinder = find.byKey(const ValueKey('search-cancel'));
+    final cancelContext = tester.element(cancelFinder);
+    final theme = cancelContext.zhixin;
+    final fTheme = forui.FTheme.of(cancelContext);
+    final searchCancel = tester.widget<forui.FButton>(cancelFinder);
+    final searchStyle = searchCancel.style(
+      fTheme.buttonStyles.resolve({forui.FButtonVariant.ghost}).resolve({
+        forui.FButtonSizeVariant.sm,
+      }),
+    );
+
+    final states = <Set<forui.FTappableVariant>>[
+      {},
+      {forui.FTappableVariant.hovered},
+      {forui.FTappableVariant.pressed},
+      {forui.FTappableVariant.selected},
+      {forui.FTappableVariant.disabled},
+    ];
+    for (final state in states) {
+      final decoration = searchStyle.decoration.resolve(state) as BoxDecoration;
+      expect(decoration.color, isNull, reason: 'search-cancel $state 不应有底色');
+      expect(
+        decoration.boxShadow,
+        isNull,
+        reason: 'search-cancel $state 不应有阴影',
+      );
+    }
+    expect(
+      searchStyle.contentStyle.textStyle.base.fontSize,
+      theme.text.control.fontSize,
+    );
+    expect(theme.text.control.fontSize, 15);
+
+    await tester.pumpWidget(
+      forui.FTheme(
+        data: zhixinForuiTheme,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  cancelZhixinButton(context, label: '启用取消'),
+                  cancelZhixinButton(context, label: '禁用取消', enabled: false),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final enabledCancel = tester.widget<forui.FButton>(
+      find.ancestor(
+        of: find.text('启用取消'),
+        matching: find.byType(forui.FButton),
+      ),
+    );
+    final disabledCancel = tester.widget<forui.FButton>(
+      find.ancestor(
+        of: find.text('禁用取消'),
+        matching: find.byType(forui.FButton),
+      ),
+    );
+    final baseDialogStyle = zhixinForuiTheme.buttonStyles
+        .resolve({forui.FButtonVariant.ghost})
+        .resolve({forui.FButtonSizeVariant.md});
+    final enabledStyle = enabledCancel.style(baseDialogStyle);
+    final disabledStyle = disabledCancel.style(baseDialogStyle);
+    for (final state in states) {
+      for (final style in [enabledStyle, disabledStyle]) {
+        final decoration = style.decoration.resolve(state) as BoxDecoration;
+        expect(decoration.color, isNull, reason: 'dialog cancel $state 不应有底色');
+        expect(
+          decoration.boxShadow,
+          isNull,
+          reason: 'dialog cancel $state 不应有阴影',
+        );
+      }
+    }
+    final zhixinColors = zhixinForuiTheme.extension<ZhixinTheme>().colors;
+    expect(enabledStyle.contentStyle.textStyle.base.fontSize, 15);
+    expect(
+      enabledStyle.contentStyle.textStyle.base.color,
+      zhixinColors.primary,
+    );
+    expect(
+      disabledStyle.contentStyle.textStyle.resolve({
+        forui.FTappableVariant.disabled,
+      }).color,
+      zhixinForuiTheme.colors.disable(
+        zhixinForuiTheme.colors.secondaryForeground,
+      ),
+    );
     expect(tester.takeException(), isNull);
   });
 }

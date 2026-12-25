@@ -293,7 +293,8 @@ void main() {
     );
 
     await openSearch(tester);
-    expect(find.text('输入关键词，只在本条讨论的消息里查找。'), findsOneWidget);
+    expect(find.text('在这条讨论里查找'), findsOneWidget);
+    expect(find.byKey(const ValueKey('discussion-search-empty')), findsNothing);
     expect(find.byKey(const ValueKey('discussion-search-count')), findsNothing);
 
     await typeQuery(tester, '不存在的词');
@@ -302,7 +303,16 @@ void main() {
     expect(highlighted(tester), isEmpty);
 
     await typeQuery(tester, '');
-    await waitFor(tester, find.text('输入关键词，只在本条讨论的消息里查找。'), rounds: 480);
+    for (
+      var i = 0;
+      i < 50 && find.text('没有找到匹配的消息').evaluate().isNotEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.text('没有找到匹配的消息'), findsNothing);
+    expect(find.text('在这条讨论里查找'), findsOneWidget);
+    expect(find.byKey(const ValueKey('discussion-search-empty')), findsNothing);
     expect(find.byKey(const ValueKey('discussion-search-count')), findsNothing);
     expect(tester.takeException(), isNull);
   });

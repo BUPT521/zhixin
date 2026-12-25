@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import '../design/theme.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_header.dart';
-import '../design/zhixin_glass.dart';
 import '../shared/copy.dart';
 
 /// 对话首屏的左右页边；比其它页面收一档，方案第 5 节写 20。
@@ -26,161 +25,35 @@ const double dashboardMaxWidth = 1040;
 /// 手机横屏（矮窗口）时内容区达到这个宽度就分两栏，每栏约 270 宽。
 const double nowLandscapeSplitWidth = 560;
 
-/// 对话首屏顶栏：左边页标题“对话”，右边查找；不放人格头像，也不放新建圆钮。
+/// 对话首屏顶栏：左边页标题“对话”，右边圆形液态玻璃查找按钮，与学习库、记忆页保持一致。
 ///
-/// 常规字号下总高与其它页眉同为 56，内容净高 44，放大字号时随文字顺延；查找
-/// 胶囊与顶栏动作同高。
+/// 常规字号下总高与其它主栏页眉同为 56，右侧动作高 44。
 class DialogueHeader extends StatelessWidget {
   const DialogueHeader({super.key, required this.onSearch});
 
   final VoidCallback onSearch;
 
-  static const double verticalPadding = 6;
-
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final scrollProgress = ZhixinHeaderScrollScope.maybeOf(context);
-    final bar = SafeArea(
-      bottom: false,
-      child: PageWidth(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            nowPageInset,
-            verticalPadding,
-            nowPageInset,
-            verticalPadding,
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: kHeaderActionHeight),
-            child: Row(
-              children: [
-                Flexible(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      tabDialogue,
-                      key: const ValueKey('dialogue-title'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.text.pageTitle.copyWith(
-                        color: theme.colors.onSurface,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: NowSearchPill(
-                      key: const ValueKey('now-search'),
-                      onPressed: onSearch,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+    return ZhixinHeader(
+      nested: false,
+      title: Semantics(
+        header: true,
+        child: Text(
+          tabDialogue,
+          key: const ValueKey('dialogue-title'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
       ),
-    );
-    if (scrollProgress == null) return bar;
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: IgnorePointer(
-            child: HeaderScrollFeather(
-              progress: scrollProgress,
-              surface: theme.colors.surface,
-              light: context.isLight,
-              reduceTransparency: context.reduceTransparency,
-            ),
-          ),
+      actions: [
+        ZhixinHeaderAction(
+          key: const ValueKey('now-search'),
+          icon: FLucideIcons.search,
+          tooltip: '查找讨论、材料、题目与记忆',
+          onPressed: onSearch,
         ),
-        bar,
       ],
-    );
-  }
-}
-
-/// 对话首屏顶栏右侧的查找入口：一枚写着“查找”的玻璃胶囊，而不是一颗孤零零的
-/// 放大镜。
-///
-/// 首屏是最常从这里开始找东西的地方，入口长得像搜索框，一眼看得出能搜什么；
-/// 胶囊按顶栏剩余宽度伸缩，最宽 [maxWidth]，窄到放不下说明时只留“查找”两字。
-class NowSearchPill extends StatelessWidget {
-  const NowSearchPill({super.key, required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  static const double height = kHeaderActionHeight;
-  static const double maxWidth = 300;
-
-  /// 窄屏上留给查找入口的最小宽度：左右各 14、20 的图标与 8 的间隔之外，
-  /// 还放得下 1.3 倍字号的两个字“查找”。
-  static const double minWidth = 96;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final colors = theme.colors;
-    final style = theme.text.control.copyWith(color: colors.onSurfaceVariant);
-    return Semantics(
-      container: true,
-      button: true,
-      label: '查找讨论、材料、题目与记忆',
-      onTap: onPressed,
-      excludeSemantics: true,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: maxWidth),
-        child: PressFeedback.glass(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onPressed,
-            child: ZhixinLiquidGlass(
-              subtleShadow: true,
-              interactive: true,
-              borderRadius: BorderRadius.circular(height / 2),
-              child: SizedBox(
-                height: height,
-                width: double.infinity,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      // 图标 20 加间隔 8 之外还放得下整句说明时写全，
-                      // 否则只写“查找”；按当前文字缩放比例换算所需宽度，避免大字号截字。
-                      final textScale =
-                          MediaQuery.textScalerOf(context).scale(14) / 14;
-                      final roomy = constraints.maxWidth >= 216 * textScale;
-                      return Row(
-                        children: [
-                          Icon(
-                            FLucideIcons.search,
-                            size: 20,
-                            color: colors.onSurface,
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              roomy ? '查找讨论、材料、题目与记忆' : '查找',
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                              style: style,
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -323,16 +196,6 @@ class NowDialogueGuide extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 2),
-            Padding(
-              padding: const EdgeInsets.only(left: 30),
-              child: Text(
-                '都在这里开始一次新讨论',
-                style: theme.text.caption.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
             ),
             const SizedBox(height: 2),
             Row(
@@ -833,119 +696,21 @@ class NowComposerBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ComposerFrame(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          _ComposerIconButton(
-            key: const ValueKey('now-composer-add'),
-            tooltip: '添加内容',
-            icon: FLucideIcons.plus,
-            onPressed: busy ? null : onAdd,
-            filled: false,
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: forui.FTextField(
-              key: const ValueKey('now-composer-input'),
-              control: .managed(controller: controller),
-              focusNode: focusNode,
-              enabled: !busy,
-              minLines: 1,
-              maxLines: compact ? 1 : 5,
-              textAlignVertical: TextAlignVertical.center,
-              textInputAction: TextInputAction.send,
-              onSubmit: busy ? null : (_) => onSend(),
-              hint: '问点什么，或拍一道题',
-              style: .delta(
-                constraints: const BoxConstraints(minHeight: 44),
-                border: .delta([.all(InputBorder.none)]),
-                color: .delta([.all(Colors.transparent)]),
-                contentPadding: const .value(
-                  EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-          ValueListenableBuilder<TextEditingValue>(
-            valueListenable: controller,
-            builder: (context, value, _) {
-              final hasText = value.text.trim().isNotEmpty;
-              // 44 的圆钮加外框 4 的内边距，圆心正好落在外框右端半圆的圆心上，
-              // 右边不再另外留白，与左侧加号对称。
-              return hasText
-                  ? _ComposerIconButton(
-                      key: const ValueKey('now-composer-send'),
-                      tooltip: '发送',
-                      icon: FLucideIcons.arrowUp,
-                      onPressed: busy ? null : onSend,
-                      filled: true,
-                    )
-                  : _ComposerIconButton(
-                      key: const ValueKey('now-composer-camera'),
-                      tooltip: '拍题',
-                      icon: FLucideIcons.camera,
-                      onPressed: busy ? null : onCamera,
-                      filled: true,
-                    );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 输入条里的一枚圆形图标按钮：固定 44 见方，窄屏上不会被按钮自身的内边距挤宽。
-class _ComposerIconButton extends StatelessWidget {
-  const _ComposerIconButton({
-    super.key,
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-    required this.filled,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final VoidCallback? onPressed;
-  final bool filled;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final colors = theme.colors;
-    return Semantics(
-      container: true,
-      button: true,
-      enabled: onPressed != null,
-      label: tooltip,
-      onTap: onPressed,
-      excludeSemantics: true,
-      child: PressFeedback.scale(
-        enabled: onPressed != null,
-        child: Material(
-          color: filled ? colors.primary : Colors.transparent,
-          shape: const CircleBorder(),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            customBorder: const CircleBorder(),
-            splashFactory: NoSplash.splashFactory,
-            highlightColor: Colors.transparent,
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: Center(
-                child: Icon(
-                  icon,
-                  size: 20,
-                  color: filled ? colors.onPrimary : colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ),
-        ),
+      child: ComposerBar(
+        controller: controller,
+        focusNode: focusNode,
+        enabled: !busy,
+        maxLines: compact ? 1 : 5,
+        textInputAction: TextInputAction.send,
+        onSubmit: busy ? null : (_) => onSend(),
+        hint: '问点什么，或拍一道题',
+        leadingKey: const ValueKey('now-composer-add'),
+        fieldKey: const ValueKey('now-composer-input'),
+        sendKey: const ValueKey('now-composer-send'),
+        emptyActionKey: const ValueKey('now-composer-camera'),
+        onPickImage: onAdd,
+        onSend: onSend,
+        onEmptyAction: onCamera,
       ),
     );
   }

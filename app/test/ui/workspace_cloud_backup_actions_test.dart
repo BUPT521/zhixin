@@ -112,10 +112,10 @@ void main() {
     await openBackups(tester, signedIn: false);
     await waitFor(tester, find.text('需要登录'));
 
-    expect(find.text('还没有登录，云端备份与同步都不可用。'), findsOneWidget);
+    expect(find.text('登录后可使用云端备份与同步。'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '去登录'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget, reason: '未登录说明旁边也给一次重新读取');
-    expect(find.textContaining('云端备份按账号保存'), findsOneWidget);
+    expect(find.textContaining('登录后可上传整库备份，换机时下载恢复。'), findsOneWidget);
     expect(find.text('上传当前数据'), findsNothing, reason: '未登录不显示上传入口');
 
     await tester.tap(find.widgetWithText(forui.FButton, '去登录'));
@@ -177,8 +177,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.enterText(find.byType(EditableText), 'password123');
     await tester.tap(find.widgetWithText(forui.FButton, '删除'));
-    await waitFor(tester, find.textContaining('云端备份还在'));
-    expect(find.textContaining('可以再试一次'), findsOneWidget);
+    await waitFor(tester, find.textContaining('服务端暂时不可用'));
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(server.backups[userId()], hasLength(2), reason: '删除失败时两份都还在');
 
     await waitFor(tester, find.text('重试').hitTestable());

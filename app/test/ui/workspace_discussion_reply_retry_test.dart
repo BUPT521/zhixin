@@ -109,7 +109,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('停止生成'));
     await waitFor(tester, find.textContaining('已停止生成'));
     await settle(tester);
-    expect(find.textContaining('这次没有生成回答'), findsNothing);
+    expect(find.textContaining('回答失败'), findsNothing);
 
     // 停止不算失败：问题留在讨论里，输入区回到可以继续提问的状态。
     expect(find.bySemanticsLabel('停止生成'), findsNothing);
@@ -128,8 +128,8 @@ void main() {
     expect(history.last.stopped, isTrue);
     expect(history.last.payload!.modelFailed, isFalse);
 
-    // 没有登录时“重试这次回答”先去账号页，不重复发起请求。
-    final retry = find.text('重试这次回答');
+    // 没有登录时“重试”先去账号页，不重复发起请求。
+    final retry = find.text('重试');
     expect(retry, findsOneWidget);
     await tester.tap(retry);
     await settle(tester);
@@ -173,7 +173,7 @@ void main() {
     await waitFor(tester, find.textContaining('回答被截断'));
     await settle(tester);
     expect(find.textContaining('先写半句回答'), findsWidgets);
-    final retry = find.text('重试这次回答');
+    final retry = find.text('重试');
     expect(retry, findsOneWidget);
 
     await tester.tap(retry);
@@ -195,7 +195,7 @@ void main() {
 
     // 重试沿用原问题，新的回答接在后面，截断说明与恢复入口一起收起。
     expect(ai.calls, 2);
-    expect(find.text('重试这次回答'), findsNothing);
+    expect(find.text('重试'), findsNothing);
     expect(
       find.textContaining('回答被截断'),
       findsOneWidget,
@@ -244,17 +244,17 @@ void main() {
 
     // 首次回答因为读不到模型配置没有生成正文，恢复入口在回答下方。
     await sendText(tester, '这一问没有模型可用');
-    await waitFor(tester, find.textContaining('这次没有生成回答'));
+    await waitFor(tester, find.textContaining('回答失败（还没有登录知新服务）'));
     await settle(tester);
-    final retry = find.text('重试这次回答');
+    final retry = find.text('重试');
     expect(retry, findsOneWidget);
 
     // 登录状态在，重试真的发起了；重新回答失败时原来的问题与回答都不改动。
     await tester.tap(retry);
     await waitFor(tester, find.textContaining('重新回答失败'));
     await settle(tester);
-    expect(find.textContaining('原来的问题与回答没有改动'), findsOneWidget);
-    expect(find.text('重试这次回答'), findsOneWidget, reason: '失败之后仍可再点一次');
+    expect(find.textContaining('登录知新服务之后再试'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget, reason: '失败之后仍可再点一次');
     final history = await tester.runAsync(
       () => scope!.chat.discussion.history(id!),
     );

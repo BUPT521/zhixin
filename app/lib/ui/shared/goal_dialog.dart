@@ -63,7 +63,7 @@ class _GoalDialogState extends State<_GoalDialog> {
   void _save() {
     final title = _title.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '先写一个标签名称再保存。' : null;
+      _titleError = title.isEmpty ? '请输入标签名称。' : null;
     });
     if (_titleError != null) return;
     Navigator.of(context).pop(GoalDraft(title: title, dueDate: _due));

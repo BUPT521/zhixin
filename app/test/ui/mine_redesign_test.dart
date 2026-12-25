@@ -15,7 +15,7 @@ import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
 /// 我的页账号卡：账号、同步状态与今日积分三行，免费额度剩余与购买余额分开写；
-/// 下方四组入口保持原样，未登录时给出说明与登录入口。
+/// 下方按常用、数据与备份、其他三组排列，未登录时给出简短说明与登录入口。
 void main() {
   registerWorkspaceTests();
 
@@ -209,25 +209,29 @@ void main() {
     expect(inAccountCard(find.text('立即同步')), findsOneWidget);
     expect(inAccountCard(find.text('账号管理')), findsOneWidget);
 
-    // 四组入口与所有入口标题都保留，openMineEntry 仍按 GroupRow 标题找到它们。
-    for (final heading in const ['学习数据', '备份与同步', '个性与设置', '关于']) {
-      expect(
-        find.text(heading),
-        heading == '关于' ? findsNWidgets(2) : findsOneWidget,
-        reason: heading,
-      );
+    // 三组入口与去重后的入口标题都按优先级排列，不再重复出现“账号与同步管理”和双“关于”。
+    for (final heading in const ['常用', '数据与备份', '其他']) {
+      expect(find.text(heading), findsOneWidget, reason: heading);
     }
+    expect(find.widgetWithText(GroupRow, '账号与同步管理'), findsNothing);
+    await waitFor(tester, find.text('温和讲题'), rounds: 300);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(GroupRow, '对话与学习风格'),
+        matching: find.text('温和讲题'),
+      ),
+      findsOneWidget,
+    );
     for (final title in const [
       '学习记忆',
-      '回收站',
+      '对话与学习风格',
+      '设置',
       '云端备份',
       '导出本地备份',
       '从本地备份恢复',
-      '账号与同步管理',
-      '对话与学习风格',
-      '设置',
-      '关于',
+      '回收站',
       '反馈',
+      '关于',
     ]) {
       expect(
         find.widgetWithText(GroupRow, title),
@@ -238,7 +242,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未开通购买积分时不显示购买余额一列，只显示免费剩余并说明', (tester) async {
+  testWidgets('未开通购买积分时不显示购买余额一列，也不额外说明未开通', (tester) async {
     await openMine(
       tester,
       signedIn: true,
@@ -264,21 +268,18 @@ void main() {
     );
     expect(find.text('购买余额'), findsNothing);
     expect(find.byKey(const ValueKey('mine-purchase-balance')), findsNothing);
-    expect(find.text('还没有开通购买积分，目前只显示免费额度。'), findsOneWidget);
+    expect(find.textContaining('未开通购买积分'), findsNothing);
+    expect(find.textContaining('只显示免费额度'), findsNothing);
     // 没有余额字段时不编造 0 积分。
     expect(find.text('0 积分'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未登录时说明登录用途并保留登录入口，四组列表仍在', (tester) async {
+  testWidgets('未登录时给出简短说明与登录入口，三组入口都在', (tester) async {
     await openMine(tester);
 
     expect(inAccountCard(find.text('未登录')), findsOneWidget);
-    expect(inAccountCard(find.text('学习记录只保存在这台设备')), findsOneWidget);
-    expect(
-      inAccountCard(find.textContaining('登录之后可以云端备份、在多台设备之间同步')),
-      findsOneWidget,
-    );
+    expect(inAccountCard(find.text('登录后可云同步与使用模型额度')), findsOneWidget);
     expect(
       inAccountCard(find.widgetWithText(forui.FButton, '登录')),
       findsOneWidget,
@@ -290,23 +291,19 @@ void main() {
     expect(find.textContaining('只显示免费额度'), findsNothing);
     // 未登录不提供云端备份入口，其余入口都在。
     expect(find.widgetWithText(GroupRow, '云端备份'), findsNothing);
-    for (final heading in const ['学习数据', '备份与同步', '个性与设置', '关于']) {
-      expect(
-        find.text(heading),
-        heading == '关于' ? findsNWidgets(2) : findsOneWidget,
-        reason: heading,
-      );
+    expect(find.widgetWithText(GroupRow, '账号与同步管理'), findsNothing);
+    for (final heading in const ['常用', '数据与备份', '其他']) {
+      expect(find.text(heading), findsOneWidget, reason: heading);
     }
     for (final title in const [
       '学习记忆',
-      '回收站',
-      '导出本地备份',
-      '从本地备份恢复',
-      '账号与同步管理',
       '对话与学习风格',
       '设置',
-      '关于',
+      '导出本地备份',
+      '从本地备份恢复',
+      '回收站',
       '反馈',
+      '关于',
     ]) {
       expect(
         find.widgetWithText(GroupRow, title),
@@ -345,7 +342,7 @@ void main() {
       await tester.drag(scroll, const Offset(0, -300));
       await tester.pumpAndSettle();
     }
-    expect(find.widgetWithText(GroupRow, '反馈'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '关于'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

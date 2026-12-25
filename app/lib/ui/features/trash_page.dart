@@ -65,7 +65,7 @@ class _TrashPageState extends State<TrashPage> {
           stack,
           action: '读取回收站',
           kind: 'trash_read',
-          kept: _entries == null ? null : '刷新成功前暂不能还原或清理条目',
+          kept: _entries == null ? null : '刷新后方可操作',
           next: retryInline,
         );
       });
@@ -97,7 +97,6 @@ class _TrashPageState extends State<TrashPage> {
           stack,
           action: '还原这条内容',
           kind: 'trash_restore',
-          kept: '这条内容仍在回收站',
           next: retryAgain,
         ),
       );
@@ -121,7 +120,7 @@ class _TrashPageState extends State<TrashPage> {
     final first = await confirmZhixin(
       context: context,
       title: '提前清理「${entry.title}」',
-      content: const Text('清理后本机正文与附件无法恢复，回收站条目会移除；其他设备与已有备份不受影响。确定现在清理？'),
+      content: const Text('清理后本机内容与附件无法恢复，其他设备与已有备份不受影响。'),
       confirmLabel: '继续',
       destructive: true,
     );
@@ -129,7 +128,7 @@ class _TrashPageState extends State<TrashPage> {
     final second = await confirmZhixin(
       context: context,
       title: '再次确认清理',
-      content: const Text('这会清空本机的正文与附件、删除撤销回执，只保留一条删除标记，之后无法在回收站还原。'),
+      content: const Text('确认永久清理本机数据？清理后无法还原。'),
       confirmLabel: '清理',
       destructive: true,
     );
@@ -153,7 +152,6 @@ class _TrashPageState extends State<TrashPage> {
           stack,
           action: '清理这条内容',
           kind: 'trash_purge',
-          kept: '这条内容仍在回收站',
           next: retryAgain,
         ),
       );
@@ -202,7 +200,7 @@ class _TrashPageState extends State<TrashPage> {
                       title: _filter == null ? '回收站是空的' : '没有这一类内容',
                       description: _filter == null
                           ? '删除的标签、材料、题目、待办、记忆与讨论会在这里保留 14 天。'
-                          : '换一个类型看看，或返回继续学习。',
+                          : '换一个类型看看。',
                     )
                   else
                     for (final entry in visible) ...[
@@ -218,9 +216,7 @@ class _TrashPageState extends State<TrashPage> {
   Widget _intro(ZhixinTheme theme) => Padding(
     padding: EdgeInsets.only(bottom: theme.space.tight),
     child: Text(
-      '删除的内容在本机保留 14 天，只有本机还有正文与附件时才能还原。'
-      '到期或提前清理只清空本机保存的正文与附件，保留一条删除标记；'
-      '整库备份仍可能含旧数据。',
+      '已删除内容在本机保留 14 天，到期自动清理。',
       style: theme.text.bodySmall.copyWith(
         color: theme.colors.onSurfaceVariant,
       ),
@@ -273,8 +269,7 @@ class _TrashPageState extends State<TrashPage> {
             if (entry.missingAttachments.isNotEmpty) ...[
               SizedBox(height: theme.space.tight),
               Text(
-                '本机缺少 ${entry.missingAttachments.length} 个附件，'
-                '请先从备份恢复后再还原',
+                '缺少 ${entry.missingAttachments.length} 个附件，需先从备份恢复',
                 style: muted.copyWith(color: theme.colors.error),
               ),
             ],

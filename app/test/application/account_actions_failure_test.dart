@@ -140,7 +140,7 @@ void main() {
       managesSpaces: false,
     );
     expect(rejected!.failed, isTrue);
-    expect(rejected.message, '密码不正确；账号与云端数据没有改动，登录状态保留');
+    expect(rejected.message, '密码不正确，账号未删除');
     expect((await account.snapshot()).signedIn, isTrue);
     expect(server.deleteAttempts, 1);
 
@@ -169,7 +169,7 @@ void main() {
       managesSpaces: false,
     );
     expect(signedOut!.reload, isTrue);
-    expect(signedOut.message, contains('本机记录仍在'));
+    expect(signedOut.message, contains('本机记录与云端数据均保留'));
     expect((await account.snapshot()).signedIn, isFalse);
   });
 

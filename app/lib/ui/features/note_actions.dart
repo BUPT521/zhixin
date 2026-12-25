@@ -36,7 +36,6 @@ Future<void> openSaveQuestionAsNote(
         stack,
         action: '读取这道题',
         kind: 'question_note_read',
-        kept: '题目、作答与材料没有改动',
         next: retryAgain,
       ),
     );
@@ -70,10 +69,10 @@ Future<void> openSaveQuestionAsNote(
     if (!context.mounted) return;
     final receiptId = written.receiptId;
     if (receiptId == null) {
-      showToast(context, '已存为笔记，可在学习库 → 材料查看');
+      showToast(context, '已存为笔记');
       return;
     }
-    showUndoToast(context, '已存为笔记，可在学习库 → 材料查看', receiptId);
+    showUndoToast(context, '已存为笔记', receiptId);
   } catch (error, stack) {
     if (!context.mounted) return;
     showToast(
@@ -84,7 +83,6 @@ Future<void> openSaveQuestionAsNote(
         stack,
         action: '存为笔记',
         kind: 'question_save_note',
-        kept: '题目、作答与材料没有改动',
         next: retryNext,
       ),
     );

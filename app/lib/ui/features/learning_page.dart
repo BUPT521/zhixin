@@ -272,7 +272,6 @@ class _LearningPageState extends State<LearningPage>
         stack,
         action: '更新题目与作答记录',
         kind: 'learning_read',
-        kept: '仍显示上次的内容',
         next: retryReopen,
       );
       return;
@@ -282,7 +281,6 @@ class _LearningPageState extends State<LearningPage>
       stack,
       action: '读取这道题与作答记录',
       kind: 'learning_read',
-      kept: '本机记录没有改动',
       next: retryInline,
       show: (message) => _readError = message,
     );
@@ -492,7 +490,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '保存草稿',
           kind: 'learning_draft_save',
-          kept: '已经写下的内容还在页面上',
           next: '可以再点一次保存',
         );
         _draftSaveFailure = _failure;
@@ -678,14 +675,13 @@ class _LearningPageState extends State<LearningPage>
         _lastHelpNotice = null;
         _failureIsHelp = true;
         _failureRetry = () => unawaited(_retryLastHelp());
-        _failureRetryLabel = '重试这次回答';
+        _failureRetryLabel = '重试';
         _failure = describeFailure(
           context,
           error,
           stack,
           action: '获取帮助',
           kind: 'learning_help',
-          kept: '题目与草稿已经保存',
           next: retryNext,
         );
       });
@@ -729,7 +725,7 @@ class _LearningPageState extends State<LearningPage>
     return ModelRecoveryButtons(
       signedIn: _configured,
       loginRequired: status.loginRequired,
-      primaryLabel: retry ? '重试这次回答' : '用模型重新获取',
+      primaryLabel: retry ? '重试' : '重新获取',
       onPrimary: () => unawaited(_retryLastHelp()),
       onSignIn: () => unawaited(_openModelAccount()),
       onPurchasePoints: status.canPurchasePoints
@@ -757,7 +753,7 @@ class _LearningPageState extends State<LearningPage>
         _failureIsHelp = false;
         _failureRetry = null;
         _failureRetryLabel = null;
-        _hint = '先写下答案或关键步骤，也可以拍一张作答照片，草稿会留在记录里。';
+        _hint = '请先写下答案或添加作答照片。';
       });
       return;
     }
@@ -843,7 +839,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '提交作答',
           kind: 'learning_correction',
-          kept: '答案还留在页面上',
           next: retryNext,
         );
         _failureRetry = () => unawaited(_beginCorrection());
@@ -917,7 +912,7 @@ class _LearningPageState extends State<LearningPage>
         );
         form.gradeNotice = grade == null
             ? (mergeAnswerNotice(answerNoticeText(outcome), result.skipped) ??
-                  '模型这次没有给出批改结论，可以自己判断对错，或重新批改。')
+                  '未能生成批改，请手动判定或重试。')
             : mergeAnswerNotice(answerNoticeText(outcome), result.skipped);
         // 重试仍没有批改结论时，保留用户已经选好的对错与掌握度。
         if (grade != null) {
@@ -940,7 +935,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '批改这次作答',
           kind: 'learning_grade',
-          kept: '答案还留在订正页上',
           next: retryNext,
         );
         _busy = false;
@@ -970,7 +964,7 @@ class _LearningPageState extends State<LearningPage>
     return ModelRecoveryButtons(
       signedIn: _configured,
       loginRequired: status?.loginRequired ?? false,
-      primaryLabel: '重试这次批改',
+      primaryLabel: '重试批改',
       onPrimary: () => unawaited(_grade(form)),
       onSignIn: () => unawaited(_openModelAccountThenGrade(form)),
       onPurchasePoints: status?.canPurchasePoints == true
@@ -1055,7 +1049,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '记录这次作答',
           kind: 'learning_submit',
-          kept: '答案还留在订正页上',
           next: retryNext,
         );
         _failureRetry = () => unawaited(_confirmSubmit());
@@ -1206,7 +1199,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '开始一次新作答',
           kind: 'learning_redo_start',
-          kept: '原来的草稿与历次尝试没有改动',
           next: '可以返回学习库再打开这道题',
         ),
       );
@@ -1234,7 +1226,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '读取题目',
           kind: 'learning_question_edit_read',
-          kept: '题目内容保持原样',
           next: retryNext,
         ),
       );
@@ -1279,7 +1270,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '保存题目',
           kind: 'learning_question_edit',
-          kept: '题目内容保持原样',
           next: retryNext,
         ),
       );
@@ -1321,7 +1311,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '修改题目标签',
           kind: 'learning_question_tags',
-          kept: '题目的标签保持原样',
           next: retryNext,
         ),
       );
@@ -1351,7 +1340,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '移除题目标签',
           kind: 'learning_question_tag_remove',
-          kept: '题目的标签保持原样',
           next: retryNext,
         ),
       );
@@ -1420,7 +1408,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '采用建议标签',
           kind: 'learning_tag_proposal_accept',
-          kept: '题目的标签保持原样',
           next: retryNext,
         ),
       );
@@ -1450,7 +1437,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '忽略建议标签',
           kind: 'learning_tag_proposal_dismiss',
-          kept: '题目的标签保持原样',
           next: retryNext,
         ),
       );
@@ -1496,7 +1482,7 @@ class _LearningPageState extends State<LearningPage>
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「$label」',
-      content: const Text('题目会移入回收站并保留 14 天，可以在“我的 → 回收站”还原。'),
+      content: const Text('将移入回收站保留 14 天，可在“我的 → 回收站”还原。'),
       confirmLabel: '删除',
       destructive: true,
     );
@@ -1530,7 +1516,6 @@ class _LearningPageState extends State<LearningPage>
           stack,
           action: '删除这道题',
           kind: 'question_delete',
-          kept: '这道题还在题库里',
           next: retryNext,
         ),
       );
@@ -1695,7 +1680,6 @@ class _LearningPageState extends State<LearningPage>
             stack,
             action: '调整掌握度',
             kind: 'learning_mastery',
-            kept: '复习安排保持原样',
             next: retryNext,
           ),
         );

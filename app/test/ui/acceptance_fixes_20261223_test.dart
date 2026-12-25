@@ -12,7 +12,6 @@ import 'package:zhixin/ui/design/zhixin_toast.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/features/discussion_composer.dart';
 import 'package:zhixin/ui/features/learning_question_widgets.dart';
-import 'package:zhixin/ui/features/now_widgets.dart';
 
 Widget _host(Widget child, {double textScale = 1.0}) {
   final material = materialThemesFor(ZhixinAccent.blue);
@@ -107,20 +106,6 @@ void main() {
     );
     expect(find.text('函数求值'), findsOneWidget);
     expect(find.text('忽略'), findsOneWidget);
-  });
-
-  testWidgets('NowSearchPill 在 1.3 倍字号与窄宽下收起为“查找”', (tester) async {
-    await tester.pumpWidget(
-      _host(
-        const Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(width: 220, child: NowSearchPill(onPressed: _noop)),
-        ),
-        textScale: 1.3,
-      ),
-    );
-    expect(find.text('查找'), findsOneWidget);
-    expect(find.text('查找讨论、材料、题目与记忆'), findsNothing);
   });
 
   testWidgets('QuestionCard 点击卡片空白区域也可进入题目页', (tester) async {

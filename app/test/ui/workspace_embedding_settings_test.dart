@@ -309,7 +309,7 @@ void main() {
       replace: (base) => flaky = _FlakyEmbedding(base)..failRead = true,
     );
     await waitFor(tester, find.textContaining('读取语义索引设置没有完成'), rounds: 300);
-    expect(find.textContaining('已经保存的设置没有改动'), findsOneWidget);
+    expect(find.textContaining('可以重新打开这一页'), findsOneWidget);
 
     final button = find.widgetWithText(forui.FButton, '保存并更新索引');
     expect(tester.widget<forui.FButton>(button).onPress, isNull);
@@ -327,7 +327,7 @@ void main() {
     await pickProvider(tester, '本机哈希（不联网，效果有限）');
     await save(tester);
     await waitFor(tester, find.textContaining('保存语义索引设置没有完成'));
-    expect(find.textContaining('已经保存的原文与记录没有改动'), findsOneWidget);
+    expect(find.textContaining('请稍后再试'), findsOneWidget);
     expect(storedConfig(), isNull);
 
     flaky.failSave = false;

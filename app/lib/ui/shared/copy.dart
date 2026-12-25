@@ -45,15 +45,13 @@ const emptyTodo = '还没有待办';
 const emptyMemory = '还没有学习记忆';
 
 /// 记忆空态的说明：记忆页与记忆查找页共用这一句。
-const memoryEmptyDescription = '搭子会在使用中逐步记住你的说法、稳定的事实与限制，例如“先给提示，再看完整解答”。';
+const memoryEmptyDescription = '搭子会记住你的学习偏好与习惯，例如“先给提示再给解答”。';
 
 /// 匿名使用统计上报的内容：首次说明、同意对话框与设置页开关都从这里取。
-const telemetryCollected =
-    '随机安装标识（服务端只保存哈希）、日期、应用版本、平台，以及当天用过的'
-    '功能名称；只记是否用过，不含学习内容、次数、时长或页面路径，也不与账号关联';
+const telemetryCollected = '匿名活跃信息（版本、平台与用到的功能名，不含学习内容，不关联账号）';
 
-/// 全设备日活口径：登录与未登录设备每天各最多上报一次，登录只决定接口。
-const telemetryDeviceActive = '登录与未登录设备都按此口径上报；当天首次使用新功能时只补报尚未发送的功能名称。';
+/// 全设备日活口径：已并入简化说明，保留空常量以兼容旧引用。
+const telemetryDeviceActive = '';
 
 /// 人格页没有启用项时的状态行。
-const personaDefaultTone = '选择后使用默认语气，不附加自定义人格设定。';
+const personaDefaultTone = '使用默认语气';

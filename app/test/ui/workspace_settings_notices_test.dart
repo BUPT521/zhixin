@@ -76,9 +76,8 @@ void main() {
     await tester.tap(find.text('启动检查（有更新）'));
     await waitForUpdate(tester, '有新版本可用');
 
-    expect(find.text('当前版本 $appVersion，新版本 0.2.0（构建号 1）。'), findsOneWidget);
+    expect(find.text('当前版本 $appVersion，新版本 0.2.0。'), findsOneWidget);
     expect(find.text('登录、云端备份与同步'), findsOneWidget);
-    expect(find.text('可以按需要更新；不更新不影响本机记录。'), findsOneWidget);
     await tester.tap(find.text('以后再说'));
     await waitForGone(tester, find.text('有新版本可用'));
 
@@ -111,7 +110,7 @@ void main() {
   testWidgets('下载地址不是 https 时拒绝打开并说明原因', (tester) async {
     await pumpLauncher(tester);
     await tester.tap(find.text('打开 http 地址'));
-    await waitFor(tester, find.text('下载地址不是 https，请先不要安装'));
+    await waitFor(tester, find.text('下载链接不安全，已取消打开'));
 
     expect(launchedUrls, isEmpty, reason: '不是 https 的地址不交给浏览器');
     expect(probe.opened, isFalse);
@@ -121,13 +120,13 @@ void main() {
     await pumpLauncher(tester);
     launchResult = false;
     await tester.tap(find.text('打开正常地址'));
-    await waitFor(tester, find.text('没有可以打开下载地址的浏览器'));
+    await waitFor(tester, find.text('没有可打开下载链接的浏览器'));
     expect(probe.opened, isFalse);
 
     await clearToasts(tester);
     launchThrows = true;
     await tester.tap(find.text('打开正常地址'));
-    await waitFor(tester, find.text('没有可以打开下载地址的浏览器'));
+    await waitFor(tester, find.text('没有可打开下载链接的浏览器'));
     expect(probe.opened, isFalse);
     expect(tester.takeException(), isNull);
   });

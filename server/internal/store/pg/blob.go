@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/BUPT521/zhixin/server/internal/blobs"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
@@ -60,24 +61,35 @@ func (b *BlobStore) ExistsBatch(ctx context.Context, userID string, shas []strin
 	if err != nil {
 		return nil, err
 	}
-	found := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if !row.Ready {
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	for i, row := range rows {
+		if row.Ready {
+			continue
+		}
+		group.Go(func() error {
 			size, err := b.Stat(ctx, userID, row.Sha256)
 			if errors.Is(err, blobs.ErrNotFound) {
-				continue
+				return nil
 			}
-			if err != nil {
-				return nil, err
-			}
-			if size != row.Size {
-				continue
+			if err != nil || size != row.Size {
+				return err
 			}
 			if err := b.markReady(ctx, userID, row.Sha256, size); err != nil {
-				return nil, err
+				return err
 			}
+			rows[i].Ready = true
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	found := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.Ready {
+			found = append(found, row.Sha256)
 		}
-		found = append(found, row.Sha256)
 	}
 	return found, nil
 }

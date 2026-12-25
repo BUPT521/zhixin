@@ -66,7 +66,7 @@ void main() {
     await pumpDialog(tester);
 
     expect(find.text('用户须知与隐私政策'), findsOneWidget);
-    expect(find.textContaining('使用知新之前，需要阅读并同意这两份文件'), findsOneWidget);
+    expect(find.textContaining('同意后即可登录、使用在线讲解、云同步与自动检查更新'), findsOneWidget);
     expect(find.text('本人已阅读并同意《用户须知》与《隐私政策》'), findsOneWidget);
     expect(find.text('匿名使用统计与崩溃报告'), findsOneWidget);
     expect(agreeButton(tester).onPress, isNull, reason: '没有勾选就不同意');
@@ -89,9 +89,9 @@ void main() {
     await pumpDialog(tester, update: true);
 
     expect(find.text('用户须知与隐私政策已更新'), findsOneWidget);
-    expect(find.textContaining('这两份文件已有更新'), findsOneWidget);
+    expect(find.textContaining('这两份文件已更新，同意后可继续使用'), findsOneWidget);
     expect(
-      find.textContaining('这次不写任何记录，下次启动重新询问'),
+      find.textContaining('点“暂时退出”将关闭应用，下次启动再确认'),
       findsOneWidget,
       reason: '更新之后同样只有同意与暂时退出两个出口',
     );

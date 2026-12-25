@@ -137,7 +137,7 @@ class DiscussionMessage extends StatelessWidget {
                             path: imagePath(path),
                             width: 160,
                             height: 120,
-                            errorLabel: '本机没有这张原图',
+                            errorLabel: '找不到原图',
                           ),
                         ),
                       ),
@@ -675,23 +675,22 @@ class _CitationStripState extends State<CitationStrip> {
                 ),
               ),
             ),
-            if (!citation.verified)
-              Padding(
-                padding: EdgeInsets.fromLTRB(12, 0, 12, _open ? 6 : 8),
-                child: Text(
-                  '这段引文与材料原文对不上，标为待核实；可以打开原文逐字对照。',
-                  key: const ValueKey('citation-unverified-note'),
-                  style: theme.text.caption.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
             if (_open)
               Padding(
                 padding: EdgeInsets.fromLTRB(12, 0, 12, 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (!citation.verified) ...[
+                      Text(
+                        '引文与原文不符，请对照原文',
+                        key: const ValueKey('citation-unverified-note'),
+                        style: theme.text.caption.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      SizedBox(height: theme.space.xs),
+                    ],
                     SelectionArea(
                       child: Text(citation.quote, style: quoteStyle),
                     ),

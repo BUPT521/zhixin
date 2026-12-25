@@ -10,6 +10,13 @@ final class BlobDownloadTicket {
     this._referer,
   );
 
+  BlobDownloadTicket._denied(this.hash)
+    : size = 0,
+      _uri = Uri(),
+      _ticket = '',
+      _referer = null;
+
+  bool get denied => _ticket.isEmpty;
   final String hash;
   final int size;
   final Uri _uri;
@@ -52,6 +59,7 @@ final class _BlobResume {
   final File file;
   final AtomicJsonFile? sidecar;
   String? ticket;
+  bool proxy = false;
   String? etag;
   int? total;
   int offset = 0;
@@ -60,6 +68,7 @@ final class _BlobResume {
     final saved = await sidecar?.read();
     if (saved == null) return;
     ticket = _validTicket(saved['ticket']);
+    proxy = ticket != null && saved['proxy'] == true;
     final savedTag = saved['etag'];
     final savedSize = saved['size'];
     if (savedTag is String &&
@@ -84,6 +93,7 @@ final class _BlobResume {
     await sidecar?.writeText(
       jsonEncode({
         if (ticket != null) 'ticket': ticket,
+        if (proxy) 'proxy': true,
         if (etag != null) 'etag': etag,
         if (total != null) 'size': total,
       }),
@@ -95,8 +105,9 @@ int _checkedRange(
   http.StreamedResponse response,
   int offset,
   int? originalSize,
-  String validator,
-) {
+  String validator, {
+  int? end,
+}) {
   final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
       .firstMatch(response.headers['content-range'] ?? '');
   final total = int.tryParse(range?.group(3) ?? '');
@@ -104,11 +115,163 @@ int _checkedRange(
       total <= offset ||
       (originalSize != null && originalSize != total) ||
       int.tryParse(range!.group(1)!) != offset ||
-      int.tryParse(range.group(2)!) != total - 1 ||
+      (end != null && (end > total || end <= offset)) ||
+      int.tryParse(range.group(2)!) != (end ?? total) - 1 ||
       (response.contentLength != null &&
-          response.contentLength != total - offset) ||
+          response.contentLength != (end ?? total) - offset) ||
       response.headers['etag'] != validator) {
     throw const ServerProblem.offline('下载续传区间不匹配');
   }
   return total;
+}
+
+/// 单次最多两个区间在途。按偏移顺序写入同一断点文件，未落盘的区间不计入进度。
+extension _RangeDownloads on ServerClient {
+  Future<BackupDownload> _downloadRanges(
+    Uri uri,
+    String token,
+    http.StreamedResponse first,
+    int firstEnd,
+    _BlobResume resume,
+    _FileRetries retries,
+    Map<String, String> extraHeaders,
+    String? expected,
+    RequestCancelToken? cancel,
+    void Function(int, int)? onProgress,
+  ) async {
+    final total = resume.total!;
+    final validator = resume.etag!;
+    final declared = first.headers['x-content-sha256'] ?? expected;
+    var offset = resume.offset;
+    http.StreamedResponse? initial = first;
+    Future<Uint8List> read(
+      int start,
+      int end,
+      http.StreamedResponse? response,
+    ) async {
+      if (response == null) {
+        final req = _buildRequest('GET', uri, cancelToken: cancel)
+          ..followRedirects = false;
+        req.headers.addAll({
+          if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+          ...extraHeaders,
+          'Range': 'bytes=$start-${end - 1}',
+          'If-Range': validator,
+        });
+        response = await _sendStreamedRequest(req, cancelToken: cancel);
+      }
+      if (response.statusCode != 206) {
+        if (response.statusCode == 200) {
+          await response.stream.listen(null).cancel();
+          throw const ServerProblem.offline('文件已改变，无法拼接下载区间');
+        }
+        if (token.isEmpty &&
+            (response.statusCode == 401 || response.statusCode == 403)) {
+          await response.stream.listen(null).cancel();
+          throw const ServerProblem(code: 'direct_expired', status: 403);
+        }
+        throw await _downloadProblem(response, cancel);
+      }
+      try {
+        _checkedRange(response, start, total, validator, end: end);
+      } catch (_) {
+        await response.stream.listen(null).cancel();
+        rethrow;
+      }
+      final data = Uint8List(end - start);
+      var at = 0;
+      try {
+        await for (final chunk in response.stream.timeout(timeout)) {
+          if (cancel?.isCancelled == true) {
+            throw const ServerProblem.cancelled();
+          }
+          if (at + chunk.length > data.length) {
+            throw const FormatException('下载区间超出声明长度');
+          }
+          data.setRange(at, at + chunk.length, chunk);
+          at += chunk.length;
+        }
+      } on http.RequestAbortedException {
+        throw const ServerProblem.cancelled();
+      } on TimeoutException {
+        throw const ServerProblem.offline('分段下载超时');
+      } on SocketException {
+        throw const ServerProblem.offline('分段下载中断');
+      } on http.ClientException {
+        throw const ServerProblem.offline('分段下载中断');
+      }
+      if (at != data.length) throw const ServerProblem.offline('下载区间不完整');
+      return data;
+    }
+
+    try {
+      if (offset == 0) await ServerClient._deleteQuietly(resume.file);
+      await resume.save();
+      final file = await resume.file.open(
+        mode: offset == 0 ? FileMode.write : FileMode.append,
+      );
+      try {
+        if (await file.length() != offset) {
+          throw const FormatException('断点文件长度已改变');
+        }
+        while (offset < total) {
+          if (cancel?.isCancelled == true) {
+            throw const ServerProblem.cancelled();
+          }
+          final clock = Stopwatch()..start();
+          final length = _downloadTuning.bytes.clamp(2 * _mib, 8 * _mib);
+          final end = initial != null
+              ? firstEnd
+              : (offset + length).clamp(offset, total);
+          final last = (end + length).clamp(end, total);
+          final parallel = _downloadTuning.lanes > 1 && end < total;
+          final firstResponse = initial;
+          initial = null;
+          try {
+            final blocks = await Future.wait([
+              read(offset, end, firstResponse),
+              if (parallel) read(end, last, null),
+            ]);
+            if (cancel?.isCancelled == true) {
+              throw const ServerProblem.cancelled();
+            }
+            for (final bytes in blocks) {
+              await file.writeFrom(bytes);
+              offset += bytes.length;
+              resume.offset = offset;
+              onProgress?.call(offset, total);
+            }
+            _downloadTuning.sample(blocks.first.length, clock.elapsed);
+          } on ServerProblem catch (error) {
+            if (cancel?.isCancelled == true) {
+              throw const ServerProblem.cancelled();
+            }
+            if (!retries.available ||
+                error.isCancelled ||
+                (error.status != 0 && error.status < 500) ||
+                (error.retryAfterSeconds ?? 0) > 30) {
+              rethrow;
+            }
+            _downloadTuning.slowDown();
+            await retries.wait(cancel, retryAfter: error.retryAfterSeconds);
+          }
+        }
+        await file.flush();
+      } finally {
+        await file.close();
+      }
+    } finally {
+      if (initial != null) await initial.stream.listen(null).cancel();
+    }
+    final actual = (await sha256.bind(resume.file.openRead()).first).toString();
+    if (declared != null && actual != declared ||
+        expected != null && actual != expected) {
+      throw const FormatException('下载文件的摘要与原件不符');
+    }
+    return BackupDownload(
+      length: offset,
+      sha256: actual,
+      declaredSha256: declared,
+    );
+  }
 }

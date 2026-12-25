@@ -23,6 +23,7 @@ class _Client extends ServerClient {
   final started = Completer<void>();
   final release = Completer<void>();
   bool hold = false;
+  int sample = 0;
 
   @override
   Future<void> blobUploadFile(
@@ -41,6 +42,7 @@ class _Client extends ServerClient {
         cancelToken: cancelToken,
       );
     }
+    if (sample > 0) onProgress?.call(sample, await file.length());
     active++;
     if (active > peak) peak = active;
     if (!started.isCompleted) started.complete();
@@ -72,6 +74,7 @@ void main() {
   late TestRig rig;
   late SyncService sync;
   late _Client client;
+  var unmetered = true;
 
   Future<SyncService> device(TestRig db, {bool first = false}) async {
     final account = AccountService(
@@ -110,6 +113,7 @@ void main() {
       assets: db.assets,
       cache: db.cache,
       clock: systemClock,
+      isUnmetered: () async => unmetered,
       recordFailure: (e, st, {required kind}) => fail('$kind $e $st'),
     );
     addTearDown(service.close);
@@ -118,6 +122,7 @@ void main() {
   }
 
   setUp(() async {
+    unmetered = true;
     server = FakeServer();
     rig = await openTestRig();
     addTearDown(rig.close);
@@ -146,6 +151,118 @@ void main() {
 
   Future<void> todo(String id) => rig.transactions.run((txn) async {
     await txn.insertValues('plan_item', {'id': id, 'title': id});
+  });
+
+  test('暂停、取消和重新开始只影响指定附件，重启后可以恢复', () async {
+    await sync.account.setAutoSync(false);
+    client.hold = true;
+    final hash = await doc('chapter', 20);
+    await todo('independent');
+    final running = sync.syncNow();
+    await client.started.future.timeout(const Duration(seconds: 5));
+    await sync.transfers.pause(hash);
+    await running;
+    expect(sync.transfers.item(hash)?.state, AttachmentState.paused);
+    expect(await sync.repo.pendingCount(), 2);
+    expect(server.v2Rows[user]!.keys, ['plan_item|independent']);
+    final reopened = SyncService(
+      account: sync.account,
+      database: rig.db,
+      assets: rig.assets,
+      cache: rig.cache,
+      clock: systemClock,
+      recordFailure: (e, st, {required kind}) => fail('$kind $e $st'),
+    );
+    addTearDown(reopened.close);
+    final manager = reopened.transfers;
+    await manager.refresh();
+    expect(manager.item(hash)?.state, AttachmentState.paused);
+    expect(manager.item(hash)?.name, 'chapter');
+    await manager.cancel(hash);
+    await reopened.syncNow();
+    expect(manager.item(hash)?.state, AttachmentState.cancelled);
+    expect(await rig.assets.verify(rig.db, hash), isTrue);
+    expect(await reopened.repo.pendingCount(), 2);
+    client.hold = false;
+    await manager.resume(hash);
+    expect(await reopened.repo.pendingCount(), 0);
+    expect(manager.item(hash)?.state, AttachmentState.complete);
+  });
+
+  test('按需下载先同步目录，再按打开的材料下载，关闭后自动补齐原件', () async {
+    final other = await openTestRig();
+    addTearDown(other.close);
+    final peer = await device(other);
+    await peer.account.setAutoSync(false);
+    await peer.transfers.configure(onDemand: true);
+    final a = await doc('first', 32);
+    final b = await doc('second', 33);
+    await sync.syncNow();
+    expect((await peer.syncNow()).downloadedAssets, 0);
+    expect(await peer.repo.rowPayload('material', 'first'), isNotNull);
+    expect(await other.assets.verify(other.db, a), isFalse);
+    expect(peer.transfers.item(a)?.state, AttachmentState.waiting);
+    await peer.account.setAutoSync(true);
+    final done = peer.progressEvents.firstWhere((e) => e == null);
+    peer.prioritizeAssets([a]);
+    await done.timeout(const Duration(seconds: 5));
+    expect(await other.assets.verify(other.db, a), isTrue);
+    expect(await other.assets.verify(other.db, b), isFalse);
+    expect(await peer.transfers.presence(a), '本机已有原件 · 云端已有原件');
+    await peer.account.setAutoSync(false);
+    await peer.transfers.configure(onDemand: false);
+    await peer.syncNow();
+    expect(await other.assets.verify(other.db, b), isTrue);
+    expect(await peer.repo.pendingAssets(), isEmpty);
+  });
+
+  test('计费网络限制仅阻止附件，切回非计费网络后继续', () async {
+    await sync.account.setAutoSync(false);
+    unmetered = false;
+    await sync.transfers.configure(wifiOnly: true);
+    final hash = await doc('limited', 42);
+    await todo('independent');
+    await sync.syncNow();
+    expect(sync.transfers.item(hash)?.state, AttachmentState.waiting);
+    expect(server.blobUploadAttempts, 0);
+    expect(server.v2Rows[user]!.keys, ['plan_item|independent']);
+    unmetered = true;
+    await sync.networkChanged();
+    await sync.syncNow();
+    expect(await sync.repo.pendingCount(), 0);
+    expect(sync.transfers.item(hash)?.state, AttachmentState.complete);
+  });
+
+  test('达到计费网络上限暂停活动任务，切换网络保留当日用量', () async {
+    await sync.account.setAutoSync(false);
+    unmetered = false;
+    await sync.transfers.configure(limit: 10);
+    final hash = await doc('limited', 60);
+    client.hold = true;
+    client.sample = 12;
+    await sync.syncNow().timeout(const Duration(seconds: 5));
+    expect(sync.transfers.item(hash)?.state, AttachmentState.waiting);
+    expect(sync.transfers.used, 12);
+    expect(await sync.repo.pendingCount(), 2);
+    unmetered = true;
+    await sync.networkChanged();
+    client.hold = false;
+    await sync.syncNow();
+    expect(sync.transfers.used, 12);
+    expect(await sync.repo.pendingCount(), 0);
+  });
+
+  test('单文件重试预算耗尽时同步队列和自动排期不重复请求', () {
+    expect(
+      SyncService.isTransientFailure(
+        const ServerProblem(
+          code: 'upstream_failed',
+          status: 503,
+          extra: {'transfer_retry_exhausted': true},
+        ),
+      ),
+      isFalse,
+    );
   });
 
   test('两库同步时慢教材及其页面等待上传，已有和新写入的待办可先到达另一端', () async {

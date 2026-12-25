@@ -30,6 +30,7 @@ type checkpoint struct {
 	UploadInfo
 	Owner, Device, Prefix string
 	Schema                int
+	Prepaid               int64
 	Deadline              time.Time
 }
 
@@ -42,7 +43,7 @@ func (m *UploadManager) save(s *uploadSession) error {
 	if err := s.file.Sync(); err != nil {
 		return err
 	}
-	b, err := json.Marshal(checkpoint{s.info(), s.userID, s.device, hex.EncodeToString(s.hash.Sum(nil)), s.schema, s.deadline})
+	b, err := json.Marshal(checkpoint{s.info(), s.userID, s.device, hex.EncodeToString(s.hash.Sum(nil)), s.schema, s.prepaid, s.deadline})
 	if err != nil {
 		return err
 	}
@@ -93,14 +94,14 @@ func (m *UploadManager) Restore(dir string) error {
 			}
 		}
 	}
-	return nil
+	return m.restoreDirect(entries)
 }
 
 func (m *UploadManager) restoreOne(path string) bool {
 	var c checkpoint
 	b, e := os.ReadFile(path + ".json")
 	if e != nil || json.Unmarshal(b, &c) != nil || !validUploadID(c.ID) || c.Owner == "" || !httpx.ValidSHA256(c.SHA256) ||
-		c.Offset <= 0 || c.Offset >= c.Size || c.Size > m.limit(c.Schema) || !m.nowTime().Before(c.ExpiresAt) || c.ExpiresAt.After(c.Deadline) ||
+		c.Size <= 0 || c.Offset < 0 || c.Offset > c.Size || c.Prepaid < 0 || c.Prepaid > c.Size-c.Offset || (c.Offset == 0 && c.Prepaid == 0) || c.Size > m.limit(c.Schema) || !m.nowTime().Before(c.ExpiresAt) || c.ExpiresAt.After(c.Deadline) ||
 		len(m.sessions) >= maxUploadSessions || m.sessions[c.ID] != nil {
 		return false
 	}
@@ -113,7 +114,7 @@ func (m *UploadManager) restoreOne(path string) bool {
 		_ = f.Close()
 		return false
 	}
-	m.sessions[c.ID] = &uploadSession{id: c.ID, userID: c.Owner, device: c.Device, schema: c.Schema, sha256: c.SHA256, size: c.Size, offset: c.Offset, file: f, hash: h, expiresAt: c.ExpiresAt, deadline: c.Deadline}
+	m.sessions[c.ID] = &uploadSession{id: c.ID, userID: c.Owner, device: c.Device, schema: c.Schema, sha256: c.SHA256, size: c.Size, offset: c.Offset, prepaid: c.Prepaid, file: f, hash: h, expiresAt: c.ExpiresAt, deadline: c.Deadline}
 	return true
 }
 
@@ -130,7 +131,9 @@ func (m *UploadManager) shutdown() {
 	m.mu.Unlock()
 	for _, s := range all {
 		s.mu.Lock()
-		if s.direct || s.offset == 0 || s.closed {
+		if s.direct && !s.closed && s.charged {
+			s.closed = true
+		} else if s.offset == 0 && s.prepaid == 0 || s.closed {
 			m.removeSessionLocked(s)
 		} else {
 			s.closed = true

@@ -23,8 +23,7 @@ Future<String?> chooseDuplicateQuestion(
   return showZhixinSheet<String>(
     context: context,
     title: '发现可能重复的题目',
-    subtitle:
-        '“${_clip(stem.trim().isEmpty ? "图片题目" : stem, 30)}”与以下题目同图或题干相同。选原题继续作答，原题内容不变，本次题图、出处和解法不另存。',
+    subtitle: '发现相似题。选择原题将直接作答，不另存本次内容',
     detents: largeSheetDetents,
     primaryList: true,
     builder: (sheet) => Column(
@@ -62,7 +61,6 @@ Future<String?> showQuestionPicker(
         stack,
         action: '读取题库',
         kind: 'question_picker_read',
-        kept: '提案还在讨论里',
         next: retryReopen,
       ),
     );
@@ -77,9 +75,7 @@ Future<String?> showQuestionPicker(
   return showZhixinSheet<String>(
     context: context,
     title: '追加到哪道题',
-    subtitle: stem.isEmpty
-        ? '只为原题新增一次作答，原题的题干与历次解法不变。'
-        : '对照“${_clip(stem, 24)}”选原题；只新增一次作答，原题的题干与历次解法不变。',
+    subtitle: stem.isEmpty ? '仅新增一次作答。' : '对照“${_clip(stem, 24)}”选择原题，仅新增一次作答。',
     detents: largeSheetDetents,
     primaryList: true,
     builder: (_) => QuestionPicker(questions: questions),

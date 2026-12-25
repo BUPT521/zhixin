@@ -283,7 +283,7 @@ void main() {
       // 待核实的引文展开后说明对不上，仍可打开原文核对。
       await tester.tap(find.bySemanticsLabel('展开引文').last);
       await tester.pumpAndSettle();
-      expect(find.textContaining('标为待核实'), findsOneWidget);
+      expect(find.text('引文与原文不符，请对照原文'), findsOneWidget);
       expect(find.text('对不上的引文'), findsOneWidget);
       await tester.tap(find.text('打开材料原文').last);
       await tester.pumpAndSettle();

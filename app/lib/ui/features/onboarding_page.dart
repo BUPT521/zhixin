@@ -169,7 +169,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
           stack,
           action: '保存引导状态',
           kind: 'onboarding',
-          kept: '这一页的选择还没有保存',
           next: retryNext,
         );
       });
@@ -211,7 +210,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
           stack,
           action: '保存外观',
           kind: 'onboarding_theme',
-          kept: '当前外观没有改动',
           next: retryReselect,
         );
       });
@@ -238,7 +236,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
           stack,
           action: '保存主题色',
           kind: 'onboarding_accent',
-          kept: '当前主题色没有改动',
           next: retryReselect,
         );
       });
@@ -287,10 +284,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
           context,
           error,
           stack,
-          action: '保存用户须知的同意状态',
+          action: '保存同意状态',
           kind: 'onboarding_consent',
-          kept: '仍然只在本机使用',
-          next: '可以再点一次登录',
+          next: '请再点一次登录',
         );
       });
       return false;
@@ -320,7 +316,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     if (!mounted) return;
     final scope = AppScope.of(context);
     if (!scope.dataReady) {
-      setState(() => _error = '账号服务还没有准备好，可以稍后再试');
+      setState(() => _error = '账号服务尚未就绪，请稍后再试');
       return;
     }
     await openAccount(
@@ -727,7 +723,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         ),
         SizedBox(height: theme.space.sm),
         Text(
-          '模型提示与讲解、云端备份与多设备同步都可以使用，选完外观就能开始。',
+          '在线讲解、云端备份与多设备同步已就绪。',
           textAlign: TextAlign.center,
           style: theme.text.bodyMedium.copyWith(color: colors.onSurfaceVariant),
         ),
@@ -790,10 +786,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       title: _registerMode ? '注册' : (relogin ? '重新登录' : '登录'),
       // 登录的好处只讲一次：标题下面这一句交代哪些功能要登录，页面上不再另起
       // 一张附注卡重复同一件事，表单与它之间因此只有一处留白。
-      description: relogin
-          ? '登录成功之后换成新的账号，在这之前当前账号保持登录。'
-          : '登录之后才能使用模型提示与讲解、云端备份与多设备同步；不登录也可以'
-                '先记录与本机查看。',
+      description: relogin ? '登录成功后将切换为新账号。' : '登录后可使用在线讲解、云端备份与多设备同步。',
       children: [
         // 表单不套卡片：输入框自己就是一块卡片色的面，再包一层白卡只是把同一块
         // 面画两遍；去掉之后这一页从上到下是标记、标题、一句说明与表单本身。
@@ -831,7 +824,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       context,
       stage: OnboardingStage.appearance,
       title: '选择外观',
-      description: '深浅色与主题色点选立即生效；不改也可以直接完成，之后在设置里随时可以改。',
+      description: '之后也可以在设置中随时调整。',
       children: [
         forui.FCard(
           child: Padding(

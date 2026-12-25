@@ -33,7 +33,6 @@ Future<void> showPersonaStyleSheet(BuildContext context) async {
         stack,
         action: '读取对话风格',
         kind: 'persona_load',
-        kept: '当前对话风格没有改动',
         next: retryNext,
       ),
     );
@@ -43,7 +42,7 @@ Future<void> showPersonaStyleSheet(BuildContext context) async {
   await showZhixinSheet<void>(
     context: context,
     title: '对话与学习风格',
-    subtitle: '只影响搭子提问、引导与回应语气；不改动题目与事实判断。',
+    subtitle: '仅影响提问、引导与语气。',
     detents: standardSheetDetents,
     builder: (sheetContext) => _PersonaStyleSheet(catalog: catalog),
   );
@@ -73,7 +72,6 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           stack,
           action: '切换对话风格',
           kind: 'persona_switch',
-          kept: '当前对话风格没有改动',
           next: error is PersonaNotFound ? '请重新打开面板后重新选择' : retryNext,
         ),
       );
@@ -99,7 +97,6 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           stack,
           action: '保存自定义风格',
           kind: 'persona_save',
-          kept: '原有风格配置没有改动',
           next: error is PersonaValidationException ? '请按提示修改后重新保存' : retryNext,
         ),
       );
@@ -120,7 +117,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           stack,
           action: '启用自定义风格',
           kind: 'persona_switch',
-          kept: '新风格已经保存，当前启用的风格没有改动',
+          kept: '已保存，但尚未启用',
           next: '可以在列表里重新选择这条风格',
         ),
       );
@@ -143,7 +140,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           stack,
           action: '删除自定义风格',
           kind: 'persona_delete',
-          kept: untouched ? '当前风格配置没有改动' : '删除可能已经写入一部分，请重新打开面板核对',
+          kept: untouched ? null : '删除可能未完成，请重新打开面板核对',
           next: error is PersonaNotFound
               ? '请重新打开面板后核对列表'
               : error is PersonaValidationException
@@ -162,7 +159,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
         subject: '知新人格：${item.name}',
       );
       if (!opened && mounted) {
-        showToast(context, '当前设备无法打开系统分享面板，人格内容没有改动');
+        showToast(context, '当前设备无法打开系统分享面板');
       }
     } catch (error, stack) {
       if (!mounted) return;
@@ -172,9 +169,8 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           context,
           error,
           stack,
-          action: '分享人格',
+          action: '分享对话风格',
           kind: 'persona_share',
-          kept: '人格清单没有改动',
           next: '可以检查系统是否禁用分享服务后重试',
         ),
       );
@@ -186,7 +182,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
       await widget.catalog.resetToBuiltins();
       if (!mounted) return;
       setState(() {});
-      showToast(context, '已恢复为内置人格，当前使用默认语气');
+      showToast(context, '已恢复为内置风格，当前使用默认语气');
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -197,7 +193,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           stack,
           action: '重置对话风格',
           kind: 'persona_reset',
-          kept: '重置可能没有完全生效，请重新打开面板核对',
+          kept: '重置可能未完成，请重新打开面板核对',
           next: retryNext,
         ),
       );
@@ -219,7 +215,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
             variant: forui.FButtonVariant.secondary,
             mainAxisSize: MainAxisSize.max,
             onPress: _resetToBuiltins,
-            child: const Text('重置为内置人格'),
+            child: const Text('恢复内置风格'),
           ),
           SizedBox(height: theme.space.sm),
         ],
@@ -252,7 +248,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
                               color: theme.colors.primary,
                             ),
                           IconButton(
-                            tooltip: '分享人格',
+                            tooltip: '分享风格',
                             icon: const Icon(FLucideIcons.share2, size: 16),
                             onPressed: () => _share(item),
                           ),
@@ -410,9 +406,9 @@ class _PersonaDialogState extends State<_PersonaDialog> {
       text: _text.text.trim(),
     );
     setState(() {
-      _nameError = candidate.name.isEmpty ? '人格名称不能为空' : null;
-      _descriptionError = candidate.description.isEmpty ? '人格说明不能为空' : null;
-      _authorError = candidate.author.isEmpty ? '人格作者不能为空' : null;
+      _nameError = candidate.name.isEmpty ? '请填写名称' : null;
+      _descriptionError = candidate.description.isEmpty ? '请填写说明' : null;
+      _authorError = candidate.author.isEmpty ? '请填写作者' : null;
       _textError = validatePersonaText(candidate.text);
       // 名称、说明、作者与设定都逐项写在字段旁；标识由本机按已有清单生成，
       // 只有它不合格时才需要一条整份配置的说明。
@@ -440,7 +436,7 @@ class _PersonaDialogState extends State<_PersonaDialog> {
     final runesCount = _text.text.runes.length;
     final overLimit = runesCount > personaTextLimit;
     return ZhixinDialogLayout(
-      title: Text(_isEditing ? '编辑人格' : '导入人格'),
+      title: Text(_isEditing ? '编辑自定义风格' : '新增或导入风格'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -452,7 +448,7 @@ class _PersonaDialogState extends State<_PersonaDialog> {
                 onChange: (_) => setState(() => _rawImportError = null),
               ),
               label: ZhixinFieldLabel('粘贴分享文本（可选）', error: _rawImportError),
-              hint: '粘贴别人分享的“知新人格”纯文本，点下方识别即可自动填入。',
+              hint: '粘贴“知新人格”分享文本后点击识别。',
               minLines: 2,
               maxLines: 4,
               error: fieldErrorMarker(_rawImportError),
@@ -465,7 +461,7 @@ class _PersonaDialogState extends State<_PersonaDialog> {
                 size: forui.FButtonSizeVariant.sm,
                 mainAxisSize: MainAxisSize.min,
                 onPress: _parseRawText,
-                child: const Text('识别纯文本'),
+                child: const Text('识别内容'),
               ),
             ),
             SizedBox(height: theme.space.md),
@@ -513,7 +509,7 @@ class _PersonaDialogState extends State<_PersonaDialog> {
           ),
           SizedBox(height: theme.space.xs),
           Text(
-            '当前 $runesCount / $personaTextLimit 字（按码位计数）',
+            '$runesCount / $personaTextLimit 字',
             style: theme.text.bodySmall.copyWith(
               color: overLimit
                   ? theme.colors.error

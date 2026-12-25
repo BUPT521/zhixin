@@ -80,7 +80,7 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _status = '反馈没有提交成功。请检查网络后再试，或者先复制诊断信息发给开发。';
+        _status = '反馈提交失败，请检查网络后重试，或复制诊断信息发给开发。';
         _statusIsError = true;
       });
     } finally {
@@ -95,13 +95,13 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
       await Clipboard.setData(ClipboardData(text: widget.diagnostics));
       if (!mounted) return;
       setState(() {
-        _status = '诊断信息已复制，可以粘贴到反馈正文里。';
+        _status = '已复制诊断信息。';
         _statusIsError = false;
       });
     } on Exception {
       if (!mounted) return;
       setState(() {
-        _status = '诊断信息未能复制到剪贴板，请重试。';
+        _status = '复制失败，请重试。';
         _statusIsError = true;
       });
     } finally {
@@ -121,15 +121,24 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('本地数据库没有打开', style: theme.textTheme.titleLarge),
+                Text('暂时无法打开数据', style: theme.textTheme.titleLarge),
                 const SizedBox(height: 12),
                 Text(
-                  '本机的学习记录没有改动。一般是数据目录或数据库文件暂时不可用，'
-                  '可以重试一次；重复失败时发送反馈，诊断信息随反馈一起提交。',
+                  '学习记录未受影响。可以重试一次；若仍失败，可发送诊断反馈。',
                   style: theme.textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 16),
-                Text('错误：$reason', style: theme.textTheme.bodySmall),
+                forui.FAccordion(
+                  children: [
+                    forui.FAccordionItem(
+                      title: const Text('查看详情'),
+                      child: SelectableText(
+                        '错误：$reason',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 24),
                 Wrap(
                   spacing: 12,
@@ -158,7 +167,7 @@ class _StartupFailurePageState extends State<StartupFailurePage> {
                 if (!widget.networkAllowed) ...[
                   const SizedBox(height: 16),
                   Text(
-                    '同意《用户须知》与《隐私政策》之后才能发送诊断反馈；可以先复制诊断信息发给开发。',
+                    '同意《用户须知》与《隐私政策》后可发送诊断反馈，也可以先复制诊断信息发给开发。',
                     style: theme.textTheme.bodySmall,
                   ),
                 ],

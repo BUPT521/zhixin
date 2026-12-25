@@ -50,7 +50,6 @@ Future<NoteSaveTarget?> showNoteSaveTarget(
 }) => showZhixinSheet<NoteSaveTarget>(
   context: context,
   title: '转存为笔记',
-  subtitle: '新建一份笔记，或把这段内容接在已有笔记第 1 页的末尾。',
   builder: (context) => ZhixinSheetList(
     children: [
       GroupCard(
@@ -59,14 +58,13 @@ Future<NoteSaveTarget?> showNoteSaveTarget(
             key: const ValueKey('note-target-create'),
             icon: FLucideIcons.filePlus,
             title: '新建笔记',
-            subtitle: '写入一份新笔记与第 1 页正文，来源记在这份笔记上',
             onPress: () => Navigator.of(context).pop(NoteSaveTarget.create),
           ),
           ZhixinSheetOption(
             key: const ValueKey('note-target-append'),
             icon: FLucideIcons.notebookPen,
             title: '追加到已有笔记',
-            subtitle: hasNotes ? '写进那份笔记第 1 页正文末尾，用分隔线隔开' : '还没有笔记，可以先选“新建笔记”',
+            subtitle: hasNotes ? null : '还没有笔记，请先新建',
             onPress: hasNotes
                 ? () => Navigator.of(context).pop(NoteSaveTarget.append)
                 : null,
@@ -106,7 +104,6 @@ Future<Material?> showNotePicker(
         stack,
         action: '读取笔记列表',
         kind: 'note_picker_read',
-        kept: '笔记没有改动',
         next: retryReopen,
       ),
     );
@@ -120,7 +117,6 @@ Future<Material?> showNotePicker(
   final picked = await showZhixinSheet<Material>(
     context: context,
     title: '追加到哪份笔记',
-    subtitle: '只会写进这份笔记第 1 页的末尾，不新建页面。',
     detents: standardSheetDetents,
     builder: (context) => ZhixinSheetList(
       children: [
@@ -165,7 +161,6 @@ Future<MaterialSelection?> showMaterialPicker(
         stack,
         action: '读取材料列表',
         kind: 'material_picker_read',
-        kept: '材料没有改动',
         next: retryReopen,
       ),
     );
@@ -173,7 +168,7 @@ Future<MaterialSelection?> showMaterialPicker(
   }
   if (!context.mounted) return null;
   if (materials.isEmpty) {
-    showToast(context, '还没有材料，前往“记录 → 材料”导入页面');
+    showToast(context, '还没有材料，前往“学习库 → 材料”导入');
     return null;
   }
   final material = await showZhixinSheet<Material>(
@@ -199,7 +194,6 @@ Future<MaterialSelection?> showMaterialPicker(
     context: context,
     title:
         '《${material.title}》的${material.sourceKind == MaterialSourceKind.docx ? '哪一个片段' : '哪一页'}',
-    subtitle: '请选择一处，材料本身不会改动。',
     detents: standardSheetDetents,
     primaryList: true,
     builder: (context) => ListView.builder(
@@ -255,7 +249,6 @@ Future<List<MaterialPage>?> _readPages(
         stack,
         action: '读取这份材料的页码',
         kind: 'material_picker_pages',
-        kept: '材料没有改动',
         next: retryReopen,
       ),
     );
@@ -346,7 +339,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
             stack,
             action: '查找材料',
             kind: 'material_picker_search',
-            kept: loadingMore ? '已经显示的材料没有改动' : '材料没有改动',
+            kept: loadingMore ? '已保留当前结果' : null,
             loadingMore: loadingMore,
           );
         }

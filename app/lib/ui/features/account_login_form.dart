@@ -475,8 +475,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
         stack,
         action: register ? '注册' : '登录',
         kind: 'account_login',
-        kept: '本机记录没有改动',
-        next: _codeLogin ? '可以检查邮箱与网络后重新发码' : '可以检查邮箱、密码与网络后重试',
+        next: _codeLogin ? '请检查邮箱与网络后重新获取验证码' : '请检查邮箱、密码与网络后重试',
       );
 
   Widget _codeAction() => ValueListenableBuilder<int>(
@@ -557,7 +556,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                     focusNode: _codeFocus,
                     label: '邮件里的六位验证码',
                     hint: '六位数字',
-                    description: _notice ?? '验证码十分钟内有效，未收到时请检查垃圾邮件。',
+                    description: _notice ?? '10 分钟内有效，未收到请查垃圾邮件。',
                     errorText: _codeError,
                     enabled: !busy,
                     suffix: _codeAction(),

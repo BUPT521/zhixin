@@ -203,7 +203,7 @@ void main() {
 
     await waitFor(tester, find.textContaining('读取设置没有完成'), rounds: 300);
     expect(find.textContaining('现有设置没有改动'), findsOneWidget);
-    expect(find.textContaining('可以在页面顶部重试'), findsOneWidget);
+    expect(find.textContaining('请在顶部重试'), findsOneWidget);
     expect(find.byType(InlineNotice), findsOneWidget);
 
     // 读法恢复正常之后点重试：重新订阅并再读一次本机配置。
@@ -275,9 +275,9 @@ void main() {
       reason: '失败时退回原值',
     );
 
-    // 用户须知入口按当前是否同意写副标题，点开是文档页。
+    // 用户须知入口按当前是否同意显示状态，点开是文档页；对话与学习风格只在“我的”保留。
     await scrollSettingsTo(tester, find.text('用户须知与隐私政策'));
-    expect(find.textContaining('已同意当前版本'), findsOneWidget);
+    expect(find.text('已同意'), findsOneWidget);
     await tester.tap(find.text('用户须知与隐私政策'));
     await waitFor(tester, find.byType(LegalDocumentPage), rounds: 300);
     expect(find.byType(LegalDocumentPage), findsOneWidget);
@@ -285,26 +285,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')).last);
     await tester.pumpAndSettle();
 
-    // 对话与学习风格入口：打开面板、点遮罩关掉，入口照旧写当前启用的风格。
-    await scrollSettingsTo(tester, find.text('对话与学习风格'));
-    // 首次使用没有写过启用项，入口写内置的默认风格名。
-    expect(find.text('温和讲题'), findsOneWidget);
-
-    await tester.tap(find.text('对话与学习风格'));
-    // 面板内容是异步读完人格清单之后才建的，标题出现即已打开。
-    await waitFor(tester, find.textContaining('只影响搭子提问、引导与回应语气'), rounds: 300);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('只影响搭子提问、引导与回应语气'), findsOneWidget);
-
-    // 点面板外的遮罩关掉；返回设置页之后入口标签照旧写当前启用的风格。
-    await tester.tapAt(const Offset(10, 10));
-    await waitForGone(
-      tester,
-      find.textContaining('只影响搭子提问、引导与回应语气'),
-      rounds: 200,
-    );
-    await tester.pumpAndSettle();
-    await scrollSettingsTo(tester, find.text('对话与学习风格'));
-    expect(find.text('温和讲题'), findsOneWidget);
+    expect(find.text('对话与学习风格'), findsNothing);
   });
 }

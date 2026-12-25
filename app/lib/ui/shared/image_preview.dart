@@ -246,7 +246,7 @@ Future<void> showImagePreview(BuildContext context, String filePath) async {
   final file = File(filePath);
   if (!await file.exists()) {
     if (!context.mounted) return;
-    showToast(context, '这张原图在本机已经找不到');
+    showToast(context, '找不到这张原图');
     return;
   }
   if (!context.mounted) return;

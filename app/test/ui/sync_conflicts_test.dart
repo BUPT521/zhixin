@@ -84,8 +84,8 @@ void main() {
     await settle(tester);
     expect(find.text('同步冲突'), findsOneWidget);
     expect(find.textContaining('材料页'), findsOneWidget);
-    expect(find.textContaining('这条记录与本机已有记录重复'), findsOneWidget);
-    expect(find.textContaining('本机只保留最近 50 条'), findsOneWidget);
+    expect(find.textContaining('与本机记录重复'), findsOneWidget);
+    expect(find.text('仅保留最近 50 条。'), findsOneWidget);
     expect(find.text('忽略全部'), findsOneWidget);
 
     await tester.ensureVisible(find.text('忽略全部'));

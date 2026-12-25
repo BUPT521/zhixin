@@ -198,7 +198,7 @@ void main() {
     );
 
     await receive(tester);
-    await pumpUntil(tester, find.textContaining('暂不支持这种文件格式'));
+    await pumpUntil(tester, find.textContaining('暂不支持此格式'));
     await pumpUntilFinished(tester);
 
     expect(find.textContaining('.pdf、.docx、.pptx、.txt、.md'), findsOneWidget);
@@ -357,7 +357,7 @@ void main() {
     await pumpUntil(tester, find.text('导入为材料'));
     await tester.enterText(titleField().first, '');
     await tester.tap(find.text('导入为材料'));
-    await pumpUntil(tester, find.text('先填一个材料标题再保存。'));
+    await pumpUntil(tester, find.text('请输入材料标题。'));
 
     expect(find.text('分享到知新'), findsOneWidget, reason: '校验失败时面板留着');
     expect(await materialCount(tester), 0);
@@ -499,7 +499,7 @@ void main() {
     await receive(tester);
     await pumpUntil(tester, find.text('导入 PDF 材料'));
     expect(find.text('公式手册.pdf'), findsOneWidget);
-    expect(find.textContaining('导入后将在这台设备上解析'), findsOneWidget);
+    expect(find.text('本机解析，不上传、不消耗积分。'), findsOneWidget);
     expect(
       find.byType(ZhixinSelect<GoalChoice>),
       findsOneWidget,
@@ -509,7 +509,7 @@ void main() {
     final field = titleField().first;
     await tester.enterText(field, '');
     await tester.tap(find.widgetWithText(forui.FButton, '导入为材料'));
-    await pumpUntil(tester, find.text('先写一个材料名称再导入。'));
+    await pumpUntil(tester, find.text('请输入材料名称。'));
 
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await pumpUntilFinished(tester);

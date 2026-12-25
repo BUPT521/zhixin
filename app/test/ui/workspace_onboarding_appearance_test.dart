@@ -110,8 +110,7 @@ void main() {
 
     await tester.tap(find.text('深色'));
     await pumpUntil(tester, find.textContaining('保存外观没有完成'), rounds: 200);
-    expect(find.textContaining('当前外观没有改动'), findsOneWidget);
-    expect(find.textContaining('可以重新选择一次'), findsOneWidget);
+    expect(find.text('保存外观没有完成，请重新选择。'), findsOneWidget);
     expect(
       tester
           .widget<ZhixinSegmented<ThemeMode>>(
@@ -125,7 +124,7 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('苔绿主题色'));
     await pumpUntil(tester, find.textContaining('保存主题色没有完成'), rounds: 200);
-    expect(find.textContaining('当前主题色没有改动'), findsOneWidget);
+    expect(find.text('保存主题色没有完成，请重新选择。'), findsOneWidget);
     expect(themeAccent.value, kDefaultAccent, reason: '主题色没有改动');
     expect(tester.takeException(), isNull);
   });

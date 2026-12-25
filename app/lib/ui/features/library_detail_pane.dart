@@ -240,17 +240,7 @@ class LibraryPaneEmpty extends StatelessWidget {
           child: Column(
             key: const ValueKey('library-pane-empty'),
             mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('选一道题、一份材料或一条讨论', style: theme.text.titleMedium),
-              SizedBox(height: theme.space.xs),
-              Text(
-                '在左边点一项，就在这里打开；作答、阅读与提问都不离开学习库。',
-                textAlign: TextAlign.center,
-                style: theme.text.bodyMedium.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ],
+            children: [Text('选一道题、一份材料或一条讨论', style: theme.text.titleMedium)],
           ),
         ),
       ),

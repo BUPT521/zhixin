@@ -44,6 +44,7 @@ type routes struct {
 	errorsAdmin     *admin.ErrorsAdmin
 	settingsAdmin   *admin.SettingsAdmin
 	serviceSettings *admin.ServiceSettings
+	transferStats   *transferStats
 
 	// cloud 清空账号的云端数据；build 装配时必定注入，routes 不再为它保留
 	// “未装配”的降级分支。见 DeleteV1Cloud。
@@ -308,6 +309,9 @@ func (rt routes) DeleteAdminV1ModelsName(w http.ResponseWriter, r *http.Request,
 }
 func (rt routes) PostAdminV1ModelsNameTest(w http.ResponseWriter, r *http.Request, name string, params api.PostAdminV1ModelsNameTestParams) {
 	rt.llmAdmin.TestModel(w, r, name, params)
+}
+func (rt routes) GetAdminV1TransferStats(w http.ResponseWriter, r *http.Request) {
+	rt.transferStats.serve(w)
 }
 func (rt routes) GetAdminV1Settings(w http.ResponseWriter, r *http.Request) {
 	rt.settingsAdmin.Get(w, r)

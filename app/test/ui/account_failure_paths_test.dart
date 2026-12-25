@@ -88,7 +88,7 @@ void main() {
       reason: '失败之后停在登录表单，可以改密码再试',
     );
     expect(find.text('已登录'), findsNothing, reason: '失败不写入登录状态');
-    expect(find.textContaining('本机记录没有改动'), findsOneWidget);
+    expect(find.textContaining('请检查邮箱、密码与网络后重试'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -103,9 +103,9 @@ void main() {
     await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 150);
 
     expect(
-      find.textContaining('本机记录没有改动'),
+      find.textContaining('请检查邮箱、密码与网络后重试'),
       findsOneWidget,
-      reason: '网络失败时说明保留了什么',
+      reason: '网络失败时给出下一步提示',
     );
     expect(
       tester
@@ -226,9 +226,9 @@ void main() {
     await waitFor(tester, find.textContaining('验证码不正确或已经过期'), rounds: 150);
 
     expect(
-      find.textContaining('密码没有改动'),
+      find.textContaining('可以重新获取验证码再试'),
       findsOneWidget,
-      reason: '服务端拒绝时说明密码没有被改',
+      reason: '服务端拒绝时给出重试提示',
     );
     expect(
       find.widgetWithText(forui.FButton, '重设密码'),
@@ -272,9 +272,9 @@ void main() {
     await waitFor(tester, find.textContaining('无法连接服务端'), rounds: 150);
 
     expect(
-      find.textContaining('登录状态与密码没有改动'),
+      find.textContaining('可以检查邮箱与服务地址后重试'),
       findsOneWidget,
-      reason: '发验证码失败不动登录状态与密码',
+      reason: '发验证码失败时给出检查提示',
     );
     expect(
       find.widgetWithText(forui.FButton, '发送验证码'),

@@ -382,7 +382,7 @@ class QuizQuestionCard extends StatelessWidget {
             _CardLink(
               key: const ValueKey('learning-help-thread'),
               icon: FLucideIcons.messagesSquare,
-              label: '本题求助线程',
+              label: '求助记录',
               onTap: onOpenHelpThread,
             ),
           if (showReference && reference.isNotEmpty) ...[
@@ -680,7 +680,7 @@ class _QuestionImage extends StatelessWidget {
             path: path,
             width: width,
             height: height,
-            errorLabel: '本机没有这张题图',
+            errorLabel: '找不到题图',
           ),
         ),
       ),
@@ -797,7 +797,7 @@ class _AnswerImageTile extends StatelessWidget {
                     path: path,
                     width: size,
                     height: size,
-                    errorLabel: '本机没有这张图',
+                    errorLabel: '找不到图片',
                   ),
                 ),
               ),
@@ -874,7 +874,7 @@ class QuizDraftEditor extends StatelessWidget {
           maxLines: 12,
           keyboardType: TextInputType.multiline,
           textInputAction: TextInputAction.newline,
-          hint: '在这里写步骤，可以随时离开，草稿会留着',
+          hint: '在这里写步骤',
         ),
         if (images.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -930,7 +930,7 @@ class QuizDraftEditor extends StatelessWidget {
             minLines: 2,
             maxLines: 5,
             keyboardType: TextInputType.multiline,
-            hint: '写出卡在哪里、用了什么方法，提交后一并保留',
+            hint: '记录思路或卡点（可选）',
           ),
         ],
       ],
@@ -1322,7 +1322,7 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
           ],
         ] else if (form.gradeAttempted) ...[
           InlineNotice(
-            message: form.gradeNotice ?? '模型这次没有给出批改结论，可以自己判断对错，或重新批改。',
+            message: form.gradeNotice ?? '未能生成批改，请手动判定或重试。',
             tone: NoticeTone.failure,
             margin: EdgeInsets.zero,
           ),
@@ -1335,7 +1335,7 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
             gradeActions,
           ],
         ] else ...[
-          Text('这次没有模型批改，对错自己判，参考解法照常可看。', style: _noteStyle(theme)),
+          Text('未启用自动批改，请手动判定。', style: _noteStyle(theme)),
         ],
         const SizedBox(height: 22),
         Row(
@@ -1526,10 +1526,7 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
               Text('点四格可以改档', style: _noteStyle(theme)),
               if (form.suggestedMastery case final suggested?
                   when suggested != QuestionMastery.unknown)
-                Text(
-                  '模型建议：${masteryLabel(suggested)}',
-                  style: _noteStyle(theme),
-                ),
+                Text('建议：${masteryLabel(suggested)}', style: _noteStyle(theme)),
               if (manualMastery != null)
                 forui.FButton(
                   key: const ValueKey('learning-clear-mastery-override'),
@@ -1579,11 +1576,11 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
   ) {
     if (hasVerdict) {
       final label = verdictLabel(result!);
-      if (verdict == null) return '模型判「$label」，没有替你决定对错；选一项，或直接确认按未判定记录。';
-      return '模型判「$label」，可以直接改判；确认后按你选的结算。';
+      if (verdict == null) return '批改结果「$label」，请手动选择对错，或直接确认按未判定记录。';
+      return '批改结果「$label」，可修改，确认后按所选结算。';
     }
-    if (verdict == null) return '选一项再确认，或直接确认按未判定记录。';
-    return '确认后按你选的结算。';
+    if (verdict == null) return '选择对错，或直接确认按未判定记录。';
+    return '确认后按所选结算。';
   }
 }
 
@@ -1877,7 +1874,7 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
             minLines: 2,
             maxLines: 6,
             label: const Text('参考解法（可选）'),
-            hint: '提交后在订正视图的折叠里显示',
+            hint: '提交后可展开查看',
           ),
         ],
       ),

@@ -8,16 +8,13 @@ import '../design/theme.dart';
 import '../design/zhixin_switch.dart';
 
 import '../../app_scope.dart';
-import '../../application/persona_catalog.dart';
 import '../../application/settings_service.dart';
 import '../../application/update_check_service.dart';
 import '../../platform/app_info.dart';
 import '../design/accent_picker.dart';
-import '../shared/copy.dart';
 import '../shared/failure_feedback.dart';
 import 'navigation.dart';
 import '../shared/live_view.dart';
-import 'persona_dialog.dart';
 import 'settings_notices.dart';
 import 'study_surface.dart';
 import 'update_notice.dart';
@@ -25,11 +22,10 @@ import '../design/zhixin_dialog.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
 
-/// 设置：学习、外观、诊断与危险操作。
+/// 设置：外观、学习偏好、隐私与更新、危险操作。
 ///
-/// 只放用户日常会改的偏好；服务地址、模型代理密钥、模型与语义索引在开发者
-/// 模式里，入口默认隐藏，解锁之后才在页底出现一行。账号、记忆、人格、
-/// 数据版本与关于从底栏“我的”进入。
+/// 只放日常偏好；对话与学习风格、账号与备份入口在底栏“我的”。服务地址、
+/// 模型代理密钥、模型与语义索引留在开发者模式里，解锁之后才在页底出现一行。
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.updates});
 
@@ -57,7 +53,6 @@ class _SettingsPageState extends State<SettingsPage>
 
   bool _reporting = false;
   NotificationStatus? _notificationStatus;
-  String? _activeStyleLabel;
 
   /// 手动检查更新进行中：按钮禁用，行尾箭头换成进度指示。
   bool _checkingUpdates = false;
@@ -209,9 +204,6 @@ class _SettingsPageState extends State<SettingsPage>
       // 匿名使用统计与崩溃与诊断上报共用一个开关，默认关闭（ADR-0154 决定 4）。
       final reporting = await scope.accountServices.activeReport.enabled();
       final developerMode = await scope.accountServices.account.developerMode();
-      final personas = scope.settings.personas;
-      await personas.load();
-      final activeStyleLabel = _styleLabel(personas);
       final notificationStatus = await StudySurface.notificationStatus();
       if (!mounted) return;
       // 还没有预读结果且仍在推入动画里时，等过渡结束再填。
@@ -220,7 +212,6 @@ class _SettingsPageState extends State<SettingsPage>
       setState(() {
         _developerMode = developerMode;
         _reporting = reporting;
-        _activeStyleLabel = activeStyleLabel;
         _notificationStatus = notificationStatus;
         _loading = false;
       });
@@ -258,18 +249,6 @@ class _SettingsPageState extends State<SettingsPage>
     if (!mounted) return;
     await _loadLocal(scope);
   }
-
-  /// 选择或自定义搭子的对话与学习风格，关闭面板后刷新展示标签。
-  Future<void> _editStyle() async {
-    final personas = AppScope.of(context).settings.personas;
-    await showPersonaStyleSheet(context);
-    if (!mounted) return;
-    setState(() => _activeStyleLabel = _styleLabel(personas));
-  }
-
-  /// 有人格设置行读不出来时在入口上先给出异常状态，打开面板可以重置或重新导入。
-  static String? _styleLabel(PersonaCatalog personas) =>
-      personas.problem != null ? '人格清单异常' : personas.active?.name;
 
   /// 手动检查更新：与启动检查走同一套流程，结果就地说明；有更新时另弹提示。
   ///
@@ -386,11 +365,23 @@ class _SettingsPageState extends State<SettingsPage>
     final sections = <WidgetBuilder>[
       if (_notices.loadFailure != null)
         (_) => InlineNotice(message: _notices.loadFailure!, onRetry: _retry),
-      (_) => const SectionHeading(
-        title: '学习',
-        subtitle: '拍照方式与回答进度通知。',
-        first: true,
+      (_) => const SectionHeading(title: '外观', first: true),
+      (_) => forui.FCard(
+        child: Padding(
+          padding: EdgeInsets.all(theme.space.lg),
+          child: AppearanceEditor(
+            title: '深浅色',
+            mode: _themeMode,
+            onModeChanged: _selectThemeMode,
+            accent: _themeAccent,
+            onAccentChanged: _selectThemeAccent,
+          ),
+        ),
       ),
+      if (_notices.resultFor(context, SettingsArea.appearance)
+          case final notice?)
+        (_) => notice,
+      (_) => const SectionHeading(title: '学习'),
       (_) => forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
@@ -399,10 +390,7 @@ class _SettingsPageState extends State<SettingsPage>
             children: [
               ZhixinSwitch(
                 label: const Text('拍照使用系统相机'),
-                description: const Text(
-                  '关闭时用应用内预览，按下快门直接进入框选；打开后画质交给相机应用，'
-                  '部分机型拍完要多确认一次。',
-                ),
+                description: const Text('关闭时使用应用内框选拍摄'),
                 value: systemCamera,
                 onChange: (value) async {
                   try {
@@ -434,9 +422,7 @@ class _SettingsPageState extends State<SettingsPage>
               const CardDivider(),
               ZhixinSwitch(
                 label: const Text('回答进度通知'),
-                description: const Text(
-                  '首次提问时会询问是否允许在通知栏显示进度。不开启也能继续提问，在对话中查看回答。',
-                ),
+                description: const Text('在通知栏显示生成进度'),
                 value: progressNotification,
                 onChange: (value) async {
                   try {
@@ -471,7 +457,7 @@ class _SettingsPageState extends State<SettingsPage>
                 GroupRow(
                   icon: FLucideIcons.bellOff,
                   title: '系统通知未开启',
-                  subtitle: '可在系统设置中允许显示回答进度。不开启也能在对话中查看回答。',
+                  subtitle: '前往系统设置开启',
                   onPress: () =>
                       unawaited(StudySurface.openNotificationSettings(context)),
                 ),
@@ -481,58 +467,29 @@ class _SettingsPageState extends State<SettingsPage>
                 GroupRow(
                   icon: FLucideIcons.bellRing,
                   title: '实时更新（流体云）',
-                  subtitle: '开启后可在状态栏与流体云查看回答进度。不开启仍可在通知栏查看。',
+                  subtitle: '在状态栏与流体云显示进度',
                   onPress: () =>
                       unawaited(StudySurface.openPromotionSettings(context)),
                 ),
               ],
-              const CardDivider(),
-              GroupRow(
-                icon: FLucideIcons.sparkles,
-                title: '对话与学习风格',
-                subtitle: '决定搭子提问、引导与回应语气；不改动题目与事实判断。',
-                trailingText: _activeStyleLabel ?? '默认语气',
-                onPress: _editStyle,
-              ),
             ],
           ),
         ),
       ),
       if (_notices.resultFor(context, SettingsArea.learning) case final notice?)
         (_) => notice,
-      (_) => const SectionHeading(title: '外观', subtitle: '深浅色与主题色立即生效，只保存在本机。'),
-      (_) => forui.FCard(
-        child: Padding(
-          padding: EdgeInsets.all(theme.space.lg),
-          child: AppearanceEditor(
-            title: '深浅色',
-            mode: _themeMode,
-            onModeChanged: _selectThemeMode,
-            accent: _themeAccent,
-            onAccentChanged: _selectThemeAccent,
-          ),
-        ),
-      ),
-      if (_notices.resultFor(context, SettingsArea.appearance)
-          case final notice?)
-        (_) => notice,
-      (_) => const SectionHeading(title: '诊断与隐私'),
+      (_) => const SectionHeading(title: '隐私与更新'),
       (_) => forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 一个开关同时控制匿名使用统计与崩溃与诊断上报：默认关闭，
-              // 内测包与公开包同一口径（ADR-0154 决定 4）。
+              // 一个开关同时控制匿名使用统计与崩溃报告：默认关闭，
+              // 完整口径留在首次说明与《隐私政策》里（ADR-0154 决定 4）。
               ZhixinSwitch(
                 label: const Text('匿名使用统计与崩溃报告'),
-                description: const Text(
-                  '每天最多向服务端上报一次活跃：一个$telemetryCollected；'
-                  '$telemetryDeviceActive'
-                  '崩溃报告只含错误类型、分类与代码位置，不含学习内容。'
-                  '关闭之后立即停止记录与上报，本机诊断记录仍单独保存。',
-                ),
+                description: const Text('仅含匿名活跃与崩溃摘要，不含学习内容，详见隐私政策'),
                 value: _reporting,
                 onChange: (value) async {
                   final previous = _reporting;
@@ -551,6 +508,37 @@ class _SettingsPageState extends State<SettingsPage>
                   }
                 },
               ),
+              const CardDivider(),
+              GroupRow(
+                icon: FLucideIcons.shieldCheck,
+                title: '用户须知与隐私政策',
+                subtitle: networkAllowed ? null : '未同意，仅可使用本机功能',
+                trailingText: networkAllowed ? '已同意' : null,
+                onPress: () => openUserTerms(context),
+              ),
+              const CardDivider(gap: 0),
+              GroupRow(
+                icon: FLucideIcons.refreshCw,
+                title: '检查更新',
+                subtitle: networkAllowed ? null : '同意用户须知后可用',
+                trailingText: networkAllowed ? appVersionLabel : null,
+                mutedWhenDisabled: !networkAllowed,
+                suffix: _checkingUpdates
+                    ? Semantics(
+                        container: true,
+                        excludeSemantics: true,
+                        label: '正在检查更新',
+                        liveRegion: true,
+                        child: const SizedBox.square(
+                          dimension: 16,
+                          child: forui.FCircularProgress(size: .sm),
+                        ),
+                      )
+                    : null,
+                onPress: !networkAllowed || _checkingUpdates
+                    ? null
+                    : _checkUpdates,
+              ),
             ],
           ),
         ),
@@ -558,44 +546,6 @@ class _SettingsPageState extends State<SettingsPage>
       if (_notices.resultFor(context, SettingsArea.diagnostics)
           case final notice?)
         (_) => notice,
-      (_) => SizedBox(height: theme.space.sm),
-      (_) => GroupCard(
-        children: [
-          GroupRow(
-            icon: FLucideIcons.shieldCheck,
-            title: '用户须知与隐私政策',
-            subtitle: NetworkAllowedScope.of(context)
-                ? '已同意当前版本；登录、云同步与自动检查更新可用。'
-                : '现在只在本机使用；同意之后恢复匿名上报、更新检查与登录。',
-            onPress: () => openUserTerms(context),
-          ),
-        ],
-      ),
-      (_) => const SectionHeading(title: '更新'),
-      (_) => GroupCard(
-        children: [
-          GroupRow(
-            icon: FLucideIcons.refreshCw,
-            title: '检查更新',
-            subtitle: networkAllowed ? null : '同意用户须知之后才能检查更新',
-            trailingText: networkAllowed ? appVersionLabel : null,
-            mutedWhenDisabled: !networkAllowed,
-            suffix: _checkingUpdates
-                ? Semantics(
-                    container: true,
-                    excludeSemantics: true,
-                    label: '正在检查更新',
-                    liveRegion: true,
-                    child: const SizedBox.square(
-                      dimension: 16,
-                      child: forui.FCircularProgress(size: .sm),
-                    ),
-                  )
-                : null,
-            onPress: !networkAllowed || _checkingUpdates ? null : _checkUpdates,
-          ),
-        ],
-      ),
       if (_notices.resultFor(context, SettingsArea.updates) case final notice?)
         (_) => notice,
       (_) => const SectionHeading(title: '危险操作'),
@@ -604,7 +554,7 @@ class _SettingsPageState extends State<SettingsPage>
           GroupRow(
             icon: FLucideIcons.trash2,
             title: '清空全部记录',
-            subtitle: '删除本机学习记录、图片与语义索引；保留账号、模型配置与外观。',
+            subtitle: '保留账号与外观，清空后无法撤销',
             destructive: true,
             onPress: _resetAll,
           ),
@@ -614,14 +564,13 @@ class _SettingsPageState extends State<SettingsPage>
         (_) => notice,
       // 开发者模式解锁之后只在页底留一行入口，服务与模型的设置在它自己的页面里。
       if (_developerMode == true) ...[
-        (_) =>
-            const SectionHeading(title: '开发', subtitle: '服务地址、模型代理密钥、模型与语义索引。'),
+        (_) => const SectionHeading(title: '开发'),
         (_) => GroupCard(
           children: [
             GroupRow(
               icon: FLucideIcons.terminal,
               title: '开发者模式',
-              subtitle: '调整服务地址、密钥、模型与语义索引',
+              subtitle: '服务地址、密钥、模型与语义索引',
               onPress: _openDeveloper,
             ),
           ],

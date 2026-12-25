@@ -68,7 +68,13 @@ void main() {
       expect(r.headers.value('authorization'), 'Bearer local');
       if (r.method == 'POST') {
         final body = jsonDecode(await utf8.decoder.bind(r).join());
-        expect(body, {'sha256': hash, 'size': size, 'direct': true});
+        expect(body, {
+          'sha256': hash,
+          'size': size,
+          'direct': true,
+          'multipart': true,
+          'part_size': 2 * 1024 * 1024,
+        });
         r.response.statusCode = 201;
         r.response.write(
           jsonEncode({

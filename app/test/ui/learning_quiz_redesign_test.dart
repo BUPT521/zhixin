@@ -256,7 +256,7 @@ void main() {
     await pushLearning(tester, LearningPage(questionId: questionId));
 
     expect(find.text('我的草稿'), findsOneWidget);
-    expect(find.text('在这里写步骤，可以随时离开，草稿会留着'), findsOneWidget);
+    expect(find.text('在这里写步骤'), findsOneWidget);
 
     await tester.enterText(draftField(), '第一行');
     await tester.pump();
@@ -357,7 +357,7 @@ void main() {
 
     // 截断的提示不算交付，失败说明与重试入口在页面上，输入保持不变。
     expect(find.textContaining('回答被截断'), findsOneWidget);
-    expect(find.text('重试这次回答'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
     expect(find.text('要提示'), findsOneWidget);
     expect(find.textContaining('只给半句提示'), findsWidgets);
     expect(tester.widget<EditableText>(draftText()).controller.text, '还在这里的草稿');
@@ -366,7 +366,7 @@ void main() {
     ))!.openAttempt!;
     expect(attempt.usedHint, isFalse);
 
-    await tester.tap(find.text('重试这次回答'));
+    await tester.tap(find.text('重试'));
     await waitForFinder(
       tester,
       find.textContaining('修好的提示', findRichText: true),
@@ -378,7 +378,7 @@ void main() {
       everyElement(BuddyMode.hint),
     );
     expect(find.text('要提示'), findsOneWidget);
-    expect(find.text('重试这次回答'), findsNothing);
+    expect(find.text('重试'), findsNothing);
     expect(tester.widget<EditableText>(draftText()).controller.text, '还在这里的草稿');
     attempt = (await tester.runAsync(
       () => scope!.chat.learning.loadQuestion(questionId),
@@ -473,7 +473,7 @@ void main() {
       findsOneWidget,
     );
     // partial 不预选对错，并说明模型没有替用户决定。
-    expect(find.textContaining('模型判「部分正确」，没有替你决定对错'), findsOneWidget);
+    expect(find.text('批改结果「部分正确」，请手动选择对错，或直接确认按未判定记录。'), findsOneWidget);
     expect(find.textContaining('这次算'), findsNothing);
     expect(find.textContaining('暂不判断'), findsNothing);
 
@@ -498,7 +498,7 @@ void main() {
     );
     expect(find.text('基本掌握'), findsWidgets);
     expect(find.textContaining('（1 天后）'), findsOneWidget);
-    expect(find.textContaining('模型判「部分正确」，没有替你决定对错'), findsNothing);
+    expect(find.text('批改结果「部分正确」，请手动选择对错，或直接确认按未判定记录。'), findsNothing);
 
     // 手动改档：点掌握度四格里的“已掌握”→ 按 manualMasteryOverride 退出每日复习。
     final interactive = find.descendant(
@@ -663,8 +663,8 @@ void main() {
     // 没有模型时求助不记用到提示、不丢输入，并给出恢复入口。
     await tester.tap(find.byKey(const ValueKey('learning-hint-button')));
     await settle(tester);
-    expect(find.textContaining('这次没有生成回答', findRichText: true), findsWidgets);
-    expect(find.text('重试这次回答'), findsOneWidget);
+    expect(find.textContaining('还没有登录知新服务', findRichText: true), findsWidgets);
+    expect(find.text('重试'), findsOneWidget);
     expect(find.text('要提示'), findsOneWidget);
     expect(tester.widget<EditableText>(draftText()).controller.text, '没有模型的答案');
     var attempt = (await tester.runAsync(
@@ -673,13 +673,13 @@ void main() {
     expect(attempt.usedHint, isFalse);
 
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     // 无批改段、无预选；第一次做写“第一次做”；判定与控制照常。
-    expect(find.text('这次没有模型批改，对错自己判，参考解法照常可看。'), findsOneWidget);
+    expect(find.text('未启用自动批改，请手动判定。'), findsOneWidget);
     expect(find.text('部分正确'), findsNothing);
     expect(find.text('有误'), findsNothing);
-    expect(find.text('选一项再确认，或直接确认按未判定记录。'), findsOneWidget);
+    expect(find.text('选择对错，或直接确认按未判定记录。'), findsOneWidget);
     expect(find.text('第一次做'), findsOneWidget);
     attempt = (await tester.runAsync(
       () => scope!.testing.attempts.forQuestion(questionId),
@@ -747,7 +747,7 @@ void main() {
     await tester.enterText(draftField(), '写到这里');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     await tapVisible(
       tester,
@@ -824,7 +824,7 @@ void main() {
 
     // 模型判正确时预选“做对了”（说明文字已经按有结论写）；改判为“做错了”后
     // 预览降为未掌握、次日复习。
-    expect(find.textContaining('模型判「正确」，可以直接改判'), findsOneWidget);
+    expect(find.text('批改结果「正确」，可修改，确认后按所选结算。'), findsOneWidget);
     await tapVisible(
       tester,
       find.byKey(const ValueKey('learning-verdict-wrong')),
@@ -981,7 +981,7 @@ void main() {
     await tester.enterText(draftField(), '从讨论里写下的答案');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     await tapVisible(
       tester,
@@ -1072,7 +1072,7 @@ void main() {
     await tester.enterText(draftField(), '学习库重开后的答案');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     await tapVisible(
       tester,
@@ -1118,7 +1118,7 @@ void main() {
     await tester.enterText(draftField(), '复习里写下的答案');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     await waitForFinder(tester, find.textContaining('来自讨论：复习来源讨论'));
     expect(find.textContaining('来自讨论：复习来源讨论'), findsOneWidget);
@@ -1319,7 +1319,7 @@ void main() {
     await tester.enterText(draftField(), '做完这道题');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('这次没有模型批改，对错自己判，参考解法照常可看。'));
+    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
     await tapVisible(
       tester,
@@ -1425,10 +1425,10 @@ void main() {
     await tester.enterText(draftField(), '移项得到 x = 2');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    // 批改跑完但没有结构化结论：出现说明与“重试这次批改”。
-    await waitForFinder(tester, find.textContaining('模型这次没有给出批改结论'));
+    // 批改跑完但没有结构化结论：出现说明与“重试批改”。
+    await waitForFinder(tester, find.textContaining('未能生成批改，请手动判定或重试。'));
     await settle(tester);
-    expect(find.text('重试这次批改'), findsOneWidget);
+    expect(find.text('重试批改'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('learning-verdict-correct')));
     await tester.pump();
@@ -1439,7 +1439,7 @@ void main() {
     await tapVisible(tester, ticks.at(3));
     expect(find.text('按建议掌握度'), findsOneWidget);
 
-    final retry = find.text('重试这次批改');
+    final retry = find.text('重试批改');
     await tester.ensureVisible(retry);
     await tester.pumpAndSettle();
     await tester.tap(retry);
@@ -1455,7 +1455,7 @@ void main() {
 
     // 确认之后不再提供重新批改：新结论没有进入这次提交，不能让界面判定与回执
     // 对不上。
-    expect(find.text('重试这次批改'), findsNothing);
+    expect(find.text('重试批改'), findsNothing);
     final confirmed = (await tester.runAsync(
       () => scope!.testing.attempts.byId(attemptId),
     ))!;
@@ -1478,7 +1478,7 @@ void main() {
       () => scope!.testing.attempts.byId(attemptId),
     ))!;
     expect(undone.submitted, isFalse);
-    expect(find.text('重试这次批改'), findsOneWidget);
+    expect(find.text('重试批改'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

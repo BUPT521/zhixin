@@ -64,7 +64,7 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
         _addressError = switch (error) {
           AccountConfigException() => error.message,
           UserFormatException() => error.message,
-          _ => '无法确认该地址运行着兼容的知新服务，请核对地址和服务状态',
+          _ => '无法连接兼容的知新服务，请核对地址和服务状态',
         };
       });
     }
@@ -88,7 +88,7 @@ class _ServerAddressDialogState extends State<_ServerAddressDialog> {
             enabled: !_saving,
             description: FormMessage(
               error: _addressError,
-              helper: '请填写知新实例的 HTTPS 地址。切换实例会移除此设备上保存的所有账号登录，保留本机记录。',
+              helper: '填写 HTTPS 地址。切换实例会移除本机已登录账号，保留本机记录。',
             ),
             error: fieldErrorMarker(_addressError),
             onSubmit: (_) => _save(),
@@ -120,11 +120,9 @@ Future<String?> askDeleteAccountPassword(
   int? remainingPoints,
 }) {
   final points = remainingPoints ?? 0;
-  final message =
-      '会删除这个账号在服务端保存的备份、同步序列、附件与登录会话，且无法恢复。'
-      '这个账号的本机空间也会删除。请先导出需要保留的数据包，之后可以在本机空间导入。';
+  final message = '将永久删除该账号的云端备份、同步记录、附件和本机空间，无法恢复。如需保留数据，请先导出数据包。';
   final pointsNotice = points > 0
-      ? '这个账号还有 ${groupDigits(points)} 积分，删除之后无法使用，也无法退款。'
+      ? '账号内剩余 ${groupDigits(points)} 积分，删除后无法使用或退款。'
       : '';
   return askDestructiveActionPassword(
     context,
@@ -180,7 +178,7 @@ class _PasswordConfirmationDialogState
   void _submit() {
     final value = _password.text;
     if (value.isEmpty) {
-      setState(() => _passwordError = '填写当前密码后再删除');
+      setState(() => _passwordError = '请输入当前密码');
       return;
     }
     Navigator.of(context).pop(value);
@@ -199,7 +197,6 @@ class _PasswordConfirmationDialogState
           ZhixinPasswordField(
             controller: _password,
             label: '当前密码',
-            description: '请输入当前密码确认操作。',
             error: _passwordError,
             autofocus: true,
             onChanged: (_) => setState(() => _passwordError = null),

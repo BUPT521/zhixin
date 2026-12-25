@@ -128,6 +128,7 @@ class AttachmentColumns {
     DateTime? retainedAt,
     bool includeDeleted = false,
     Set<String>? only,
+    Map<String, String>? labels,
   }) async {
     final all = <String>{};
     final images = <String>{};
@@ -159,7 +160,9 @@ class AttachmentColumns {
       final rows = await selectRows(
         db,
         table,
-        columns: columns,
+        columns: labels != null && table == 'material'
+            ? [...columns, 'title']
+            : columns,
         where:
             '($present) AND ${condition.sql}${only == null ? "" : " AND ($matches)"}',
         whereArgs: [
@@ -170,6 +173,11 @@ class AttachmentColumns {
       );
       for (final row in rows) {
         all.addAll(values(columns, row));
+        if (labels != null && row['title'] is String) {
+          for (final hash in values(columns, row)) {
+            labels[hash] = row['title'] as String;
+          }
+        }
         if (imageColumns.isNotEmpty) {
           images.addAll(values(imageColumns, row));
         }

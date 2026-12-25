@@ -36,13 +36,12 @@ Future<void> openPlanDetail(BuildContext context, String itemId) async {
       stack,
       action: '读取待办详情',
       kind: 'plan_item_detail_read',
-      kept: '待办与学习记录没有改动',
     );
     return;
   }
   if (!context.mounted) return;
   if (item == null) {
-    showToast(context, '没有找到这条待办，它可能已经被删除。');
+    showToast(context, '未找到该待办，可能已被删除。');
     return;
   }
   await PlanActions(

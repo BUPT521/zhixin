@@ -373,7 +373,7 @@ void main() {
 
       await tester.pumpWidget(bar());
       expect(find.text('输入问题…'), findsOneWidget);
-      await tester.tap(find.byIcon(FLucideIcons.imagePlus));
+      await tester.tap(find.byIcon(FLucideIcons.plus));
       await tester.pumpAndSettle();
       expect(picked, 1);
       await tester.tap(find.byIcon(FLucideIcons.arrowUp));
@@ -414,7 +414,7 @@ void main() {
       final frameRect = tester.getRect(find.byType(ComposerFrame));
       expect(frameRect.height, closeTo(ZhixinSpace.fieldHeight, 0.5));
 
-      final imageCenter = tester.getCenter(find.byIcon(FLucideIcons.imagePlus));
+      final imageCenter = tester.getCenter(find.byIcon(FLucideIcons.plus));
       final sendCenter = tester.getCenter(find.byIcon(FLucideIcons.arrowUp));
       final textCenter = tester.getCenter(find.byType(EditableText));
       expect(imageCenter.dy, closeTo(frameRect.center.dy, 1.0));
@@ -422,8 +422,8 @@ void main() {
       expect(textCenter.dy, closeTo(frameRect.center.dy, 1.5));
 
       final sendButton = tester.getRect(find.bySemanticsLabel('发送'));
-      expect(sendButton.width, 40);
-      expect(sendButton.height, 40);
+      expect(sendButton.width, 44);
+      expect(sendButton.height, 44);
 
       await tester.pumpWidget(buildBar(zhixinDarkForuiTheme));
       await tester.pumpAndSettle();

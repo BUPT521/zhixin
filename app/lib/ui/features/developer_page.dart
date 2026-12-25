@@ -115,7 +115,6 @@ class _DeveloperPageState extends State<DeveloperPage> {
             context,
             configFailure,
             kind: 'settings_config_read',
-            kept: '其他设置照常显示',
             next: '可以重新保存一次模型配置',
           ),
         );
@@ -130,7 +129,6 @@ class _DeveloperPageState extends State<DeveloperPage> {
           stack,
           action: '读取开发者设置',
           kind: 'developer_read',
-          kept: '现有设置没有改动',
           next: retryAtTop,
         ),
       );
@@ -228,7 +226,6 @@ class _DeveloperPageState extends State<DeveloperPage> {
           stack,
           action: '保存模型配置',
           kind: 'settings_model_save',
-          kept: '原来的配置没有改动',
           next: retryNext,
         ),
         failed: true,
@@ -261,7 +258,6 @@ class _DeveloperPageState extends State<DeveloperPage> {
           stack,
           action: '测试模型连接',
           kind: 'settings_connection',
-          kept: '已保存的配置没有改动',
           next: error.failure == LlmFailure.modelNotAllowed
               ? '请选择服务端已启用的聊天模型后重试'
               : '可以检查登录状态与网络后重试',
@@ -278,7 +274,6 @@ class _DeveloperPageState extends State<DeveloperPage> {
           stack,
           action: '测试模型连接',
           kind: 'settings_connection',
-          kept: '已保存的配置没有改动',
           next: '可以检查网络与登录状态后重试',
         ),
         failed: true,
@@ -317,7 +312,6 @@ class _DeveloperPageState extends State<DeveloperPage> {
           stack,
           action: '恢复默认模型配置',
           kind: 'settings_model_clear',
-          kept: '原来的配置没有改动',
           next: retryNext,
         ),
         failed: true,
@@ -340,10 +334,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
     final confirmed = await confirmZhixin(
       context: context,
       title: '关闭开发者模式',
-      content: const Text(
-        '关闭之后，设置页不再显示开发者模式入口；已经保存的服务地址、模型与语义索引配置继续生效。'
-        '要再次打开，可以在“关于”页连点版本号七次。',
-      ),
+      content: const Text('关闭后隐藏入口，已保存的配置继续生效；可在“关于”页连点版本号 7 次重新打开。'),
       confirmLabel: '关闭',
     );
     if (!confirmed || !mounted) return;
@@ -364,7 +355,6 @@ class _DeveloperPageState extends State<DeveloperPage> {
           stack,
           action: '关闭开发者模式',
           kind: 'developer_disable',
-          kept: '开发者模式仍然打开',
           next: retryNext,
         ),
       );
@@ -393,11 +383,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
       if (_notices.resultFor(context, SettingsArea.developer)
           case final notice?)
         (_) => notice,
-      (_) => const SectionHeading(
-        title: '实例',
-        subtitle: '这台设备连哪一套知新服务，以及调用它要用的密钥。',
-        first: true,
-      ),
+      (_) => const SectionHeading(title: '实例', first: true),
       (_) => GroupCard(
         children: [
           GroupRow(
@@ -418,7 +404,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           ),
         ],
       ),
-      (_) => const SectionHeading(title: '模型', subtitle: '聊天模型与语义索引都只影响这台设备。'),
+      (_) => const SectionHeading(title: '模型', subtitle: '仅影响本机。'),
       (_) => _modelConfiguration(context),
       (_) => SizedBox(height: theme.space.md),
       (_) => _modelActions(context),
@@ -429,7 +415,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           GroupRow(
             icon: FLucideIcons.network,
             title: '语义索引',
-            subtitle: '按意思找记录用的嵌入来源与可发送范围。',
+            subtitle: '管理嵌入来源与发送范围',
             trailingText: _embeddingCount,
             suffix: StatusTag(
               _embeddingUsable ? '已启用' : '未启用',
@@ -439,7 +425,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           ),
         ],
       ),
-      (_) => const SectionHeading(title: '关闭', subtitle: '入口收起之后，已经保存的配置继续生效。'),
+      (_) => const SectionHeading(title: '关闭'),
       (_) => _disableRow(context),
     ];
     return ListView.builder(
@@ -559,7 +545,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
       GroupRow(
         icon: FLucideIcons.eyeOff,
         title: '关闭开发者模式',
-        subtitle: '设置页不再显示这个入口；要再次打开，在“关于”页连点版本号七次。',
+        subtitle: '可在“关于”页连点版本号 7 次重新打开。',
         destructive: true,
         onPress: _busy ? null : _disable,
       ),
@@ -672,7 +658,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
             ZhixinSelect<int>(
               value: _windowValue,
               label: '上下文上限',
-              description: '按模型公布的上限选择，超出空间时先缩短本次返回的原文。',
+              description: '超出上限时自动缩短返回的原文。',
               options: _windowOptions,
               onChange: _busy
                   ? null
@@ -735,15 +721,13 @@ class _DeveloperPageState extends State<DeveloperPage> {
                 ),
               )
             : null,
-        subtitle: '用当前登录账号向知新服务发一次最小请求，只测不改。',
+        subtitle: '向知新服务发送最小请求以检查连接。',
         onPress: _busy ? null : _testConfig,
       ),
       GroupRow(
         icon: FLucideIcons.rotateCcw,
         title: '恢复默认配置',
-        subtitle: _form.customized
-            ? '清除本机覆盖的模型名、上下文上限与图片开关。'
-            : '现在是默认配置，没有需要清除的覆盖项。',
+        subtitle: _form.customized ? '清除本机覆盖的模型名、上下文上限与图片开关。' : '当前已是默认配置。',
         onPress: _busy || !_form.customized ? null : _clearConfig,
       ),
     ],

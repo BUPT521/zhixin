@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart' show appBuildName;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../application/account_service.dart';
 import '../../application/account_summary.dart';
+import '../../application/persona_catalog.dart';
 import '../../application/sync_service.dart';
 import '../../domain/models/server_models.dart' show ServerQuota;
 import '../../platform/data_package_export.dart';
@@ -26,13 +30,12 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_toast.dart';
 
-/// 底栏“我的”（02 第 2.1 节）：账号卡在最上，下面按学习数据、备份与同步、
-/// 个性与设置、关于四组列出次级入口。
+/// 底栏“我的”（02 第 2.1 节）：账号卡在最上，下面按常用、数据与备份、其他
+/// 三组列出次级入口。
 ///
-/// 账号卡按三行排：账号（头像、账号名与同步状态标）、同步状态（上次同步时间与
-/// 失败说明）、今日积分（免费额度剩余与购买余额分开写）；登录、找回密码、
-/// 删除账号这些完整操作仍在账号页。设置页只管偏好配置，学习数据、备份与同步
-/// 与关于从这里进入。
+/// 账号卡按账号信息、同步状态与进度、今日积分面板与快捷操作四段排布；同步进行
+/// 时直接在卡片内显示实时进度条并可进入传输管理，账号与同步管理也从这里进入，
+/// 不再在下方重复列出一行。
 class MinePage extends StatefulWidget {
   const MinePage({
     super.key,
@@ -68,6 +71,7 @@ class _MinePageState extends State<MinePage>
   bool _syncing = false;
   bool _exportingBackup = false;
   bool _restoringBackup = false;
+  String? _activeStyleLabel;
 
   /// 账号卡下方失败说明；成功的同步结果走短提示，不留在页面上。
   String? _notice;
@@ -174,6 +178,7 @@ class _MinePageState extends State<MinePage>
           _noticeFromSync = false;
         }
       });
+      unawaited(_refreshStyleLabel(scope, sequence));
       if (!summary.signedIn || !allowNetwork) {
         return;
       }
@@ -209,6 +214,28 @@ class _MinePageState extends State<MinePage>
         );
       });
     }
+  }
+
+  /// 读取当前对话与学习风格标签；读取失败时静默留空，不阻塞账号卡。
+  Future<void> _refreshStyleLabel(AppScopeState scope, int sequence) async {
+    try {
+      final personas = scope.settings.personas;
+      await personas.load();
+      if (!mounted || sequence != _loadSequence) return;
+      setState(() => _activeStyleLabel = _styleLabel(personas));
+    } catch (_) {
+      // 人格清单读取失败不影响“我的”页其余入口，打开风格面板时会说明原因。
+    }
+  }
+
+  static String _styleLabel(PersonaCatalog personas) =>
+      personas.problem != null ? '人格清单异常' : (personas.active?.name ?? '默认语气');
+
+  Future<void> _editStyle() async {
+    final personas = AppScope.of(context).settings.personas;
+    await showPersonaStyleSheet(context);
+    if (!mounted) return;
+    setState(() => _activeStyleLabel = _styleLabel(personas));
   }
 
   /// 推入一页，回来之后重读登录与同步状态：账号页可能登录、退出或同步过。
@@ -361,8 +388,8 @@ class _MinePageState extends State<MinePage>
     }
   }
 
-  /// 横向窗口分两栏：平板横屏与手机横屏都是，左栏账号与学习数据，右栏其余
-  /// 入口。手机横屏单栏一屏只看得到账号卡，分栏后不用滚就能看到大半入口。
+  /// 横向窗口分两栏：平板横屏与手机横屏都是，左栏账号与常用，右栏数据与备份、
+  /// 其他。手机横屏单栏一屏只看得到账号卡，分栏后不用滚就能看到大半入口。
   bool _twoColumns(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     return size.width > size.height && size.width >= 720;
@@ -370,7 +397,7 @@ class _MinePageState extends State<MinePage>
 
   List<Widget> _mineSections(BuildContext context, List<Widget> items) {
     if (!_twoColumns(context)) return items;
-    // Account, optional notice, and the learning-data heading and card.
+    // Account, optional notice, and the first heading and card ("常用").
     final split = (_visibleNotice == null ? 1 : 2) + 2;
     final right = items.sublist(split);
     // 右栏的第一个节标题与左栏的账号卡顶边对齐，不再留节与节之间的空。
@@ -443,10 +470,10 @@ class _MinePageState extends State<MinePage>
                 rise: false,
                 child: !_loaded
                     ? SizedBox(
-                        height: 228 + theme.space.sm,
+                        height: 244 + theme.space.sm,
                         child: const DelayedListSkeleton(
                           rows: 1,
-                          rowHeight: 228,
+                          rowHeight: 244,
                         ),
                       )
                     : _AccountCard(
@@ -459,6 +486,7 @@ class _MinePageState extends State<MinePage>
                         onSignIn: () => _push(openAccount),
                         onManage: () => _push(openAccount),
                         onSync: _syncNow,
+                        onTransfers: () => _push(openTransfers),
                         onConflicts: _openSyncConflicts,
                       ),
               ),
@@ -467,7 +495,7 @@ class _MinePageState extends State<MinePage>
                   padding: EdgeInsets.only(top: theme.space.sm),
                   child: InlineNotice(message: notice, onRetry: _noticeRetry),
                 ),
-              const SectionHeading(title: '学习数据'),
+              const SectionHeading(title: '常用'),
               GroupCard(
                 children: [
                   GroupRow(
@@ -476,13 +504,19 @@ class _MinePageState extends State<MinePage>
                     onPress: () => openMemory(context),
                   ),
                   GroupRow(
-                    icon: FLucideIcons.trash2,
-                    title: '回收站',
-                    onPress: () => openTrash(context),
+                    icon: FLucideIcons.sparkles,
+                    title: '对话与学习风格',
+                    trailingText: _activeStyleLabel,
+                    onPress: _editStyle,
+                  ),
+                  GroupRow(
+                    icon: FLucideIcons.settings,
+                    title: '设置',
+                    onPress: () => openSettings(context),
                   ),
                 ],
               ),
-              const SectionHeading(title: '备份与同步', subtitle: '备份包未加密，请妥善保存。'),
+              const SectionHeading(title: '数据与备份', subtitle: '备份包未加密，请妥善保存'),
               GroupCard(
                 children: [
                   // 登录状态是读回来的：这一行按登录状态展开收起，不整行插进去，
@@ -512,40 +546,27 @@ class _MinePageState extends State<MinePage>
                     onPress: _restoringBackup ? null : _restoreBackup,
                   ),
                   GroupRow(
-                    icon: FLucideIcons.userRound,
-                    title: '账号与同步管理',
-                    onPress: () => _push(openAccount),
+                    icon: FLucideIcons.trash2,
+                    title: '回收站',
+                    onPress: () => openTrash(context),
                   ),
                 ],
               ),
-              const SectionHeading(title: '个性与设置'),
+              const SectionHeading(title: '其他'),
               GroupCard(
                 children: [
-                  GroupRow(
-                    icon: FLucideIcons.sparkles,
-                    title: '对话与学习风格',
-                    onPress: () => showPersonaStyleSheet(context),
-                  ),
-                  GroupRow(
-                    icon: FLucideIcons.settings,
-                    title: '设置',
-                    // 设置页可能改了模型来源；回来之后账号卡不受影响，不必重读。
-                    onPress: () => openSettings(context),
-                  ),
-                ],
-              ),
-              const SectionHeading(title: '关于'),
-              GroupCard(
-                children: [
-                  GroupRow(
-                    icon: FLucideIcons.info,
-                    title: '关于',
-                    onPress: () => openAbout(context),
-                  ),
                   GroupRow(
                     icon: FLucideIcons.messageCircle,
                     title: '反馈',
                     onPress: () => _push(openFeedback),
+                  ),
+                  GroupRow(
+                    icon: FLucideIcons.info,
+                    title: '关于',
+                    trailingText: (appBuildName?.isNotEmpty ?? false)
+                        ? appBuildName
+                        : null,
+                    onPress: () => openAbout(context),
                   ),
                 ],
               ),
@@ -557,9 +578,9 @@ class _MinePageState extends State<MinePage>
   }
 }
 
-/// 页首的账号卡：未登录时说明登录能多做什么并给登录按钮；登录之后按账号、
-/// 同步状态、今日积分三行排，积分里免费额度剩余与购买余额分开写，给
-/// “立即同步”和“账号管理”。
+/// 页首的账号卡：未登录时给出简洁说明与全宽登录按钮；登录后依次呈现账号信息
+/// （可点进账号管理）、同步状态与实时进度（同步中或有待同步附件时可点进传输
+/// 管理）、带剩余比例刻度的积分面板以及“立即同步”和“账号管理”操作栏。
 class _AccountCard extends StatelessWidget {
   const _AccountCard({
     required this.account,
@@ -571,6 +592,7 @@ class _AccountCard extends StatelessWidget {
     required this.onSignIn,
     required this.onManage,
     required this.onSync,
+    required this.onTransfers,
     required this.onConflicts,
   });
 
@@ -583,186 +605,392 @@ class _AccountCard extends StatelessWidget {
   final VoidCallback onSignIn;
   final VoidCallback onManage;
   final VoidCallback onSync;
+  final VoidCallback onTransfers;
   final VoidCallback onConflicts;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final account = this.account;
-    final purchaseNote = _purchaseNote();
     final signedIn = account?.signedIn ?? false;
     // 账号显示的一行就是第一种登录方式的值；资料还没读到时用一句说明占位。
     final label = account?.displayLabel ?? '';
+    final unverified = signedIn && account!.profile?.contactVerified == false;
     return forui.FCard(
       child: Padding(
         padding: EdgeInsets.all(theme.space.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                _Avatar(label: signedIn ? label : null),
-                SizedBox(width: theme.space.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        signedIn ? (label.isEmpty ? '已登录的账号' : label) : '未登录',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.titleMedium,
-                      ),
-                      if (!signedIn) ...[
-                        SizedBox(height: theme.space.xs),
-                        Text(
-                          '学习记录只保存在这台设备',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.text.caption.copyWith(
-                            color: theme.colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (signedIn) ...[SizedBox(width: theme.space.sm), _syncTag()],
-              ],
+            _buildIdentityHeader(
+              theme,
+              signedIn: signedIn,
+              label: label,
+              unverified: unverified,
             ),
             if (!signedIn) ...[
-              SizedBox(height: theme.space.md),
-              Text(
-                '登录之后可以云端备份、在多台设备之间同步，并使用知新服务的模型额度。'
-                '账号可选，不登录也能完整使用。',
-                style: theme.text.caption.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-              SizedBox(height: theme.space.md),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: forui.FButton(
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: onSignIn,
-                  prefix: const Icon(FLucideIcons.logIn),
-                  child: const Text('登录'),
-                ),
+              SizedBox(height: theme.space.lg),
+              forui.FButton(
+                mainAxisSize: MainAxisSize.max,
+                onPress: onSignIn,
+                prefix: const Icon(FLucideIcons.logIn),
+                child: const Text('登录'),
               ),
             ] else ...[
               SizedBox(height: theme.space.md),
-              if (syncing)
-                const SyncProgressLine()
-              else if (sync?.restoreNeedsConfirmation == true)
-                Text(
-                  '备份已恢复到本机，同步已暂停。点“立即同步”后，需另行确认才能替换云端记录。',
-                  style: theme.text.bodyMedium.copyWith(
-                    color: theme.colors.onSurface,
-                  ),
-                )
-              else
-                _Figure(label: '上次同步', value: _lastSynced()),
-              if ((sync?.conflictCount ?? 0) > 0) ...[
-                SizedBox(height: theme.space.sm),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: forui.FButton(
-                    key: const ValueKey('mine-sync-conflicts'),
-                    mainAxisSize: MainAxisSize.min,
-                    variant: forui.FButtonVariant.secondary,
-                    onPress: onConflicts,
-                    prefix: const Icon(FLucideIcons.triangleAlert),
-                    child: Text('${sync!.conflictCount} 条同步冲突待处理'),
-                  ),
-                ),
-              ],
-              SizedBox(height: theme.space.md),
               HairlineDivider(color: theme.colors.outlineVariant),
               SizedBox(height: theme.space.md),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: _Figure(
-                      key: const ValueKey('mine-free-quota'),
-                      label: quotaStale ? '上次免费额度剩余' : '今日免费额度剩余',
-                      value: _freeRemainingText(),
-                      large: true,
-                    ),
-                  ),
-                  if (quotaLoading ||
-                      quota?.remainingPoints != null ||
-                      quota?.chargedPoints != null) ...[
-                    SizedBox(width: theme.space.lg),
-                    Expanded(
-                      child: _Figure(
-                        key: const ValueKey('mine-purchase-balance'),
-                        label: quotaStale ? '上次购买余额' : '购买余额',
-                        value: _purchaseBalanceText(),
-                        large: true,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              ExpandReveal(
-                visible: purchaseNote != null,
-                child: Padding(
-                  padding: EdgeInsets.only(top: theme.space.sm),
-                  child: Text(
-                    purchaseNote ?? '',
-                    style: theme.text.caption.copyWith(
-                      color: theme.colors.onSurfaceVariant,
-                    ),
-                  ),
+              _buildSyncSection(context, theme),
+              SizedBox(height: theme.space.md),
+              _buildQuotaPanel(context, theme),
+              SizedBox(height: theme.space.md),
+              _buildActions(context, theme),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIdentityHeader(
+    ZhixinTheme theme, {
+    required bool signedIn,
+    required String label,
+    required bool unverified,
+  }) {
+    final content = Row(
+      children: [
+        _Avatar(label: signedIn ? label : null),
+        SizedBox(width: theme.space.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                signedIn ? (label.isEmpty ? '已登录的账号' : label) : '未登录',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.text.titleMedium.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              if (account!.profile?.contactVerified == false) ...[
-                SizedBox(height: theme.space.md),
+              if (!signedIn) ...[
+                const SizedBox(height: 2),
+                Text(
+                  '登录后可云同步与使用模型额度',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.text.caption.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                ),
+              ] else if (unverified) ...[
+                const SizedBox(height: 2),
                 Text(
                   unverifiedEmailNotice,
                   style: theme.text.caption.copyWith(color: theme.colors.error),
                 ),
               ],
-              if (!syncing && (sync?.pendingAssets ?? 0) > 0) ...[
-                SizedBox(height: theme.space.sm),
-                Text(
-                  '还有 ${sync!.pendingAssets} 个附件待核对，已接收的记录可以继续使用。',
-                  style: theme.text.bodySmall,
-                ),
-              ],
-              if (!syncing && sync?.lastError != null) ...[
-                SizedBox(height: theme.space.md),
-                InlineNotice(
-                  message: sync!.lastError!,
-                  onRetry: syncing ? null : onSync,
-                ),
-              ],
-              SizedBox(height: theme.space.md),
-              // 两个按钮按内容取宽并允许换行：窄屏或大字号下并排会挤到
-              // FButton 内部的那一行，这里不再用固定两等分强行塞下。
-              Wrap(
-                spacing: theme.space.sm,
-                runSpacing: theme.space.sm,
-                children: [
-                  forui.FButton(
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: syncing ? null : onSync,
-                    prefix: const Icon(FLucideIcons.refreshCw),
-                    child: AnimatedLabel(syncing ? '正在同步' : '立即同步'),
+            ],
+          ),
+        ),
+        if (signedIn) ...[SizedBox(width: theme.space.sm), _syncTag()],
+      ],
+    );
+    if (!signedIn) return content;
+    return ClipRSuperellipse(
+      borderRadius: theme.radius.control,
+      child: PressFeedback.tint(
+        color: theme.colors.pressed,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: Colors.transparent,
+            onTap: onManage,
+            child: content,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSyncSection(BuildContext context, ZhixinTheme theme) {
+    final pendingAssets = sync?.pendingAssets ?? 0;
+    final conflictCount = sync?.conflictCount ?? 0;
+    final lastError = sync?.lastError;
+    final restorePaused = !syncing && sync?.restoreNeedsConfirmation == true;
+    final muted = theme.colors.onSurfaceVariant;
+    final compact = MediaQuery.textScalerOf(context).scale(13) > 17;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (syncing)
+          Semantics(
+            button: true,
+            label: '查看传输管理',
+            child: ClipRSuperellipse(
+              borderRadius: theme.radius.inline,
+              child: PressFeedback.tint(
+                color: theme.colors.pressed,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    key: const ValueKey('mine-sync-progress'),
+                    splashFactory: NoSplash.splashFactory,
+                    highlightColor: Colors.transparent,
+                    onTap: onTransfers,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: theme.space.xs),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: SyncProgressLine(margin: EdgeInsets.zero),
+                          ),
+                          SizedBox(width: theme.space.xs),
+                          Icon(
+                            FLucideIcons.chevronRight,
+                            size: 16,
+                            color: muted,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                  forui.FButton(
-                    mainAxisSize: MainAxisSize.min,
-                    variant: forui.FButtonVariant.secondary,
-                    onPress: onManage,
-                    child: const Text('账号管理'),
+                ),
+              ),
+            ),
+          )
+        else if (restorePaused)
+          DecoratedBox(
+            decoration: ShapeDecoration(
+              color: theme.colors.attentionContainer,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: theme.radius.control,
+              ),
+            ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: theme.space.md,
+                vertical: theme.space.sm + 2,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    FLucideIcons.circleAlert,
+                    size: 16,
+                    color: theme.colors.onAttentionContainer,
+                  ),
+                  SizedBox(width: theme.space.sm),
+                  Expanded(
+                    child: Text(
+                      '备份已恢复，同步已暂停',
+                      style: theme.text.bodySmall.copyWith(
+                        color: theme.colors.onAttentionContainer,
+                      ),
+                    ),
                   ),
                 ],
               ),
+            ),
+          )
+        else if (compact)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(FLucideIcons.clock, size: 14, color: muted),
+                  SizedBox(width: theme.space.xs + 2),
+                  Text(
+                    '上次同步',
+                    style: theme.text.caption.copyWith(color: muted),
+                  ),
+                ],
+              ),
+              SizedBox(height: theme.space.xs),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: AnimatedLabel(
+                  _lastSynced(),
+                  style: theme.text.figureSmall.copyWith(
+                    color: theme.colors.onSurface,
+                  ),
+                  alignment: Alignment.centerLeft,
+                ),
+              ),
             ],
-          ],
+          )
+        else
+          Row(
+            children: [
+              Icon(FLucideIcons.clock, size: 14, color: muted),
+              SizedBox(width: theme.space.xs + 2),
+              Text('上次同步', style: theme.text.caption.copyWith(color: muted)),
+              SizedBox(width: theme.space.sm),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: AnimatedLabel(
+                      _lastSynced(),
+                      style: theme.text.figureSmall.copyWith(
+                        color: theme.colors.onSurface,
+                      ),
+                      alignment: Alignment.centerRight,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        if (!syncing && pendingAssets > 0) ...[
+          SizedBox(height: theme.space.xs),
+          ClipRSuperellipse(
+            borderRadius: theme.radius.inline,
+            child: PressFeedback.tint(
+              color: theme.colors.pressed,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  key: const ValueKey('mine-pending-assets'),
+                  splashFactory: NoSplash.splashFactory,
+                  highlightColor: Colors.transparent,
+                  onTap: onTransfers,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: theme.space.xs),
+                    child: Row(
+                      children: [
+                        Icon(FLucideIcons.paperclip, size: 14, color: muted),
+                        SizedBox(width: theme.space.xs + 2),
+                        Expanded(
+                          child: Text(
+                            '$pendingAssets 个附件待同步',
+                            style: theme.text.bodySmall.copyWith(color: muted),
+                          ),
+                        ),
+                        Icon(FLucideIcons.chevronRight, size: 14, color: muted),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (conflictCount > 0) ...[
+          SizedBox(height: theme.space.sm),
+          forui.FButton(
+            key: const ValueKey('mine-sync-conflicts'),
+            mainAxisSize: MainAxisSize.max,
+            variant: forui.FButtonVariant.secondary,
+            onPress: onConflicts,
+            prefix: const Icon(FLucideIcons.triangleAlert),
+            child: Text('$conflictCount 条同步冲突待处理'),
+          ),
+        ],
+        if (!syncing && lastError != null) ...[
+          SizedBox(height: theme.space.sm),
+          InlineNotice(message: lastError, onRetry: onSync),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildQuotaPanel(BuildContext context, ZhixinTheme theme) {
+    final showPurchase =
+        quotaLoading ||
+        quota?.remainingPoints != null ||
+        quota?.chargedPoints != null;
+    final showFreeBar =
+        quotaLoading || (quota != null && quota!.freePoints > 0);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final hairline = dpr > 0 ? 1.0 / dpr : 0.5;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: theme.colors.surfaceContainerHigh,
+        shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: theme.space.md + 2,
+          vertical: theme.space.md,
+        ),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _Figure(
+                  key: const ValueKey('mine-free-quota'),
+                  label: quotaStale ? '上次免费额度剩余' : '今日免费额度剩余',
+                  value: _freeRemainingText(),
+                  large: true,
+                  showProgress: showFreeBar,
+                  progress: _freeRemainingRatio(),
+                ),
+              ),
+              if (showPurchase) ...[
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: theme.space.md),
+                  child: SizedBox(
+                    width: hairline,
+                    child: ColoredBox(color: theme.colors.outlineVariant),
+                  ),
+                ),
+                Expanded(
+                  child: _Figure(
+                    key: const ValueKey('mine-purchase-balance'),
+                    label: quotaStale ? '上次购买余额' : '购买余额',
+                    value: _purchaseBalanceText(),
+                    large: true,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _buildActions(BuildContext context, ZhixinTheme theme) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact =
+            constraints.maxWidth < 260 ||
+            MediaQuery.textScalerOf(context).scale(14) > 18;
+        final syncButton = forui.FButton(
+          mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+          onPress: syncing ? null : onSync,
+          prefix: const Icon(FLucideIcons.refreshCw),
+          child: AnimatedLabel(syncing ? '正在同步' : '立即同步'),
+        );
+        final manageButton = forui.FButton(
+          mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+          variant: forui.FButtonVariant.secondary,
+          onPress: onManage,
+          child: const Text('账号管理'),
+        );
+        if (compact) {
+          return Wrap(
+            spacing: theme.space.sm,
+            runSpacing: theme.space.sm,
+            children: [syncButton, manageButton],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: syncButton),
+            SizedBox(width: theme.space.sm),
+            Expanded(child: manageButton),
+          ],
+        );
+      },
     );
   }
 
@@ -812,6 +1040,16 @@ class _AccountCard extends StatelessWidget {
     return '${groupDigits(remaining)} 积分';
   }
 
+  /// 今日免费额度剩余比例；读不到或不限时返回空。
+  double? _freeRemainingRatio() {
+    final quota = this.quota;
+    if (quotaLoading || quota == null || quota.freePoints <= 0) return null;
+    final remaining = quota.freePoints > quota.usedPoints
+        ? quota.freePoints - quota.usedPoints
+        : 0;
+    return (remaining / quota.freePoints).clamp(0.0, 1.0);
+  }
+
   /// 购买余额：服务端只在开通购买积分时才给这一列；已开通但暂时拿不到余额副本
   /// 时在原位说明暂时无法读取，不抽掉这一列破坏两列布局，也不拿 0 顶替。
   String _purchaseBalanceText() {
@@ -819,28 +1057,17 @@ class _AccountCard extends StatelessWidget {
     final remaining = quota?.remainingPoints;
     return remaining == null ? '暂时无法读取' : '${groupDigits(remaining)} 积分';
   }
-
-  /// 没有购买余额可显示时说明原因；正在读取、整份额度读不到或已开通收款但余额
-  /// 暂不可用时不补说明，对应的数值位置已经写了读取状态。
-  String? _purchaseNote() {
-    if (quotaLoading) return null;
-    final quota = this.quota;
-    if (quota == null ||
-        quota.remainingPoints != null ||
-        quota.chargedPoints != null) {
-      return null;
-    }
-    return '还没有开通购买积分，目前只显示免费额度。';
-  }
 }
 
-/// 账号卡里的一组小数据：上面一行说明，下面一行等宽数字。
+/// 账号卡里的一组小数据：上面一行说明，下面一行等宽数字，可选底部细刻度条。
 class _Figure extends StatelessWidget {
   const _Figure({
     super.key,
     required this.label,
     required this.value,
     this.large = false,
+    this.showProgress = false,
+    this.progress,
   });
 
   final String label;
@@ -848,6 +1075,10 @@ class _Figure extends StatelessWidget {
 
   /// 额度这类主要读数用 24 sp 细体等宽；上次同步时间沿用 16 sp。
   final bool large;
+
+  /// 为真时在数字下方预留一条细刻度条，避免读取完成后高度跳变。
+  final bool showProgress;
+  final double? progress;
 
   @override
   Widget build(BuildContext context) {
@@ -875,6 +1106,30 @@ class _Figure extends StatelessWidget {
             alignment: Alignment.centerLeft,
           ),
         ),
+        if (showProgress) ...[
+          SizedBox(height: theme.space.sm),
+          SizedBox(
+            height: 3,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(1.5),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: theme.colors.outlineVariant.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  if (progress case final ratio?)
+                    FractionallySizedBox(
+                      widthFactor: ratio,
+                      heightFactor: 1,
+                      child: ColoredBox(color: theme.colors.primary),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -887,7 +1142,7 @@ class _Avatar extends StatelessWidget {
 
   final String? label;
 
-  static const _size = 48.0;
+  static const _size = 44.0;
 
   @override
   Widget build(BuildContext context) {
@@ -909,12 +1164,13 @@ class _Avatar extends StatelessWidget {
       child: initial == null
           ? Icon(
               FLucideIcons.userRound,
-              size: 24,
+              size: 22,
               color: theme.colors.onSurfaceVariant,
             )
           : Text(
               initial,
-              style: theme.text.titleLarge.copyWith(
+              style: theme.text.titleMedium.copyWith(
+                fontWeight: FontWeight.w600,
                 color: theme.colors.onPrimaryContainer,
               ),
             ),

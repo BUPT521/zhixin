@@ -188,7 +188,7 @@ void main() {
       sourcePath: p.join(workDir.path, 'not-a-real-shot.jpg'),
     );
 
-    expect(find.text('读取这张图片没有完成，原图还在。可以重新拍一张或换一张。'), findsOneWidget);
+    expect(find.text('读取这张图片没有完成，可以重新拍一张或换一张。'), findsOneWidget);
     await tester.tap(find.text('返回'));
     await waitPopped(tester);
     expect(cropResult, isNull);

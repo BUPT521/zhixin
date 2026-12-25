@@ -189,7 +189,7 @@ class MaterialPageScrubber extends StatelessWidget {
     final verifiedLabel = verified == null
         ? null
         : Text(
-            verified ? '引文已核对' : '引文待核实',
+            verified ? '原文已核对' : '待核实',
             style: theme.text.caption.copyWith(
               height: 1.33,
               fontWeight: FontWeight.w500,

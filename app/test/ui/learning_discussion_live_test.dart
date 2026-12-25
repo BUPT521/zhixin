@@ -104,7 +104,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.getRect(draft), before);
-    expect(find.textContaining('可以再打开一次'), findsOneWidget);
+    expect(find.textContaining('请重新打开'), findsOneWidget);
     expect(find.textContaining('可以点重试'), findsNothing);
     await tester.pump(const Duration(seconds: 6));
     await settle(tester);

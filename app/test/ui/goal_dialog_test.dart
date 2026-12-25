@@ -50,7 +50,7 @@ void main() {
       findsOneWidget,
       reason: '校验不通过时留在对话框',
     );
-    expect(find.text('先写一个标签名称再保存。'), findsOneWidget);
+    expect(find.text('请输入标签名称。'), findsOneWidget);
     expect(result, isNull);
 
     await tester.enterText(titleField(), '期中前过完极限与连续');

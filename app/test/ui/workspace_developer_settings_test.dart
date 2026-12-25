@@ -341,7 +341,7 @@ void main() {
 
     await scrollTo(tester, find.textContaining('保存模型配置没有完成'));
     expect(find.textContaining('保存模型配置没有完成'), findsOneWidget);
-    expect(find.textContaining('原来的配置没有改动'), findsOneWidget);
+    expect(find.textContaining('请重试'), findsOneWidget);
     expect(storedConfig(), saved.toJson(), reason: '失败时保留原来写下的配置');
 
     // 同一个替身让“恢复默认”也失败：说明换成这一步的动作，配置仍然不动。
@@ -367,7 +367,7 @@ void main() {
 
     final restore = find.widgetWithText(GroupRow, '恢复默认配置');
     await scrollTo(tester, restore);
-    expect(find.textContaining('现在是默认配置'), findsNothing);
+    expect(find.textContaining('当前已是默认配置'), findsNothing);
     expect(find.textContaining('清除本机覆盖的模型名'), findsOneWidget);
 
     await tester.tap(restore);
@@ -385,7 +385,7 @@ void main() {
 
     expect(storedConfig(), isNull, reason: '清除本机覆盖的模型配置');
     // 回到默认之后这一行的说明改成没有可清除的覆盖项，也不再可点。
-    expect(find.textContaining('现在是默认配置'), findsOneWidget);
+    expect(find.textContaining('当前已是默认配置'), findsOneWidget);
   });
 
   testWidgets('测试连接未登录时说明先登录，登录后连接失败也留在模型一栏', (tester) async {
@@ -395,7 +395,7 @@ void main() {
 
     await tester.tap(test);
     await scrollTo(tester, find.textContaining('还没有登录，登录后可以使用'));
-    expect(find.textContaining('已保存的配置没有改动'), findsOneWidget);
+    expect(find.textContaining('可以检查网络与登录状态后重试'), findsOneWidget);
 
     await tester.runAsync(
       () => scope!.accountServices.account.register(
@@ -408,9 +408,9 @@ void main() {
     await scrollTo(tester, test);
     await tester.tap(test);
     // 测试环境里的 HTTP 请求一律回 400，按“服务端没有接受这次工具调用”说明。
-    await waitFor(tester, find.textContaining('模型调用失败'), rounds: 400);
+    await waitFor(tester, find.textContaining('回答失败（'), rounds: 400);
     await settle(tester);
-    expect(find.textContaining('已保存的配置没有改动'), findsOneWidget);
+    expect(find.textContaining('可以检查登录状态与网络后重试'), findsOneWidget);
     expect(find.byIcon(FLucideIcons.circleAlert), findsWidgets);
   });
 
@@ -419,7 +419,7 @@ void main() {
     await openDeveloper(tester, signIn: false);
 
     await scrollTo(tester, find.textContaining('保存的模型配置读不出来'));
-    expect(find.textContaining('其他设置照常显示'), findsOneWidget);
+    expect(find.textContaining('可以重新保存一次模型配置'), findsOneWidget);
 
     // 把存储里的内容换成一份可读的配置再重试，页面应当读到它。
     secrets[LlmConfigStore.storageKey] = jsonEncode(

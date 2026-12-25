@@ -890,20 +890,22 @@ Widget _helpCard(BuildContext context, BuddyHelpEntry entry) {
   }
   return _HelpReveal(
     active: entry.generating,
-    child: DiscussionCard(
-      margin: EdgeInsets.only(top: theme.space.md),
-      icon: FLucideIcons.lightbulb,
-      title: '搭子的帮助',
-      status: entry.generating ? '正在生成' : null,
-      children: [
-        _HelpReplyBody(
-          generating: entry.generating,
-          text: entry.text,
-          streaming: entry.streaming,
-          phase: entry.phase,
-          settling: entry.settling,
-        ),
-      ],
+    child: ValueListenableBuilder<String>(
+      valueListenable: entry.streaming,
+      child: _HelpReplyBody(
+        generating: entry.generating,
+        text: entry.text,
+        streaming: entry.streaming,
+        phase: entry.phase,
+        settling: entry.settling,
+      ),
+      builder: (context, text, body) => DiscussionCard(
+        margin: EdgeInsets.only(top: theme.space.md),
+        icon: FLucideIcons.lightbulb,
+        title: '搭子的帮助',
+        status: entry.generating && text.trim().isNotEmpty ? '正在生成' : null,
+        children: [body!],
+      ),
     ),
   );
 }

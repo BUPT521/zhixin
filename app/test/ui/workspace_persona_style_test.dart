@@ -69,7 +69,7 @@ void main() {
   Future<void> openImportDialog(WidgetTester tester) async {
     await tester.tap(find.text('新增或导入自定义风格'));
     await settle(tester);
-    expect(find.text('导入人格'), findsOneWidget);
+    expect(find.text('新增或导入风格'), findsOneWidget);
   }
 
   /// 对话框里的输入框：新建时依次是粘贴框、名称、说明、作者与设定文本。
@@ -114,20 +114,20 @@ void main() {
     await openImportDialog(tester);
 
     // 空文本点识别只提示先粘贴，不覆盖任何字段。
-    await tester.tap(find.text('识别纯文本'));
+    await tester.tap(find.text('识别内容'));
     // 错误行从字段下方展开有一段短动画，等它画完再断言。
     await tester.pumpAndSettle();
     expect(find.text('请先粘贴要导入的纯文本内容'), findsOneWidget);
 
     await tester.enterText(fields().first, sharedText);
-    await tester.tap(find.text('识别纯文本'));
+    await tester.tap(find.text('识别内容'));
     await settle(tester);
     expect(find.text('请先粘贴要导入的纯文本内容'), findsNothing);
     expect(fieldText(tester, 1), '验收船长');
     expect(fieldText(tester, 2), '语气沉稳，结尾带固定称呼');
     expect(fieldText(tester, 3), '验收样例');
     expect(fieldText(tester, 4), '称呼用户为船员，每次回答最后单独一行写验收船长。');
-    expect(find.textContaining('/ 800 字（按码位计数）'), findsOneWidget);
+    expect(find.textContaining('/ 800 字'), findsOneWidget);
 
     await tester.tap(find.text('保存'));
     await settle(tester);
@@ -159,9 +159,9 @@ void main() {
     await settle(tester);
 
     expect(find.byType(EditableText), findsWidgets, reason: '校验不通过时对话框不关闭');
-    expect(find.text('人格名称不能为空'), findsOneWidget);
-    expect(find.text('人格说明不能为空'), findsOneWidget);
-    expect(find.text('人格作者不能为空'), findsOneWidget);
+    expect(find.text('请填写名称'), findsOneWidget);
+    expect(find.text('请填写说明'), findsOneWidget);
+    expect(find.text('请填写作者'), findsOneWidget);
     expect(find.text('人格设定不能为空'), findsOneWidget);
     expect(
       scope!.settings.personas.items.map((item) => item.id),
@@ -171,8 +171,8 @@ void main() {
     // 改哪一项就清掉那一项上一次的提示。
     await tester.enterText(find.byType(EditableText).at(1), '严谨审题');
     await tester.pumpAndSettle();
-    expect(find.text('人格名称不能为空'), findsNothing);
-    expect(find.text('人格说明不能为空'), findsOneWidget);
+    expect(find.text('请填写名称'), findsNothing);
+    expect(find.text('请填写说明'), findsOneWidget);
     await tester.enterText(find.byType(EditableText).at(2), '先圈条件再动笔');
     await tester.enterText(find.byType(EditableText).at(3), '验收样例');
     await tester.enterText(find.byType(EditableText).at(4), '先把已知条件圈出来再讲下一步。');
@@ -192,7 +192,7 @@ void main() {
     await tester.enterText(find.byType(EditableText).at(3), '署名');
     await tester.enterText(find.byType(EditableText).at(4), '长' * 801);
     await tester.pumpAndSettle();
-    expect(find.text('当前 801 / 800 字（按码位计数）'), findsOneWidget);
+    expect(find.text('801 / 800 字'), findsOneWidget);
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(find.text('人格设定 801 字，超出上限 1 字（上限 800 字）'), findsOneWidget);
@@ -221,7 +221,7 @@ void main() {
     await openImportDialog(tester);
 
     await tester.enterText(fields().first, sharedText);
-    await tester.tap(find.text('识别纯文本'));
+    await tester.tap(find.text('识别内容'));
     await settle(tester);
     await tester.tap(find.text('保存'));
     await settle(tester);
@@ -247,7 +247,7 @@ void main() {
 
     await tester.tap(find.byTooltip('编辑'));
     await settle(tester);
-    expect(find.text('编辑人格'), findsOneWidget);
+    expect(find.text('编辑自定义风格'), findsOneWidget);
     expect(fieldText(tester, 0), '验收船长');
     expect(fieldText(tester, 1), '语气沉稳');
     expect(fieldText(tester, 2), '验收样例');
@@ -321,7 +321,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byTooltip('分享人格'));
+    await tester.tap(find.byTooltip('分享风格'));
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.textContaining('当前设备无法打开系统分享面板'), findsOneWidget);
@@ -332,12 +332,10 @@ void main() {
       const MethodChannel(SystemShareChannel.channelName),
       (call) async => throw PlatformException(code: 'unsupported'),
     );
-    await tester.tap(find.byTooltip('分享人格'));
+    await tester.tap(find.byTooltip('分享风格'));
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('分享人格没有完成'), findsOneWidget);
-    expect(find.textContaining('人格清单没有改动'), findsOneWidget);
-    expect(find.textContaining('可以检查系统是否禁用分享服务后重试'), findsOneWidget);
+    expect(find.text('分享对话风格没有完成，可以检查系统是否禁用分享服务后重试。'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });
@@ -350,9 +348,7 @@ void main() {
     await settleFrames(tester, scope, rounds: 8);
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.textContaining('读取对话风格没有完成'), findsOneWidget);
-    expect(find.textContaining('当前对话风格没有改动'), findsOneWidget);
-    expect(find.textContaining('可以再试一次'), findsOneWidget);
+    expect(find.text('读取对话风格没有完成，请重试。'), findsOneWidget);
     expect(find.text('默认语气'), findsNothing);
     await clearToasts(tester);
     // 失败不改动已经读到的那份清单。
@@ -375,8 +371,7 @@ void main() {
     await tester.tap(find.text('简短直接'));
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('切换对话风格没有完成'), findsOneWidget);
-    expect(find.textContaining('当前对话风格没有改动'), findsOneWidget);
+    expect(find.text('切换对话风格没有完成，请重试。'), findsOneWidget);
     await clearToasts(tester);
     expect(scope!.settings.personas.activeId, 'calm-teacher');
 
@@ -387,8 +382,7 @@ void main() {
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.textContaining('保存自定义风格没有完成'), findsOneWidget);
-    expect(find.textContaining('原有风格配置没有改动'), findsOneWidget);
+    expect(find.text('保存自定义风格没有完成，请重试。'), findsOneWidget);
     expect(find.text('新风格'), findsNothing);
     expect(
       scope!.settings.personas.items.map((item) => item.id),
@@ -418,7 +412,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.textContaining('启用自定义风格没有完成'), findsOneWidget);
-    expect(find.textContaining('新风格已经保存，当前启用的风格没有改动'), findsOneWidget);
+    expect(find.textContaining('已保存，但尚未启用'), findsOneWidget);
     expect(find.textContaining('可以在列表里重新选择这条风格'), findsOneWidget);
     // 保存成功的那一条出现在刷新后的清单里，用户可以自己再点一次。
     expect(find.text('新风格'), findsOneWidget);
@@ -436,26 +430,26 @@ void main() {
     await tapEntry(tester);
 
     expect(find.textContaining('1 条自定义人格设置读不出来'), findsOneWidget);
-    expect(find.text('重置为内置人格'), findsOneWidget);
+    expect(find.text('恢复内置风格'), findsOneWidget);
 
     (scope!.settings.personas.store as _FlakyPersonaStore).failDeletes = true;
-    await tester.tap(find.text('重置为内置人格'));
+    await tester.tap(find.text('恢复内置风格'));
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.textContaining('重置对话风格没有完成'), findsOneWidget);
     expect(find.textContaining('请重新打开面板核对'), findsOneWidget);
-    expect(find.text('重置为内置人格'), findsOneWidget, reason: '失败之后入口仍留着');
+    expect(find.text('恢复内置风格'), findsOneWidget, reason: '失败之后入口仍留着');
     await clearToasts(tester);
 
     // 写入恢复之后重试：说明与入口一起收起，提示条说明已经恢复默认语气。
     (scope!.settings.personas.store as _FlakyPersonaStore).failDeletes = false;
-    await tester.tap(find.text('重置为内置人格'));
+    await tester.tap(find.text('恢复内置风格'));
     await settleFrames(tester, scope, rounds: 8);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('已恢复为内置人格，当前使用默认语气'), findsOneWidget);
+    expect(find.text('已恢复为内置风格，当前使用默认语气'), findsOneWidget);
     expect(find.textContaining('1 条自定义人格设置读不出来'), findsNothing);
-    expect(find.text('重置为内置人格'), findsNothing);
+    expect(find.text('恢复内置风格'), findsNothing);
     expect(scope!.settings.personas.problem, isNull);
     expect(scope!.settings.personas.activeId, isNull);
     await clearToasts(tester);

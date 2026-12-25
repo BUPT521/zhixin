@@ -206,7 +206,7 @@ void main() {
     unawaited(openSaveQuestionAsNote(context, questionId));
     await settleFrames(tester, scope, rounds: 12);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('已存为笔记，可在学习库 → 材料查看'), findsOneWidget);
+    expect(find.text('已存为笔记'), findsOneWidget);
     expect(
       find.descendant(of: find.byType(forui.FToast), matching: find.text('撤销')),
       findsNothing,

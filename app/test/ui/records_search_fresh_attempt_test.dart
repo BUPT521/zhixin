@@ -182,8 +182,8 @@ void main() {
 
     await tester.longPress(find.text('二次根式'));
     await tester.pumpAndSettle();
-    expect(find.text('复查（先不看上次）'), findsOneWidget);
-    await tester.tap(find.text('复查（先不看上次）'));
+    expect(find.text('重做'), findsOneWidget);
+    await tester.tap(find.text('重做'));
     for (var round = 0; round < 40 && opened.isEmpty; round++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
@@ -207,7 +207,7 @@ void main() {
 
     await tester.longPress(find.text('二次根式'));
     await tester.pumpAndSettle();
-    expect(find.text('复查（先不看上次）'), findsNothing);
+    expect(find.text('重做'), findsNothing);
     expect(find.text('继续作答'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

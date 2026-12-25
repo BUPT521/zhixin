@@ -104,11 +104,8 @@ class _ConsentDialogState extends State<_ConsentDialog> {
           children: [
             Text(
               widget.update
-                  ? '这两份文件已有更新。同意之后才能继续使用知新；点“暂时退出”'
-                        '结束应用，这次不写任何记录，下次启动重新询问。'
-                  : '使用知新之前，需要阅读并同意这两份文件；同意之后才能登录、'
-                        '云同步、调用模型与自动检查更新。点“暂时退出”结束应用，'
-                        '这次不写任何记录，下次启动重新询问。',
+                  ? '这两份文件已更新，同意后可继续使用；点“暂时退出”将关闭应用，下次启动再确认。'
+                  : '同意后即可登录、使用在线讲解、云同步与自动检查更新；点“暂时退出”将关闭应用。',
               style: theme.text.bodyMedium.copyWith(
                 color: theme.colors.onSurfaceVariant,
               ),
@@ -132,10 +129,8 @@ class _ConsentDialogState extends State<_ConsentDialog> {
             ZhixinSwitch(
               label: const Text('匿名使用统计与崩溃报告'),
               description: const Text(
-                '每天最多向服务端上报一次活跃：一个$telemetryCollected；'
-                '$telemetryDeviceActive'
-                '崩溃报告只含错误类型、分类与代码位置，不含学习内容。'
-                '采集范围、用途与保存期限见《隐私政策》第二部分，可在设置中随时关闭。',
+                '默认关闭。开启后每天最多上报一次$telemetryCollected和崩溃报告（仅含错误类型与代码位置）。'
+                '详情见《隐私政策》，可在“设置 → 隐私与更新”中随时关闭。',
               ),
               value: _reporting,
               onChange: (value) => setState(() => _reporting = value),

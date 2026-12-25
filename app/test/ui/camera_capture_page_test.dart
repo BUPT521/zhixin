@@ -252,7 +252,7 @@ void main() {
     final unknown = cameraErrorText(
       CameraException('CameraFatalError', 'device busy at /dev/video0'),
     );
-    expect(unknown, '相机没有打开，可以改用系统相机或从相册选择图片。');
+    expect(unknown, '无法打开相机，请从相册选择或检查权限');
     expect(unknown, isNot(contains('/dev/video0')));
     expect(cameraErrorText(StateError('初始化失败')), contains('从相册选择'));
   });
@@ -607,7 +607,7 @@ void main() {
 
     await _pumpCameraPage(tester);
 
-    expect(find.text('相机没有打开，可以改用系统相机或从相册选择图片。'), findsOneWidget);
+    expect(find.text('无法打开相机，请从相册选择或检查权限'), findsOneWidget);
     expect(find.text('从相册选择'), findsOneWidget);
     // 初始化失败的那台控制器要放掉，不把 Camerax 资源挂在半途。
     expect(camera.count('dispose'), 1);
@@ -650,7 +650,7 @@ void main() {
 
     // 先试前置失败，再按后置重新打开：一共三次建相机、两次放掉旧控制器。
     expect(camera.count('create'), 3);
-    expect(_toast('相机没有打开，可以改用系统相机或从相册选择图片。'), findsOneWidget);
+    expect(_toast('无法打开相机，请从相册选择或检查权限'), findsOneWidget);
     expect(
       tester
           .widget<GestureDetector>(find.byKey(const ValueKey('camera-shutter')))

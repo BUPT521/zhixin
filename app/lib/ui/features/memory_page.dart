@@ -60,7 +60,6 @@ class _MemoryPageState extends State<MemoryPage>
     stack,
     action: '读取记忆',
     kind: 'memory_read',
-    kept: '屏幕上已经显示的记忆保持不变',
     next: retryInline,
     show: (message) => _notice = message,
   );
@@ -134,15 +133,14 @@ class _MemoryPageState extends State<MemoryPage>
     );
   }
 
-  /// 按置顶常驻与普通记忆分组列出；过期的排在本组末尾并标出，已删除的留一句查找引导。
+  /// 按置顶常驻与普通记忆分组列出；过期的排在本组末尾并标出。
   List<Widget Function(BuildContext)> _entries(
     ZhixinTheme theme,
     List<Memory> memories,
     DateTime now,
   ) {
     final active = memories.where((memory) => memory.active).toList();
-    final inactive = memories.where((memory) => !memory.active).toList();
-    if (active.isEmpty && inactive.isEmpty) {
+    if (active.isEmpty) {
       return [
         (_) => EmptyCard(
           icon: FLucideIcons.brain,
@@ -200,22 +198,6 @@ class _MemoryPageState extends State<MemoryPage>
       first = false;
     }
 
-    if (inactive.isNotEmpty) {
-      final hasPrevious = builders.isNotEmpty;
-      builders.add(
-        (_) => Padding(
-          padding: EdgeInsets.only(
-            top: hasPrevious ? theme.space.sectionTop : 0,
-          ),
-          child: Text(
-            '已删除的记忆可在右上角查找里筛选并恢复。',
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-        ),
-      );
-    }
     return builders;
   }
 }

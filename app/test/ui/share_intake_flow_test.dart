@@ -698,7 +698,7 @@ void main() {
 
     expect(find.text('概率讲义.pdf'), findsOneWidget);
     expect(find.textContaining('大小 '), findsOneWidget);
-    expect(find.textContaining('导入后将在这台设备上解析'), findsOneWidget);
+    expect(find.text('本机解析，不上传、不消耗积分。'), findsOneWidget);
     // 确认前保留磁盘副本，避免将整本 PDF 长时间放在内存里。
     expect(pdfFile.existsSync(), isTrue);
 

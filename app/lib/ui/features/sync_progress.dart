@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
@@ -9,6 +10,14 @@ import '../design/theme.dart';
 
 extension SyncProgressText on SyncProgress {
   int? get percent => size > 0 ? (bytes * 100 ~/ size).clamp(0, 100) : null;
+
+  String? get remainingText {
+    if (bytesPerSecond <= 0 || size <= bytes || size <= 0) return null;
+    final seconds = ((size - bytes) / bytesPerSecond).ceil();
+    if (seconds < 60) return '约剩 $seconds 秒';
+    if (seconds < 3600) return '约剩 ${(seconds / 60).ceil()} 分钟';
+    return '约剩 ${(seconds / 3600).toStringAsFixed(1)} 小时';
+  }
 
   String get label {
     switch (phase) {
@@ -28,10 +37,11 @@ extension SyncProgressText on SyncProgress {
         if (size <= 0) {
           return bytes == 0 ? count : '$count · ${formatBytes(bytes)}';
         }
+        final eta = remainingText == null ? '' : ' · $remainingText';
         final detail = '${formatBytes(bytes)} / ${formatBytes(size)}';
         return bytes >= size
             ? '$count · 正在核对 $detail'
-            : '$count · $detail（$percent%）';
+            : '$count · $detail（$percent%）$eta';
     }
   }
 }
@@ -84,10 +94,14 @@ class SyncProgressLine extends StatelessWidget {
   const SyncProgressLine({
     super.key,
     this.attachmentsOnly = false,
+    this.card = false,
+    this.margin,
     @visibleForTesting this.events,
     @visibleForTesting this.initial,
   });
   final bool attachmentsOnly;
+  final bool card;
+  final EdgeInsetsGeometry? margin;
   final Stream<SyncProgress?>? events;
   final SyncProgress? initial;
 
@@ -97,6 +111,10 @@ class SyncProgressLine extends StatelessWidget {
         ? AppScope.of(context).accountServices.sync
         : null;
     final theme = context.zhixin;
+    final metaStyle = theme.text.caption.copyWith(
+      color: theme.colors.onSurfaceVariant,
+      fontFeatures: theme.text.figures.fontFeatures,
+    );
     return StreamBuilder<SyncProgress?>(
       stream: events ?? service!.progressEvents,
       initialData: events == null ? service!.progress : initial,
@@ -108,40 +126,66 @@ class SyncProgressLine extends StatelessWidget {
                 value.phase != SyncPhase.uploading)) {
           return const SizedBox.shrink();
         }
-        return Padding(
-          padding: EdgeInsets.symmetric(vertical: theme.space.sm),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (value.phase == SyncPhase.downloading && value.records > 0)
-                Text('已接收 ${value.records} 条记录', style: theme.text.bodySmall),
-              Text(
-                value.label,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.primary,
-                ),
-              ),
-              if (value.size > 0) ...[
-                SizedBox(height: theme.space.xs),
-                ClipRRect(
+        final content = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (value.phase == SyncPhase.downloading && value.records > 0)
+              Text('已接收 ${value.records} 条记录', style: metaStyle),
+            Text(value.label, style: metaStyle),
+            SizedBox(height: theme.space.xs),
+            if (value.size > 0)
+              SizedBox(
+                height: 4,
+                child: ClipRRect(
                   borderRadius: BorderRadius.circular(2),
-                  child: ColoredBox(
-                    color: theme.colors.surfaceContainerHigh,
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: (value.bytes / value.size).clamp(0, 1),
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
                         child: ColoredBox(
-                          color: theme.colors.primary,
-                          child: const SizedBox(height: 4),
+                          color: theme.colors.surfaceContainerHigh,
                         ),
                       ),
-                    ),
+                      FractionallySizedBox(
+                        widthFactor: (value.bytes / value.size).clamp(0.0, 1.0),
+                        heightFactor: 1,
+                        child: ColoredBox(color: theme.colors.primary),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ],
-          ),
+              )
+            else
+              forui.FProgress(
+                semanticsLabel: '正在同步',
+                style: forui.FProgressStyle(
+                  constraints: const BoxConstraints.tightFor(height: 4),
+                  trackDecoration: BoxDecoration(
+                    color: theme.colors.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                  fillDecoration: BoxDecoration(
+                    color: theme.colors.primary,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+          ],
+        );
+        if (card) {
+          return Container(
+            margin: margin,
+            padding: EdgeInsets.symmetric(
+              horizontal: theme.space.md,
+              vertical: theme.space.sm,
+            ),
+            decoration: theme.cardDecoration,
+            child: content,
+          );
+        }
+        return Padding(
+          padding: margin ?? EdgeInsets.symmetric(vertical: theme.space.sm),
+          child: content,
         );
       },
     );

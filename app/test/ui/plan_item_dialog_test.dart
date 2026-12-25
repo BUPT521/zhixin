@@ -60,12 +60,12 @@ void main() {
     await tester.pump();
     expect(result, isNull);
     expect(find.text('新建待办'), findsOneWidget);
-    expect(find.text('先写一个待办名称再保存。'), findsOneWidget);
+    expect(find.text('请填写待办名称。'), findsOneWidget);
 
     // 开始输入就把上一次的校验问题撤掉。
     await tester.enterText(titleField(), '  整理错题  ');
     await tester.pump();
-    expect(find.text('先写一个待办名称再保存。'), findsNothing);
+    expect(find.text('请填写待办名称。'), findsNothing);
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
@@ -86,7 +86,7 @@ void main() {
     // 没选日期时时刻字段置灰，并在字段下方说明先后顺序。
     expect(fieldButton(tester, '选择日期').onPress, isNotNull);
     expect(fieldButton(tester, '全天').onPress, isNull);
-    expect(find.text('先选开始日期，再选时刻。'), findsOneWidget);
+    expect(find.text('请先选择开始日期'), findsOneWidget);
 
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -108,7 +108,7 @@ void main() {
     expect(find.text('2026-11-12'), findsOneWidget);
     // 只选日期读回设备本地零点，时刻字段仍写“全天”。
     expect(find.text('全天'), findsOneWidget);
-    expect(find.text('先选开始日期，再选时刻。'), findsNothing);
+    expect(find.text('请先选择开始日期'), findsNothing);
 
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -176,7 +176,7 @@ void main() {
 
     expect(find.text('选择日期'), findsOneWidget);
     expect(find.text('全天'), findsOneWidget);
-    expect(find.text('先选开始日期，再选时刻。'), findsOneWidget);
+    expect(find.text('请先选择开始日期'), findsOneWidget);
     expect(fieldButton(tester, '全天').onPress, isNull);
 
     await tester.tap(find.text('保存'));

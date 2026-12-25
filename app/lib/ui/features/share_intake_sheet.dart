@@ -95,7 +95,7 @@ Future<bool> handleIncomingShare(
     }
     await cleanupSharePayloadFiles(payload);
     if (context.mounted) {
-      showToast(context, '暂不支持这种文件格式，目前支持 .pdf、.docx、.pptx、.txt、.md 文档和常见图片');
+      showToast(context, '暂不支持此格式，支持 .pdf、.docx、.pptx、.txt、.md 和常见图片');
     }
     return false;
   }
@@ -156,7 +156,7 @@ Future<bool> _handlePptxShare(
       context,
       goals: goals,
       title: '导入 PPT 演示文稿',
-      note: '${doc.name}，共 ${document.pages.length} 页。确认后保存到学习库。',
+      note: '${doc.name}，共 ${document.pages.length} 页',
     );
     if (choice == null || !context.mounted) return false;
     final title = p.basenameWithoutExtension(doc.name).trim();
@@ -180,7 +180,6 @@ Future<bool> _handlePptxShare(
                 stack,
                 action: '导入 PPT',
                 kind: 'share_pptx',
-                kept: '已有材料没有改动',
                 next: '请检查文件后重试',
               ),
       );
@@ -237,8 +236,7 @@ Future<bool> _handleDocxShare(
             context,
             error,
             stack,
-            kept: '原有草稿与已有材料均未受影响',
-            next: '可以重新分享或拖入文件再试',
+            next: '请重新分享或拖入文件后重试',
           );
     showToast(context, message);
     return false;
@@ -273,8 +271,7 @@ Future<bool> _handleTextFileShare(
             stack,
             action: '读取文本文件',
             kind: 'share_text_file_read',
-            kept: '原有草稿与已有材料均未受影响',
-            next: '可以检查文件编码与大小后重试',
+            next: '请检查文件编码与大小后重试',
           );
     showToast(context, message);
     return false;
@@ -357,8 +354,7 @@ Future<bool> _handlePdfShare(
               stack,
               action: '读取分享的 PDF',
               kind: 'share_pdf_read',
-              kept: '原有草稿与已有材料均未受影响',
-              next: '可以重新分享或拖入文件再试',
+              next: '请重新分享或拖入文件后重试',
             );
       showToast(context, message);
       return false;
@@ -412,8 +408,7 @@ Future<bool> _handlePdfShare(
           stack,
           action: '导入 PDF 材料',
           kind: 'share_pdf_import',
-          kept: '没有写入半份材料，已有材料未受影响',
-          next: '可以重新分享或拖入文件再试',
+          next: '请重新分享或拖入文件后重试',
         ),
       };
       showToast(context, message);
@@ -512,7 +507,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
     if (title.isEmpty) {
       setState(() {
         _error = null;
-        _titleError = '先填一个材料标题再保存。';
+        _titleError = '请输入材料标题。';
       });
       return;
     }
@@ -568,8 +563,7 @@ class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
                 stack,
                 action: '保存分享内容为材料',
                 kind: 'share_import_material',
-                kept: '分享的内容还在面板里，还没有写入材料库',
-                next: '可以检查标题后重试，或直接带入新讨论',
+                next: '请检查标题后重试，或直接带入新讨论',
               );
       });
     }
@@ -774,7 +768,7 @@ class _PdfReviewDialogState extends State<_PdfReviewDialog> {
   void _confirm() {
     final title = _title.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '先写一个材料名称再导入。' : null;
+      _titleError = title.isEmpty ? '请输入材料名称。' : null;
     });
     if (_titleError != null) return;
     Navigator.of(context).pop((title: title, goalId: _goal.goalId));
@@ -818,7 +812,7 @@ class _PdfReviewDialogState extends State<_PdfReviewDialog> {
           ],
           SizedBox(height: theme.space.gap),
           Text(
-            '导入后将在这台设备上解析，不上传、不需要登录，也不消耗积分；扫描页先保留为空正文。',
+            '本机解析，不上传、不消耗积分。',
             style: theme.text.bodySmall.copyWith(
               color: theme.colors.onSurfaceVariant,
             ),

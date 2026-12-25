@@ -730,7 +730,11 @@ void main() {
 
     final status = find.byKey(const ValueKey('material-citation-status'));
     expect(status, findsOneWidget);
-    expect(find.text('原文已核对'), findsOneWidget);
+    final headingStatus = find.descendant(
+      of: status,
+      matching: find.text('原文已核对'),
+    );
+    expect(headingStatus, findsOneWidget);
     expect(find.byIcon(FLucideIcons.check), findsOneWidget);
     final colors = tester
         .element(find.byType(MaterialDetailPage))
@@ -740,10 +744,7 @@ void main() {
       find.descendant(of: status, matching: find.byType(DecoratedBox)).first,
     );
     expect((statusBox.decoration as ShapeDecoration).color, colors.primarySoft);
-    expect(
-      tester.widget<Text>(find.text('原文已核对')).style?.color,
-      colors.primary,
-    );
+    expect(tester.widget<Text>(headingStatus).style?.color, colors.primary);
 
     // 被引文字在正文里用主色浅底与主色下划线标出。
     final content = tester.widget<Text>(
@@ -761,7 +762,13 @@ void main() {
     expect(markedStyle.backgroundColor, colors.primarySoft);
     expect(markedStyle.decoration, TextDecoration.underline);
     expect(markedStyle.decorationColor, colors.primary);
-    expect(find.text('引文已核对'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MaterialPageScrubber),
+        matching: find.text('原文已核对'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -780,7 +787,11 @@ void main() {
     await pumpUntil(tester, find.text('3 / 3 页'));
 
     final status = find.byKey(const ValueKey('material-citation-status'));
-    expect(find.text('待核实'), findsOneWidget);
+    final headingStatus = find.descendant(
+      of: status,
+      matching: find.text('待核实'),
+    );
+    expect(headingStatus, findsOneWidget);
     expect(find.byIcon(FLucideIcons.circleAlert), findsOneWidget);
     final colors = tester
         .element(find.byType(MaterialDetailPage))
@@ -793,12 +804,18 @@ void main() {
       (statusBox.decoration as ShapeDecoration).color,
       colors.attentionContainer,
     );
-    final alert = tester.widget<Text>(find.text('待核实'));
+    final alert = tester.widget<Text>(headingStatus);
     expect(alert.style?.color, colors.onAttentionContainer);
     expect(alert.style?.color, isNot(colors.error));
-    expect(find.text('引文待核实'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MaterialPageScrubber),
+        matching: find.text('待核实'),
+      ),
+      findsOneWidget,
+    );
     // 对不上时说明没有标出位置，不假装高亮。
-    expect(find.textContaining('对不上'), findsOneWidget);
+    expect(find.text('未在本页找到匹配引文'), findsOneWidget);
     final content = tester.widget<Text>(
       find.byKey(const ValueKey('material-page-content-3')),
     );

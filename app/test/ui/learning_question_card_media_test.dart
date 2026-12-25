@@ -92,7 +92,7 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('这张原图在本机已经找不到'), findsOneWidget);
+    expect(find.text('找不到这张原图'), findsOneWidget);
 
     // 提示按定时器自己收起，收尾时推到它收起，免得留下未触发的计时器。
     await tester.pump(const Duration(seconds: 6));
@@ -181,7 +181,7 @@ void main() {
       reason: '这一页的提示排在内容最上面',
     );
     expect(find.text('第一次做'), findsOneWidget, reason: '还没有历次作答');
-    expect(find.text('这次没有模型批改，对错自己判，参考解法照常可看。'), findsOneWidget);
+    expect(find.text('未启用自动批改，请手动判定。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

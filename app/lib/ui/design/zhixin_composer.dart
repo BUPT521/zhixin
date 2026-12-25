@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 import 'zhixin_glass.dart';
-import 'zhixin_icon_button.dart';
 
 /// 材料页与讨论页共用的提问范围。两行放不下完整标题时先写页码，
 /// 让用户在发送之前仍能核对位置，读屏保留完整材料名。
@@ -117,23 +116,35 @@ class ComposerFrame extends StatelessWidget {
   }
 }
 
-/// 输入条里的一行：添加内容入口、无边框输入框与发送按钮。
+/// 输入条里的一行：添加内容入口、无边框输入框与右侧圆形主动作按钮。
 ///
-/// 输入框默认单行 44 高并垂直居中，文字变多时向上长到五行，左侧功能按钮与发送按钮
-/// 保持贴底。左侧添加内容入口取次要文字色、圆形点击反馈；发送按钮视觉采用与外框
-/// 同心的 40 见方圆形主色按钮，点击区域保持 44 见方：正在发送时换成停止生成，
-/// [onSend] 为空时不可点。首页与讨论页的差别只在传进来的回调与上方附加行，这一行本身
-/// 不再各写一份。
+/// 首页与讨论页共用这同一行：左侧是 44 见方的透明加号入口，中间是单行 44 高、
+/// 最多长到 [maxLines] 行的无边框输入框，右侧是与外框圆角同心的 44 见方主色圆形
+/// 按钮。正在发送时右侧换成停止生成；未发送且传了 [onEmptyAction]、输入为空时
+/// 显示空态动作（默认相机拍题），输入内容后换成发送箭头；[onSend] 为空或
+/// [enabled] 为假时按钮不可点。
 class ComposerBar extends StatelessWidget {
   const ComposerBar({
     super.key,
     required this.controller,
     required this.hint,
+    this.leadingKey,
+    this.fieldKey,
+    this.focusNode,
+    this.enabled = true,
+    this.maxLines = 5,
+    this.textInputAction = TextInputAction.newline,
+    this.onSubmit,
     this.onSend,
+    this.sendKey,
     this.sending = false,
     this.onStop,
     this.onPickImage,
     this.pickingImage = false,
+    this.onEmptyAction,
+    this.emptyIcon,
+    this.emptyTooltip,
+    this.emptyActionKey,
     this.sendTooltip = '发送',
     this.stopTooltip = '停止生成',
   });
@@ -142,6 +153,20 @@ class ComposerBar extends StatelessWidget {
 
   /// 输入框的占位说明；讨论页与首页各写自己的引导语。
   final String hint;
+
+  /// 左侧添加内容按钮、输入框、发送按钮与空态按钮的可选定位键。
+  final Key? leadingKey;
+  final Key? fieldKey;
+  final Key? sendKey;
+  final Key? emptyActionKey;
+
+  final FocusNode? focusNode;
+
+  /// 为假时整行控件不可交互；仍保留当前应该显示的按钮图标。
+  final bool enabled;
+  final int maxLines;
+  final TextInputAction textInputAction;
+  final ValueChanged<String>? onSubmit;
 
   /// 为空时发送按钮不可点。
   final VoidCallback? onSend;
@@ -153,50 +178,83 @@ class ComposerBar extends StatelessWidget {
   /// 添加内容；为空时不显示这个入口。
   final VoidCallback? onPickImage;
 
-  /// 正在选图：图片入口先不可点，避免同时开两个相机。
+  /// 正在选图：添加内容入口先不可点，避免同时开两个相机。
   final bool pickingImage;
+
+  /// 输入为空且未在发送时的右侧动作；传入后会在空态与发送态之间自动切换。
+  final VoidCallback? onEmptyAction;
+  final IconData? emptyIcon;
+  final String? emptyTooltip;
   final String sendTooltip;
   final String stopTooltip;
 
-  static forui.FButtonStyleDelta _circleIconStyle(double size) => .delta(
-    decoration: .delta([.all(.shapeDelta(shape: const CircleBorder()))]),
-    iconContentStyle: .delta(
-      constraints: BoxConstraints.tightFor(width: size, height: size),
-      padding: const .value(EdgeInsets.zero),
-    ),
-  );
+  Widget _buildTrailingButton(BuildContext context, {required bool showEmpty}) {
+    final theme = context.zhixin;
+    final isStop = sending;
+    final isEmpty = !isStop && showEmpty && onEmptyAction != null;
+    final key = isStop ? null : (isEmpty ? emptyActionKey : sendKey);
+    final tooltip = isStop
+        ? stopTooltip
+        : (isEmpty ? (emptyTooltip ?? '拍题') : sendTooltip);
+    final icon = isStop
+        ? FLucideIcons.square
+        : (isEmpty ? (emptyIcon ?? FLucideIcons.camera) : FLucideIcons.arrowUp);
+    final iconSize = isStop ? 16.0 : 20.0;
+    final onPressed = !enabled
+        ? null
+        : (isStop ? onStop : (isEmpty ? onEmptyAction : onSend));
+    return _ComposerCircleButton(
+      key: key,
+      tooltip: tooltip,
+      icon: icon,
+      iconSize: iconSize,
+      onPressed: onPressed,
+      filled: true,
+      animateIcon: true,
+      animationDuration: context.motionOf(theme.motion.fast),
+      switchInCurve: theme.motion.springSnappy,
+      switchOutCurve: theme.motion.exit,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final onPickImage = this.onPickImage;
-    final buttonPressed = sending ? onStop : onSend;
-    final accessoryColor = theme.colors.onSurfaceVariant;
-    final disabledAccessoryColor = accessoryColor.withValues(alpha: 0.38);
+    final trailing = !sending && onEmptyAction != null
+        ? ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) => _buildTrailingButton(
+              context,
+              showEmpty: value.text.trim().isEmpty,
+            ),
+          )
+        : _buildTrailingButton(context, showEmpty: false);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         if (onPickImage != null) ...[
-          ZhixinIconButton(
+          _ComposerCircleButton(
+            key: leadingKey,
             tooltip: '添加内容',
-            variant: forui.FButtonVariant.ghost,
-            onPressed: sending || pickingImage ? null : onPickImage,
-            icon: FLucideIcons.imagePlus,
+            icon: FLucideIcons.plus,
             iconSize: 20,
-            iconColor: sending || pickingImage
-                ? disabledAccessoryColor
-                : accessoryColor,
-            style: _circleIconStyle(44),
+            onPressed: !enabled || sending || pickingImage ? null : onPickImage,
+            filled: false,
           ),
           SizedBox(width: theme.space.xs),
         ],
         Expanded(
           child: forui.FTextField(
+            key: fieldKey,
             control: .managed(controller: controller),
+            focusNode: focusNode,
+            enabled: enabled,
             minLines: 1,
-            maxLines: 5,
+            maxLines: maxLines,
             textAlignVertical: TextAlignVertical.center,
-            textInputAction: TextInputAction.newline,
+            textInputAction: textInputAction,
+            onSubmit: enabled ? onSubmit : null,
             hint: hint,
             style: .delta(
               constraints: const BoxConstraints(minHeight: 44),
@@ -209,46 +267,93 @@ class ComposerBar extends StatelessWidget {
           ),
         ),
         SizedBox(width: theme.space.xs),
-        // 视觉仍保持 40 见方正圆以与外框圆角同心，外层点击热区补足到 44 见方。
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          onTap: buttonPressed,
-          child: SizedBox.square(
-            dimension: 44,
-            child: Center(
-              child: forui.FButton.icon(
-                variant: forui.FButtonVariant.primary,
-                size: forui.FButtonSizeVariant.sm,
-                semanticsLabel: sending ? stopTooltip : sendTooltip,
-                semanticsTooltip: sending ? stopTooltip : sendTooltip,
-                onPress: buttonPressed,
-                style: _circleIconStyle(40),
-                child: AnimatedSwitcher(
-                  duration: context.motionOf(theme.motion.fast),
-                  switchInCurve: theme.motion.springSnappy,
-                  switchOutCurve: theme.motion.exit,
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    child: ScaleTransition(
-                      scale: Tween<double>(
-                        begin: 0.72,
-                        end: 1.0,
-                      ).animate(animation),
-                      child: child,
-                    ),
-                  ),
-                  child: Icon(
-                    sending ? FLucideIcons.square : FLucideIcons.arrowUp,
-                    key: ValueKey(sending),
-                    size: sending ? 15 : 18,
-                  ),
-                ),
+        trailing,
+      ],
+    );
+  }
+}
+
+/// 输入条里的一枚圆形图标按钮：固定 44 见方，与 52 高外框的半圆端同心。
+class _ComposerCircleButton extends StatelessWidget {
+  const _ComposerCircleButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.iconSize,
+    required this.onPressed,
+    required this.filled,
+    this.animateIcon = false,
+    this.animationDuration = Duration.zero,
+    this.switchInCurve = Curves.linear,
+    this.switchOutCurve = Curves.linear,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final double iconSize;
+  final VoidCallback? onPressed;
+  final bool filled;
+  final bool animateIcon;
+  final Duration animationDuration;
+  final Curve switchInCurve;
+  final Curve switchOutCurve;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.zhixin.colors;
+    final fColors = forui.FTheme.of(context).colors;
+    final enabled = onPressed != null;
+    final backgroundColor = filled
+        ? (enabled ? colors.primary : fColors.disable(colors.primary))
+        : Colors.transparent;
+    final iconColor = filled
+        ? (enabled ? colors.onPrimary : fColors.disable(colors.onPrimary))
+        : (enabled
+              ? colors.onSurfaceVariant
+              : colors.onSurfaceVariant.withValues(alpha: 0.38));
+    final glyph = Icon(
+      icon,
+      key: animateIcon ? ValueKey(icon) : null,
+      size: iconSize,
+      color: iconColor,
+    );
+    final child = animateIcon
+        ? AnimatedSwitcher(
+            duration: animationDuration,
+            switchInCurve: switchInCurve,
+            switchOutCurve: switchOutCurve,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
+                child: child,
               ),
             ),
+            child: glyph,
+          )
+        : glyph;
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      label: tooltip,
+      onTap: onPressed,
+      excludeSemantics: true,
+      child: PressFeedback.scale(
+        enabled: enabled,
+        child: Material(
+          color: backgroundColor,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            customBorder: const CircleBorder(),
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: Colors.transparent,
+            child: SizedBox(width: 44, height: 44, child: Center(child: child)),
           ),
         ),
-      ],
+      ),
     );
   }
 }

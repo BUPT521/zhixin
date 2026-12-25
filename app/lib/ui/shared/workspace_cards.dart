@@ -577,9 +577,13 @@ class GroupRow extends StatelessWidget {
                 ),
                 if (trailingText case final value?) ...[
                   SizedBox(width: theme.space.sm),
-                  Text(
-                    value,
-                    style: theme.text.bodySmall.copyWith(color: muted),
+                  Flexible(
+                    child: Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.text.bodySmall.copyWith(color: muted),
+                    ),
                   ),
                 ],
                 if (suffix case final suffix?) ...[

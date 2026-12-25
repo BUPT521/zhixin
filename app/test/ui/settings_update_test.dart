@@ -132,7 +132,7 @@ void main() {
           true,
     );
     await pumpSettings(tester, updates, networkAllowed: ValueNotifier(false));
-    expect(find.text('同意用户须知之后才能检查更新'), findsOneWidget);
+    expect(find.text('同意用户须知后可用'), findsOneWidget);
 
     await tapCheckUpdates(tester);
     await tester.pump(const Duration(milliseconds: 200));
@@ -167,7 +167,7 @@ void main() {
     await waitFor(tester, find.text('建议尽快更新'), rounds: 100);
 
     // 文案说明云端功能可能不可用，同时保留“以后再说”，本机功能继续可用。
-    expect(find.textContaining('云端同步与在线模型可能不可用'), findsOneWidget);
+    expect(find.textContaining('云同步与在线讲解可能不可用'), findsOneWidget);
     expect(find.textContaining('请更新之后继续使用'), findsNothing);
     expect(find.text('以后再说'), findsOneWidget);
 

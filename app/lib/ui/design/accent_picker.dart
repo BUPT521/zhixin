@@ -20,7 +20,7 @@ class AccentPicker extends StatelessWidget {
   final ZhixinAccent selected;
   final ValueChanged<ZhixinAccent> onSelected;
 
-  /// 是否显示“主题色”标题与一行说明；引导外观这一步的页面标题已经说明这件事，
+  /// 是否显示“主题色”标题；引导外观这一步的页面标题已经说明这件事，
   /// 不再重复。
   final bool showLabel;
 
@@ -39,14 +39,7 @@ class AccentPicker extends StatelessWidget {
               color: theme.colors.onSurface,
             ),
           ),
-          SizedBox(height: theme.space.xs),
-          Text(
-            '只换按钮、链接、选中态与强调卡片的颜色，页面与卡片保持中性色，不带主题色相。',
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-          SizedBox(height: theme.space.md),
+          SizedBox(height: theme.space.sm),
         ],
         Row(
           children: [

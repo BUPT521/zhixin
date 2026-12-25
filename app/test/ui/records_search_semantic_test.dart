@@ -212,7 +212,7 @@ void main() {
     await tester.tap(find.text('按意思找'));
     // 查询向量没有取到，文本集合照常按关键词给出候选：状态行说明本次只按
     // 关键词，记录仍然显示，界面不把这次查找判为失败。
-    await pumpUntil(tester, find.textContaining('只按关键词查找'));
+    await pumpUntil(tester, find.text('语义服务暂不可用，当前仅按关键词查找'));
     expect(find.text('按意思'), findsNothing);
     expect(find.textContaining('矩阵的秩怎么求'), findsWidgets);
     expect(tester.takeException(), isNull);
@@ -249,8 +249,8 @@ void main() {
 
     await settle(tester);
     await tester.tap(find.text('按意思找'));
-    await pumpUntil(tester, find.text('检索索引还没有内容，暂时按原文与关键词查找'));
-    expect(find.text('没有找到意思相近的记录'), findsNothing);
+    await pumpUntil(tester, find.text('暂无语义数据，当前显示文字匹配结果'));
+    expect(find.text('未找到其他相关记录'), findsNothing);
     expect(find.textContaining('矩阵的秩怎么求'), findsWidgets);
     expect(tester.takeException(), isNull);
     await drain(tester);

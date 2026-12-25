@@ -475,7 +475,11 @@ void main() {
     expect(masteryRect.right, lessThanOrEqualTo(363));
     await tester.tap(mastery);
     await settle(tester);
-    expect(find.textContaining('只筛学习库里的题目'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('records-filter-mastery-all')),
+      findsOneWidget,
+    );
+    expect(find.text('全部掌握度'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

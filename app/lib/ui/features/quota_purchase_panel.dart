@@ -251,7 +251,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
       QuotaPurchaseFailureKind.conflict => '商品已经下架，或者现在出售的不是积分，暂时不能购买。',
       QuotaPurchaseFailureKind.contactUnverified => unverifiedEmailNotice,
       QuotaPurchaseFailureKind.offline => '网络不可用，请检查网络后重试。',
-      QuotaPurchaseFailureKind.unavailable => '服务端暂时无法查询即刻收商品，请稍后再试。',
+      QuotaPurchaseFailureKind.unavailable => '暂时无法查询商品，请稍后再试。',
       _ => '暂时无法获取购买链接，请稍后重试。',
     };
     _purchase.setNotice(text);
@@ -361,7 +361,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
   /// 切了账号或实例：清掉等待返回的标记与待重试项，提示重新登录。
   void _staleIdentity() {
     _purchase.staleIdentity();
-    _purchase.setNotice('登录状态已经变化，请重新登录之后再购买。');
+    _purchase.setNotice('登录状态已变化，请重新登录。');
   }
 
   /// 同一次点击重试时复用的动作；没有可重试的失败时为空。
@@ -407,9 +407,9 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
     final retry = _retryAction;
     // 客户端只向用户展示积分与天数，接口本身也只说积分（docs/积分规则.md 第 10 条）。
     final legend = daily != null && daily > 0
-        ? '每天免费 ${groupDigits(daily)} 积分，用完之后扣购买积分；'
+        ? '每天免费 ${groupDigits(daily)} 积分，用完后扣购买积分；'
               '聊天、嵌入与 PDF 精细解析共用，不同模型按实际成本折算，积分不过期。'
-        : '聊天、嵌入与 PDF 精细解析共用购买积分，不同模型按实际成本折算，积分不过期。';
+        : '聊天、嵌入与 PDF 精细解析共用，不同模型按实际成本折算，积分不过期。';
     // 一张卡片从余额说到档位：余额与刷新在上，档位各占一行、价格与积分只写一次，
     // 购买按钮落在自己那一行；说明与重试留在这张卡片的下方，不再和档位按钮挤在
     // 同一个 Wrap 里。概览要走一次网络，读完卡片淡入并上移几个像素，不在读完的
@@ -465,15 +465,6 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
                   padding: EdgeInsets.only(top: theme.space.xs),
                   child: Text(
                     legend,
-                    style: theme.text.bodySmall.copyWith(
-                      color: theme.colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.xs),
-                  child: Text(
-                    '聊天、嵌入与 PDF 精细解析都可使用。当天免费额度用完后才扣购买积分，余额跨日保留。',
                     style: theme.text.bodySmall.copyWith(
                       color: theme.colors.onSurfaceVariant,
                     ),
@@ -537,7 +528,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
                   maintainAnimation: true,
                   maintainState: true,
                   child: Text(
-                    _refreshing ? '正在刷新余额…' : '正在与支付宝核对…',
+                    _refreshing ? '正在刷新余额…' : '正在获取购买链接…',
                     style: theme.text.bodySmall,
                   ),
                 ),
@@ -619,7 +610,7 @@ class _QuotaPurchasePanelState extends State<QuotaPurchasePanel>
     'NOT_CONFIGURED' => '商品还没有配置，暂时不能购买。',
     'CONFIGURING' => '商品正在配置，暂时不能购买。',
     'PENDING' => '商品正在审核，暂时不能购买。',
-    'ACTION_REQUIRED' => '商品还需要商户处理，暂时不能购买。',
+    'ACTION_REQUIRED' => '商品暂不可购买。',
     'DISABLED' => '商品已下架，已有积分仍可使用。',
     'TERMINATED' => '商品已归档，已有积分仍可使用。',
     _ => '暂时不能购买。',
