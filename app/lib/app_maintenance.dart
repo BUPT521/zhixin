@@ -179,12 +179,18 @@ class AppMaintenance {
         sync != null &&
         _composition.networkAllowed) {
       unawaited(
-        sync.schedule().then<void>(
-          (_) {},
-          onError: (Object error, StackTrace stack) {
-            _composition.crashLog.record(error, stack, kind: 'sync_schedule');
-          },
-        ),
+        sync
+            .schedule(delay: const Duration(milliseconds: 750))
+            .then<void>(
+              (_) {},
+              onError: (Object error, StackTrace stack) {
+                _composition.crashLog.record(
+                  error,
+                  stack,
+                  kind: 'sync_schedule',
+                );
+              },
+            ),
       );
     }
     final tracked = {

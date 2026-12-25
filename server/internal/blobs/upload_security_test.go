@@ -84,6 +84,38 @@ func TestConcurrentStartSingleFile(t *testing.T) {
 	}
 }
 
+func TestRetryUploadFinalCommit(t *testing.T) {
+	m, st := smallUploads(t, 4)
+	info := startSmall(t, m, "u", "data")
+	errSave := errors.New("temporary failure")
+	st.saveFn = func(_ context.Context, _, _ string, _ int64, data io.Reader) error {
+		if b, err := io.ReadAll(data); err != nil || string(b) != "data" {
+			t.Fatalf("commit body = %q %v", b, err)
+		}
+		if st.saveCalls == 1 {
+			return errSave
+		}
+		return nil
+	}
+	if _, _, err := sendPart(t, m, "u", info, "data", 4); !errors.Is(err, errSave) {
+		t.Fatal(err)
+	}
+	info = startSmall(t, m, "u", "data")
+	if info.Offset != info.Size || m.TempBudget().TryAcquire(1) {
+		t.Fatal("complete staged upload lost or budget released too early")
+	}
+	if _, done, err := sendPart(t, m, "u", info, "", 0); err != nil || !done {
+		t.Fatalf("retry without retransmit: %v %v", done, err)
+	}
+	if !m.TempBudget().TryAcquire(4) {
+		t.Fatal("budget not released")
+	}
+	st.statFn = func(context.Context, string, string) (int64, error) { return 4, nil }
+	if exists, _, err := m.Start(t.Context(), "u", info.SHA256, info.Size); !exists || err != nil {
+		t.Fatalf("lost receipt: %v %v", exists, err)
+	}
+}
+
 func TestUploadExpiryRequiresProgress(t *testing.T) {
 	m, _ := smallUploads(t, 32)
 	now := time.Unix(1_800_000_000, 0)

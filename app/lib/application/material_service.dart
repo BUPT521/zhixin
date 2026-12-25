@@ -943,7 +943,13 @@ class MaterialService {
     try {
       checkCurrent();
       if (imageFile != null && assets != null) {
-        await assets!.putFile(materials.executor, imageHash, imageFile);
+        await assets!.putFile(
+          materials.executor,
+          imageHash,
+          imageFile,
+          verified: true,
+          move: true,
+        );
       }
       result = await transactions.run((txn) async {
         checkCurrent();

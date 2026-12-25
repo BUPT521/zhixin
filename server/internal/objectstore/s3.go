@@ -6,16 +6,26 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
+// DefaultPresignTTL is the default validity window for direct object-store download URLs.
+const DefaultPresignTTL = 5 * time.Minute
+
 // S3 是 S3 兼容对象存储的实现。自建时用 MinIO，换成阿里云 OSS、腾讯云 COS
 // 这类兼容接口时只改 endpoint 与密钥（ADR-0016）。
 type S3 struct {
-	client *minio.Client
-	bucket string
+	client        *minio.Client
+	presignClient *minio.Client
+	presignTTL    time.Duration
+	referer       string
+	bucket        string
 }
 
 // S3Config 是连接对象存储需要的全部配置，来自环境变量。
@@ -27,6 +37,13 @@ type S3Config struct {
 	SecretKey string
 	Region    string
 	UseSSL    bool
+	// PublicEndpoint 可选：仅用于本地签发客户端直连下载 URL（ADR-0176），读写仍走 Endpoint。
+	PublicEndpoint string
+	// PublicUseSSL 控制直连下载 URL 的协议；留空时由配置层继承 UseSSL。
+	PublicUseSSL bool
+	DirectUpload bool
+	// PresignTTL 控制直连下载 URL 的有效期；非正数时取 DefaultPresignTTL。
+	PresignTTL time.Duration
 	// Referer 是发往对象存储的每个请求都带上的 Referer 头，为空时不带。
 	// bucket 的防盗链白名单只放站点域名时填它：SDK 调用带 Authorization 本来
 	// 不受 Referer 校验，统一带上之后，换成预签名、STS 这类不带 Authorization
@@ -58,7 +75,64 @@ func NewS3(opts S3Config) (*S3, error) {
 	if err != nil {
 		return nil, fmt.Errorf("objectstore: 建 S3 客户端失败: %w", err)
 	}
-	return &S3{client: client, bucket: opts.Bucket}, nil
+	var presignClient *minio.Client
+	presignTTL := opts.PresignTTL
+	if presignTTL <= 0 {
+		presignTTL = DefaultPresignTTL
+	}
+	if opts.PublicEndpoint != "" {
+		if opts.Region == "" {
+			return nil, errors.New("objectstore: 直连签名需要显式指定 region 以确保纯本地签名")
+		}
+		presignClient, err = minio.New(opts.PublicEndpoint, &minio.Options{
+			Creds:  credentials.NewStaticV4(opts.AccessKey, opts.SecretKey, ""),
+			Secure: opts.PublicUseSSL,
+			Region: opts.Region,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("objectstore: 建 S3 签名客户端失败: %w", err)
+		}
+	}
+	return &S3{
+		client:        client,
+		presignClient: presignClient,
+		presignTTL:    presignTTL,
+		referer:       opts.Referer,
+		bucket:        opts.Bucket,
+	}, nil
+}
+
+// PresignGet 在本地为 key 签发短时 GET 下载地址（ADR-0176）；未配置 PublicEndpoint 时
+// 返回 ok=false，不发任何网络请求。
+func (s *S3) PresignGet(ctx context.Context, key, contentType string) (string, string, bool, error) {
+	if s.presignClient == nil {
+		return "", "", false, nil
+	}
+	reqParams := url.Values{}
+	if contentType != "" {
+		reqParams.Set("response-content-type", contentType)
+	}
+	u, err := s.presignClient.PresignedGetObject(ctx, s.bucket, key, s.presignTTL, reqParams)
+	if err != nil {
+		return "", "", false, fmt.Errorf("objectstore: 签发下载地址失败: %w", err)
+	}
+	return u.String(), s.referer, true, nil
+}
+
+// PresignUpload 只准向随机暂存键上传给定长度，正式对象和校验副本不对客户端开放写入。
+func (s *S3) PresignUpload(ctx context.Context, key string, size int64) (string, string, error) {
+	if s.presignClient == nil || !strings.HasPrefix(key, UploadStagingPrefix) || !strings.HasSuffix(key, ".part") || size <= 0 {
+		return "", "", errors.New("objectstore: 无效的直传请求")
+	}
+	headers := http.Header{"Content-Length": {strconv.FormatInt(size, 10)}}
+	u, err := s.presignClient.PresignHeader(ctx, http.MethodPut, s.bucket, key, s.presignTTL, nil, headers)
+	if err != nil {
+		return "", "", fmt.Errorf("objectstore: 签发上传地址失败: %w", err)
+	}
+	if !strings.Contains(";"+u.Query().Get("X-Amz-SignedHeaders")+";", ";content-length;") {
+		return "", "", errors.New("objectstore: 上传签名缺少长度约束")
+	}
+	return u.String(), s.referer, nil
 }
 
 // refererTransport 给每个发往对象存储的请求补上 Referer。已有 Referer 的请求

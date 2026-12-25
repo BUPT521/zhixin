@@ -22,10 +22,15 @@ UPDATE attachment SET
 WHERE user_id = sqlc.arg(user_id) AND sha256 = sqlc.arg(sha256)
 RETURNING generation;
 
--- 批量核对这个账号已经有哪些附件索引行，供客户端在同步上传前一次查清缺失的
--- 哈希，避免逐个发 HEAD 请求（Z8）。
+-- 预留计入配额，但对象写入成功后才供客户端查重。
+-- name: MarkAttachmentReady :execrows
+UPDATE attachment SET ready = true
+WHERE user_id = sqlc.arg(user_id) AND sha256 = sqlc.arg(sha256)
+  AND size = sqlc.arg(size);
+
+-- 只有预留未确认的少数行需要到对象存储核实，避免写对象后进程中断留下未确认的索引。
 -- name: ExistingAttachments :many
-SELECT sha256
+SELECT sha256, size, ready
 FROM attachment
 WHERE user_id = sqlc.arg(user_id)
   AND sha256 = ANY(sqlc.arg(shas)::text[]);

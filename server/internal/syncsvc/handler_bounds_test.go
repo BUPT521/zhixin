@@ -57,6 +57,7 @@ func TestHandlerSyncRoutesRequireBearer(t *testing.T) {
 		path   string
 	}{
 		{"状态", http.MethodGet, "/v2/sync/state"},
+		{"同步通知", http.MethodGet, "/v2/sync/events"},
 		{"推送", http.MethodPost, "/v2/sync/push"},
 		{"拉取", http.MethodGet, "/v2/sync/pull?after_seq=0"},
 		{"重基线", http.MethodPost, "/v2/sync/rebaseline"},
@@ -250,6 +251,43 @@ func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 	c, _, _ = newStubSyncClient(t, st)
 	if code := c.JSON(http.MethodGet, "/v2/sync/state", "token", nil, nil); code != http.StatusOK {
 		t.Fatalf("名册写入失败不应影响状态查询：%d", code)
+	}
+}
+
+func TestHandlerPullSkipsIntermediateRosterWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		page      PullPage
+		path      string
+		wantTouch bool
+		wantPos   int64
+	}{
+		{"中间页跳过名册写入", PullPage{Head: 10, Generation: 2, HasMore: true}, "/v2/sync/pull?after_seq=5&generation=2", false, 0},
+		{"末页写入游标", PullPage{Head: 10, Generation: 2, HasMore: false}, "/v2/sync/pull?after_seq=10&generation=2", true, 10},
+		{"首次拉取即使有后续页仍登记设备", PullPage{Head: 10, Generation: 2, HasMore: true}, "/v2/sync/pull?after_seq=5", true, 0},
+		{"要求重对齐即使有后续页仍重置设备游标", PullPage{Head: 10, Generation: 3, HasMore: true, ResetRequired: true}, "/v2/sync/pull?after_seq=5&generation=1", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &stubStore{pullPage: tc.page}
+			c, _, _ := newStubSyncClient(t, st)
+			resp := c.Do(http.MethodGet, tc.path, "token", nil, map[string]string{
+				"X-Device-Id":      "phone-1",
+				"X-Schema-Version": "43",
+			})
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("拉取：%d", resp.StatusCode)
+			}
+			_ = resp.Body.Close()
+			if !tc.wantTouch {
+				if len(st.touches) != 0 {
+					t.Fatalf("中间页不应写名册：%+v", st.touches)
+				}
+				return
+			}
+			if len(st.touches) != 1 || st.touches[0].Position != tc.wantPos || st.touches[0].SchemaVersion != 43 {
+				t.Fatalf("预期写入位置 %d，实际 %+v", tc.wantPos, st.touches)
+			}
+		})
 	}
 }
 

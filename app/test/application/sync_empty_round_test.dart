@@ -196,6 +196,7 @@ void main() {
     expect(await sync.repo.pendingCount(), 0);
     expect(scheduled, 1);
 
+    server.putSyncedTag((await account.snapshot()).session!.userId);
     final beforeRefresh = timers.length;
     now = now.add(const Duration(seconds: 29));
     await sync.refreshIfStale();

@@ -69,7 +69,7 @@ func transferLimits(store transferStore, cfg transferConfig, clientHost func(*ht
 			switch r.Pattern {
 			case "POST /v1/blobs/exists":
 				upload, download = true, true
-			case "GET /v1/backups", "GET /v1/backups/{id}", "GET /v1/blobs/{sha256}",
+			case "POST /v1/blobs/downloads", "GET /v1/backups", "GET /v1/backups/{id}", "GET /v1/blobs/{sha256}",
 				"HEAD /v1/blobs/{sha256}", "GET /v1/blobs/uploads/{upload_id}",
 				"GET /v1/sync/devices", "GET /v2/sync/state", "GET /v2/sync/pull":
 				download = true
@@ -111,6 +111,11 @@ func transferLimits(store transferStore, cfg transferConfig, clientHost func(*ht
 					return
 				}
 				defer release()
+				if r.Pattern == "POST /v1/blobs/downloads" {
+					// 批量签发时处理器按对象总大小一次性预留额度，确认响应不能再被拦截。
+					next.ServeHTTP(w, r)
+					return
+				}
 				out.down = &transferBudget{store: store, user: user, day: day, direction: "download", limit: cfg.DownloadBytes, global: cfg.DownloadGlobalBytes}
 				defer out.down.finish()
 			}

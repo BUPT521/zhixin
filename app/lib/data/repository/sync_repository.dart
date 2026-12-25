@@ -81,6 +81,8 @@ class SyncRepository {
   final Clock _clock;
 
   late final WriteTransactions _tx = WriteTransactions(_db, clock: _clock);
+  // 运行期表结构固定，按 SyncRepository 实例缓存 PRAGMA table_info，避免逐页重复查询。
+  final _tableSchemas = <String, List<Map<String, Object?>>>{};
 
   /// 待推送的行，按入队时间升序。
   Future<List<SyncOutboxEntry>> pending() async {
@@ -326,22 +328,102 @@ class SyncRepository {
         payload: row['deleted_at'] == null ? row : null,
       );
 
-  Future<List<SyncPushRowInput>> snapshot({bool all = false}) =>
+  Future<List<Map<String, Object?>>> _columns(
+    RawExecutor db,
+    String table,
+  ) async => _tableSchemas[table] ??= await db.rawQuery(
+    'PRAGMA table_info(${quoteSqlName(table)})',
+  );
+
+  /// 只在计划中保留依赖和版本，正文在发送前按主键分批读取。
+  Future<List<SyncPushRowInput>> pushPlan() => snapshot(planOnly: true);
+
+  Future<List<SyncPushRowInput>> snapshot({
+    bool all = false,
+    bool planOnly = false,
+  }) => _db.transaction((db) async {
+    final rows = <SyncPushRowInput>[];
+    if (planOnly &&
+        !all &&
+        await db.selectGenerated(
+              (q) => q.anyPendingOutbox().getSingleOrNull(),
+            ) ==
+            null) {
+      return rows;
+    }
+    for (final table in syncedTableNames) {
+      final columns = !planOnly
+          ? null
+          : (await _columns(db, table))
+                .map((c) => c['name'] as String)
+                .where(
+                  (name) =>
+                      name == 'id' ||
+                      name == 'updated_at' ||
+                      name == 'deleted_at' ||
+                      name.endsWith('_id') ||
+                      name.endsWith('_table') ||
+                      AttachmentColumns.isReference(name),
+                )
+                .toList();
+      final records = await selectRows(
+        db,
+        table,
+        columns: columns,
+        where: all
+            ? null
+            : 'id IN (SELECT row_id FROM sync_outbox WHERE table_name = ?)',
+        whereArgs: all ? null : [table],
+      );
+      rows.addAll(records.map((row) => _input(table, row)));
+    }
+    return rows;
+  });
+
+  Future<List<SyncPushRowInput>> readPlanned(List<SyncPushRowInput> plan) =>
       _db.transaction((db) async {
-        final rows = <SyncPushRowInput>[];
-        for (final table in syncedTableNames) {
-          final records = await selectRows(
-            db,
-            table,
-            where: all
-                ? null
-                : 'id IN (SELECT row_id FROM sync_outbox WHERE table_name = ?)',
-            whereArgs: all ? null : [table],
-          );
-          rows.addAll(records.map((row) => _input(table, row)));
+        final groups = <String, Map<String, SyncPushRowInput>>{};
+        for (final row in plan) {
+          (groups[row.tableName] ??= {})[row.rowId] = row;
         }
-        return rows;
+        final result = <SyncPushRowInput>[];
+        for (final entry in groups.entries) {
+          if (!syncedTableNames.contains(entry.key)) {
+            throw const FormatException('未知同步表');
+          }
+          final rows = await _rowsById(
+            db,
+            entry.key,
+            entry.value.keys,
+            pendingOnly: true,
+          );
+          for (final row in rows) {
+            final previous = entry.value[row['id']]!;
+            if (previous.updatedAt != row['updated_at'] ||
+                previous.deletedAt != row['deleted_at'] ||
+                (previous.payload?.entries.any((e) => row[e.key] != e.value) ??
+                    false)) {
+              throw StateError('同步期间本机记录已变化，请重试');
+            }
+            result.add(_input(entry.key, row));
+          }
+        }
+        return result;
       });
+
+  Future<List<Map<String, Object?>>> _rowsById(
+    RawExecutor db,
+    String table,
+    Iterable<String> ids, {
+    bool pendingOnly = false,
+  }) => selectRows(
+    db,
+    table,
+    where:
+        'id IN (SELECT value FROM json_each(?))'
+        '${pendingOnly ? " AND id IN (SELECT row_id FROM sync_outbox WHERE table_name = ?)" : ""}',
+    whereArgs: [jsonEncode(ids.toList()), if (pendingOnly) table],
+  );
 
   /// 只有当前行与发送时的快照相同时才出队，同一毫秒内再次编辑也会保留。
   Future<void> acknowledge(
@@ -368,49 +450,77 @@ class SyncRepository {
       }
       // 服务端保留旧行时，即使它位于已读游标之前，也要重新拉取。
       if (!ack.accepted && ack.serverSeq <= seq) seq = ack.serverSeq - 1;
-      await _removeUnchanged(txn, row);
     }
+    await _removeUnchangedBatch(txn, sent);
     await _save(txn, seq, generation);
     checkIdentity();
   });
 
-  Future<void> _removeUnchanged(
+  Future<void> _removeUnchangedBatch(
     WriteTransaction txn,
-    SyncPushRowInput sent,
+    List<SyncPushRowInput> sent,
   ) async {
-    if (!syncedTableNames.contains(sent.tableName)) {
-      throw const FormatException('未知同步表');
+    if (sent.isEmpty) return;
+    final byTable = <String, List<SyncPushRowInput>>{};
+    for (final item in sent) {
+      if (!syncedTableNames.contains(item.tableName)) {
+        throw const FormatException('未知同步表');
+      }
+      byTable.putIfAbsent(item.tableName, () => []).add(item);
     }
-    final current = await selectRows(
-      txn.executor,
-      sent.tableName,
-      where: 'id = ?',
-      whereArgs: [sent.rowId],
-    );
-    if (current.isEmpty) {
-      // 行已经不在本机（例如关联关系已删除或被清空）：对应的待推记录也
-      // 不能留下，否则它会永远等待一个查不到的主键。
-      await txn.executor.writeGenerated(
-        (db) => db.removeOutboxEntry(sent.tableName, sent.rowId),
-      );
-      txn.touchTable('sync_outbox');
-      return;
+    var removedAny = false;
+    for (final entry in byTable.entries) {
+      final table = entry.key;
+      final items = entry.value;
+      final ids = {for (final item in items) item.rowId}
+          .toList(growable: false);
+      final currentById = <String, Map<String, Object?>>{};
+      const chunkSize = 500;
+      for (var start = 0; start < ids.length; start += chunkSize) {
+        final end = (start + chunkSize).clamp(0, ids.length);
+        final rows = await _rowsById(
+          txn.executor,
+          table,
+          ids.sublist(start, end),
+        );
+        for (final row in rows) {
+          currentById[row['id'] as String] = row;
+        }
+      }
+      final toRemove = <String>{};
+      for (final item in items) {
+        final row = currentById[item.rowId];
+        if (row == null) {
+          // 行已经不在本机（例如关联关系已删除或被清空）：对应的待推记录也不能留下。
+          toRemove.add(item.rowId);
+          continue;
+        }
+        if (row['updated_at'] != item.updatedAt ||
+            row['deleted_at'] != item.deletedAt) {
+          continue;
+        }
+        final values = item.payload;
+        if (values != null &&
+            (values.length != row.length ||
+                values.entries.any((e) => row[e.key] != e.value))) {
+          continue;
+        }
+        toRemove.add(item.rowId);
+      }
+      if (toRemove.isEmpty) continue;
+      final removeIds = toRemove.toList(growable: false);
+      for (var start = 0; start < removeIds.length; start += chunkSize) {
+        final end = (start + chunkSize).clamp(0, removeIds.length);
+        await txn.executor.writeGenerated(
+          (db) => db.removeSyncKeys(
+            table,
+            jsonEncode(removeIds.sublist(start, end)),
+          ),
+        );
+      }
+      removedAny = true;
     }
-    final row = current.single;
-    if (row['updated_at'] != sent.updatedAt ||
-        row['deleted_at'] != sent.deletedAt) {
-      return;
-    }
-    final values = sent.payload;
-    if (values != null &&
-        (values.length != row.length ||
-            values.entries.any((e) => row[e.key] != e.value))) {
-      return;
-    }
-    await txn.executor.writeGenerated(
-      (db) => db.removeOutboxEntry(sent.tableName, sent.rowId),
-    );
-    txn.touchTable('sync_outbox');
+    if (removedAny) txn.touchTable('sync_outbox');
   }
 
   Future<void> finishRebaseline(
@@ -421,9 +531,7 @@ class SyncRepository {
     if (result.head != sent.length || result.generation <= 0) {
       throw const FormatException('无效的重建回执');
     }
-    for (final row in sent) {
-      await _removeUnchanged(txn, row);
-    }
+    await _removeUnchangedBatch(txn, sent);
     await _save(txn, result.head, result.generation);
     await txn.executor.writeGenerated(
       (db) => db.deleteMetadata('sync_restore_pending'),
@@ -457,6 +565,7 @@ class SyncRepository {
     required int after,
     required int generation,
     required void Function() checkIdentity,
+    Map<int, (String, String, String, String?)> echoes = const {},
   }) => _db.withoutForeignKeys(
     () => _tx.run((txn) async {
       final current = await _cursor(txn.executor);
@@ -466,12 +575,25 @@ class SyncRepository {
           page.resetRequired) {
         throw StateError('同步世代或游标已变化');
       }
-      final schemas = <String, List<Map<String, Object?>>>{};
       final references = <String>{};
+      final applied = <SyncRowData>[];
       var seq = after;
       final conflicts = <SyncConflict>[];
       var conflictsTruncated = false;
       var conflictsLoaded = false;
+      // 整页一次性查询与待推队列重叠的主键，避免逐行往返 SQLite。
+      final pendingKeys = <(String, String)>{};
+      if (page.rows.isNotEmpty) {
+        final pairs = [
+          for (final row in page.rows) [row.tableName, row.rowId],
+        ];
+        final overlaps = await txn.executor.selectGenerated(
+          (db) => db.pendingSyncKeys(jsonEncode(pairs)).get(),
+        );
+        for (final row in overlaps) {
+          pendingKeys.add((row.tableName, row.rowId));
+        }
+      }
 
       // 记录在第一次遇到约束错误时才读，整页没有冲突时不多一次往返。
       Future<void> recordConflict(SyncRowData row, String reason) async {
@@ -517,16 +639,18 @@ class SyncRepository {
         if (!syncedTableNames.contains(row.tableName)) {
           throw FormatException('未知同步表：${row.tableName}');
         }
-        final pending = await txn.executor.selectGenerated(
-          (db) => db.pendingOutboxEntry(row.tableName, row.rowId).get(),
-        );
-
-        if (pending.isNotEmpty) throw StateError('同步期间本机记录已变化，请重试');
-        final columns = schemas[row.tableName] ??= await txn.executor.rawQuery(
-          'PRAGMA table_info(${quoteSqlName(row.tableName)})',
-        );
+        if (pendingKeys.contains((row.tableName, row.rowId))) {
+          throw StateError('同步期间本机记录已变化，请重试');
+        }
+        final columns = await _columns(txn.executor, row.tableName);
         if (!row.isDeleted) {
           _validatePayload(row, columns);
+        }
+        // 只跳过本轮回执确认且仍无新待推修改的原行。其它设备穿插的序号照常写入。
+        if (echoes[row.serverSeq] ==
+            (row.tableName, row.rowId, row.updatedAt, row.deletedAt)) {
+          seq = row.serverSeq;
+          continue;
         }
         try {
           await _apply(txn, row);
@@ -542,6 +666,7 @@ class SyncRepository {
           continue;
         }
         if (!row.isDeleted) {
+          applied.add(row);
           final payload = row.payload!;
           references.addAll(
             AttachmentColumns.values(
@@ -565,8 +690,28 @@ class SyncRepository {
       }
       // 拉取追平到 head 之后检查引用完整性（清单 B11）：外键缺失与关联断头
       // 记入同步冲突面板，不自动删除数据，也不阻断本次游标推进。
-      if (!page.hasMore) {
-        await _verifyReferences(txn, page.head, recordConflict);
+      // 跨页时父行可能排在后面。持久化完整核对标记，重启后从中间页继续也能覆盖前页。
+      const checkKey = 'sync_verify_references';
+      if (page.hasMore) {
+        await txn.executor.writeGenerated(
+          (db) => db.saveAppMetadata(checkKey, '1', txn.stamp),
+        );
+      } else {
+        final spansPages =
+            await txn.executor.selectGenerated(
+              (db) => db.appMetaValue(checkKey).getSingleOrNull(),
+            ) !=
+            null;
+        if (spansPages || after == 0) {
+          await _verifyReferences(txn, page.head, recordConflict);
+          if (spansPages) {
+            await txn.executor.writeGenerated(
+              (db) => db.deleteMetadata(checkKey),
+            );
+          }
+        } else {
+          await _verifyChangedReferences(txn, applied, recordConflict);
+        }
       }
       if (conflicts.isNotEmpty) {
         await _writeConflicts(
@@ -574,9 +719,10 @@ class SyncRepository {
           SyncConflictSummary(items: conflicts, truncated: conflictsTruncated),
         );
       }
-      for (final hash in references) {
+      if (references.isNotEmpty) {
         await txn.executor.writeGenerated(
-          (db) => db.saveAppMetadata('sync_asset_$hash', hash, txn.stamp),
+          (db) =>
+              db.queueSyncAssets(txn.stamp, jsonEncode(references.toList())),
         );
       }
       await _save(txn, seq, generation);
@@ -584,6 +730,53 @@ class SyncRepository {
       return seq;
     }),
   );
+
+  // 增量同步只新增或更新行，墓碑仍保留主键，所以只需核对本页写入的子行与关联。
+  Future<void> _verifyChangedReferences(
+    WriteTransaction txn,
+    List<SyncRowData> changed,
+    Future<void> Function(SyncRowData row, String reason) recordConflict,
+  ) async {
+    final references = <String, Map<String, List<SyncRowData>>>{};
+    void add(SyncRowData row, String table, Object? id) {
+      if (id is! String ||
+          (!syncedTableNames.contains(table) && table != 'action_receipt')) {
+        return;
+      }
+      ((references[table] ??= {})[id] ??= []).add(row);
+    }
+
+    for (final row in changed) {
+      final data = row.payload;
+      if (row.isDeleted || data == null) continue;
+      if (row.tableName == 'link') {
+        add(row, data['source_table'] as String, data['source_id']);
+        add(row, data['target_table'] as String, data['target_id']);
+      } else {
+        for (final table in const [
+          'material',
+          'question',
+          'attempt',
+          'conversation',
+        ]) {
+          add(row, table, data['${table}_id']);
+        }
+      }
+    }
+    for (final entry in references.entries) {
+      final rows = await _existingIds(
+        txn.executor,
+        entry.key,
+        entry.value.keys,
+      );
+      for (final row in rows) {
+        entry.value.remove(row['id']);
+      }
+      for (final missing in entry.value.values.expand((rows) => rows)) {
+        await recordConflict(missing, '引用的记录已不存在');
+      }
+    }
+  }
 
   /// 追平 head 之后的引用完整性检查：外键与 `link` 两端。
   Future<void> _verifyReferences(
@@ -640,11 +833,7 @@ class SyncRepository {
     }
     for (final entry in byTable.entries) {
       final ids = entry.value.keys.toList(growable: false);
-      final rows = await txn.executor.rawQuery(
-        'SELECT id FROM ${quoteSqlName(entry.key)} '
-        'WHERE id IN (SELECT value FROM json_each(?))',
-        [jsonEncode(ids)],
-      );
+      final rows = await _existingIds(txn.executor, entry.key, ids);
       final found = {for (final row in rows) row['id'] as String};
       for (final id in ids) {
         if (found.contains(id)) continue;
@@ -654,6 +843,15 @@ class SyncRepository {
       }
     }
   }
+
+  Future<List<Map<String, Object?>>> _existingIds(
+    RawExecutor db,
+    String table,
+    Iterable<String> ids,
+  ) => db.rawQuery(
+    'SELECT id FROM ${quoteSqlName(table)} WHERE id IN (SELECT value FROM json_each(?))',
+    [jsonEncode(ids.toList())],
+  );
 
   // 同步写入完整业务行，字段与本机表逐一核对。
   void _validatePayload(SyncRowData row, List<Map<String, Object?>> columns) {

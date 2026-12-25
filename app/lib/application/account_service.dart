@@ -133,6 +133,35 @@ class AccountService {
 
   final _blobUploadLocks = <(int, String), Future<void>>{};
 
+  // 同步和精细解析共用账号并发额度。服务端只保留两个分片会话。
+  final _activeUploads = <Future<void>, ({int epoch, bool large})>{};
+
+  Future<void> _waitForUploadSlot(
+    int epoch,
+    bool large,
+    Future<void> gate,
+    RequestCancelToken? cancel,
+  ) async {
+    while (true) {
+      _ensureIdentityUnchanged(epoch);
+      if (cancel?.isCancelled == true) throw const ServerProblem.cancelled();
+      final active = _activeUploads.entries.where(
+        (e) => e.value.epoch == epoch && e.key != gate,
+      );
+      final busy = active.length >= 4
+          ? active
+          : active.where((e) => e.value.large);
+      if (active.length < 4 && (!large || busy.length < 2)) {
+        _activeUploads[gate] = (epoch: epoch, large: large);
+        return;
+      }
+      await Future.any<void>([
+        for (final entry in busy) entry.key,
+        if (cancel != null) cancel.whenCancelled,
+      ]);
+    }
+  }
+
   /// 同一账号与附件哈希的上传在进程内串行执行，避免并发分片碰撞 409/404。
   /// 若等待过在途上传，进入临界区后会先复核远端是否已存在，避免重复上传。
   Future<void> ensureBlobUploaded(
@@ -176,7 +205,9 @@ class AccountService {
           throw const ServerProblem.cancelled();
         }
         if (checkExistsFirst || waited) {
-          final existing = await client.blobsExist(token, [hash]);
+          final existing = await client.blobsExist(token, [
+            hash,
+          ], cancelToken: cancelToken);
           if (existing.contains(hash)) return;
         }
         _ensureIdentityUnchanged(epoch);
@@ -184,6 +215,11 @@ class AccountService {
         if (cancelToken?.isCancelled == true) {
           throw const ServerProblem.cancelled();
         }
+        final large =
+            await file.length() > ServerClient.resumableUploadThreshold;
+        await _waitForUploadSlot(epoch, large, gate.future, cancelToken);
+        _ensureIdentityUnchanged(epoch);
+        beforeSend?.call();
         await client.blobUploadFile(
           token,
           hash,
@@ -193,6 +229,7 @@ class AccountService {
         );
       });
     } finally {
+      _activeUploads.remove(gate.future);
       if (!gate.isCompleted) gate.complete();
       if (identical(_blobUploadLocks[key], gate.future)) {
         _blobUploadLocks.remove(key);
@@ -246,7 +283,16 @@ class AccountService {
 
   int get identityEpoch => _epoch;
 
-  void _advanceEpoch() => _epoch++;
+  final _syncChanges = StreamController<void>.broadcast();
+  Stream<void> get syncSettingsChanges => _syncChanges.stream;
+  void _notifySyncChanges() {
+    if (!_syncChanges.isClosed) _syncChanges.add(null);
+  }
+
+  void _advanceEpoch() {
+    _epoch++;
+    _notifySyncChanges();
+  }
 
   /// 清除凭据期间旧空间可能已关闭。只有发起清除的身份仍有效时，才能
   /// 通知应用切换或删除当前空间。
@@ -387,13 +433,16 @@ class AccountService {
       await signedOut(false);
     } else {
       await _clearSyncState();
-      await syncPreferences.setAutoSync(false);
+      await setAutoSync(false);
     }
   }
 
   Future<bool> autoSync() => syncPreferences.autoSync();
 
-  Future<void> setAutoSync(bool value) => syncPreferences.setAutoSync(value);
+  Future<void> setAutoSync(bool value) async {
+    await syncPreferences.setAutoSync(value);
+    _notifySyncChanges();
+  }
 
   /// 保存自动同步开关，返回保存之后的整份快照。
   ///
@@ -402,7 +451,7 @@ class AccountService {
   /// 暂时无法读取”，额度购买入口也随之消失（A1）。
   Future<AccountSnapshot> withAutoSync(bool value) async {
     final current = await snapshot();
-    await syncPreferences.setAutoSync(value);
+    await setAutoSync(value);
     return current.copyWith(autoSync: value);
   }
 
@@ -860,6 +909,7 @@ class AccountService {
   void dispose() {
     _disposed = true;
     _advanceEpoch();
+    unawaited(_syncChanges.close());
     _client?.dispose();
     _client = null;
   }
@@ -907,6 +957,7 @@ class AccountService {
       await _selectAccount(account, spaceId);
     } finally {
       _activating = false;
+      _notifySyncChanges();
     }
   }
 
@@ -997,7 +1048,7 @@ class AccountService {
       // 换了一个账号（或实例）：旧账号的同步位置不能用，自动同步先暂停，
       // 等用户在账号页确认之后再恢复。
       await _clearSyncState();
-      await syncPreferences.setAutoSync(false);
+      await setAutoSync(false);
     } else if (state != null &&
         (state.userId != session.userId ||
             state.serverOrigin != session.serverOrigin)) {

@@ -90,6 +90,12 @@ func (s *Service) MaxBytes() int64 { return s.maxBytes }
 // 413 storage_full，而不是两个都按旧的已用量通过检查、一起把账号写超。保存
 // 失败时回滚预留，配额与索引不会留下一次没写成功的上传。
 func (s *Service) Put(ctx context.Context, userID, sha string, size int64, data io.Reader) error {
+	return s.commit(ctx, userID, sha, size, func() error {
+		return s.store.Save(ctx, userID, sha, size, data)
+	})
+}
+
+func (s *Service) commit(ctx context.Context, userID, sha string, size int64, save func() error) error {
 	unlock, err := objectstore.LockKey(ctx, objectstore.AttachmentKey(userID, sha))
 	if err != nil {
 		return err
@@ -100,7 +106,7 @@ func (s *Service) Put(ctx context.Context, userID, sha string, size int64, data 
 		if err != nil {
 			return err
 		}
-		if err := s.store.Save(ctx, userID, sha, size, data); err != nil {
+		if err := save(); err != nil {
 			// 客户端断开时请求上下文已取消，回滚预留必须脱离请求生命周期并设独立超时，
 			// 按本次预留代次条件删除，避免并发重传已推进代次时误删新预留的索引行。
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
@@ -115,7 +121,7 @@ func (s *Service) Put(ctx context.Context, userID, sha string, size int64, data 
 	if _, err := s.store.Reserve(ctx, userID, sha, size, s.accountBytes); err != nil {
 		return err
 	}
-	if err := s.store.Save(ctx, userID, sha, size, data); err != nil {
+	if err := save(); err != nil {
 		// 客户端断开时请求上下文已取消，回滚预留必须脱离请求生命周期并设独立超时，
 		// 避免 Stat/DeleteAttachment 被取消导致索引行与配额永久残留。
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
@@ -133,8 +139,7 @@ func (s *Service) Put(ctx context.Context, userID, sha string, size int64, data 
 // PruneMissingRows 删除“索引行在、对象存储里没有字节”的附件行，返回删除的条数。
 //
 // 写入顺序是先预留索引行再写字节：进程在两步之间退出，或者回滚时查对象也失败，
-// 会留下这种行。批量存在查询只看索引行，客户端因此不再补传，这份附件在本账号内
-// 永远下载不到，配额还一直计着。这里按对象是否存在核对并删行，配额随行一起释放。
+// 会留下这种行。未确认的索引不会阻止客户端补传，但仍占配额，这里核对并释放。
 //
 // 防误删：对象存储回的不是“确定没有”而是暂时性错误时一行都不动，下一轮再试；
 // 错连的库或指错的桶会让绝大部分行都没有字节，所以本轮检查的行数少于

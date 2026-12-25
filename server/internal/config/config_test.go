@@ -708,6 +708,36 @@ func TestLoadRejectsInvalidUploadAndBodyLimits(t *testing.T) {
 		{map[string]string{"ZHIXIN_MAX_BACKUP_BYTES": "9223372036854775807"}, "ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES"},
 		{map[string]string{"ZHIXIN_SYNC_MAX_CONCURRENT": "0"}, "ZHIXIN_SYNC_MAX_CONCURRENT"},
 		{map[string]string{"ZHIXIN_BODY_TOTAL_TIMEOUT": "0s"}, "ZHIXIN_BODY_TOTAL_TIMEOUT"},
+		{map[string]string{"ZHIXIN_S3_PUBLIC_ENDPOINT": "oss-cn-beijing.aliyuncs.com"}, "ZHIXIN_S3_ENDPOINT"},
+		{map[string]string{
+			"ZHIXIN_S3_ENDPOINT":        "oss-cn-beijing-internal.aliyuncs.com",
+			"ZHIXIN_S3_ACCESS_KEY":      "ak",
+			"ZHIXIN_S3_SECRET_KEY":      "sk",
+			"ZHIXIN_S3_PUBLIC_ENDPOINT": "oss-cn-beijing.aliyuncs.com",
+		}, "ZHIXIN_S3_REGION"},
+		{map[string]string{
+			"ZHIXIN_S3_ENDPOINT":        "oss-cn-beijing-internal.aliyuncs.com",
+			"ZHIXIN_S3_ACCESS_KEY":      "ak",
+			"ZHIXIN_S3_SECRET_KEY":      "sk",
+			"ZHIXIN_S3_REGION":          "cn-beijing",
+			"ZHIXIN_S3_PUBLIC_ENDPOINT": "https://oss-cn-beijing.aliyuncs.com",
+		}, "ZHIXIN_S3_PUBLIC_ENDPOINT"},
+		{map[string]string{
+			"ZHIXIN_S3_ENDPOINT":        "oss-cn-beijing-internal.aliyuncs.com",
+			"ZHIXIN_S3_ACCESS_KEY":      "ak",
+			"ZHIXIN_S3_SECRET_KEY":      "sk",
+			"ZHIXIN_S3_REGION":          "cn-beijing",
+			"ZHIXIN_S3_PUBLIC_ENDPOINT": "oss-cn-beijing.aliyuncs.com",
+			"ZHIXIN_S3_PUBLIC_USE_SSL":  "0",
+		}, "ZHIXIN_S3_PUBLIC_USE_SSL"},
+		{map[string]string{
+			"ZHIXIN_S3_ENDPOINT":        "oss-cn-beijing-internal.aliyuncs.com",
+			"ZHIXIN_S3_ACCESS_KEY":      "ak",
+			"ZHIXIN_S3_SECRET_KEY":      "sk",
+			"ZHIXIN_S3_REGION":          "cn-beijing",
+			"ZHIXIN_S3_PUBLIC_ENDPOINT": "oss-cn-beijing.aliyuncs.com",
+			"ZHIXIN_S3_PRESIGN_TTL":     "10s",
+		}, "ZHIXIN_S3_PRESIGN_TTL"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			_, err := Load(env(tc.values))
@@ -715,6 +745,25 @@ func TestLoadRejectsInvalidUploadAndBodyLimits(t *testing.T) {
 				t.Fatalf("want error for %s, got %v", tc.key, err)
 			}
 		})
+	}
+}
+
+func TestLoadAcceptsDirectDownloadConfigAndDefaultsTransferPerAccount(t *testing.T) {
+	if _, err := Load(env(map[string]string{"ZHIXIN_S3_DIRECT_UPLOAD": "1"})); err == nil || !strings.Contains(err.Error(), "ZHIXIN_S3_DIRECT_UPLOAD") {
+		t.Fatal("direct upload without a public endpoint must be rejected")
+	}
+	cfg, err := Load(env(map[string]string{
+		"ZHIXIN_S3_ENDPOINT":        "oss-cn-beijing-internal.aliyuncs.com",
+		"ZHIXIN_S3_ACCESS_KEY":      "ak",
+		"ZHIXIN_S3_SECRET_KEY":      "sk",
+		"ZHIXIN_S3_REGION":          "cn-beijing",
+		"ZHIXIN_S3_PUBLIC_ENDPOINT": "oss-cn-beijing.aliyuncs.com",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TransferPerAccount != 4 || !cfg.S3.PublicUseSSL || cfg.S3.PresignTTL != 5*time.Minute || cfg.S3.DirectUpload {
+		t.Fatalf("got perAccount=%d publicSSL=%v ttl=%v", cfg.TransferPerAccount, cfg.S3.PublicUseSSL, cfg.S3.PresignTTL)
 	}
 }
 

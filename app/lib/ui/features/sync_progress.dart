@@ -21,7 +21,10 @@ extension SyncProgressText on SyncProgress {
       case SyncPhase.uploading:
       case SyncPhase.downloading:
         final action = phase == SyncPhase.uploading ? '上传' : '下载';
-        final count = '附件$action · 已完成 $completed/$total';
+        final speed = bytesPerSecond > 0
+            ? ' · ${formatBytes(bytesPerSecond)}/s'
+            : '';
+        final count = '附件$action · 已完成 $completed/$total$speed';
         if (size <= 0) {
           return bytes == 0 ? count : '$count · ${formatBytes(bytes)}';
         }

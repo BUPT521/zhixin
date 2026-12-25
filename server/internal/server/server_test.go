@@ -1150,7 +1150,7 @@ func TestBindingErrorsAreProblems(t *testing.T) {
 }
 
 func TestUploadRateLimitReturns429(t *testing.T) {
-	// 每秒 0.0001 个令牌、初始 1 个：第二次上传必定被拒。
+	// 备份每秒 0.0001 个令牌、初始 1 个：第二次备份必定被拒。
 	h := newHarness(t, map[string]string{
 		"ZHIXIN_UPLOAD_RATE":  "0.0001",
 		"ZHIXIN_UPLOAD_BURST": "1",
@@ -1160,9 +1160,12 @@ func TestUploadRateLimitReturns429(t *testing.T) {
 		t.Fatalf("first backup: %d", resp.StatusCode)
 	}
 
-	// Backups and attachments share one per-account bucket.
+	// 附件有独立的请求限流，备份耗尽后仍可上传。
 	body := []byte("attachment")
-	resp := h.do("PUT", "/v1/blobs/"+blobSHA(body), token, bytes.NewReader(body), nil)
+	if resp := h.do("PUT", "/v1/blobs/"+blobSHA(body), token, bytes.NewReader(body), nil); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("independent attachment upload: %d", resp.StatusCode)
+	}
+	resp := upload(h, token, []byte("second"), ClientSchemaVersion)
 	var p problem
 	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
 		t.Fatalf("decode: %v", err)

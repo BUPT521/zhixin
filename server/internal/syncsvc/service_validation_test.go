@@ -2,6 +2,7 @@ package syncsvc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -757,5 +758,40 @@ func TestServicePruneLoopRunsImmediatelyAndStops(t *testing.T) {
 	defer st.mu.Unlock()
 	if st.expiredRuns != 1 {
 		t.Fatalf("启动时应清理一次，得到 %d 次", st.expiredRuns)
+	}
+}
+
+func TestValidateBatchByteEstimateAndLimit(t *testing.T) {
+	now := time.Date(2026, 12, 20, 8, 0, 0, 123456789, time.UTC)
+	deleted := now.Add(time.Minute)
+	cases := []struct {
+		name string
+		raw  api.SyncRowInput
+	}{
+		{"活跃行", api.SyncRowInput{TableName: api.Tag, RowId: "g1", UpdatedAt: now, Payload: rawPayload(`{"id":"g1","title":"线代"}`)}},
+		{"无载荷墓碑", api.SyncRowInput{TableName: api.Memory, RowId: "m1", UpdatedAt: now, DeletedAt: &deleted}},
+		{"带被丢弃载荷墓碑", api.SyncRowInput{TableName: api.Memory, RowId: "m2", UpdatedAt: now, DeletedAt: &deleted, Payload: rawPayload(`{"id":"m2"}`)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := validateRowInputAt(tc.raw, now)
+			if err != nil {
+				t.Fatalf("校验失败：%v", err)
+			}
+			marshaled, err := json.Marshal(tc.raw)
+			if err != nil {
+				t.Fatalf("序列化失败：%v", err)
+			}
+			got := rowInputBytes(tc.raw, parsed)
+			if got != int64(len(marshaled)) {
+				t.Fatalf("估算字节数 %d 与 json.Marshal 长度 %d 不符", got, len(marshaled))
+			}
+			if _, err := validateBatch([]api.SyncRowInput{tc.raw}, got, now); err != nil {
+				t.Fatalf("恰好等于上限应通过：%v", err)
+			}
+			if _, err := validateBatch([]api.SyncRowInput{tc.raw}, got-1, now); !errors.Is(err, ErrPushTooLarge) {
+				t.Fatalf("超出 1 字节应返回 ErrPushTooLarge，得到 %v", err)
+			}
+		})
 	}
 }

@@ -75,22 +75,26 @@ class AttachmentColumns {
     }
   }
 
+  static bool _isImageColumn(String name) =>
+      name == 'image_hash' || name == 'image_hashes_json';
+
   Future<Set<String>> scan(
     RawExecutor db, {
     DateTime? retainedAt,
     bool includeDeleted = false,
     bool imagesOnly = false,
   }) async {
+    if (imagesOnly) {
+      return (await scanWithImages(
+        db,
+        retainedAt: retainedAt,
+        includeDeleted: includeDeleted,
+      )).images;
+    }
     final refs = <String>{};
     for (final entry in _columns.entries) {
       final table = entry.key;
-      final columns = imagesOnly
-          ? entry.value
-                .where(
-                  (name) => name == 'image_hash' || name == 'image_hashes_json',
-                )
-                .toList()
-          : entry.value;
+      final columns = entry.value;
       if (columns.isEmpty) continue;
       final condition = retainedAt == null
           ? (
@@ -116,6 +120,62 @@ class AttachmentColumns {
       }
     }
     return refs;
+  }
+
+  /// 一次扫表同时收集全部引用与图片引用，避免附件下载前重复读库。
+  Future<({Set<String> all, Set<String> images})> scanWithImages(
+    RawExecutor db, {
+    DateTime? retainedAt,
+    bool includeDeleted = false,
+    Set<String>? only,
+  }) async {
+    final all = <String>{};
+    final images = <String>{};
+    for (final entry in _columns.entries) {
+      final table = entry.key;
+      final columns = entry.value;
+      if (columns.isEmpty) continue;
+      final imageColumns = columns.where(_isImageColumn).toList();
+      final condition = retainedAt == null
+          ? (
+              sql: includeDeleted ? '1' : 'deleted_at IS NULL',
+              args: const <Object?>[],
+            )
+          : retainedAttachmentRowCondition(table, retainedAt);
+      final present = columns
+          .map((name) {
+            final column = quoteSqlName(name);
+            return "$column IS NOT NULL AND $column != ''";
+          })
+          .join(' OR ');
+      final matches = columns
+          .map((name) {
+            final column = quoteSqlName(name);
+            return name.endsWith('_hash')
+                ? '$column IN (SELECT value FROM json_each(?))'
+                : "EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid($column) THEN $column ELSE '[]' END) WHERE trim(value) IN (SELECT value FROM json_each(?)))";
+          })
+          .join(' OR ');
+      final rows = await selectRows(
+        db,
+        table,
+        columns: columns,
+        where:
+            '($present) AND ${condition.sql}${only == null ? "" : " AND ($matches)"}',
+        whereArgs: [
+          ...condition.args,
+          if (only != null)
+            ...List.filled(columns.length, jsonEncode(only.toList())),
+        ],
+      );
+      for (final row in rows) {
+        all.addAll(values(columns, row));
+        if (imageColumns.isNotEmpty) {
+          images.addAll(values(imageColumns, row));
+        }
+      }
+    }
+    return (all: all, images: images);
   }
 }
 

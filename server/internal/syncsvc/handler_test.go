@@ -25,6 +25,9 @@ type syncAPI struct {
 	api.ServerInterface
 }
 
+func (a syncAPI) GetV2SyncEvents(w http.ResponseWriter, r *http.Request, params api.GetV2SyncEventsParams) {
+	a.sync.Events(w, r, params.XSchemaVersion)
+}
 func (a syncAPI) GetV2SyncState(w http.ResponseWriter, r *http.Request, params api.GetV2SyncStateParams) {
 	a.sync.State(w, r, params)
 }

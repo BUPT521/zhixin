@@ -37,24 +37,39 @@ func temporaryUploadBudget(budget *semaphore.Weighted, backupBytes, attachmentBy
 	}
 }
 
+type uploadLimiters struct {
+	regular  *httpx.Limiter
+	syncPush *httpx.Limiter
+	blobs    *httpx.Limiter
+	chunks   *httpx.Limiter
+}
+
 // uploadLimit 在鉴权后按账号限制备份、附件与同步提交的写入频率。
 //
 // 判断用 r.Pattern 而不是路径前缀：生成代码把注册模式写进 r.Pattern，编码路径
 // 与尾斜杠不会绕开；按账号计则要求鉴权已经先跑过。限流在云端写入互斥之外，
 // 未验证账号的 403 与清除期间的 409 同样消耗额度，因此这两种拒绝不能反复重试。
 func uploadLimit(limiter *httpx.Limiter) api.MiddlewareFunc {
-	return uploadLimitsByOperation(limiter, limiter, limiter)
+	return uploadLimitsByOperation(uploadLimiters{
+		regular:  limiter,
+		syncPush: limiter,
+		blobs:    limiter,
+		chunks:   limiter,
+	})
 }
 
-func uploadLimitsByOperation(regular, chunks, rebuild *httpx.Limiter) api.MiddlewareFunc {
+func uploadLimitsByOperation(limits uploadLimiters) api.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			limiter := regular
+			// 默认保守桶覆盖整库备份上传、单步重基线以及分块重建会话的创建与提交。
+			limiter := limits.regular
 			switch r.Pattern {
+			case "POST /v2/sync/push", "POST /v2/sync/rebaseline/{session_id}/chunk":
+				limiter = limits.syncPush
+			case "PUT /v1/blobs/{sha256}", "POST /v1/blobs/uploads":
+				limiter = limits.blobs
 			case "PATCH /v1/blobs/uploads/{upload_id}":
-				limiter = chunks
-			case "POST /v2/sync/rebaseline/start", "POST /v2/sync/rebaseline/{session_id}/commit":
-				limiter = rebuild
+				limiter = limits.chunks
 			}
 			if limiter == nil || !routepolicy.IsUpload(r.Pattern) {
 				next.ServeHTTP(w, r)

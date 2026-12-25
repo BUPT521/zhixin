@@ -17,10 +17,12 @@ import (
 
 // Handler exposes /v2/sync/* and /v1/sync/devices.
 type Handler struct {
-	svc      *Service
-	log      *slog.Logger
-	maxBytes int64
-	metrics  *metrics.Registry
+	svc        *Service
+	stopEvents <-chan struct{}
+	eventAuth  *auth.Service
+	log        *slog.Logger
+	maxBytes   int64
+	metrics    *metrics.Registry
 }
 
 func NewHandler(svc *Service, log *slog.Logger, maxBytes int64) *Handler {
@@ -167,7 +169,8 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 		httpx.WriteInternal(w, r, h.log, err)
 		return
 	}
-	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok {
+	// 多页拉取的中间页不写设备名册，避免反复锁定 sync_account。
+	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok && (!page.HasMore || gen == 0 || page.ResetRequired) {
 		recordSeq := pos
 		if gen == 0 || page.ResetRequired {
 			recordSeq = 0

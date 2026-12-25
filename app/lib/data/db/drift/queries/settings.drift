@@ -93,6 +93,19 @@ deleteMetadata:
 DELETE FROM app_meta
 WHERE "key" = :metaKey;
 
+pendingSyncKeys:
+SELECT o.table_name, o.row_id FROM sync_outbox AS o
+JOIN json_each(:pairs) AS pair ON o.table_name = json_extract(pair.value, '$[0]')
+  AND o.row_id = json_extract(pair.value, '$[1]');
+
+removeSyncKeys:
+DELETE FROM sync_outbox WHERE table_name = :targetTable AND row_id IN (SELECT value FROM json_each(:ids));
+
+queueSyncAssets:
+INSERT INTO app_meta ("key", "value", updated_at)
+SELECT 'sync_asset_' || files.value, files.value, :stamp FROM json_each(:hashes) AS files WHERE true
+ON CONFLICT ("key") DO UPDATE SET "value" = excluded."value", updated_at = excluded.updated_at;
+
 pendingSyncAssets:
 SELECT "value" FROM app_meta WHERE "key" GLOB 'sync_asset_*' ORDER BY updated_at, "key";
 

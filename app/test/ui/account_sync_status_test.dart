@@ -124,6 +124,11 @@ void main() {
       () => scope!.accountServices.sync.syncNow(confirmBaseline: true),
     );
 
+    await tester.runAsync(() async {
+      server.putSyncedTag(
+        (await scope!.accountServices.account.snapshot()).session!.userId,
+      );
+    });
     server.onPull = () => Future<void>.error(Exception('网络中断'));
     await openMinePage(tester);
     await waitFor(tester, find.text('立即同步'), rounds: 150);
@@ -148,7 +153,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('附件显示当前文件的实际进度，未知长度不估算百分比', () {
+  test('附件显示本轮累计传输进度，未知长度不估算百分比', () {
     const half = SyncProgress(
       SyncPhase.downloading,
       completed: 1,
@@ -192,6 +197,9 @@ void main() {
     });
     await tester.runAsync(() async {
       gate = Completer<void>.sync();
+      server.putSyncedTag(
+        (await scope!.accountServices.account.snapshot()).session!.userId,
+      );
       server.onPull = () => gate.future;
       running = scope!.accountServices.sync.syncNow();
     });

@@ -42,6 +42,8 @@ const (
 	BackupObjectPrefix = "backups/"
 	// AttachmentObjectPrefix 是全部附件对象共用的键前缀。
 	AttachmentObjectPrefix = "attachments/"
+	// UploadStagingPrefix 下的键只用于直传，任何正式附件查询均不能读到它们。
+	UploadStagingPrefix = "upload-staging/"
 	// QuarantinePrefix 是对象对账把待删遗留对象移入隔离区时使用的键前缀（Z10）。
 	QuarantinePrefix = "quarantine/"
 )
@@ -145,4 +147,14 @@ type Store interface {
 // end 为负数时读到对象末尾。Info.Size 返回对象完整字节数。
 type RangeReader interface {
 	OpenRange(ctx context.Context, key string, start, end int64) (io.ReadCloser, Info, error)
+}
+
+// Presigner 是可选的本地签名能力：为对象签发短时直连下载地址；ok 为 false
+// 表示未启用直连下载（ADR-0176）。
+type Presigner interface {
+	PresignGet(ctx context.Context, key, contentType string) (url, referer string, ok bool, err error)
+}
+
+type UploadSigner interface {
+	PresignUpload(ctx context.Context, key string, size int64) (url, referer string, err error)
 }

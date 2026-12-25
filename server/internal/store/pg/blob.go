@@ -34,6 +34,7 @@ var (
 	_ blobs.Store            = (*BlobStore)(nil)
 	_ blobs.RowPruner        = (*BlobStore)(nil)
 	_ blobs.ReservationStore = (*BlobStore)(nil)
+	_ blobs.Presigner        = (*BlobStore)(nil)
 )
 
 // Stat 返回附件字节数。存在与否以对象存储为准；索引行由 Reserve 在上传时
@@ -46,16 +47,39 @@ func (b *BlobStore) Stat(ctx context.Context, userID, sha string) (int64, error)
 	return info.Size, nil
 }
 
-// ExistsBatch 一次查询 attachment 索引行，返回给定哈希中这个账号已经存在的集合。
-// 依赖 Z14 第一项对 Release 上下文的修复，确保索引行在时对象字节也已就位。
+// ExistsBatch 对已确认的对象只查询索引。写入对象后、确认索引前中断时，
+// 首次查重按正式键核实并补记，不会将只有预留记录的附件当成已上传。
 func (b *BlobStore) ExistsBatch(ctx context.Context, userID string, shas []string) ([]string, error) {
 	if len(shas) == 0 {
 		return []string{}, nil
 	}
-	return b.store.q.ExistingAttachments(ctx, db.ExistingAttachmentsParams{
+	rows, err := b.store.q.ExistingAttachments(ctx, db.ExistingAttachmentsParams{
 		UserID: userID,
 		Shas:   shas,
 	})
+	if err != nil {
+		return nil, err
+	}
+	found := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if !row.Ready {
+			size, err := b.Stat(ctx, userID, row.Sha256)
+			if errors.Is(err, blobs.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if size != row.Size {
+				continue
+			}
+			if err := b.markReady(ctx, userID, row.Sha256, size); err != nil {
+				return nil, err
+			}
+		}
+		found = append(found, row.Sha256)
+	}
+	return found, nil
 }
 
 func (b *BlobStore) Open(ctx context.Context, userID, sha string) (io.ReadCloser, int64, error) {
@@ -79,12 +103,40 @@ func (b *BlobStore) OpenRange(ctx context.Context, userID, sha string, start, en
 	return rc, info.Size, nil
 }
 
-// Save 只写字节；索引行由 Reserve 事先建立，失败时调用方用 Release 回滚。
+// PresignGet 在本地签发附件的短时直连下载地址；底层对象存储不支持或未启用直连时返回 ok=false。
+func (b *BlobStore) PresignGet(ctx context.Context, userID, sha string) (string, string, bool, error) {
+	presigner, ok := b.store.objects.(objectstore.Presigner)
+	if !ok {
+		return "", "", false, nil
+	}
+	return presigner.PresignGet(ctx, objectstore.AttachmentKey(userID, sha), "application/octet-stream")
+}
+
+// Save 完成对象写入后再确认索引，失败时由调用方回滚预留。
 func (b *BlobStore) Save(ctx context.Context, userID, sha string, size int64, data io.Reader) error {
-	return b.store.objects.Put(ctx, objectstore.AttachmentKey(userID, sha), data, objectstore.Info{
+	if err := b.store.objects.Put(ctx, objectstore.AttachmentKey(userID, sha), data, objectstore.Info{
 		Size:        size,
 		ContentType: "application/octet-stream",
-	})
+	}); err != nil {
+		return err
+	}
+	return b.markReady(ctx, userID, sha, size)
+}
+
+func (b *BlobStore) markReady(ctx context.Context, userID, sha string, size int64) error {
+	n, err := b.store.q.MarkAttachmentReady(ctx, db.MarkAttachmentReadyParams{UserID: userID, Sha256: sha, Size: size})
+	if err == nil && n == 0 {
+		return errors.New("pg: 附件预留已失效")
+	}
+	return err
+}
+
+// SaveVerifiedCopy 只接受服务端已经校验的私有副本，上传凭证不能改写此键。
+func (b *BlobStore) SaveVerifiedCopy(ctx context.Context, userID, sha string, size int64, source string) error {
+	if err := b.store.objects.Copy(ctx, source, objectstore.AttachmentKey(userID, sha)); err != nil {
+		return err
+	}
+	return b.markReady(ctx, userID, sha, size)
 }
 
 // Reserve 在一个事务里锁住账号行，再求和与写入索引。

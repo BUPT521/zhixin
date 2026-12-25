@@ -286,7 +286,8 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 同步写接口的请求体上限用按语义命名的常量，不再用 16*MaxJSONBytes 另写一个
 	// 表达式：后者默认恰好等于 16 MiB，调整 MaxJSONBytes 之后请求体上限与推送上限
 	// 会给出不同结论（S27）。
-	syncHandler := syncsvc.NewHandler(syncSvc, log, syncsvc.MaxRequestBytes).SetMetrics(st.Metrics)
+	syncHandler := syncsvc.NewHandler(syncSvc, log, syncsvc.MaxRequestBytes).
+		SetMetrics(st.Metrics).SetEventStream(ctx.Done(), authSvc)
 
 	// 备份的元数据与字节分两步写，中断会留下没有元数据的对象：按周期对账一次，
 	// 删掉库里查不到、且写于一小时之前的遗留字节移入隔离区（ADR-0037、Z10）。
@@ -327,6 +328,33 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	blobUploads := blobs.NewUploadManager(st.Blobs, blobSvc, cfg.UploadTempBudgetBytes, log)
 	blobHandler := blobs.NewHandler(st.Blobs, blobSvc, log)
 	blobHandler.SetUploads(blobUploads)
+	directBudget := func(direction string, limit, global int64) blobs.DownloadBudget {
+		return func(ctx context.Context, userID string, size int64) (int64, bool, error) {
+			day := time.Now().UTC().Truncate(24 * time.Hour)
+			retry := max(1, day.Add(24*time.Hour).Unix()-time.Now().Unix())
+			if size > min(limit, global) {
+				return retry, false, nil
+			}
+			allowed, err := st.Transfers.ReserveTransfer(ctx, userID, direction, day, size, limit, global)
+			if err != nil {
+				return 0, false, err
+			}
+			if !allowed {
+				return retry, false, nil
+			}
+			return 0, true, nil
+		}
+	}
+	if presigner, ok := st.Blobs.(blobs.Presigner); ok && cfg.S3.PublicEndpoint != "" {
+		blobHandler.SetDirectDownload(presigner, directBudget("download", cfg.TransferDownloadBytes, cfg.TransferDownloadGlobalBytes))
+	}
+	if cfg.S3.DirectUpload {
+		signer, ok := st.Objects.(objectstore.UploadSigner)
+		if !ok {
+			return nil, nil, errors.New("direct upload requires object store signing support")
+		}
+		blobUploads.SetDirectUpload(signer, directBudget("upload", cfg.TransferUploadBytes, cfg.TransferUploadGlobalBytes))
+	}
 	authSvc.SetAccountDataDeleter(func(ctx context.Context, userID string) error {
 		blobUploads.PurgeUser(userID)
 		if st.DeleteAccount == nil {
@@ -339,7 +367,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 	// 期间写请求的 409 由进程内的 cloudOperations 中间件保证（审查 9.3 的 V10）。
 	// 管理后台注销账号与清除共用同一个对象：两条路径都按前缀删对象存储里的字节，
 	// 都要独占这个账号的云端写入。
-	purgeSvc := cloudpurge.New(st.Backups, st.Sync, st.Blobs, st.Objects)
+	purgeSvc := cloudpurge.New(st.Backups, syncSvc, st.Blobs, st.Objects)
 	cloudOps := newCloudOperations(cfg.DatabaseURL != "")
 	purgeHandler := cloudpurge.NewHandler(purgeSvc, log)
 
@@ -435,7 +463,12 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 				UploadGlobalBytes: cfg.TransferUploadGlobalBytes, DownloadGlobalBytes: cfg.TransferDownloadGlobalBytes,
 				PerAccount: cfg.TransferPerAccount, PerIP: cfg.TransferPerIP, Global: cfg.TransferGlobal, RateLimitKeys: cfg.RateLimitKeys,
 			}, clientHost),
-			uploadLimitsByOperation(uploadLimits, newLimiter(16, 64, cfg.RateLimitKeys), newLimiter(0.5, 5, cfg.RateLimitKeys)),
+			uploadLimitsByOperation(uploadLimiters{
+				regular:  uploadLimits,
+				syncPush: newLimiter(8, 32, cfg.RateLimitKeys),
+				blobs:    newLimiter(4, 16, cfg.RateLimitKeys),
+				chunks:   newLimiter(16, 64, cfg.RateLimitKeys),
+			}),
 			func(next http.Handler) http.Handler {
 				account := accountGuard(next)
 				management := adminGuard(next)

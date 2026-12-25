@@ -111,7 +111,7 @@ void main() {
     final attempts = <String>[];
     server.onBlobDownload = (hash) async {
       attempts.add(hash);
-      // 两个下载任务必须先处理完至少一个 404，才能领取第三件。
+      // 前两件 404 不重试，第三件的 503 应单独重试两次。
       if (attempts.length < 3) {
         throw const ServerProblem(code: 'not_found', status: 404);
       }
@@ -121,7 +121,8 @@ void main() {
       sync.syncNow(),
       throwsA(isA<ServerProblem>().having((e) => e.status, 'status', 503)),
     );
-    expect(attempts, unorderedEquals(blobs.keys));
+    expect(attempts.take(3), unorderedEquals(blobs.keys));
+    expect(attempts.skip(3), [attempts[2], attempts[2]]);
     expect(await sync.repo.pendingAssets(), blobs.keys.toSet());
 
     server.onBlobDownload = null;

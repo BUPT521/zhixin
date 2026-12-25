@@ -44,7 +44,7 @@ go tool sqlc generate
 
 | 表 | 用途 | 关键列与约束 |
 |---|---|---|
-| `attachment` | 附件索引，按账号与内容哈希去重，用于账号附件总量配额 | `user_id` 外键级联删除，`sha256`、`size`、`created_at`、`probe_at`、`generation`（单调递增正整数代次，用于区分并发重传续期、失败回滚与孤儿回收），主键 `(user_id, sha256)`；对象字节仍在 `attachments/<账号>/<sha256>`，删号时按前缀清理；行上不保存回收标记，未引用回收按 `sync_row_asset` 判断，见[附件与备份的字节](#附件与备份的字节) |
+| `attachment` | 附件索引，按账号与内容哈希去重，用于账号附件总量配额 | `ready` 表示对象已就绪，默认假，`user_id` 外键级联删除，`sha256`、`size`、`created_at`、`probe_at`、`generation`（单调递增正整数代次，用于区分并发重传续期、失败回滚与孤儿回收），主键 `(user_id, sha256)`；对象字节仍在 `attachments/<账号>/<sha256>`，删号时按前缀清理；行上不保存回收标记，未引用回收按 `sync_row_asset` 判断，见[附件与备份的字节](#附件与备份的字节) |
 | `session_refresh_used` | 已用刷新令牌的摘要与重试宽限，支撑轮换与 60 秒宽限 | `token_hash` 主键，`session_id` 与 `user_id` 外键级联删除，`request_id`，`rotated_at`、`grace_until` 与本次轮换发出的刷新令牌摘要；重放不带匹配 `request_id` 或超出宽限时撤销该账号全部会话与模型代理密钥并记录安全事件 |
 
 与这两张表相关的现行索引是 `session(user_id, created_at DESC)` 与 `session_refresh_used(session_id)`。字段与索引以 `schema.sql` 为准，本节只用于说明用途，不复制建表语句。
@@ -142,7 +142,7 @@ server/
 - 响应统一带 `X-Content-Type-Options: nosniff` 与 `Cache-Control: no-store`：接口响应里可能出现账号信息与学习数据，禁止浏览器猜测内容类型，也禁止中间层缓存。
 - JSON 请求体拒绝未知字段与多余内容，超过上限返回 413。读取请求体时，相邻两次读到数据之间受 `ZHIXIN_BODY_IDLE_TIMEOUT` 限制，从请求进入读取中间件到读完受 `ZHIXIN_BODY_TOTAL_TIMEOUT` 限制，任一期限到达都会中断读取。请求体的期限只约束读取，SSE 响应仍可继续写入。
 - 请求依次经过请求编号、访问日志、安全响应头、gzip 协商、异常恢复和请求体读取限时，再由路由中间件执行鉴权、上传限流、云端写入互斥、临时文件预算与同步并发检查。401 与 429 均带 `request_id` 并记入访问日志。客户端明确接受 gzip 时，服务端可压缩达到 1024 字节的 JSON 响应。HEAD、SSE、二进制下载、206 分段响应和已有内容编码的响应不再压缩。
-- 上传限流按账号分别计数。整库备份上传、附件单次上传和创建分片会话、同步推送、单步重基线与重建数据块共用 `ZHIXIN_UPLOAD_RATE` 和 `ZHIXIN_UPLOAD_BURST` 配置的额度。附件分片 `PATCH` 每秒补充 16 次、最多累计 64 次，足以连续上传一份 512 MiB 的附件。重建会话的创建与提交共用另一份额度，每秒补充 0.5 次、最多累计 5 次。鉴权失败的 401 不占用账号额度，未验证账号的 403 与清除期间的 409 仍会计数。
+- 上传限流按账号分别计数。整库备份上传、单步重基线以及重建会话的创建与提交共用 `ZHIXIN_UPLOAD_RATE` 与 `ZHIXIN_UPLOAD_BURST` 配置的额度（默认每秒补充 0.5 次、最多累计 5 次）。同步推送与重建数据块共用独立额度，每秒补充 8 次、最多累计 32 次。附件单次上传与创建分片会话共用另一份独立额度，每秒补充 4 次、最多累计 16 次，以容纳最多 4 路并发附件上传。附件分片 `PATCH` 每秒补充 16 次、最多累计 64 次，足以连续上传一份 512 MiB 的附件。鉴权失败的 401 不占用账号额度，未验证账号的 403 与清除期间的 409 仍会计数。
 - 鉴权默认要求 Bearer：中间件按路由模式 `r.Pattern` 判断，只有契约里标了 `security: []` 的操作公开，即存活与就绪检查、注册、登录、刷新令牌、找回密码与重设密码、发布清单、反馈与匿名活跃上报，其余一律要求访问令牌。Bearer 的凭据以 `zx_` 开头、共 39 个字符且末尾校验码对得上时按模型代理密钥校验，只接受 `/v1/open` 下的模型接口，访问 `/v1/llm` 等其余受保护路由回 403 `key_scope_denied`（[ADR-0063](../docs/adr/0063-模型代理接入密钥.md)、[ADR-0156](../docs/adr/0156-服务端瘦身、两扇门与开放门纯付费及隐私同版修订.md)）。公开操作表集中在一处（`internal/routepolicy`），内容与契约的 `security: []` 对齐；增删接口时要改契约，并在同一个 push 里同步这张表。令牌无效返回 401，读取令牌时存储故障走统一的 500 problem，两者都带 `request_id`。
 - 来源地址只信配置的反向代理网段：`ZHIXIN_TRUSTED_PROXIES` 写逗号分隔的 IP 或 CIDR，只有直接对端落在其中时才取 `X-Forwarded-For` 的最后一项作为客户端地址，前面的项由客户端自己写，不可信；没有配置时只看直接对端，客户端自己写这个头也换不到另一个限流桶。IPv6 地址按 /64 归并成同一个桶，因为一台机器可以用同一个 /64 内的不同地址绕过按地址的限流。
 - 登录失败按规范化的登录方式计数，删号、清空云端数据与签发模型代理密钥的密码确认另按账号共用失败预算。两类预算默认每秒补充 0.017 个令牌、最多积存 10 个，用完时返回 429。Argon2id 密码哈希的并发数按 `ZHIXIN_ARGON2_MEMORY_BUDGET_MIB` 除以每次约 64 MiB 计算，等待队列最多容纳并发数的两倍，最多等待 2 秒。队列已满或等待超时返回 429，不计为密码错误。密码摘要只接受 Argon2id `m=65536,t=3,p=4`。
@@ -159,7 +159,7 @@ server/
 
 S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里有一行同步状态（游标 `head` 与世代 `generation`），业务数据按表名与行主键存进 `sync_row`，同一主键只保留最新一行或一条永久墓碑。客户端在本机 `app_meta` 里保存 `sync_last_seq` 与 `sync_generation`，先 `GET /v2/sync/state` 读取 `(head, generation, schema_version, sync_protocol_version)`，再按拓扑顺序 `POST /v2/sync/push` 推送脏行、按游标 `GET /v2/sync/pull` 拉取行与墓碑；整库恢复之后，小库用 `POST /v2/sync/rebaseline` 单步重建云端基线，行数较多时用 `POST /v2/sync/rebaseline/start`、`POST /v2/sync/rebaseline/{session_id}/chunk` 与 `POST /v2/sync/rebaseline/{session_id}/commit` 两阶段分块重建。所有 `/v2/sync/*` 请求、`GET /v1/sync/devices` 和 `POST /v1/backups` 都必须带 `X-Schema-Version: 43`。缺少请求头或版本不符时，服务端在读写前返回 400 `invalid_request`。当版本值与当前结构不符时，响应中含 `extra.reason=schema_mismatch` 和 `extra.schema_version=43`。设备名册走 `GET/PUT /v1/sync/devices`。设计取舍见 [ADR-0125](../docs/adr/0125-行级游标同步v2与云端PDF解析计费边界.md)，字段与错误码以[契约](api/openapi.yaml)为准。
 
-推送（`POST /v2/sync/push`）的请求体是 `generation` 与 `rows`，每行带 `table_name`、`row_id` 与 `updated_at`，删除时带 `deleted_at`、不带 `payload`。服务端核对 `generation` 等于云端 `sync_account.generation`，不一致返回 409 `conflict`，`extra.reason` 写 `generation_mismatch` 并带出云端 `generation` 与 `head`，客户端先拉取对齐再重推。通过校验之后在同一个事务里比较 `max(updated_at, deleted_at)`：时间戳按 UTC 存储，严格晚于已存行的写入整行替换原载荷，并分配新的 `server_seq`，相等或更早的写入跳过，响应里 `applied` 为假、`server_seq` 是已存行的序号，客户端据此判断这条写入在并发冲突中较旧。带 `deleted_at` 的行记为墓碑，`payload` 置空并永久保留，其他设备拉取之后据此删除本地行。单批 1 至 200 行，整次请求至多 16 MiB。单行 `payload` 在接收时和转为 JSONB 后都不得超过 2 MiB，后者按 `payload_bytes` 记录的 UTF-8 文本字节数计算。超过上限时整批回滚，返回 413 `payload_too_large`。账号的活跃行与墓碑按载荷、表名和主键的字节数加每行 128 字节计算，合计超过 256 MiB 时返回 413 `storage_full`。推送与其余云端写入共用账号级的写入速率与同步并发槽，账号没有任何已验证登录方式时返回 403 `contact_unverified`。
+推送（`POST /v2/sync/push`）的请求体是 `generation` 与 `rows`，每行带 `table_name`、`row_id` 与 `updated_at`，删除时带 `deleted_at`、不带 `payload`。服务端核对 `generation` 等于云端 `sync_account.generation`，不一致返回 409 `conflict`，`extra.reason` 写 `generation_mismatch` 并带出云端 `generation` 与 `head`，客户端先拉取对齐再重推。通过校验之后在同一个事务里比较 `max(updated_at, deleted_at)`：时间戳按 UTC 存储，严格晚于已存行的写入整行替换原载荷，并分配新的 `server_seq`，相等或更早的写入跳过，响应里 `applied` 为假、`server_seq` 是已存行的序号，客户端据此判断这条写入在并发冲突中较旧。带 `deleted_at` 的行记为墓碑，`payload` 置空并永久保留，其他设备拉取之后据此删除本地行。单批 1 至 200 行，整次请求至多 16 MiB。单行 `payload` 在接收时和转为 JSONB 后都不得超过 2 MiB，后者按 `payload_bytes` 记录的 UTF-8 文本字节数计算。超过上限时整批回滚，返回 413 `payload_too_large`。账号的活跃行与墓碑按载荷、表名和主键的字节数加每行 128 字节计算，合计超过 256 MiB 时返回 413 `storage_full`。推送与重建数据块共用独立的账号级写入速率，同步请求另受同步并发槽约束，账号没有任何已验证登录方式时返回 403 `contact_unverified`。
 
 拉取（`GET /v2/sync/pull`）按 `(user_id, server_seq)` 游标返回序号大于 `after_seq` 的行，按序号升序，墓碑一并返回。`after_seq` 与 `generation` 默认 0，`limit` 取 1 至 1000、默认 200；响应带 `head`、`generation`、`has_more` 与 `reset_required`。客户端 `generation` 为 0 时按首次拉取处理；大于服务端世代返回 409 `conflict`（`generation_mismatch`）；非 0 且小于服务端世代时，服务端忽略旧游标、从 0 返回全量行并把 `reset_required` 置真；当前客户端收到 `reset_required` 时抛出 `SyncGenerationChanged`（`SyncGenerationCause.resetRequired`）并暂停自动同步，需要按新世代重新对齐，不会自动清空本机同步行。一次拉取的字节受 `ZHIXIN_SYNC_PULL_MAX_BYTES` 约束（默认 4 MiB，下限为 2 MiB 加 512 字节，上限为 32 MiB）。数据库先按行累计字节数，只读取预算内的完整行，后续还有行时返回 `has_more=true`。如果游标后的第一行就超过预算，服务端返回 413 `payload_too_large`，不跳过该行。用户应先核对本机数据是否完整并做好备份，再决定是否重建云端。拉取带 `X-Device-Id` 时把本页起点记入设备名册，`reset_required` 或首次拉取时位置记 0，因此设备位置不沿用旧世代的游标。
 
@@ -177,27 +177,31 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 ## 附件与备份的字节
 
-整库备份通过一次 `POST /v1/backups` 上传客户端导出的完整 zip，服务端只核对 `X-Content-SHA256`、`X-Schema-Version`（必须为 43）与大小，不打开内容。备份记录保存上传时的结构版本，下载时用响应头 `X-Schema-Version` 返回。附件走 `/v1/blobs/{sha256}` 与 `/v1/blobs/exists`，路径里的 `sha256` 就是内容的哈希：`PUT` 把请求体写到临时文件并计算哈希，与路径一致才保存，`POST /v1/blobs/exists` 一次接受最多 1000 个哈希（请求体不超过 128 KiB）并从 `attachment` 索引返回当前账号已存在的子集，供客户端在同步上传前替代逐个 `HEAD` 检查，单条 `HEAD` 仍保留给单对象检查，`GET` 取回原始字节，客户端拉取时每批最多 8 个或 4 MiB 分批落库。两者都按账号隔离，键分别是 `backups/<账号>/<id>.zip` 与 `attachments/<账号>/<sha256>`，删除账号时按前缀清理；附件在同一个账号里按内容去重，不同账号之间不共享对象，因此 `HEAD` 与批量存在查询都不会泄露别的账号有没有传过同样的内容。
+整库备份通过一次 `POST /v1/backups` 上传客户端导出的完整 zip，服务端只核对 `X-Content-SHA256`、`X-Schema-Version`（必须为 43）与大小，不打开内容。备份记录保存上传时的结构版本，下载时用响应头 `X-Schema-Version` 返回。附件走 `/v1/blobs/{sha256}` 与 `/v1/blobs/exists`，路径里的 `sha256` 就是内容的哈希：`PUT` 把请求体写到临时文件并计算哈希，与路径一致才保存，`POST /v1/blobs/exists` 一次接受最多 1000 个哈希（请求体不超过 128 KiB）并从 `attachment` 索引返回当前账号已存在的子集，供客户端在同步上传前替代逐个 `HEAD` 检查，单条 `HEAD` 仍保留给单对象检查，`GET` 取回原始字节，客户端只为即将下载的至多四份附件批量申请签名。两者都按账号隔离，键分别是 `backups/<账号>/<id>.zip` 与 `attachments/<账号>/<sha256>`，删除账号时按前缀清理；附件在同一个账号里按内容去重，不同账号之间不共享对象，因此 `HEAD` 与批量存在查询都不会泄露别的账号有没有传过同样的内容。
 
-客户端对不超过 16 MiB 的附件直接使用 `PUT`，更大的附件先调用 `POST /v1/blobs/uploads`。同一账号并发提交相同的 SHA-256 与大小时共用会话，已有对象直接返回 `exists=true`。客户端从返回的偏移量起依次用 `PATCH /v1/blobs/uploads/{upload_id}` 发送每片至多 8 MiB 的数据，最后一片写完后服务端核对整份文件的哈希再保存。空分片返回 400，偏移量不符返回 409 并在 `Upload-Offset` 中给出当前进度。会话空闲 30 分钟或创建满 2 小时即失效，只有实际追加字节才延长空闲期限。每个账号至多保留两个会话，超出返回 429，整个实例最多保留 128 个，超出返回 503。
+客户端对不超过 16 MiB 的附件直接使用 `PUT`，更大的附件先调用 `POST /v1/blobs/uploads`。同一账号并发提交相同的 SHA-256 与大小时共用会话，已有对象直接返回 `exists=true`。客户端从返回的偏移量起依次用 `PATCH /v1/blobs/uploads/{upload_id}` 发送每片至多 8 MiB 的数据，最后一片写完后服务端核对整份文件的哈希再保存。未传完时空分片返回 400，字节已收齐时空分片可重试提交，偏移量不符返回 409 并在 `Upload-Offset` 中给出当前进度。会话空闲 30 分钟或创建满 2 小时即失效，只有实际追加字节才延长空闲期限。每个账号至多保留两个会话，超出返回 429，整个实例最多保留 128 个，超出返回 503。
 
-附件和备份下载均经 `zhixin-api`，响应带 `Accept-Ranges: bytes` 和以 SHA-256 生成的 `ETag`。客户端遇到传输中断时，按已写入的字节数和原 `ETag` 发送 `Range` 与 `If-Range`，最多续传两次。服务端只支持单个字节区间，匹配时返回 206 与 `Content-Range`，无效或无法满足的字节区间返回 416。`If-Range` 不匹配时返回 200 和完整文件，客户端从头写入，下载完成后校验完整文件的 SHA-256。
+启用直传后，客户端在创建大附件会话时请求 `direct=true`，按返回的签名地址和固定长度 PUT 整份文件，再用空 PATCH 确认。服务端只发布已核对长度与哈希的私有副本。直传 PUT 未完成时需要重传整份文件，已保存完整对象但回执丢失时可以只补确认。
+
+开启直连下载时，`POST /v1/blobs/downloads` 每次接受一至四个哈希，单份附件也可用 `GET /v1/blobs/{sha256}?direct=1` 取得 307 跳转。签发时按完整大小预留额度，原票据有效时重签不重复扣量（[ADR-0177](../docs/adr/0177-前台同步通知与附件传输恢复.md)）。前台设备可订阅 `GET /v2/sync/events`，认证后由服务端推送世代和游标，单账号最多八条连接，实例最多 1024 条，连接每 15 秒保活，五分钟后重连。
+
+备份和未启用直连的附件经 `zhixin-api` 下载，响应带 `Accept-Ranges: bytes` 和以 SHA-256 生成的 `ETag`。客户端遇到传输中断时，按已写入的字节数和原 `ETag` 发送 `Range` 与 `If-Range`，最多续传两次。服务端只支持单个字节区间，匹配时返回 206 与 `Content-Range`，无效或无法满足的字节区间返回 416。`If-Range` 不匹配时返回 200 和完整文件，客户端从头写入，下载完成后校验完整文件的 SHA-256。
 
 未引用附件的回收由服务端每天扫描一次（[ADR-0125](../docs/adr/0125-行级游标同步v2与云端PDF解析计费边界.md)）：创建时间早于 `ZHIXIN_ATTACHMENT_ORPHAN_GRACE`（默认 24 小时）且没有被任何活跃 `sync_row` 引用的附件，连同索引行与对象存储字节一起删除，账号总量配额随之释放。服务端只读取顶层以 `_hash` 结尾的单个哈希与以 `_hashes_json` 结尾的数组，按完整的小写 SHA-256 值去重。墓碑和空载荷不保留引用。扫描按创建时间取一批最多 500 条，回收之前在同一行锁内复核引用与宽限期，避免与并发推送互相干扰。
 
-设置了 `ZHIXIN_S3_ENDPOINT` 时用 S3 兼容存储，没设时写到 `ZHIXIN_BLOB_DIR`。第一套实例与桶在同一个地域，生产配置用内网端点 `oss-cn-beijing-internal.aliyuncs.com`，服务端到对象存储的流量不占公网带宽、也不产生外网流出费用；本机联调与跨地域的实例用公网端点，取舍与实测见[运维手册](运维手册.md#417-对象存储走内网端点)。上传的请求体先落到系统临时目录再入库，单份备份与附件的默认上限分别为 1 GiB 和 512 MiB，整包备份与单次附件上传在读取请求体之前按单次上限预留临时空间，分片上传逐片预留并累计已暂存的字节，三者共用同一进程的 4 GiB 默认预算，预算不足时返回 503 `unavailable`。实例要求至少一种登录方式已经确认之后才接受同步、备份和附件写入，没有任何已验证方式时返回 403 `contact_unverified`。下载直连对象存储的计划与实测见 [ADR-0016](../docs/adr/0016-对象存储与附件接口.md)。设置了 `ZHIXIN_S3_REFERER` 时每个发往对象存储的请求都带上这个 Referer，bucket 的防盗链白名单因此只需要放站点域名；SDK 调用带 `Authorization` 本来就不受 Referer 校验，统一带上是为了换成预签名、STS 这类不带 `Authorization` 的路径时行为不变。
+设置了 `ZHIXIN_S3_ENDPOINT` 时用 S3 兼容存储，没设时写到 `ZHIXIN_BLOB_DIR`。第一套实例与桶在同一个地域，生产配置用内网端点 `oss-cn-beijing-internal.aliyuncs.com`，服务端到对象存储的流量不占公网带宽、也不产生外网流出费用；本机联调与跨地域的实例用公网端点，取舍与实测见[运维手册](运维手册.md#417-对象存储走内网端点)。经服务端上传的请求体先落到系统临时目录再入库，单份备份与附件的默认上限分别为 1 GiB 和 512 MiB，整包备份与单次附件上传在读取请求体之前按单次上限预留临时空间，分片上传逐片预留并累计已暂存的字节，三者共用同一进程的 4 GiB 默认预算，预算不足时返回 503 `unavailable`。实例要求至少一种登录方式已经确认之后才接受同步、备份和附件写入，没有任何已验证方式时返回 403 `contact_unverified`。附件直连下载的配置和限制见 [ADR-0176](../docs/adr/0176-附件直连对象存储下载与本机去重落盘.md)。设置了 `ZHIXIN_S3_REFERER` 时每个发往对象存储的请求都带上这个 Referer，bucket 的防盗链白名单因此只需要放站点域名；SDK 调用带 `Authorization` 本来就不受 Referer 校验，统一带上是为了换成预签名、STS 这类不带 `Authorization` 的路径时行为不变。
 
-附件另有账号总量配额。每写入一个新对象之前，服务端按 `attachment` 表核对这个账号已用的字节数加上本次大小是否超过 `ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES`（默认 2 GiB），超过时返回 413 `storage_full`，`extra` 里带 `used_bytes` 与 `limit_bytes`，客户端提示用户清理附件或换一个账号；同一账号重复上传相同内容命中同一个对象与同一行索引，不重复计入总量。配额与用量读的是 `attachment` 索引，每次上传成功时同时写索引行。
+附件另有账号总量配额。每写入一个新对象之前，服务端按 `attachment` 表核对这个账号已用的字节数加上本次大小是否超过 `ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES`（默认 2 GiB），超过时返回 413 `storage_full`，`extra` 里带 `used_bytes` 与 `limit_bytes`，客户端提示用户清理附件或换一个账号；同一账号重复上传相同内容命中同一个对象与同一行索引，不重复计入总量。预留空间先写入索引，保存对象后再确认 `ready`，未确认的索引在查重时须核对正式对象存在且大小一致。
 
 备份上传先写对象，再在同一账号的数据库事务内插入新记录并裁剪超出保留数量的旧记录。事务提交后才删除旧对象，事务回滚时清理新对象。附件上传、回收与对账在同一进程内按对象键互斥，对账隔离前再次核对索引与对象信息，避免误移刚上传的对象。删对象失败或请求被取消时，待删的 id 已经从库里消失，重试拿不到它们，所以服务在 `ZHIXIN_RECONCILE_ENABLED` 为 `1`（默认开启）时按 `ZHIXIN_BACKUP_RECONCILE_INTERVAL`（默认 24 小时）对账一次：在确认账号表或对应索引表非空后，分别列出 `backups/` 与 `attachments/` 下的对象，对 `backup` 与 `attachment` 表里查不到对应行且写于一小时之前的遗留对象，在每前缀单次不超过 100 个且不超过列出对象 5% 的上限内先移入 `quarantine/<日期>/<原键>`，满 7 天后再由对账循环删除并写结构化日志；超过上限时只写警告日志等待人工确认，一小时宽限期内的对象与 `.part-*` 临时文件不会提前移动。
 
-附件上传先预留配额并写入索引，再保存对象。如果进程在两步之间退出，批量查询仍会返回这条索引，客户端就会跳过补传。为此，服务端在同一个对账开关下每六小时核对最多 100 条附件索引，优先检查等待最久的记录。`probe_at` 记录最近一次领取检查任务或重新预留配额的时间，首次检查前按创建时间排序。只有等待超过一小时的记录才会入选。服务端在访问对象存储前就写入领取时间，因此重启后仍能继续轮查，但检查中断的记录也要等到下次轮到时才会重试。
+如果进程在预留配额后、保存对象前退出，未就绪的索引仍会占用账号空间。为了回收这些预留并发现已就绪但原件丢失的附件，服务端在同一个对账开关下每六小时核对最多 100 条附件索引，优先检查等待最久的记录。`probe_at` 记录最近一次领取检查任务或重新预留配额的时间，首次检查前按创建时间排序。只有等待超过一小时的记录才会入选。服务端在访问对象存储前就写入领取时间，因此重启后仍能继续轮查，但检查中断的记录也要等到下次轮到时才会重试。
 
 当本轮不足 20 条、缺失比例超过 5% 或对象存储返回临时错误时，服务端保留整批索引。其余情况下，只有对象存储明确报告缺失且领取时间仍与本轮一致时，服务端才删除索引并释放配额。如果用户在检查期间重新上传同一附件，新的预留时间会使先前的检查结果失效。
 
 ### 每日传输额度
 
-服务端按请求开始时的 UTC 日期，对附件、备份与同步分别累计上传和下载总字节数，同一方向的业务共用额度。服务端读取上传正文与发送下载正文前在 PostgreSQL 同时预留账号和全站额度，分段下载只预留所请求的区间，未知长度上传按窗口预留，正常结束或断线时退还未使用的部分。进程异常退出或退款失败时，剩余预留占用当天额度。计量范围只包括应用层读写的正文，写操作的确认响应、错误响应、请求头、网络协议开销与独立分发的安装包不计入该额度，公网流量按[运维手册](运维手册.md#4171-公网流量与费用控制)另行监控。
+服务端按请求开始时的 UTC 日期，对附件、备份与同步分别累计上传和下载总字节数，同一方向的业务共用额度。服务端读取上传正文与发送下载正文前在 PostgreSQL 同时预留账号和全站额度，分段下载只预留所请求的区间，未知长度上传按窗口预留，正常结束或断线时退还未使用的部分。附件直传或直连下载在签发地址前按完整大小预留额度，无法退还未使用的部分。同一上传会话重签或持有效下载票据重签时不重复预留（[ADR-0177](../docs/adr/0177-前台同步通知与附件传输恢复.md)）。进程异常退出或退款失败时，剩余预留占用当天额度。计量范围只包括应用层读写的正文，写操作的确认响应、错误响应、请求头、网络协议开销与独立分发的安装包不计入该额度，公网流量按[运维手册](运维手册.md#4171-公网流量与费用控制)另行监控。
 
 两个方向分别限制并发，同一账号每秒补充 32 次请求、突发 128 次，同一来源每秒补充 128 次、突发 512 次，已有上传限频仍同时生效。请求超过限制时返回 429，客户端按 `Retry-After` 等待。当天剩余额度不足以预留本次传输时，服务端返回 `extra.reason=transfer_daily_limit` 和传输方向，客户端停止本轮自动重试。数据库无法预留时返回 503。设计依据见 [ADR-0173](../docs/adr/0173-每日传输额度与提供方成本预算.md)。
 
@@ -546,6 +550,10 @@ ORDER BY f.first_day;
 | `ZHIXIN_S3_SECRET_KEY` | 空 | 对象存储的 secret key，设置了 endpoint 时必填 |
 | `ZHIXIN_S3_REGION` | 空 | 对象存储的 region，MinIO 一般留空 |
 | `ZHIXIN_S3_USE_SSL` | `1` | 只有回环地址允许设为 `0` |
+| `ZHIXIN_S3_PUBLIC_ENDPOINT` | 空 | 可选，用于本地签发客户端直连 URL 的公网 `host[:port]`（不带协议）；留空时由服务端转发附件字节（[ADR-0176](../docs/adr/0176-附件直连对象存储下载与本机去重落盘.md)） |
+| `ZHIXIN_S3_DIRECT_UPLOAD` | `0` | 设置为 `1` 后允许直传大附件，须配置公网端点与区域，暂存区权限和升级步骤见[运维手册](运维手册.md) |
+| `ZHIXIN_S3_PUBLIC_USE_SSL` | 同 `ZHIXIN_S3_USE_SSL` | 直连 URL 的协议开关；非回环地址必须为 `1` |
+| `ZHIXIN_S3_PRESIGN_TTL` | `5m` | 直连 URL 的有效期，配置公网端点时须介于 `30s` 与 `15m` 之间 |
 | `ZHIXIN_S3_REFERER` | 空 | 发往对象存储的每个请求都带这个 Referer；bucket 的防盗链白名单只放站点域名时填它 |
 | `ZHIXIN_APPLY_SCHEMA` | `0` | 设为 `1` 时启动按 `schema.sql` 建表，用于空库 |
 | `ZHIXIN_TIMEZONE` | `Asia/Shanghai` | 额度按这个时区的自然日计 |
@@ -627,7 +635,7 @@ ORDER BY f.first_day;
 | `ZHIXIN_DAILY_DOWNLOAD_BYTES` | `5368709120` | 单账号每日下载 5 GiB |
 | `ZHIXIN_GLOBAL_DAILY_UPLOAD_BYTES` | `68719476736` | 全站每日上传 64 GiB |
 | `ZHIXIN_GLOBAL_DAILY_DOWNLOAD_BYTES` | `25769803776` | 全站每日下载 24 GiB |
-| `ZHIXIN_TRANSFER_PER_ACCOUNT` | `2` | 单账号每个方向同时传输数 |
+| `ZHIXIN_TRANSFER_PER_ACCOUNT` | `4` | 单账号每个方向同时传输数 |
 | `ZHIXIN_TRANSFER_PER_IP` | `16` | 单来源每个方向同时传输数 |
 | `ZHIXIN_TRANSFER_GLOBAL` | `64` | 单进程每个方向同时传输数 |
 | `ZHIXIN_LLM_PROVIDER_DAILY_MICRO_YUAN` | `64000000` | 模型、嵌入和 PDF 共用的免费与付费成本预算，默认每日 64 元，按预估费用预留 |

@@ -3,6 +3,7 @@ package pg
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
 	"strings"
 	"testing"
@@ -12,6 +13,56 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/blobs"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
 )
+
+//go:embed upgrade_attachment_ready.sql
+var upgradeAttachmentReady string
+
+func TestAttachmentReadyBeforeAndAfterUpgrade(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "ready@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	bs := NewBlobStore(st)
+	has := strings.Repeat("a", 64)
+	pending := strings.Repeat("b", 64)
+	shas := []string{has, pending}
+	for _, sha := range shas {
+		if _, err := bs.Reserve(ctx, "u1", sha, 4, 8); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found, err := bs.ExistsBatch(ctx, "u1", shas); err != nil || len(found) != 0 {
+		t.Fatalf("uncommitted objects: %v %v", found, err)
+	}
+	if err := bs.Save(ctx, "u1", has, 4, strings.NewReader("data")); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		if found, err := bs.ExistsBatch(ctx, "u1", shas); err != nil || len(found) != 1 || found[0] != has {
+			t.Fatalf("expected one committed object: %v %v", found, err)
+		}
+		var n int
+		if err := st.pool.QueryRow(ctx, "SELECT count(*) FROM attachment WHERE ready").Scan(&n); err != nil || n != 1 {
+			t.Fatalf("ready count: %d %v", n, err)
+		}
+	}
+	check()
+	if _, err := st.pool.Exec(ctx, "ALTER TABLE attachment DROP COLUMN ready"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CheckSchema(ctx); err == nil {
+		t.Fatal("old database accepted")
+	}
+	if _, err := st.pool.Exec(ctx, upgradeAttachmentReady); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CheckSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
 
 // TestPostgresBlobListAllKeys 核对附件索引的 ListAllKeys 把每行拼成与对象存储
 // 一致的对象键，供备份对账比对 attachments/ 下的对象：多个账号都在，没有索引

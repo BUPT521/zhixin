@@ -490,6 +490,7 @@ CREATE TABLE attachment (
   user_id      TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   sha256       TEXT NOT NULL,
   size         BIGINT NOT NULL CHECK (size >= 0),
+  ready        BOOLEAN NOT NULL DEFAULT false,
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   probe_at     TIMESTAMPTZ,
   generation   BIGINT NOT NULL DEFAULT 1 CHECK (generation > 0),

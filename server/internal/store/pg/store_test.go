@@ -977,11 +977,11 @@ func TestPostgresSyncV2SequenceLWWRebaselineAndOrphans(t *testing.T) {
 	shaLive := strings.Repeat("a", 64)
 	shaDead := strings.Repeat("b", 64)
 	for _, sha := range []string{shaLive, shaDead} {
-		if err := bs.Save(ctx, "u1", sha, 1, bytes.NewReader([]byte("x"))); err != nil {
-			t.Fatalf("save blob: %v", err)
-		}
 		if _, err := bs.Reserve(ctx, "u1", sha, 1, 0); err != nil {
 			t.Fatalf("reserve blob: %v", err)
+		}
+		if err := bs.Save(ctx, "u1", sha, 1, bytes.NewReader([]byte("x"))); err != nil {
+			t.Fatalf("save blob: %v", err)
 		}
 	}
 	if _, err := st.Push(ctx, "u1", 2, []syncsvc.RowInput{
