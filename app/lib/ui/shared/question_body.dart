@@ -58,7 +58,12 @@ class QuestionBody extends StatelessWidget {
       }
       if (kind == QuestionBlockKind.choice) {
         final start = i;
-        while (i + 1 < blocks.length && blocks[i + 1].kind == kind) {
+        while (i + 1 < blocks.length &&
+            blocks[i + 1].kind == kind &&
+            QuestionBlocks.consecutive(
+              blocks[i].marker,
+              blocks[i + 1].marker,
+            )) {
           i++;
         }
         children.add(
@@ -108,13 +113,21 @@ class QuestionContent extends StatelessWidget {
   final String text;
   final TextStyle style;
   final bool rich;
+  // 标识符内部的双下划线和跨行数字不构成填空。
+  static const _line = r'(?<![A-Za-z0-9_])_{2,}(?![A-Za-z0-9_])|＿{2,}';
+  static const _numbered = r'_{2,}[ \t　]*(\d{1,3})[ \t　]*_{2,}';
   static final _blank = RegExp(
-    r'_{2,}(?:\s*\d{1,3}\s*_{2,})?|＿{2,}|（[ \t\u3000]*）|\([ \t\u3000]{2,}\)|【[ \t\u3000]*】',
+    '$_numbered|$_line|'
+    r'（[ \t\u3000]*）|\([ \t\u3000]{2,}\)|【[ \t\u3000]*】',
   );
   // 保留代码、链接和加粗标记，混排时让编号与对应的填空线一起显示。
   static final _mathOrBlank = RegExp(
     r'`[^`]*`|\$\$[\s\S]*?\$\$|\$[^$\n]*\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]'
-    r'|\]\([^)]+\)|_{2,}\s*(\d{1,3})\s*_{2,}|__[^_\s][^_\n]*?__|(_{2,}|＿{2,})',
+    r'|!?\[[^\]\n]*\]\([^)]+\)|<code\b[^>]*>.*?</code>'
+    '|$_numbered|'
+    r'__[^_\s][^_\n]*?__'
+    '|($_line)',
+    caseSensitive: false,
   );
 
   @override

@@ -31,6 +31,92 @@ Widget host(
 );
 
 void main() {
+  test('孤立或跳号的标记、英文说明、表达式和题号引用保留原文', () {
+    for (final source in [
+      'A. Smith wrote the book.',
+      'I. Smith wrote the book.',
+      '[A] 仅为文献编号',
+      '（A）同意\n[O] 备选词',
+      'A. 甲\nC. 丙',
+      'A.name + B.name',
+      'A.name\nB.name',
+      'A.name B.name',
+      'A.run()\nB.run()',
+      '(a) + (b) = 3',
+      '（1）式的推导',
+      '第一题中的条件不变。',
+      '1.txt',
+      'Note: Read carefully.\nHint: Use the graph.',
+      'Input: n\nOutput: n + 1',
+      'A: 10\nB: 20',
+      'A: x = 2\nB: y = 3',
+      'Tom: only one line.',
+      '> 选择？A.甲 B.乙',
+      '**示例：A.甲 B.乙**',
+    ]) {
+      final block = QuestionBlocks.parse(source).single;
+      expect(block.kind, QuestionBlockKind.paragraph, reason: source);
+      expect(block.text, source);
+    }
+  });
+
+  test('连续选项可以从题干末尾换行，支持缩进、空行和紧贴英文', () {
+    final rows = QuestionBlocks.parse(
+      '（1）选哪个？Ａ．apple\n  fruit\nB.banana\n\nC.cherry\nD.date\n'
+      '（2）配对\n[N] north\n[O] ocean',
+    );
+    expect(rows.map((b) => b.marker), [
+      '（1）',
+      'Ａ．',
+      'B.',
+      'C.',
+      'D.',
+      '（2）',
+      '[N]',
+      '[O]',
+    ]);
+    expect(rows[1].text, 'apple\nfruit');
+    expect(rows[2].text, 'banana');
+    expect(rows.last.kind, QuestionBlockKind.choice);
+    expect(QuestionBlocks.parse('A.apple\nB.banana').map((b) => b.text), [
+      'apple',
+      'banana',
+    ]);
+    expect(QuestionBlocks.parse('A.____ B.____').map((b) => b.marker), [
+      'A.',
+      'B.',
+    ]);
+    expect(
+      QuestionBlocks.parse('A. 甲\n（2）另一个问题\nB. 乙')
+          .where((b) => b.kind == QuestionBlockKind.choice),
+      isEmpty,
+    );
+  });
+
+  test('HTML 预格式块和行内代码不拆选项，未闭合时显示原文', () {
+    const pre = '<pre>\nA. 甲\nB. 乙\n（1）编号\n</pre>';
+    final rows = QuestionBlocks.parse('$pre\n选哪个？A. <code>x B. y</code> B. 乙');
+    expect(rows.map((b) => b.marker), ['', '', 'A.', 'B.']);
+    expect(rows.first.text, pre);
+    expect(rows[2].text, '<code>x B. y</code>');
+    expect(
+      QuestionBlocks.parse('<pre>\nA.甲\nB.乙').single.kind,
+      QuestionBlockKind.literal,
+    );
+  });
+
+  testWidgets('公式混排只转换正文填空，链接、代码与标识符保持原文', (tester) async {
+    const prefix =
+        r'$x$ 和 a__b、[__1__](https://example.com/a__b)、<code>__2__</code>，填 ';
+    await tester.pumpWidget(host('${prefix}____。'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<MarkdownText>(find.byType(MarkdownText)).text,
+      prefix + r'$\underline{\qquad}$。',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   test('拍照识别的选项可紧邻空位和中文，兼容全半角、数字及旧式回车', () {
     final rows = QuestionBlocks.parse(
       '（1）结果是（　）Ａ．甲B.乙Ｃ、丙D.丁\r问题：____[A]1[B]2[C]3',
@@ -223,6 +309,22 @@ void main() {
     expect(literal.kind, QuestionBlockKind.literal);
     expect(literal.text, broken);
   });
+  testWidgets('选项编号重新开始时单独计算栏宽，长句不影响前一组', (tester) async {
+    await tester.pumpWidget(
+      host('A. 红 B. 黄\nA. 正确\nB. 这个选项的句子很长，需要单独占用一行以便阅读', width: 430),
+    );
+    expect(find.byType(QuestionChoices), findsNWidgets(2));
+    expect(
+      tester.getTopLeft(find.text('红')).dy,
+      tester.getTopLeft(find.text('黄')).dy,
+    );
+    expect(
+      tester.getTopLeft(find.text('正确')).dy,
+      greaterThan(tester.getTopLeft(find.text('红')).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('短选项在宽屏排成两列，在大字号窄屏和长句下逐项显示', (tester) async {
     const choices = 'A. 红 B. 黄 C. 蓝 D. 绿';
     double y(String label) => tester.getTopLeft(find.text(label)).dy;

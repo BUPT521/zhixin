@@ -618,6 +618,35 @@ void main() {
     expect(cleared.memories.single.previous!.validUntil, DateTime.utc(2030));
   });
 
+  test('短题和分行大题同批提案，错误仍指向原位置，两种题干按相同内容去重', () async {
+    final tools = _tools(BuddyMode.chat);
+    final result = await _exec(
+      tools,
+      call(proposeQuestionsTool, {
+        'items': [
+          '  求 3 的平方。 ',
+          '   ',
+          {'stem': '求 3 的平方。'},
+          {
+            'stem': ['共用条件', '（1）求和', '（2）求积'],
+            'reference_solution': ['第一问', '', '  第二问'],
+          },
+          {
+            'stem': '有误',
+            'reference_solution': ['答案', 2],
+          },
+        ],
+      }),
+    );
+    expect(result.content, contains('新增 2 题待确认，重复 1 题，本轮剩余 3 题'));
+    expect(result.content, contains('items[1] 不能为空'));
+    expect(result.content, contains('items[4].reference_solution[1]'));
+    final proposals = tools.finish('请核对。').questionProposals;
+    expect(proposals.map((p) => p.stem), ['求 3 的平方。', '共用条件\n（1）求和\n（2）求积']);
+    expect(proposals.first.referenceSolution, isEmpty);
+    expect(proposals.last.referenceSolution, '第一问\n\n  第二问');
+  });
+
   test('分行题干保留空行和代码缩进，跨图顺序与整段题干的去重规则一致', () async {
     final tools = BuddyTurnTools(
       BuddyContext(

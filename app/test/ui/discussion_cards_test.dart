@@ -140,7 +140,7 @@ void main() {
         '（一）法律依据\n'
         '一、补充分析\n'
         '（A）同意\n'
-        '[O] 备选词\n'
+        '[B] 备选词\n'
         'I. First part\n'
         'II. Second part\n'
         '(a) Alpha\n'
@@ -164,7 +164,7 @@ void main() {
       '（一）',
       '一、',
       '（A）',
-      '[O]',
+      '[B]',
       'I.',
       'II.',
       '(a)',
