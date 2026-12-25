@@ -1,10 +1,10 @@
+import '../rules/account_scope.dart';
 import 'server_models.dart' show ServerAccount, ServerIdentity;
 
 /// 登录之后的会话：两枚令牌只存在 Android Keystore，不进数据库、数据包与日志。
 ///
 /// 会话只按服务实例的来源与账号保存（[serverOrigin]、[userId]）：换了服务实例
-/// 之后同一个账号的令牌也不能拿到新实例上使用。邮箱这类资料不在这里，改由
-/// [AccountProfile] 单独保存，令牌刷新时因此不会顺带改写资料。
+/// 之后同一个账号的令牌也不能拿到新实例上使用。
 class AccountSession {
   const AccountSession({
     required this.userId,
@@ -41,6 +41,8 @@ class AccountSession {
 
   /// 会话所属服务实例的来源（协议、主机与端口），切换实例之后不再复用。
   final String serverOrigin;
+
+  String get spaceId => syncScopeFor(userId, serverOrigin);
   final String accessToken;
   final String refreshToken;
 
@@ -60,6 +62,19 @@ class AccountSession {
 
   /// 按给定时间判断刷新令牌是否已经过期；账号服务使用注入的时钟调用它。
   bool isExpiredAt(DateTime now) => !now.isBefore(refreshExpiresAt);
+
+  /// 刷新中断后只有在原请求可重试期间才允许恢复该会话。
+  static const refreshRetryWindow = Duration(seconds: 45);
+
+  bool usableAt(DateTime now) {
+    if (isExpiredAt(now)) return false;
+    final started = refreshStartedAt;
+    if (started == null) return refreshRequestId == null;
+    final elapsed = now.difference(started);
+    return refreshRequestId != null &&
+        !elapsed.isNegative &&
+        elapsed <= refreshRetryWindow;
+  }
 
   AccountSession copyWith({
     String? accessToken,
@@ -144,8 +159,7 @@ class AccountIdentity {
   };
 }
 
-/// 账号资料：登录方式列表。每次调用 `/v1/me` 时刷新，用 Keystore 里单独一个键
-/// 保存；退出登录与删除账号时随会话一起清掉。
+/// 账号资料随所属会话保存，退出登录与删除账号时一起清掉。
 class AccountProfile {
   const AccountProfile({
     required this.userId,

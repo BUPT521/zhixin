@@ -39,9 +39,11 @@ void main() {
         await tester.pump();
         final opened = scope();
         await opened.ready;
+        // 首页会读 sync.json。让文件读取与下一个空间操作在同一真实异步区完成，
+        // 避免组件测试暂停微任务时仍持有 Windows 文件句柄。
+        await tester.pump();
         return opened;
       }))!;
-      await tester.pump();
       return state;
     }
 
@@ -74,7 +76,35 @@ void main() {
     await tester.runAsync(() async {
       expect(await File('${first.paths.filesDir}/本机.jpg').exists(), isTrue);
       await first.accountServices.sync.syncNow();
-      await first.accountServices.account.logout();
+      await first.accountServices.account.setAutoSync(false);
+      await first.accountServices.account.register(
+        identifier: 'other@example.com',
+        password: 'password123',
+        code: '123456',
+      );
+    });
+    final other = await ready();
+    expect(other.spaceId, isNot(first.spaceId));
+    await tester.runAsync(() async {
+      expect(await File('${other.paths.filesDir}/本机.jpg').exists(), isFalse);
+      final account = other.accountServices.account;
+      expect((await account.savedAccounts()).single.label, 'a@example.com');
+      expect((await account.snapshot()).displayLabel, 'other@example.com');
+      await account.switchAccount(first.spaceId);
+    });
+    final resumed = await ready();
+    expect(resumed.spaceId, first.spaceId);
+    await tester.runAsync(() async {
+      final account = resumed.accountServices.account;
+      expect((await account.snapshot()).displayLabel, 'a@example.com');
+      expect(await account.autoSync(), isFalse);
+      expect(
+        (await resumed.accountServices.sync.status()).needsBootstrap,
+        isFalse,
+      );
+      await resumed.deleteLocalSpace(other.spaceId);
+      expect(await account.savedAccounts(), isEmpty);
+      await account.logout();
     });
     final secondLocal = await ready();
     expect(secondLocal.spaceId, AppSpaces.local);

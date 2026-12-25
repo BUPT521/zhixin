@@ -535,8 +535,8 @@ void main() {
   });
 
   test('同一身份的并发调用只发起一次逻辑刷新', () async {
-    final secrets = _StaleReadSecretStore();
-    final store = AccountStore(secrets);
+    final secrets = MemorySecretStore();
+    final store = _StaleReadAccountStore(secrets);
     var clock = DateTime.now();
     final service = AccountService(
       store: store,
@@ -567,7 +567,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     gate.complete();
     await _waitUntilSessionRotated(secrets, oldAccessToken);
-    secrets.staleReadRelease.complete();
+    store.staleReadRelease.complete();
 
     expect((await quotaCall).freePoints, 40);
     expect(
@@ -576,7 +576,7 @@ void main() {
     );
     expect(server.refreshRequests, hasLength(1));
     // 从读会话开始共享：两次调用各读一次，刷新任务读一次，没有第四次读数。
-    expect(secrets.sessionReads, 3);
+    expect(store.sessionReads, 3);
   });
 
   test('旧刷新写入阻塞期间登录新账号，最终只保留新会话', () async {
@@ -760,7 +760,7 @@ void main() {
       store: AccountStore(MemorySecretStore()),
       devicePreferences: devicePreferences,
       syncPreferences: prefs,
-      onSignedIn: (_, _) async {
+      onSignedIn: (_, _, {required restoring}) async {
         switched = true;
       },
       clientFactory: (url) =>
@@ -1030,7 +1030,7 @@ void main() {
     expect((await store.read())!.serverOrigin, 'https://a.test');
   });
 
-  test('资料单独保存，退出登录时与会话一起清掉', () async {
+  test('刷新保留资料，退出登录时与会话一起清掉', () async {
     var snapshot = await account.register(
       identifier: 'profile@example.com',
       password: 'password123',
@@ -1376,50 +1376,37 @@ void main() {
   });
 }
 
-/// 会话读取可控的 Keystore：前三次读会话正常返回，第四次读会被挂起，释放时
+/// 会话读取可控的账号存储：前三次读会话正常返回，第四次读会被挂起，释放时
 /// 返回刷新之前的旧值，用来模拟第二次刷新在读完会话时已经错过了第一次的结果。
 /// 旧实现从这里拿到旧令牌与已经清空的登记，会再发一次刷新；修复后从读会话开始
 /// 共享同一个刷新任务，第四次读根本不会发生。
-class _StaleReadSecretStore implements SecretStore {
-  final MemorySecretStore _inner = MemorySecretStore();
-  final Completer<void> staleReadRelease = Completer<void>();
+class _StaleReadAccountStore extends AccountStore {
+  _StaleReadAccountStore(super.secrets);
 
+  final Completer<void> staleReadRelease = Completer<void>();
+  int sessionReads = 0;
+  AccountSession? _firstRead;
+
+  // 只统计请求取会话的次数，更新名册时为保留其他账号读取的内容不计入。
   @override
-  Future<String?> read(String key) async {
-    if (key != AccountStore.sessionKey) return _inner.read(key);
-    _sessionReads++;
-    if (_sessionReads <= 3) {
-      final value = await _inner.read(key);
+  Future<AccountSession?> read({String? origin}) async {
+    if (++sessionReads <= 3) {
+      final value = await super.read(origin: origin);
       _firstRead ??= value;
       return value;
     }
     await staleReadRelease.future;
     return _firstRead;
   }
-
-  /// 直接读一次存储，不占读会话的次数，用例用它等刷新结果落盘。
-  Future<String?> peek(String key) => _inner.read(key);
-
-  int _sessionReads = 0;
-  String? _firstRead;
-
-  /// 用例核对刷新期间读了几次会话。
-  int get sessionReads => _sessionReads;
-
-  @override
-  Future<void> write(String key, String value) => _inner.write(key, value);
-
-  @override
-  Future<void> delete(String key) => _inner.delete(key);
 }
 
 /// 等刷新把新的访问令牌写回会话；超时说明刷新没有完成。
 Future<void> _waitUntilSessionRotated(
-  _StaleReadSecretStore secrets,
+  MemorySecretStore secrets,
   String oldAccessToken,
 ) async {
   for (var attempt = 0; attempt < 500; attempt++) {
-    final raw = await secrets.peek(AccountStore.sessionKey);
+    final raw = await secrets.read(AccountStore.sessionKey);
     if (raw == null || !raw.contains(oldAccessToken)) return;
     await Future<void>.delayed(Duration.zero);
   }

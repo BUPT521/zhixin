@@ -7294,6 +7294,36 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Selectable<PendingSyncKeysResult> pendingSyncKeys(String pairs) {
+    return customSelect(
+      'SELECT o.table_name, o.row_id FROM sync_outbox AS o JOIN json_each(?1) AS pair ON o.table_name = json_extract(pair.value, \'\$[0]\') AND o.row_id = json_extract(pair.value, \'\$[1]\')',
+      variables: [Variable<String>(pairs)],
+      readsFrom: {this.syncOutbox},
+    ).map(
+      (QueryRow row) => PendingSyncKeysResult(
+        tableName: row.read<String>('table_name'),
+        rowId: row.read<String>('row_id'),
+      ),
+    );
+  }
+
+  Future<int> removeSyncKeys(String targetTable, String ids) {
+    return customUpdate(
+      'DELETE FROM sync_outbox WHERE table_name = ?1 AND row_id IN (SELECT value FROM json_each(?2))',
+      variables: [Variable<String>(targetTable), Variable<String>(ids)],
+      updates: {this.syncOutbox},
+      updateKind: UpdateKind.delete,
+    );
+  }
+
+  Future<int> queueSyncAssets(String stamp, String hashes) {
+    return customInsert(
+      'INSERT INTO app_meta ("key", value, updated_at) SELECT \'sync_asset_\' || files.value, files.value, ?1 FROM json_each(?2) AS files WHERE TRUE ON CONFLICT ("key") DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+      variables: [Variable<String>(stamp), Variable<String>(hashes)],
+      updates: {this.appMeta},
+    );
+  }
+
   Selectable<String> pendingSyncAssets() {
     return customSelect(
       'SELECT value FROM app_meta WHERE "key" GLOB \'sync_asset_*\' ORDER BY updated_at, "key"',
@@ -9856,6 +9886,12 @@ class ReceiptCandidatesResult {
   final String id;
   final String undoPayloadJson;
   ReceiptCandidatesResult({required this.id, required this.undoPayloadJson});
+}
+
+class PendingSyncKeysResult {
+  final String tableName;
+  final String rowId;
+  PendingSyncKeysResult({required this.tableName, required this.rowId});
 }
 
 class QuestionDuplicateKeysResult {

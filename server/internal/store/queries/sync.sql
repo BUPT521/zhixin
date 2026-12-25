@@ -204,7 +204,8 @@ FOR UPDATE OF a;
 -- name: PruneInactiveSyncDevices :exec
 DELETE FROM sync_device WHERE last_seen < now() - interval '180 days';
 
--- 写入前已锁定 sync_account。已登记的设备仍可更新，新增设备每小时至多十台。
+-- 写入前已锁定 sync_account。已登记的设备仍可更新，新增设备每小时至多十台；
+-- 仅当游标变化、结构版本变化或超过五分钟未更新活跃时间时改写已有行，减少无意义写放大。
 -- name: TouchSyncDevice :exec
 INSERT INTO sync_device (user_id, device_id, synced_seq, schema_version)
 SELECT sqlc.arg(user_id)::text, sqlc.arg(device_id)::text,
@@ -219,7 +220,10 @@ WHERE EXISTS (
 ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), sqlc.arg(head)::bigint),
     schema_version = EXCLUDED.schema_version,
-    last_seen = now();
+    last_seen = now()
+WHERE least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), sqlc.arg(head)::bigint) IS DISTINCT FROM sync_device.synced_seq
+   OR sync_device.schema_version IS DISTINCT FROM EXCLUDED.schema_version
+   OR sync_device.last_seen < now() - interval '5 minutes';
 
 -- name: ListSyncDevices :many
 SELECT device_id, alias, synced_seq, schema_version, last_seen

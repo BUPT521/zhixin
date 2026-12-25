@@ -104,3 +104,39 @@ func TestServiceOptionsCoverConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDirectTransferSettingsAreDeploymentOnly(t *testing.T) {
+	env := map[string]string{
+		"ZHIXIN_S3_ENDPOINT":        "internal.example.test",
+		"ZHIXIN_S3_PUBLIC_ENDPOINT": "public.example.test",
+		"ZHIXIN_S3_REGION":          "local",
+		"ZHIXIN_S3_ACCESS_KEY":      "fixture",
+		"ZHIXIN_S3_SECRET_KEY":      "fixture",
+		"ZHIXIN_S3_DIRECT_UPLOAD":   "1",
+	}
+	s := &ServiceSettings{getenv: func(k string) string { return env[k] }}
+	_, fields, err := s.preview(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"S3_PUBLIC_ENDPOINT": "已配置",
+		"S3_PUBLIC_USE_SSL":  "1",
+		"S3_PRESIGN_TTL":     "5m",
+		"S3_DIRECT_UPLOAD":   "1",
+	}
+	for _, f := range fields {
+		if value, ok := want[f.Key]; ok {
+			if f.Mode != "deployment" || f.Value != value || f.Active != value {
+				t.Fatalf("%s expected read-only value %q", f.Key, value)
+			}
+			if _, editable := option(f.Key); editable {
+				t.Fatalf("%s must be deployment-only", f.Key)
+			}
+			delete(want, f.Key)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing direct transfer options: %v", want)
+	}
+}

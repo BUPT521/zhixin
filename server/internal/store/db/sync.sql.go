@@ -608,6 +608,9 @@ ON CONFLICT (user_id, device_id) DO UPDATE
 SET synced_seq = least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), $4::bigint),
     schema_version = EXCLUDED.schema_version,
     last_seen = now()
+WHERE least(greatest(sync_device.synced_seq, EXCLUDED.synced_seq), $4::bigint) IS DISTINCT FROM sync_device.synced_seq
+   OR sync_device.schema_version IS DISTINCT FROM EXCLUDED.schema_version
+   OR sync_device.last_seen < now() - interval '5 minutes'
 `
 
 type TouchSyncDeviceParams struct {
@@ -618,7 +621,8 @@ type TouchSyncDeviceParams struct {
 	SchemaVersion int32
 }
 
-// 写入前已锁定 sync_account。已登记的设备仍可更新，新增设备每小时至多十台。
+// 写入前已锁定 sync_account。已登记的设备仍可更新，新增设备每小时至多十台；
+// 仅当游标变化、结构版本变化或超过五分钟未更新活跃时间时改写已有行，减少无意义写放大。
 func (q *Queries) TouchSyncDevice(ctx context.Context, arg TouchSyncDeviceParams) error {
 	_, err := q.db.Exec(ctx, touchSyncDevice,
 		arg.UserID,

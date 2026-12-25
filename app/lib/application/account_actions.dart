@@ -11,6 +11,8 @@ enum AccountAction {
   resetPassword,
   sync,
   logout,
+  switchAccount,
+  forgetAccount,
   clearAllData,
   deleteAccount,
   deleteLocalSpace,
@@ -66,6 +68,18 @@ AccountActionCopy accountActionCopy(AccountAction action) => switch (action) {
     action: '退出登录',
     kind: 'account_logout',
     kept: '登录状态没有改动',
+    next: retryNext,
+  ),
+  AccountAction.switchAccount => const AccountActionCopy(
+    action: '切换账号',
+    kind: 'account_switch',
+    kept: '各账号的本机记录均保留',
+    next: '请重新选择账号或登录',
+  ),
+  AccountAction.forgetAccount => const AccountActionCopy(
+    action: '移除登录',
+    kind: 'account_forget',
+    kept: '本机记录与云端数据均保留',
     next: retryNext,
   ),
   AccountAction.clearAllData => const AccountActionCopy(

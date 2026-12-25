@@ -8,11 +8,36 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestS3PresignUploadRestrictsLengthAndKey(t *testing.T) {
+	s, err := NewS3(S3Config{
+		Endpoint: "127.0.0.1:1", PublicEndpoint: "127.0.0.1:2", Bucket: "zhixin",
+		Region: "local", AccessKey: "test", SecretKey: "test", DirectUpload: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"attachments/u/hash", UploadStagingPrefix + "u/id.check"} {
+		if _, _, err := s.PresignUpload(t.Context(), key, 10); err == nil {
+			t.Fatal("signed non-staging key")
+		}
+	}
+	key := UploadStagingPrefix + "u/id.part"
+	signed, _, err := s.PresignUpload(t.Context(), key, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(signed)
+	if err != nil || u.Query().Get("X-Amz-SignedHeaders") != "content-length;host" || u.Query().Get("X-Amz-Expires") != "300" {
+		t.Fatalf("unexpected signed headers or lifetime: %v", err)
+	}
+}
 
 // 三种实现共用一组行为断言：写入后能取回、大小声明不符时拒绝、删除后不存在、
 // 按前缀清理只删自己账号的对象。
@@ -341,6 +366,62 @@ func TestS3ListFillsModTime(t *testing.T) {
 func TestS3RejectsIncompleteOptions(t *testing.T) {
 	if _, err := NewS3(S3Config{Endpoint: "minio:9000", Bucket: "zhixin"}); err == nil {
 		t.Fatal("missing credentials must be rejected")
+	}
+	if _, err := NewS3(S3Config{
+		Endpoint:       "127.0.0.1:1",
+		PublicEndpoint: "oss-cn-beijing.aliyuncs.com",
+		PublicUseSSL:   true,
+		Bucket:         "zhixin",
+		AccessKey:      "ak",
+		SecretKey:      "sk",
+	}); err == nil {
+		t.Fatal("public endpoint without explicit region must be rejected")
+	}
+}
+
+func TestS3PresignGetIsLocalAndUsesPublicEndpoint(t *testing.T) {
+	plain, err := NewS3(S3Config{
+		Endpoint:  "127.0.0.1:1",
+		Bucket:    "zhixin",
+		AccessKey: "ak",
+		SecretKey: "sk",
+		Region:    "cn-beijing",
+		UseSSL:    false,
+	})
+	if err != nil {
+		t.Fatalf("NewS3 plain: %v", err)
+	}
+	if _, _, ok, err := plain.PresignGet(context.Background(), "attachments/u/h", "application/octet-stream"); err != nil || ok {
+		t.Fatalf("plain PresignGet = ok:%v err:%v, want false/nil", ok, err)
+	}
+
+	s, err := NewS3(S3Config{
+		Endpoint:       "oss-cn-beijing-internal.aliyuncs.com",
+		PublicEndpoint: "oss-cn-beijing.aliyuncs.com",
+		PublicUseSSL:   true,
+		PresignTTL:     3 * time.Minute,
+		Bucket:         "zhixin-bucket",
+		AccessKey:      "ak",
+		SecretKey:      "sk",
+		Region:         "cn-beijing",
+		UseSSL:         true,
+		Referer:        "https://zhixin.example.com",
+	})
+	if err != nil {
+		t.Fatalf("NewS3 public: %v", err)
+	}
+	got, referer, ok, err := s.PresignGet(context.Background(), "attachments/u1/abc", "application/octet-stream")
+	if err != nil || !ok {
+		t.Fatalf("PresignGet = ok:%v err:%v", ok, err)
+	}
+	if referer != "https://zhixin.example.com" {
+		t.Fatalf("referer = %q", referer)
+	}
+	if !strings.HasPrefix(got, "https://") || !strings.Contains(got, "oss-cn-beijing.aliyuncs.com") || strings.Contains(got, "-internal") {
+		t.Fatalf("unexpected presigned url: %s", got)
+	}
+	if !strings.Contains(got, "X-Amz-Signature=") || !strings.Contains(got, "response-content-type=application%2Foctet-stream") {
+		t.Fatalf("missing signature or content-type param: %s", got)
 	}
 }
 

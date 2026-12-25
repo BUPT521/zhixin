@@ -1,6 +1,7 @@
 package blobs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,14 +20,21 @@ const (
 	existsMaxBodyBytes = 128 << 10
 )
 
+// DownloadBudget reserves daily download bytes before issuing a direct object-store redirect.
+// Unlike proxied streaming, signed URLs are billed upfront for the full object size without refund.
+type DownloadBudget func(ctx context.Context, userID string, bytes int64) (retryAfter int64, ok bool, err error)
+
 // Handler 提供 /v1/blobs/{sha256} 的上传、下载与存在检查，以及可选的分片续传。
 // 附件按内容寻址，路径里的 sha256 就是内容的哈希；handler 核对哈希、协议与单附件
 // 大小上限，读取直接走 Store，账号总量与写入规则由 Service 负责。
 type Handler struct {
-	store   Store
-	svc     *Service
-	uploads *UploadManager
-	log     *slog.Logger
+	store           Store
+	svc             *Service
+	uploads         *UploadManager
+	presigner       Presigner
+	reserveDownload DownloadBudget
+	tickets         downloadTickets
+	log             *slog.Logger
 }
 
 // NewHandler 组装附件接口。Stat 与 Open 只是取字节与大小，不经过 Service。
@@ -36,6 +44,12 @@ func NewHandler(store Store, svc *Service, log *slog.Logger) *Handler {
 
 // SetUploads injects the resumable upload manager for /v1/blobs/uploads endpoints.
 func (h *Handler) SetUploads(uploads *UploadManager) { h.uploads = uploads }
+
+// SetDirectDownload configures optional presigned direct object-store downloads (ADR-0176).
+func (h *Handler) SetDirectDownload(presigner Presigner, reserve DownloadBudget) {
+	h.presigner = presigner
+	h.reserveDownload = reserve
+}
 
 // Exists 批量查询一组附件哈希是否已经存在于当前账号下，供客户端在上传前
 // 一次查清缺失的附件（Z8）。单次最多 1000 个哈希、请求体最多 128 KiB。
@@ -105,14 +119,49 @@ func (h *Handler) Head(w http.ResponseWriter, r *http.Request, sha string) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (h *Handler) Get(w http.ResponseWriter, r *http.Request, sha string) {
+func (h *Handler) Get(w http.ResponseWriter, r *http.Request, sha string, direct ...bool) {
 	if !httpx.ValidSHA256(sha) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "sha256 must be 64 lowercase hex characters")
 		return
 	}
 	p := auth.MustPrincipal(r.Context())
 	etag := `"` + sha + `"`
-	if rangeHeader := strings.TrimSpace(r.Header.Get("Range")); rangeHeader != "" {
+	rangeHeader := strings.TrimSpace(r.Header.Get("Range"))
+	wantDirect := len(direct) > 0 && direct[0] && rangeHeader == "" && h.presigner != nil && h.reserveDownload != nil
+	if wantDirect {
+		size, err := h.store.Stat(r.Context(), p.UserID, sha)
+		if errors.Is(err, ErrNotFound) {
+			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+			return
+		}
+		if err != nil {
+			httpx.WriteInternal(w, r, h.log, err)
+			return
+		}
+		signedURL, referer, ok, err := h.presigner.PresignGet(r.Context(), p.UserID, sha)
+		if err != nil {
+			httpx.WriteInternal(w, r, h.log, err)
+			return
+		}
+		if ok {
+			items := []api.BlobDownload{{Sha256: sha, Size: size, Ticket: r.Header.Get(ticketHeader)}}
+			if !h.authorizeDownloads(w, r, p.UserID, items) {
+				return
+			}
+			w.Header().Set(ticketHeader, items[0].Ticket)
+			w.Header().Set("Location", signedURL)
+			w.Header().Set("X-Zhixin-Direct-Download", "1")
+			w.Header().Set("X-Content-SHA256", sha)
+			w.Header().Set("X-Zhixin-Direct-Size", strconv.FormatInt(size, 10))
+			if referer != "" {
+				w.Header().Set("X-Zhixin-Direct-Referer", referer)
+			}
+			w.Header().Set("Content-Length", "0")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+	}
+	if rangeHeader != "" {
 		if ro, ok := h.store.(RangeOpener); ok {
 			ifRange := strings.TrimSpace(r.Header.Get("If-Range"))
 			if ifRange == "" || ifRange == etag || ifRange == sha {
@@ -236,8 +285,11 @@ func (h *Handler) StartUpload(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusRequestEntityTooLarge, httpx.CodePayloadTooLarge, "attachment is too large")
 		return
 	}
-	exists, info, err := h.uploads.Start(r.Context(), p.UserID, sha, req.Size)
+	exists, info, err := h.uploads.start(r.Context(), p.UserID, sha, req.Size, req.Direct != nil && *req.Direct)
 	if err != nil {
+		if writeTransferError(w, r, "upload", err) {
+			return
+		}
 		var full *StorageFullError
 		switch {
 		case errors.As(err, &full):
@@ -265,14 +317,17 @@ func (h *Handler) StartUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	id := info.ID
 	exp := info.ExpiresAt
+	w.Header().Set("Cache-Control", "private, no-store")
 	httpx.WriteJSON(w, http.StatusCreated, api.BlobUploadState{
-		Exists:    false,
-		UploadId:  &id,
-		Sha256:    info.SHA256,
-		Size:      info.Size,
-		Offset:    info.Offset,
-		ChunkSize: info.ChunkSize,
-		ExpiresAt: &exp,
+		DirectUrl:     info.directURL,
+		DirectReferer: info.directReferer,
+		Exists:        false,
+		UploadId:      &id,
+		Sha256:        info.SHA256,
+		Size:          info.Size,
+		Offset:        info.Offset,
+		ChunkSize:     info.ChunkSize,
+		ExpiresAt:     &exp,
 	})
 }
 

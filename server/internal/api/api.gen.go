@@ -1178,6 +1178,26 @@ type BackupList struct {
 	Backups []Backup `json:"backups"`
 }
 
+// BlobDownload defines model for BlobDownload.
+type BlobDownload struct {
+	Referer *string `json:"referer,omitempty"`
+	Sha256  string  `json:"sha256"`
+	Size    int64   `json:"size"`
+	Ticket  string  `json:"ticket"`
+	Url     string  `json:"url"`
+}
+
+// BlobDownloadsRequest defines model for BlobDownloadsRequest.
+type BlobDownloadsRequest struct {
+	Hashes  []string           `json:"hashes"`
+	Tickets *map[string]string `json:"tickets,omitempty"`
+}
+
+// BlobDownloadsResult defines model for BlobDownloadsResult.
+type BlobDownloadsResult struct {
+	Items []BlobDownload `json:"items"`
+}
+
 // BlobExistsRequest defines model for BlobExistsRequest.
 type BlobExistsRequest struct {
 	// Hashes 附件内容的 SHA-256 列表，64 位小写十六进制，单次 1 到 1000 个
@@ -1192,19 +1212,22 @@ type BlobExistsResult struct {
 
 // BlobUploadStartRequest defines model for BlobUploadStartRequest.
 type BlobUploadStartRequest struct {
+	Direct *bool  `json:"direct,omitempty"`
 	Sha256 string `json:"sha256"`
 	Size   int64  `json:"size"`
 }
 
 // BlobUploadState defines model for BlobUploadState.
 type BlobUploadState struct {
-	ChunkSize int64      `json:"chunk_size"`
-	Exists    bool       `json:"exists"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	Offset    int64      `json:"offset"`
-	Sha256    string     `json:"sha256"`
-	Size      int64      `json:"size"`
-	UploadId  *string    `json:"upload_id,omitempty"`
+	ChunkSize     int64      `json:"chunk_size"`
+	DirectReferer *string    `json:"direct_referer,omitempty"`
+	DirectUrl     *string    `json:"direct_url,omitempty"`
+	Exists        bool       `json:"exists"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	Offset        int64      `json:"offset"`
+	Sha256        string     `json:"sha256"`
+	Size          int64      `json:"size"`
+	UploadId      *string    `json:"upload_id,omitempty"`
 }
 
 // Credentials defines model for Credentials.
@@ -1970,8 +1993,11 @@ type PatchV1BlobsUploadsUploadIdParams struct {
 
 // GetV1BlobsSha256Params defines parameters for GetV1BlobsSha256.
 type GetV1BlobsSha256Params struct {
-	Range   *string `json:"Range,omitempty"`
-	IfRange *string `json:"If-Range,omitempty"`
+	// Direct 设为 true 时，若服务端配置了直连对象存储公网端点且请求不含 Range，返回 307 跳转至短时预签名地址，否则直接回传字节。
+	Direct                *bool   `form:"direct,omitempty" json:"direct,omitempty"`
+	XZhixinDownloadTicket *string `json:"X-Zhixin-Download-Ticket,omitempty"`
+	Range                 *string `json:"Range,omitempty"`
+	IfRange               *string `json:"If-Range,omitempty"`
 }
 
 // DeleteV1CloudJSONBody defines body for DeleteV1Cloud for application/json ContentType.
@@ -2091,6 +2117,11 @@ type GetV1SyncDevicesParams struct {
 	XDeviceId *string `json:"X-Device-Id,omitempty"`
 
 	// XSchemaVersion 本机库结构版本须与服务端一致
+	XSchemaVersion int `json:"X-Schema-Version"`
+}
+
+// GetV2SyncEventsParams defines parameters for GetV2SyncEvents.
+type GetV2SyncEventsParams struct {
 	XSchemaVersion int `json:"X-Schema-Version"`
 }
 
@@ -2217,6 +2248,9 @@ type DeleteV1BackupsJSONRequestBody DeleteV1BackupsJSONBody
 
 // DeleteV1BackupsIdJSONRequestBody defines body for DeleteV1BackupsId for application/json ContentType.
 type DeleteV1BackupsIdJSONRequestBody DeleteV1BackupsIdJSONBody
+
+// PostV1BlobsDownloadsJSONRequestBody defines body for PostV1BlobsDownloads for application/json ContentType.
+type PostV1BlobsDownloadsJSONRequestBody = BlobDownloadsRequest
 
 // PostV1BlobsExistsJSONRequestBody defines body for PostV1BlobsExists for application/json ContentType.
 type PostV1BlobsExistsJSONRequestBody = BlobExistsRequest
@@ -2915,6 +2949,9 @@ type ServerInterface interface {
 	// GetV1BackupsId 下载备份；客户端按现有的版本库恢复流程预检
 	// (GET /v1/backups/{id})
 	GetV1BackupsId(w http.ResponseWriter, r *http.Request, id string, params GetV1BackupsIdParams)
+	// PostV1BlobsDownloads 为当前账号的至多四份附件批量签发短时直连下载地址
+	// (POST /v1/blobs/downloads)
+	PostV1BlobsDownloads(w http.ResponseWriter, r *http.Request)
 	// PostV1BlobsExists 批量查询附件是否已上传
 	// (POST /v1/blobs/exists)
 	PostV1BlobsExists(w http.ResponseWriter, r *http.Request)
@@ -3011,6 +3048,9 @@ type ServerInterface interface {
 	// PostV1TelemetryFeatures 匿名补报当天用过的功能
 	// (POST /v1/telemetry/features)
 	PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request)
+	// GetV2SyncEvents 订阅当前账号的同步游标
+	// (GET /v2/sync/events)
+	GetV2SyncEvents(w http.ResponseWriter, r *http.Request, params GetV2SyncEventsParams)
 	// GetV2SyncPull 按全局单调游标增量拉取最新同步行
 	// (GET /v2/sync/pull)
 	GetV2SyncPull(w http.ResponseWriter, r *http.Request, params GetV2SyncPullParams)
@@ -4298,6 +4338,20 @@ func (siw *ServerInterfaceWrapper) GetV1BackupsId(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// PostV1BlobsDownloads operation middleware
+func (siw *ServerInterfaceWrapper) PostV1BlobsDownloads(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1BlobsDownloads(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PostV1BlobsExists operation middleware
 func (siw *ServerInterfaceWrapper) PostV1BlobsExists(w http.ResponseWriter, r *http.Request) {
 
@@ -4450,7 +4504,39 @@ func (siw *ServerInterfaceWrapper) GetV1BlobsSha256(w http.ResponseWriter, r *ht
 	// Parameter object where we will unmarshal all parameters from the context
 	var params GetV1BlobsSha256Params
 
+	// ------------- Optional query parameter "direct" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "direct", r.URL.Query(), &params.Direct, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "direct"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "direct", Err: err})
+		}
+		return
+	}
+
 	headers := r.Header
+
+	// ------------- Optional header parameter "X-Zhixin-Download-Ticket" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Zhixin-Download-Ticket")]; found {
+		var XZhixinDownloadTicket string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Zhixin-Download-Ticket", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Zhixin-Download-Ticket", valueList[0], &XZhixinDownloadTicket, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Zhixin-Download-Ticket", Err: err})
+			return
+		}
+
+		params.XZhixinDownloadTicket = &XZhixinDownloadTicket
+
+	}
 
 	// ------------- Optional header parameter "Range" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("Range")]; found {
@@ -5019,6 +5105,51 @@ func (siw *ServerInterfaceWrapper) PostV1TelemetryFeatures(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV1TelemetryFeatures(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetV2SyncEvents operation middleware
+func (siw *ServerInterfaceWrapper) GetV2SyncEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetV2SyncEventsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Schema-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Schema-Version")]; found {
+		var XSchemaVersion int
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Schema-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Schema-Version", valueList[0], &XSchemaVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "integer", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Schema-Version", Err: err})
+			return
+		}
+
+		params.XSchemaVersion = XSchemaVersion
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Schema-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Schema-Version", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetV2SyncEvents(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5671,6 +5802,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/api-keys", wrapper.PostV1MeApiKeys)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/me/api-keys/{id}", wrapper.DeleteV1MeApiKeysId)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/cloud", wrapper.DeleteV1Cloud)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/sync/events", wrapper.GetV2SyncEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/sync/state", wrapper.GetV2SyncState)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v2/sync/push", wrapper.PostV2SyncPush)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v2/sync/pull", wrapper.GetV2SyncPull)
@@ -5681,6 +5813,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sync/devices", wrapper.GetV1SyncDevices)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/sync/devices", wrapper.PutV1SyncDevices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/blobs/exists", wrapper.PostV1BlobsExists)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/blobs/downloads", wrapper.PostV1BlobsDownloads)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/blobs/uploads", wrapper.PostV1BlobsUploads)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/blobs/uploads/{upload_id}", wrapper.DeleteV1BlobsUploadsUploadId)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/blobs/uploads/{upload_id}", wrapper.GetV1BlobsUploadsUploadId)

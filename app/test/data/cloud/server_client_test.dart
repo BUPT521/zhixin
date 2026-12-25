@@ -1634,6 +1634,137 @@ void main() {
     );
     expect(await target.exists(), isFalse);
   });
+
+  test('blobDownloadFile 直连 307 移除 Authorization、附带 Referer 并支持直连续传', () async {
+    final payload = Uint8List.fromList(List.generate(64, (i) => i));
+    final hash = _sha256Of(payload);
+    final dir = await Directory.systemTemp.createTemp('zhixin_direct_blob_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final target = File(p.join(dir.path, 'file.bin'));
+    var step = 0;
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, _) async {
+        step++;
+        if (step == 1) {
+          expect(request.url.path, '/v1/blobs/$hash');
+          expect(request.url.queryParameters['direct'], '1');
+          expect(request.headers['authorization'], 'Bearer secret-tok');
+          return http.StreamedResponse(
+            const Stream.empty(),
+            307,
+            headers: {
+              'location': 'https://oss.example.com/signed/obj?sig=1',
+              'x-zhixin-direct-download': '1',
+              'x-content-sha256': hash,
+              'x-zhixin-direct-size': '${payload.length}',
+              'x-zhixin-direct-referer': 'https://zhixin.example.com',
+            },
+          );
+        }
+        expect(request.url.host, 'oss.example.com');
+        expect(request.headers['authorization'], isNull);
+        expect(request.headers['referer'], 'https://zhixin.example.com');
+        if (step == 2) {
+          final broken =
+              Stream<List<int>>.fromIterable([payload.sublist(0, 20)])
+                  .asyncExpand((chunk) async* {
+                    yield chunk;
+                    throw const SocketException('drop');
+                  });
+          return http.StreamedResponse(
+            broken,
+            200,
+            contentLength: payload.length,
+            headers: {'accept-ranges': 'bytes', 'etag': '"oss-etag"'},
+          );
+        }
+        expect(request.headers['range'], 'bytes=20-');
+        expect(request.headers['if-range'], '"oss-etag"');
+        return http.StreamedResponse(
+          Stream.value(payload.sublist(20)),
+          206,
+          contentLength: payload.length - 20,
+          headers: {
+            'accept-ranges': 'bytes',
+            'etag': '"oss-etag"',
+            'content-range': 'bytes 20-${payload.length - 1}/${payload.length}',
+          },
+        );
+      }),
+    );
+    await client.blobDownloadFile('secret-tok', hash, target);
+    expect(await target.readAsBytes(), payload);
+    expect(step, 3);
+  });
+
+  test('blobDownloadFile 拒绝无契约头的 307 与超限直连大小', () async {
+    final hash = _sha256Of(Uint8List.fromList([1, 2, 3]));
+    final dir = await Directory.systemTemp.createTemp('zhixin_direct_guard_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final target = File(p.join(dir.path, 'file.bin'));
+    final missingHeader = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, _) async {
+        return http.StreamedResponse(
+          const Stream.empty(),
+          307,
+          headers: {'location': 'https://evil.test/obj'},
+        );
+      }),
+    );
+    await expectLater(
+      missingHeader.blobDownloadFile('tok', hash, target),
+      throwsA(
+        isA<ServerProblem>().having((e) => e.code, 'code', 'redirect_blocked'),
+      ),
+    );
+    final tooLarge = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient.streaming((request, _) async {
+        return http.StreamedResponse(
+          const Stream.empty(),
+          307,
+          headers: {
+            'location': 'https://oss.example.com/big',
+            'x-zhixin-direct-download': '1',
+            'x-zhixin-direct-size': '${dataPackageMaxAttachmentBytes + 1}',
+          },
+        );
+      }),
+    );
+    await expectLater(
+      tooLarge.blobDownloadFile('tok', hash, target),
+      throwsA(isA<DataPackageTooLarge>()),
+    );
+  });
+
+  test('pullRows 传入 limit 时写入查询参数', () async {
+    Uri? seen;
+    final client = ServerClient(
+      baseUrl: 'http://server.test',
+      httpClient: MockClient((request) async {
+        seen = request.url;
+        return http.Response(
+          jsonEncode({
+            'head': 0,
+            'generation': 1,
+            'reset_required': false,
+            'has_more': false,
+            'rows': const [],
+          }),
+          200,
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+    await client.pullRows('tok', generation: 1, afterSeq: 0, limit: 1000);
+    expect(seen?.queryParameters['limit'], '1000');
+  });
 }
 
 String _sha256Of(List<int> bytes) => sha256.convert(bytes).toString();

@@ -2,7 +2,6 @@ package syncsvc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -15,6 +14,7 @@ import (
 // Service 承担 Sync v2 同步校验、分页上限、重基线以及未引用附件定期清理。
 type Service struct {
 	store               Store
+	events              eventHub
 	syncProtocolVersion int
 	clientSchemaVersion int
 	maxPullBytes        int64
@@ -84,7 +84,16 @@ func (s *Service) Push(ctx context.Context, userID string, clientGen int64, rawR
 	if err != nil {
 		return PushResult{}, err
 	}
-	return s.store.Push(ctx, userID, clientGen, rows, deviceID)
+	result, err := s.store.Push(ctx, userID, clientGen, rows, deviceID)
+	if err == nil {
+		for _, row := range result.Results {
+			if row.Applied {
+				s.events.notify(userID)
+				break
+			}
+		}
+	}
+	return result, err
 }
 
 func (s *Service) Pull(ctx context.Context, userID string, afterSeq, clientGen *int64, limit *int) (PullPage, error) {
@@ -114,7 +123,11 @@ func (s *Service) Rebaseline(ctx context.Context, userID string, expected State,
 	if err != nil {
 		return RebaselineResult{}, err
 	}
-	return s.store.Rebaseline(ctx, userID, expected, rows, deviceID)
+	result, err := s.store.Rebaseline(ctx, userID, expected, rows, deviceID)
+	if err == nil {
+		s.events.notify(userID)
+	}
+	return result, err
 }
 
 // RebaselineStart 在账号锁内核对世代与头游标后建立暂存会话，有效期一小时。
@@ -155,7 +168,11 @@ func (s *Service) RebaselineCommit(ctx context.Context, userID, sessionID, devic
 	if strings.TrimSpace(sessionID) == "" {
 		return RebaselineResult{}, ErrInvalid
 	}
-	return s.store.RebaselineCommit(ctx, userID, sessionID, deviceID, s.now())
+	result, err := s.store.RebaselineCommit(ctx, userID, sessionID, deviceID, s.now())
+	if err == nil {
+		s.events.notify(userID)
+	}
+	return result, err
 }
 
 // DeleteExpiredRebaselineSessions 清理过期的暂存会话，暂存行随外键级联删除。
@@ -171,17 +188,34 @@ func validateBatch(rawRows []api.SyncRowInput, maxBatchBytes int64, now time.Tim
 		if err != nil {
 			return nil, err
 		}
-		b, err := json.Marshal(raw)
-		if err != nil {
-			return nil, ErrInvalid
-		}
-		total += int64(len(b))
+		total += rowInputBytes(raw, parsed)
 		if total > maxBatchBytes {
 			return nil, ErrPushTooLarge
 		}
 		rows[i] = parsed
 	}
 	return rows, nil
+}
+
+// rowInputBytes 直接按字段与 RFC3339Nano 时间戳长度计算单行输入字节数，避免为校验批体积重做 json.Marshal。
+func rowInputBytes(raw api.SyncRowInput, parsed RowInput) int64 {
+	const (
+		baseOverhead    = int64(len(`{"row_id":"","table_name":"","updated_at":""}`))
+		deletedOverhead = int64(len(`,"deleted_at":""`))
+		payloadOverhead = int64(len(`,"payload":`))
+	)
+	var tsBuf [64]byte
+	n := baseOverhead + int64(len(raw.RowId)) + int64(len(parsed.TableName))
+	n += int64(len(raw.UpdatedAt.AppendFormat(tsBuf[:0], time.RFC3339Nano)))
+	if raw.DeletedAt != nil {
+		n += deletedOverhead + int64(len(raw.DeletedAt.AppendFormat(tsBuf[:0], time.RFC3339Nano)))
+	}
+	if parsed.Payload != nil {
+		n += payloadOverhead + int64(len(parsed.Payload))
+	} else if raw.Payload != nil {
+		n += payloadOverhead + int64(len(*raw.Payload))
+	}
+	return n
 }
 
 func (s *Service) TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error {
@@ -215,7 +249,11 @@ func (s *Service) RenameDevice(ctx context.Context, userID, deviceID, alias stri
 }
 
 func (s *Service) Reset(ctx context.Context, userID string) error {
-	return s.store.Reset(ctx, userID)
+	if err := s.store.Reset(ctx, userID); err != nil {
+		return err
+	}
+	s.events.notify(userID)
+	return nil
 }
 
 // ReclaimExpiredOrphans 跨账号分批回收创建时间超过宽限期且未在任何活跃 sync_row 中被引用的附件。

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../application/active_report_service.dart';
+import '../../application/sync_event_watcher.dart';
 import '../../application/update_check_service.dart';
 import '../../platform/share_intake_channel.dart';
 import '../shared/copy.dart';
@@ -62,6 +63,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final ScrollToTopController _scrollToTop = ScrollToTopController();
   final BackdropKey _backdropKey = BackdropKey();
   Timer? _preloadTimer;
+  SyncEventWatcher? _syncEvents;
 
   /// 系统分享与分屏拖拽通道：读取冷启动分享并在运行期接收新分享与拖拽，弹窗不重叠。
   late final _shareChannel = ShareIntakeChannel(onShare: _enqueueShare);
@@ -122,6 +124,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     // 引导里同意用户须知之后联网开关才打开；在本机模式下启动时这一段不执行，
     // 在设置里同意之后 NetworkAllowedScope 重建，从这里补上首次说明与更新检查。
     final networkAllowed = NetworkAllowedScope.of(context);
+    if (!networkAllowed) {
+      _syncEvents?.dispose();
+      _syncEvents = null;
+    } else {
+      final sync = scope.accountServices.sync;
+      if (!identical(_syncEvents?.sync, sync)) {
+        _syncEvents?.dispose();
+        _syncEvents = SyncEventWatcher(sync);
+      }
+      _syncEvents!.setActive(
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+      );
+    }
     if (networkAllowed && !_networkChecksStarted) {
       _networkChecksStarted = true;
       final report = scope.accountServices.activeReport;
@@ -167,6 +182,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _syncEvents?.dispose();
     // 当前面板负责清理自己的临时文件，其余内容不能随空间切换带给下一个账号。
     for (final payload in _shares.values.skip(_handlingShare ? 1 : 0)) {
       unawaited(cleanupSharePayloadFiles(payload));
@@ -184,6 +200,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncEvents?.setActive(state == AppLifecycleState.resumed);
     if (state != AppLifecycleState.resumed) return;
     _refreshCloud();
     // 分享面板只在回到前台之后创建：在后台创建的面板不会可靠地显示在当前页

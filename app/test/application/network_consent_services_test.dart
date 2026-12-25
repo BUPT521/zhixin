@@ -743,8 +743,11 @@ void main() {
 
       // 4. 恢复同意后：只补推一次同步、并发调用匿名上报也只上报一次。
       allowed = true;
+      final completed = sync.progressEvents
+          .firstWhere((event) => event == null)
+          .timeout(const Duration(seconds: 8));
       await sync.schedule(delay: const Duration(milliseconds: 20));
-      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await completed;
       expect(
         recording.paths.where((p) => p == 'POST /v2/sync/push'),
         hasLength(1),

@@ -156,17 +156,46 @@ class AssetStore {
   static Future<String> hashFile(File file) async =>
       (await sha256.bind(file.openRead()).single).toString();
 
-  Future<void> putFile(RawExecutor executor, String hash, File source) async {
+  Future<void> putFile(
+    RawExecutor executor,
+    String hash,
+    File source, {
+    bool verified = false,
+    bool move = false,
+  }) async {
     final target = await fileFor(executor, hash);
-    if (await target.exists() && await hashFile(target) == hash) return;
+    if (await target.exists() && await hashFile(target) == hash) {
+      if (move) {
+        try {
+          if (await source.exists()) await source.delete();
+        } catch (_) {}
+      }
+      return;
+    }
     await target.parent.create(recursive: true);
+    if (move && verified) {
+      try {
+        // 同文件系统直接改名，避免大附件重复拷贝与二次哈希。
+        await source.rename(target.path);
+        return;
+      } on FileSystemException {
+        // 跨分区等情况回退为复制后改名。
+      }
+    }
     final tmp = File('${target.path}.tmp.$pid.${_tempCounter++}');
     try {
       await source.copy(tmp.path);
-      if (await hashFile(tmp) != hash) throw StateError('附件校验失败');
+      if (!verified && await hashFile(tmp) != hash) {
+        throw StateError('附件校验失败');
+      }
       await tmp.rename(target.path);
     } finally {
       if (await tmp.exists()) await tmp.delete();
+      if (move) {
+        try {
+          if (await source.exists()) await source.delete();
+        } catch (_) {}
+      }
     }
   }
 
@@ -185,7 +214,10 @@ class AssetStore {
     await for (final entity in root.list(recursive: true, followLinks: false)) {
       if (entity is! File) continue;
       final name = p.basename(entity.path);
-      if (isHash(name)) hashes.add(name);
+      if (isHash(name) &&
+          p.equals(entity.path, fileInRoot(root.path, name).path)) {
+        hashes.add(name);
+      }
     }
     return hashes;
   }
@@ -208,6 +240,11 @@ class AssetStore {
     Future<void> sweepDir(Directory dir) async {
       await for (final entity in dir.list(followLinks: false)) {
         if (entity is Directory) {
+          // 断点与正在传输的文件由同步服务管理，不能在请求等待响应时移除空暂存目录。
+          if (dir.path == root.path &&
+              const {'.staging', '.resume'}.contains(p.basename(entity.path))) {
+            continue;
+          }
           await sweepDir(entity);
           try {
             if (await entity.list(followLinks: false).isEmpty) {
@@ -356,6 +393,29 @@ class AttachmentCache {
     if (await _matches(file, hash, length: bytes.length)) return file;
     await AtomicFile(file.path).writeBytes(bytes);
     return file;
+  }
+
+  /// 直接从已落盘的原件流式写入缓存，避免把大图片整份读入内存。
+  Future<File> writeFromFile(
+    String hash,
+    File source, {
+    bool verified = false,
+  }) async {
+    final file = File(pathFor(hash));
+    final expectedLength = await source.length();
+    if (await _matches(file, hash, length: expectedLength)) return file;
+    await file.parent.create(recursive: true);
+    final tmp = File('${file.path}.tmp.$pid.${AssetStore._tempCounter++}');
+    try {
+      await source.copy(tmp.path);
+      if (!verified && await AssetStore.hashFile(tmp) != hash) {
+        throw StateError('图片校验失败');
+      }
+      await tmp.rename(file.path);
+      return file;
+    } finally {
+      if (await tmp.exists()) await tmp.delete();
+    }
   }
 
   Future<void> rebuild(RawExecutor executor, AssetStore assets) async {

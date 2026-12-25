@@ -73,6 +73,7 @@ class AppSpaceCoordinator {
     if (id == spaceId) {
       await changeSpace(id, deleteCurrent: true);
     } else {
+      await _composition.account.forgetAccount(id);
       await spaces!.delete(id);
     }
   }

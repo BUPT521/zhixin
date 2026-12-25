@@ -801,6 +801,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     bool loading,
   ) {
     final all = pages ?? const <MaterialPage>[];
+    AppScope.of(context).accountServices.sync.prioritizeAssets([
+      ?material.sourceFileHash,
+      ...?_currentPage?.imageHashes,
+    ]);
     if (loading && all.isEmpty) {
       return ListView(
         padding: _topInsets(context, theme),

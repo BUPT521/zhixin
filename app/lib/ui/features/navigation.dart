@@ -239,10 +239,15 @@ Future<void> openPrivacyPolicy(BuildContext context) =>
 Future<void> openAccount(
   BuildContext context, {
   bool reset = false,
+  bool addAccount = false,
   String identifier = '',
 }) => _push<void>(
   context,
-  (_) => AccountPage(initialReset: reset, initialIdentifier: identifier),
+  (_) => AccountPage(
+    initialReset: reset,
+    initialIdentifier: identifier,
+    addAccount: addAccount,
+  ),
 );
 
 /// 打开云端备份页：上传、列出、下载恢复与删除服务端保存的整库备份。

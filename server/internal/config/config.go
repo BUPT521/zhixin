@@ -482,7 +482,7 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 		TransferDownloadBytes:       num("ZHIXIN_DAILY_DOWNLOAD_BYTES", "5368709120"),
 		TransferUploadGlobalBytes:   num("ZHIXIN_GLOBAL_DAILY_UPLOAD_BYTES", "68719476736"),
 		TransferDownloadGlobalBytes: num("ZHIXIN_GLOBAL_DAILY_DOWNLOAD_BYTES", "25769803776"),
-		TransferPerAccount:          int(num("ZHIXIN_TRANSFER_PER_ACCOUNT", "2")),
+		TransferPerAccount:          int(num("ZHIXIN_TRANSFER_PER_ACCOUNT", "4")),
 		TransferPerIP:               int(num("ZHIXIN_TRANSFER_PER_IP", "16")),
 		TransferGlobal:              int(num("ZHIXIN_TRANSFER_GLOBAL", "64")),
 		MaxAccountAttachmentBytes:   num("ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES", "2147483648"),
@@ -495,13 +495,17 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 		BlobDir:                     get("ZHIXIN_BLOB_DIR", "data/blobs"),
 		ApplySchema:                 boolean("ZHIXIN_APPLY_SCHEMA", "0"),
 		S3: objectstore.S3Config{
-			Endpoint:  get("ZHIXIN_S3_ENDPOINT", ""),
-			Bucket:    get("ZHIXIN_S3_BUCKET", "zhixin"),
-			AccessKey: get("ZHIXIN_S3_ACCESS_KEY", ""),
-			SecretKey: get("ZHIXIN_S3_SECRET_KEY", ""),
-			Region:    get("ZHIXIN_S3_REGION", ""),
-			UseSSL:    boolean("ZHIXIN_S3_USE_SSL", "1"),
-			Referer:   get("ZHIXIN_S3_REFERER", ""),
+			Endpoint:       get("ZHIXIN_S3_ENDPOINT", ""),
+			Bucket:         get("ZHIXIN_S3_BUCKET", "zhixin"),
+			AccessKey:      get("ZHIXIN_S3_ACCESS_KEY", ""),
+			SecretKey:      get("ZHIXIN_S3_SECRET_KEY", ""),
+			Region:         get("ZHIXIN_S3_REGION", ""),
+			UseSSL:         boolean("ZHIXIN_S3_USE_SSL", "1"),
+			PublicEndpoint: get("ZHIXIN_S3_PUBLIC_ENDPOINT", ""),
+			DirectUpload:   boolean("ZHIXIN_S3_DIRECT_UPLOAD", "0"),
+			PublicUseSSL:   boolean("ZHIXIN_S3_PUBLIC_USE_SSL", get("ZHIXIN_S3_USE_SSL", "1")),
+			PresignTTL:     dur("ZHIXIN_S3_PRESIGN_TTL", "5m"),
+			Referer:        get("ZHIXIN_S3_REFERER", ""),
 		},
 
 		AuthRatePerSecond:           fnum("ZHIXIN_AUTH_RATE", "0.2"),
@@ -682,6 +686,9 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 		}
 		cfg.SecretKeyPrevious = key
 	}
+	if cfg.S3.DirectUpload && cfg.S3.PublicEndpoint == "" {
+		errs = append(errs, errors.New("ZHIXIN_S3_DIRECT_UPLOAD requires ZHIXIN_S3_PUBLIC_ENDPOINT"))
+	}
 	if cfg.S3.Configured() {
 		if !cfg.S3.UseSSL && !isLoopbackHost(endpointHost(cfg.S3.Endpoint)) {
 			errs = append(errs, errors.New("ZHIXIN_S3_USE_SSL: 非回环对象存储必须使用 HTTPS"))
@@ -699,6 +706,22 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 				errs = append(errs, errors.New("ZHIXIN_S3_REFERER: a Referer cannot contain whitespace"))
 			}
 		}
+		if cfg.S3.PublicEndpoint != "" {
+			if !cfg.S3.PublicUseSSL && !isLoopbackHost(endpointHost(cfg.S3.PublicEndpoint)) {
+				errs = append(errs, errors.New("ZHIXIN_S3_PUBLIC_USE_SSL: 非回环直连对象存储必须使用 HTTPS"))
+			}
+			if strings.Contains(cfg.S3.PublicEndpoint, "://") {
+				errs = append(errs, errors.New("ZHIXIN_S3_PUBLIC_ENDPOINT: give host and port only; use ZHIXIN_S3_PUBLIC_USE_SSL to pick https"))
+			}
+			if cfg.S3.Region == "" {
+				errs = append(errs, errors.New("ZHIXIN_S3_REGION is required when ZHIXIN_S3_PUBLIC_ENDPOINT is set"))
+			}
+			if cfg.S3.PresignTTL < 30*time.Second || cfg.S3.PresignTTL > 15*time.Minute {
+				errs = append(errs, errors.New("ZHIXIN_S3_PRESIGN_TTL: must be between 30s and 15m"))
+			}
+		}
+	} else if cfg.S3.PublicEndpoint != "" {
+		errs = append(errs, errors.New("ZHIXIN_S3_ENDPOINT is required when ZHIXIN_S3_PUBLIC_ENDPOINT is set"))
 	}
 	if cfg.SMTPAddr != "" {
 		if cfg.SMTPFrom == "" {

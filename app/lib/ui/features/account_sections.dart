@@ -42,7 +42,7 @@ extension _AccountSections on _AccountPageState {
     final theme = context.zhixin;
     final snapshot = _snapshot;
     final signedIn = snapshot?.signedIn ?? false;
-    final focused = _focusedReset;
+    final focused = _focusedReset || widget.addAccount;
     final visibleNotice = _visibleNotice;
     final firstSection = visibleNotice == null;
     return ListView(
@@ -52,9 +52,13 @@ extension _AccountSections on _AccountPageState {
       children: [
         if (visibleNotice case final notice?)
           InlineNotice(message: notice, onRetry: _noticeRetry),
-        // 未登录时这一页先给登录入口，本机空间与说明都排在它下面：用户从“我的”
-        // 点进来是要登录，不是来管理数据的。登录之后才按账号页原来的顺序，
-        // 本机空间排在最上面。
+        if (!signedIn &&
+            !focused &&
+            !_showReset &&
+            _savedAccounts.isNotEmpty) ...[
+          ..._accountSwitcher(context, signedIn: false),
+          SizedBox(height: theme.space.lg),
+        ],
         if (!signedIn) ..._loggedOut(context),
         if (signedIn) ..._loggedIn(context, snapshot!),
         if (!focused && _spaces.isNotEmpty) ...[
@@ -71,6 +75,48 @@ extension _AccountSections on _AccountPageState {
         ],
       ],
     );
+  }
+
+  String _savedLabel(SavedAccount saved) =>
+      saved.label.isEmpty ? '账号 ${saved.spaceId.substring(0, 8)}' : saved.label;
+
+  List<Widget> _accountSwitcher(
+    BuildContext context, {
+    required bool signedIn,
+  }) {
+    final online = NetworkAllowedScope.of(context);
+    if (_savedAccounts.isEmpty && !online) return const [];
+    return [
+      SectionHeading(
+        title: '切换账号',
+        first: !signedIn && _visibleNotice == null,
+        subtitle: '只有当前账号会同步。能使用此设备的人可以直接切换到已登录的账号。',
+      ),
+      GroupCard(
+        children: [
+          for (final saved in _savedAccounts)
+            GroupRow(
+              icon: FLucideIcons.userRound,
+              title: _savedLabel(saved),
+              subtitle: saved.expired ? '登录已失效，点此重新登录' : '切换到此账号',
+              onPress: _state.busy || (saved.expired && !online)
+                  ? null
+                  : () => _switchAccount(saved),
+              suffix: ZhixinIconButton(
+                tooltip: '移除${_savedLabel(saved)}的登录',
+                onPressed: _state.busy ? null : () => _forgetAccount(saved),
+                icon: FLucideIcons.x,
+              ),
+            ),
+          if (signedIn && online)
+            GroupRow(
+              icon: FLucideIcons.userPlus,
+              title: '添加账号',
+              onPress: _state.busy ? null : _addAccount,
+            ),
+        ],
+      ),
+    ];
   }
 
   /// 本机空间一节：每个空间一行，收进同一张卡片；只有一张时也是这张卡片，
@@ -110,6 +156,8 @@ extension _AccountSections on _AccountPageState {
       Text(
         _showReset
             ? '向已经登记的邮箱发一封六位验证码，验证之后设置新密码；其他设备会退出登录。'
+            : widget.addAccount
+            ? '登录成功后会切换到该账号。当前账号仍保留登录，各账号的学习记录分开保存。'
             : '登录之后可以上传整库备份、在多台设备之间同步，并使用知新服务的模型额度。',
         style: theme.text.bodySmall.copyWith(
           color: theme.colors.onSurfaceVariant,
@@ -450,6 +498,8 @@ extension _AccountSections on _AccountPageState {
           ),
         ),
       ),
+      if (AppScope.of(context).managesSpaces)
+        ..._accountSwitcher(context, signedIn: true),
       SectionHeading(
         title: '同步',
         subtitle: '多台设备修改同一条记录时，以修改时间较晚的整条记录为准。',
@@ -633,7 +683,7 @@ extension _AccountSections on _AccountPageState {
           GroupRow(
             icon: FLucideIcons.logOut,
             title: '退出登录',
-            subtitle: '退出这台设备；云端数据保留，下次登录可以继续同步。',
+            subtitle: '仅退出当前账号，保留云端数据。',
             onPress: _state.busy ? null : _logout,
           ),
         ],

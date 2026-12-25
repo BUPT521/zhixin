@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
+import 'package:path/path.dart' as p;
 
 import '../data/asset_store.dart';
 import '../data/attachment_store.dart' show AttachmentColumns;
@@ -15,9 +16,10 @@ import '../domain/rules/schema_version.dart';
 import '../domain/rules/time_policy.dart';
 import 'account_service.dart';
 
-/// 账号与服务实例共同决定本机隔离空间标识。
-String syncScopeFor(String userId, String origin) =>
-    sha256.convert(utf8.encode('$userId|$origin')).toString().substring(0, 32);
+export '../domain/rules/account_scope.dart' show syncScopeFor;
+
+part 'sync_transfers.dart';
+part 'sync_push.dart';
 
 /// 重建或接收的确认只对当时的账号、本机库和云端状态有效。
 typedef RebaselineConfirmation = ({
@@ -91,7 +93,7 @@ class SyncDatabaseReplaced implements Exception {
 
 enum SyncPhase { preparing, uploading, pushing, pulling, downloading }
 
-/// 只记录计数与当前文件的传输量，通知不需要接触文件名或学习内容。
+/// 只记录计数与整批文件的累计传输量，通知不需要接触文件名或学习内容。
 class SyncProgress {
   const SyncProgress(
     this.phase, {
@@ -100,6 +102,7 @@ class SyncProgress {
     this.total = 0,
     this.bytes = 0,
     this.size = 0,
+    this.bytesPerSecond = 0,
   });
   final SyncPhase phase;
   final int records;
@@ -107,6 +110,7 @@ class SyncProgress {
   final int total;
   final int bytes;
   final int size;
+  final int bytesPerSecond;
 }
 
 class SyncStatus {
@@ -301,6 +305,68 @@ class SyncService {
   /// 写入之后默认隔一档再排期：连续编辑合成一轮推送，不必每写一次发一次请求。
   static const Duration defaultScheduleDelay = Duration(seconds: 5);
 
+  /// 附件下载与上传并发位上限（ADR-0176），与服务端默认的单账号传输并发数对齐。
+  final _downloadWindow = _TransferWindow();
+  final _uploadWindow = _TransferWindow();
+  final _preferred = <String>{};
+  RequestCancelToken? _transferCancel;
+  RequestCancelToken? _verifyCancel;
+  Future<void> Function()? _drainReady;
+
+  void prioritizeAssets(Iterable<String> hashes) {
+    _preferred
+      ..clear()
+      ..addAll(hashes.where(AssetStore.isHash));
+  }
+
+  Future<void> onCloudChange({
+    required int generation,
+    required int head,
+  }) async {
+    final epoch = account.identityEpoch;
+    if (_closed || !_canUseNetwork || !await account.autoSync()) return;
+    final running = _running;
+    if (running != null) {
+      try {
+        await running;
+      } catch (_) {
+        // 失败后的定时重试仍按原档位执行。
+      }
+    }
+    if (_closed ||
+        epoch != account.identityEpoch ||
+        !await account.autoSync()) {
+      return;
+    }
+    final position = await repo.cursor();
+    if (_closed ||
+        epoch != account.identityEpoch ||
+        (generation == position.generation && head <= position.lastSeq)) {
+      return;
+    }
+    _pullRequested = true;
+    if (_paused > 0 || syncing || (_timer?.isActive ?? false)) return;
+    await schedule(delay: Duration.zero, keepBackoff: true);
+  }
+
+  StreamSubscription<void> _watchIdentity(RequestCancelToken cancel) {
+    final epoch = account.identityEpoch;
+    return account.syncSettingsChanges.listen((_) {
+      if (epoch != account.identityEpoch) cancel.cancel();
+    });
+  }
+
+  /// 拉取单页记录上限，与服务端 MaxPull 对齐，仍受服务端字节预算约束。
+  static const int _pullPageLimit = 1000;
+
+  /// 临时目录与附件目录同文件系统，校验通过后可直接原子改名落盘。
+  Future<Directory> _createStagingDir(String prefix) async {
+    final root = await assets.directoryFor(database);
+    final parent = Directory(p.join(root.path, '.staging'));
+    await parent.create(recursive: true);
+    return parent.createTemp(prefix);
+  }
+
   int _databaseEpoch() => _databaseEpochSource?.call() ?? 0;
 
   /// 换库之后旧代次的同步与附件核对都不能再写库。
@@ -410,6 +476,7 @@ class SyncService {
   static bool isTransientFailure(Object error) =>
       error is ServerProblem &&
       !error.isDailyTransferLimit &&
+      !error.isCancelled &&
       (error.status == 0 ||
           error.status == 408 ||
           error.status == 429 ||
@@ -465,6 +532,10 @@ class SyncService {
           final running = _running;
           if (running != null) {
             try {
+              final drain = _drainReady;
+              if (drain != null && valid() && await account.autoSync()) {
+                if (valid() && identical(drain, _drainReady)) await drain();
+              }
               await running;
             } catch (_) {
               // 本机再次编辑会使上一轮拉取中止，仍需复查待推记录。
@@ -501,7 +572,9 @@ class SyncService {
           return;
         }
         if (isTransientFailure(e) && _retryCount < 3) {
-          final wait = Duration(seconds: 5 << _retryCount);
+          final retry = e is ServerProblem ? e.retryAfterSeconds ?? 0 : 0;
+          final backoff = 5 << _retryCount;
+          final wait = Duration(seconds: retry > backoff ? retry : backoff);
           _retryCount++;
           _nextRetryDelay = wait;
           if (!paused) _timer = _timerFactory(wait, attempt);
@@ -586,7 +659,9 @@ class SyncService {
       if (!await _hasPendingWork()) return;
       // 暂停取消的是定时器，不是退避档位：恢复后按当前档位补排。
       await schedule(
-        delay: _nextRetryDelay ?? const Duration(seconds: 5),
+        delay:
+            _nextRetryDelay ??
+            (_pullRequested ? Duration.zero : defaultScheduleDelay),
         keepBackoff: true,
       );
     } catch (_) {
@@ -596,6 +671,8 @@ class SyncService {
 
   Future<void> close() async {
     _closed = true;
+    _transferCancel?.cancel();
+    _verifyCancel?.cancel();
     _cancelSchedule();
     try {
       await _running;
@@ -642,10 +719,21 @@ class SyncService {
       return Future.error(StateError('已有同步任务正在进行'));
     }
     _report(const SyncProgress(SyncPhase.preparing));
+    _pullRequested = false;
+    final cancel = _transferCancel = RequestCancelToken();
+    final identity = _watchIdentity(cancel);
     return _running = _run(confirmed, restore, confirmation?.state)
         .whenComplete(() {
+          unawaited(identity.cancel());
+          _transferCancel = null;
           _running = null;
           _report(null);
+          if (_pullRequested &&
+              !_closed &&
+              _paused == 0 &&
+              !(_timer?.isActive ?? false)) {
+            unawaited(_scheduleIfPending());
+          }
         });
   }
 
@@ -726,22 +814,31 @@ class SyncService {
     return ServerSyncRebaselineResult(head: after, generation: generation);
   }
 
-  void _validateRebaseline(List<SyncPushRowInput> rows, ServerSyncState state) {
+  List<Uint8List> _validateAndEncodeRebaseline(
+    List<SyncPushRowInput> rows,
+    ServerSyncState state,
+  ) {
     if (rows.length > 50000) {
       throw StateError('整库共 ${rows.length} 行，超过 50000 行限制');
     }
+    final encoded = <Uint8List>[];
     var size = utf8.encode(jsonEncode(state.rebaselineBody(const []))).length;
     for (final row in rows) {
-      final payloadSize = utf8.encode(jsonEncode(row.payload)).length;
-      if (payloadSize > 2 << 20) {
-        throw StateError('单行数据 $payloadSize 字节，超过 2 MiB 限制');
+      final payloadBytes = utf8.encode(jsonEncode(row.payload));
+      if (payloadBytes.length > 2 << 20) {
+        throw StateError('单行数据 ${payloadBytes.length} 字节，超过 2 MiB 限制');
       }
-      size += utf8.encode(jsonEncode(row.toJson())).length;
+      final rowBytes = Uint8List.fromList(
+        utf8.encode(jsonEncode(row.toJson())),
+      );
+      encoded.add(rowBytes);
+      size += rowBytes.length;
     }
     if (rows.isNotEmpty) size += rows.length - 1;
     if (size > 32 << 20) {
       throw StateError('整库请求 $size 字节，超过 32 MiB 限制');
     }
+    return encoded;
   }
 
   // 单件损坏或服务端暂时读不到时继续核对其余原件，账号、额度、网络
@@ -762,15 +859,43 @@ class SyncService {
   /// 常规同步只校验并下载清单内的附件，不再每轮把所有存量文件读一遍
   /// 算哈希；存量核对交给后台维护定时调用这里，网络不可用或未登录时直接跳过。
   Future<int> verifyAssets() async {
-    if (!_canUseNetwork || _closed || _paused > 0 || syncing) return 0;
+    if (!_canUseNetwork ||
+        _closed ||
+        _paused > 0 ||
+        syncing ||
+        _verifyCancel != null) {
+      return 0;
+    }
     final check = _guard();
     final user = await account.snapshot();
     if (user.session == null) return 0;
     check();
-    final hashes = await AssetStore.currentHashes(database);
+    final refs = await (await AttachmentColumns.discover(database))
+        .scanWithImages(database);
+    final hashes = refs.all..retainWhere(AssetStore.isHash);
     hashes.removeAll(await repo.pendingAssets());
-    final staging = await Directory.systemTemp.createTemp("zhixin-verify-");
+    final staging = await _createStagingDir('zhixin-verify-');
+    final cancel = _verifyCancel = RequestCancelToken();
+    final identity = _watchIdentity(cancel);
     try {
+      final resume = Directory(p.join(staging.parent.parent.path, '.resume'));
+      await ServerClient.pruneBlobDownloads(resume);
+      final cutoff = DateTime.now().subtract(const Duration(days: 1));
+      await for (final dir in staging.parent.list(followLinks: false)) {
+        if (dir is! Directory ||
+            dir.path == staging.path ||
+            !RegExp(r'^zhixin-(sync|verify)-[a-zA-Z0-9]+$')
+                .hasMatch(p.basename(dir.path))) {
+          continue;
+        }
+        try {
+          if ((await dir.stat()).modified.isBefore(cutoff)) {
+            await dir.delete(recursive: true);
+          }
+        } on FileSystemException {
+          // 另一轮已经收尾，留待下一次维护。
+        }
+      }
       var fetched = 0;
       Object? failure;
       StackTrace? trace;
@@ -783,7 +908,7 @@ class SyncService {
         try {
           await account.call((c, t) {
             check();
-            return c.blobDownloadFile(t, hash, file);
+            return c.blobDownloadFile(t, hash, file, cancelToken: cancel);
           });
         } catch (error, stack) {
           check();
@@ -796,19 +921,26 @@ class SyncService {
         // 每件下载完成就保存，换库与写入原件、缓存共用同一把锁。
         await database.transaction((txn) async {
           check();
-          await assets.putFile(txn, hash, file);
-          if (await file.length() <= 32 * 1024 * 1024) {
+          await assets.putFile(txn, hash, file, verified: true, move: true);
+          final original = await assets.fileFor(txn, hash);
+          if (refs.images.contains(hash) &&
+              await original.length() <= 32 * 1024 * 1024) {
             check();
-            await cache.write(hash, await file.readAsBytes());
+            await cache.writeFromFile(hash, original, verified: true);
           }
         });
-        await file.delete();
         fetched++;
       }
       if (failure != null) Error.throwWithStackTrace(failure, trace!);
       return fetched;
     } finally {
-      await staging.delete(recursive: true);
+      await identity.cancel();
+      _verifyCancel = null;
+      try {
+        await staging.delete(recursive: true);
+      } on PathNotFoundException {
+        // 空间已关闭或临时目录已清理。
+      }
     }
   }
 
@@ -838,6 +970,8 @@ class SyncService {
           token,
           generation: state.generation,
           afterSeq: after,
+          limit: _pullPageLimit,
+          cancelToken: _transferCancel,
           deviceId: device,
         ),
       );
@@ -866,113 +1000,6 @@ class SyncService {
     return true;
   }
 
-  /// 两个下载位共用去重后的任务，慢文件不占用另一个下载位。校验和缓存
-  /// 写入都在数据库事务之外，只有成功完成或已无引用时才清除任务。
-  Future<int> _downloadAssets(
-    AttachmentColumns columns,
-    Directory staging,
-    int pulled,
-    void Function() check,
-  ) async {
-    final pending = await repo.pendingAssets();
-    if (pending.isEmpty) return 0;
-    final current = await AssetStore.currentHashes(database, columns: columns);
-    final images = await columns.scan(database, imagesOnly: true);
-    final queue = [
-      ...pending.where(images.contains),
-      ...pending.where((hash) => !images.contains(hash)),
-    ].iterator;
-    var completed = 0, downloaded = 0;
-    final transfers = <String, (int, int)>{};
-    void report() {
-      final (bytes, size) = transfers.values.firstOrNull ?? (0, 0);
-      _report(
-        SyncProgress(
-          SyncPhase.downloading,
-          records: pulled,
-          completed: completed,
-          total: pending.length,
-          bytes: bytes,
-          size: size,
-        ),
-      );
-    }
-
-    Object? failure;
-    StackTrace? trace;
-    var stop = false;
-    Future<void> worker() async {
-      while (!stop && queue.moveNext()) {
-        final hash = queue.current;
-        check();
-        try {
-          if (current.contains(hash)) {
-            final file = File('${staging.path}/$hash');
-            if (!await assets.verify(database, hash)) {
-              check();
-              await account.call((client, token) {
-                check();
-                return client.blobDownloadFile(
-                  token,
-                  hash,
-                  file,
-                  onProgress: (bytes, size) {
-                    transfers[hash] = (bytes, size);
-                    report();
-                  },
-                );
-              });
-              check();
-              await assets.putFile(database, hash, file);
-              await file.delete();
-              downloaded++;
-            }
-            check();
-            if (images.contains(hash)) {
-              final original = await assets.fileFor(database, hash);
-              if (await original.length() <= 32 * 1024 * 1024) {
-                final image = await cache.write(
-                  hash,
-                  await original.readAsBytes(),
-                );
-                check();
-                _cachedImages.add(image.path);
-              }
-            }
-          }
-          check();
-          await repo.finishAsset(hash, check);
-          completed++;
-        } catch (error, stack) {
-          check();
-          // 单件下载失败不影响其余附件。账号失效、额度耗尽或本机写入
-          // 失败时不再取新任务，等另一项收尾后统一交给原有重试策略。
-          final fatal = _stopAssetDownloads(error);
-          // 多个单件失败时，先到的 404 不能阻止后到的 5xx 触发退避重试。
-          final previous = failure;
-          final needsRetry =
-              previous != null &&
-              isTransientFailure(error) &&
-              !isTransientFailure(previous);
-          if (!stop && (previous == null || fatal || needsRetry)) {
-            failure = error;
-            trace = stack;
-          }
-          stop = stop || fatal;
-        } finally {
-          transfers.remove(hash);
-          report();
-        }
-      }
-    }
-
-    report();
-    await Future.wait([worker(), worker()]);
-    check();
-    if (failure != null) Error.throwWithStackTrace(failure!, trace!);
-    return downloaded;
-  }
-
   Future<SyncResult> _run(
     bool confirmed,
     bool restore,
@@ -990,10 +1017,13 @@ class SyncService {
       return result;
     }
 
-    final staging = await Directory.systemTemp.createTemp("zhixin-sync-");
+    final staging = await _createStagingDir('zhixin-sync-');
     try {
       final device = await account.deviceId();
-      final state = await request((c, t) => c.syncState(t, deviceId: device));
+      final state = await request(
+        (c, t) =>
+            c.syncState(t, deviceId: device, cancelToken: _transferCancel),
+      );
       _checkSyncVersions(state);
       if (restore != await repo.needsRebaseline()) {
         throw StateError('恢复后请先确认重建云端');
@@ -1037,7 +1067,9 @@ class SyncService {
         if (!confirmed) throw StateError('请先确认首次同步');
         await repo.queueBaseline(check);
       }
-      final rows = await repo.snapshot(all: restore);
+      final rows = restore
+          ? await repo.snapshot(all: true)
+          : await repo.pushPlan();
       if (!restore &&
           cursor.generation == 0 &&
           rows.isNotEmpty &&
@@ -1047,48 +1079,61 @@ class SyncService {
       if (pullOnly && (restore || rows.isNotEmpty)) {
         throw StateError('接收库不能上传数据');
       }
-      if (restore) _validateRebaseline(rows, state);
+      final encodedRebaseline = restore
+          ? _validateAndEncodeRebaseline(rows, state)
+          : null;
       var uploaded = 0, downloaded = 0, pushed = 0, pulled = 0;
       final columns = await AttachmentColumns.discover(database);
-      final hashes = await AssetStore.currentHashes(database, columns: columns);
-      // 未下载的原件可能已在远端删除，先接收最新行，不能把它当作本机缺件。
-      if (!restore) hashes.removeAll(await repo.pendingAssets());
-      if (!pullOnly && hashes.isNotEmpty) {
-        final existing = await request((c, t) => c.blobsExist(t, hashes));
-        final missing = hashes.difference(existing);
-        void uploading(int bytes, int size) => _report(
-          SyncProgress(
-            SyncPhase.uploading,
-            completed: uploaded,
-            total: missing.length,
-            bytes: bytes,
-            size: size,
-          ),
+      // 常规增量同步只核对本次待推送行引用的附件，纯拉取轮次不再全表扫附件并请求 blobs/exists。
+      final hashes = <String>{};
+      if (restore || cursor.generation == 0) {
+        hashes.addAll(
+          await AssetStore.currentHashes(database, columns: columns),
         );
-        for (final hash in missing) {
-          uploading(0, 0);
-          final file = await assets.fileFor(database, hash);
-          if (!await assets.verify(database, hash)) {
-            throw StateError('本机附件缺失或损坏');
-          }
-          check();
-          await account.ensureBlobUploaded(
-            hash,
-            file,
-            checkExistsFirst: false,
-            onProgress: uploading,
-            beforeSend: check,
+      } else if (rows.isNotEmpty) {
+        for (final row in rows) {
+          final payload = row.payload;
+          if (payload == null) continue;
+          hashes.addAll(
+            columns.inPayload(row.tableName, payload).where(AssetStore.isHash),
           );
-          check();
-          uploaded++;
         }
       }
-      if (rows.isNotEmpty) {
-        _report(SyncProgress(SyncPhase.pushing, total: rows.length));
+      final round = _PushRound(this, columns, device, generation, check);
+      _TransferQueue? transferQueue;
+      if (!pullOnly && hashes.isNotEmpty) {
+        final existing = await request(
+          (c, t) => c.blobsExist(t, hashes, cancelToken: _transferCancel),
+        );
+        round.ready.addAll(existing);
+        final missing = hashes.difference(existing);
+        if (!restore) {
+          // 云端也已不再持有的待下载原件交给拉取确认，不能按本机缺件处理。
+          missing.removeAll(await repo.pendingAssets());
+          await round.pushReady(rows);
+        }
+        if (missing.isNotEmpty) {
+          Future<({int uploaded, _TransferQueue queue})> upload() =>
+              _uploadAssets(missing, round.ready, check);
+          final result = restore
+              ? await upload()
+              : await round.duringTransfers(upload);
+          uploaded = result.uploaded;
+          transferQueue = result.queue;
+          if (restore) {
+            transferQueue.throwIfFailed();
+          } else {
+            check();
+            await round.pushReady(await repo.pushPlan());
+          }
+        }
+      } else if (!restore && !pullOnly) {
+        await round.pushReady(rows);
       }
       if (restore) {
         final latest = await request(
-          (c, t) => c.syncState(t, deviceId: device),
+          (c, t) =>
+              c.syncState(t, deviceId: device, cancelToken: _transferCancel),
         );
         _checkSyncVersions(latest);
         if (latest.generation != generation || latest.head != state.head) {
@@ -1097,8 +1142,12 @@ class SyncService {
         ServerSyncRebaselineResult result;
         try {
           result = await request(
-            (c, t) =>
-                c.rebaseline(t, expected: state, rows: rows, deviceId: device),
+            (c, t) => c.rebaselineEncoded(
+              t,
+              expected: state,
+              encodedRows: encodedRebaseline!,
+              deviceId: device,
+            ),
           );
           if (result.generation != generation + 1 ||
               result.head != rows.length) {
@@ -1115,12 +1164,20 @@ class SyncService {
           result = await _verifyRebaseline(
             state,
             rows,
-            () => request((c, t) => c.syncState(t, deviceId: device)),
+            () => request(
+              (c, t) => c.syncState(
+                t,
+                deviceId: device,
+                cancelToken: _transferCancel,
+              ),
+            ),
             (gen, after) => request(
               (c, t) => c.pullRows(
                 t,
                 generation: gen,
                 afterSeq: after,
+                limit: _pullPageLimit,
+                cancelToken: _transferCancel,
                 deviceId: device,
               ),
             ),
@@ -1130,78 +1187,70 @@ class SyncService {
         pushed = rows.length;
         _head = result.head;
       } else {
-        for (var i = 0; i < rows.length;) {
-          final batch = <SyncPushRowInput>[];
-          var size = 128;
-          while (i < rows.length && batch.length < 200) {
-            final bytes = utf8.encode(jsonEncode(rows[i].toJson())).length + 1;
-            if (size + bytes > 16 << 20) {
-              if (batch.isEmpty) throw StateError('记录超过同步大小限制');
-              break;
-            }
-            size += bytes;
-            batch.add(rows[i++]);
-          }
-          final ack = await request(
-            (c, t) => c.pushRows(
-              t,
-              generation: generation,
-              rows: batch,
-              deviceId: device,
-            ),
-          );
-          check();
-          await repo.acknowledge(
-            batch,
-            ack,
-            generation: generation,
-            checkIdentity: check,
-          );
-          pushed += ack.rows.where((r) => r.accepted).length;
-          _report(
-            SyncProgress(SyncPhase.pushing, completed: i, total: rows.length),
-          );
+        pushed = round.pushed;
+        // 首推尚无任何回执时不能提前写入世代号。
+        if (cursor.generation == 0 && !round.sent) {
+          transferQueue?.throwIfFailed();
         }
         var after = (await repo.cursor()).lastSeq;
-        _report(const SyncProgress(SyncPhase.pulling));
-        while (true) {
-          final page = await request(
-            (c, t) => c.pullRows(
-              t,
-              generation: generation,
-              afterSeq: after,
-              deviceId: device,
-            ),
-          );
-          if (page.resetRequired || page.generation != generation) {
-            check();
-            await account.setAutoSync(false);
-            throw SyncGenerationChanged(
-              page.resetRequired
-                  ? SyncGenerationCause.resetRequired
-                  : SyncGenerationCause.generationMismatch,
+        final alreadyCaughtUp =
+            !round.sent &&
+            cursor.generation == generation &&
+            after == state.head;
+        if (alreadyCaughtUp) {
+          _head = state.head;
+        } else {
+          _report(const SyncProgress(SyncPhase.pulling));
+          while (true) {
+            final page = await request(
+              (c, t) => c.pullRows(
+                t,
+                generation: generation,
+                afterSeq: after,
+                limit: _pullPageLimit,
+                cancelToken: _transferCancel,
+                deviceId: device,
+              ),
             );
+            if (page.resetRequired || page.generation != generation) {
+              check();
+              await account.setAutoSync(false);
+              throw SyncGenerationChanged(
+                page.resetRequired
+                    ? SyncGenerationCause.resetRequired
+                    : SyncGenerationCause.generationMismatch,
+              );
+            }
+            check();
+            after = await repo.applyPage(
+              page,
+              after: after,
+              generation: generation,
+              checkIdentity: check,
+              echoes: round.echoes,
+            );
+            pulled += page.rows.length;
+            _report(SyncProgress(SyncPhase.pulling, records: pulled));
+            _head = page.head;
+            if (!page.hasMore) break;
           }
-          check();
-          after = await repo.applyPage(
-            page,
-            after: after,
-            generation: generation,
-            checkIdentity: check,
-          );
-          pulled += page.rows.length;
-          _report(SyncProgress(SyncPhase.pulling, records: pulled));
-          _head = page.head;
-          if (!page.hasMore) break;
         }
-        downloaded = await _downloadAssets(columns, staging, pulled, check);
+        Future<int> download() =>
+            _downloadAssets(columns, staging, pulled, check);
+        downloaded = pullOnly
+            ? await download()
+            : await round.duringTransfers(download);
+        if (round.pushed != pushed) {
+          _pullRequested = true;
+          pushed = round.pushed;
+        }
+        transferQueue?.throwIfFailed();
       }
       check();
       final syncedAt = clock();
       await repo.markSynced(syncedAt);
       _last = syncedAt;
       _error = null;
-      _pullRequested = false;
       _retryCount = 0;
       _nextRetryDelay = null;
       return SyncResult(
@@ -1236,7 +1285,11 @@ class SyncService {
       _error = e.toString();
       rethrow;
     } finally {
-      await staging.delete(recursive: true);
+      try {
+        await staging.delete(recursive: true);
+      } on PathNotFoundException {
+        // 空间已关闭或临时目录已清理。
+      }
     }
   }
 }

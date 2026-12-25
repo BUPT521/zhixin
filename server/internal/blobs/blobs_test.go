@@ -18,6 +18,9 @@ func TestStoreRoundTrip(t *testing.T) {
 	s := OpenTestStore(t, "u1", "u2")
 	body := []byte("attachment")
 
+	if _, err := s.Reserve(ctx, "u1", shaA, int64(len(body)), 0); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Save(ctx, "u1", shaA, int64(len(body)), bytes.NewReader(body)); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -46,6 +49,9 @@ func TestStoreRoundTrip(t *testing.T) {
 
 func TestStoreSaveChecksSize(t *testing.T) {
 	s := OpenTestStore(t, "u1", "u2")
+	if _, err := s.Reserve(t.Context(), "u1", shaA, 1, 0); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Save(context.Background(), "u1", shaA, 1, bytes.NewReader([]byte("too long"))); err == nil {
 		t.Fatal("保存长度与声明不符时应当失败")
 	}
@@ -55,6 +61,9 @@ func TestStoreDeleteUser(t *testing.T) {
 	ctx := context.Background()
 	s := OpenTestStore(t, "u1", "u2")
 	for _, u := range []string{"u1", "u2"} {
+		if _, err := s.Reserve(ctx, u, shaA, 1, 0); err != nil {
+			t.Fatal(err)
+		}
 		if err := s.Save(ctx, u, shaA, 1, bytes.NewReader([]byte("x"))); err != nil {
 			t.Fatalf("Save %s: %v", u, err)
 		}

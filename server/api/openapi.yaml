@@ -438,6 +438,28 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
 
+  /v2/sync/events:
+    get:
+      tags: [sync]
+      summary: 订阅当前账号的同步游标
+      description: |
+        前台自动同步连接建立后立即返回一条 sync 事件，此后每次提交改变游标时通知该账号。
+        data 是只含 generation 和 head 的单行 JSON，连续变更可以合并。断开后客户端重新连接，
+        并以本机已提交的游标增量拉取记录。通知不推进游标，也不写设备名册。
+      parameters:
+        - name: X-Schema-Version
+          in: header
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: 同步游标事件流，空闲时定期发送注释保活
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v2/sync/state:
     get:
       tags: [sync]
@@ -750,9 +772,8 @@ paths:
         按账号批量检查一组附件哈希是否已经存在，减少同步上传前逐个发 `HEAD` 的往返。
         请求体为 JSON 对象（最多 128 KiB），`hashes` 需给出 1 到 1000 个 64 位小写
         十六进制 SHA-256，未知字段、格式不对、空数组或超过条数上限返回 400
-        `invalid_request`，请求体超过 128 KiB 返回 413 `payload_too_large`。服务端只读
-        `attachment` 索引行并按当前账号返回已存在的哈希集合（去重后的子集），不计入
-        上传限流，也不泄露其他账号的数据。
+        `invalid_request`，请求体超过 128 KiB 返回 413 `payload_too_large`。只返回当前账号
+        已就绪的附件，预留尚未确认时先核对正式对象及长度。
       requestBody:
         required: true
         content:
@@ -769,6 +790,31 @@ paths:
         "401": { $ref: "#/components/responses/Problem" }
         "413": { $ref: "#/components/responses/Problem" }
 
+  /v1/blobs/downloads:
+    post:
+      tags: [sync]
+      summary: 为当前账号的至多四份附件批量签发短时直连下载地址
+      description: |
+        对同批文件去重，缺失的对象不返回，未启用直连时返回空数组。签发前一次性预留
+        需要计费的下载总字节数，额度不足时整批拒绝。带回同一附件的有效票据可在首次
+        签发后 30 分钟内重签，服务重启或票据失效后重新计费。直连时禁止携带账号令牌。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BlobDownloadsRequest" }
+      responses:
+        "200":
+          description: 已签发的附件及下载票据
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BlobDownloadsResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Problem" }
+
   /v1/blobs/uploads:
     post:
       tags: [sync]
@@ -777,6 +823,9 @@ paths:
         大附件（如超过 16 MiB 的 PDF）按 8 MiB 分片续传。若当前账号已存在该 `sha256`
         附件，直接返回 200 且 `exists=true`；否则创建或复用同一 `(sha256, size)` 的活跃
         会话并返回 201 与当前 `offset`、`chunk_size`。会话空闲 30 分钟后自动过期清理。
+        若客户端请求 direct 且服务端允许直传，签发前按完整大小预留上传额度，返回 direct_url。
+        客户端只向该地址 PUT 声明长度的字节，按需携带 direct_referer，不发送账号令牌。
+        上传成功或恢复时 offset 已等于 size 时，以空 PATCH 确认。没有直传地址且未传完时沿用分片。
       requestBody:
         required: true
         content:
@@ -827,7 +876,8 @@ paths:
       description: |
         请求体为原始字节分片（最大 8 MiB）。`Upload-Offset` 必须等于服务端已收字节数，
         不一致时返回 409 并回写当前 `Upload-Offset`。未传完时返回 204，全部传完且哈希
-        一致并写入对象存储后返回 201。
+        一致并写入对象存储后返回 201。直传完成或全部分片已暂存但最终提交失败时，
+        以文件大小作为 Upload-Offset，发送空请求体重新确认。
       parameters:
         - name: Upload-Offset
           in: header
@@ -884,8 +934,13 @@ paths:
       tags: [sync]
       summary: 下载附件
       parameters:
+        - { name: X-Zhixin-Download-Ticket, in: header, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
         - { name: Range, in: header, schema: { type: string } }
         - { name: If-Range, in: header, schema: { type: string } }
+        - name: direct
+          in: query
+          description: 设为 true 时，若服务端配置了直连对象存储公网端点且请求不含 Range，返回 307 跳转至短时预签名地址，否则直接回传字节。
+          schema: { type: boolean }
       responses:
         "429": { $ref: "#/components/responses/RateLimited" }
         "200":
@@ -903,6 +958,15 @@ paths:
           description: 分段字节，`Content-Range` 给出实际区间
           content:
             application/octet-stream: {}
+        "307":
+          description: 直连对象存储下载跳转；客户端不得把账号 Bearer 令牌发往目标地址，并须在下载后核对 SHA-256。
+          headers:
+            Location: { schema: { type: string, format: uri } }
+            X-Zhixin-Direct-Download: { schema: { type: string, enum: ["1"] } }
+            X-Content-SHA256: { schema: { type: string, pattern: "^[0-9a-f]{64}$" } }
+            X-Zhixin-Direct-Size: { schema: { type: integer, format: int64 } }
+            X-Zhixin-Direct-Referer: { schema: { type: string, format: uri } }
+            X-Zhixin-Download-Ticket: { schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
         "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "416":
@@ -2318,6 +2382,35 @@ components:
           type: array
           description: 请求中当前账号已经存在的哈希子集（去重）
           items: { type: string, pattern: "^[0-9a-f]{64}$" }
+    BlobDownloadsRequest:
+      type: object
+      required: [hashes]
+      additionalProperties: false
+      properties:
+        hashes:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items: { type: string, pattern: "^[0-9a-f]{64}$" }
+        tickets:
+          type: object
+          additionalProperties: { type: string, pattern: "^[0-9a-f]{32}$" }
+    BlobDownloadsResult:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BlobDownload" }
+    BlobDownload:
+      type: object
+      required: [sha256, size, url, ticket]
+      properties:
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        size: { type: integer, format: int64 }
+        url: { type: string, format: uri }
+        ticket: { type: string, pattern: "^[0-9a-f]{32}$" }
+        referer: { type: string, format: uri }
     BlobUploadStartRequest:
       type: object
       required: [sha256, size]
@@ -2325,11 +2418,14 @@ components:
       properties:
         sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
         size: { type: integer, format: int64, minimum: 1 }
+        direct: { type: boolean }
     BlobUploadState:
       type: object
       required: [exists, sha256, size, offset, chunk_size]
       properties:
         exists: { type: boolean }
+        direct_url: { type: string, format: uri }
+        direct_referer: { type: string, format: uri }
         upload_id: { type: string, pattern: "^[0-9a-f]{32}$" }
         sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
         size: { type: integer, format: int64 }

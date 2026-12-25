@@ -83,7 +83,7 @@ func (q *Queries) DropProbedAttachment(ctx context.Context, arg DropProbedAttach
 }
 
 const existingAttachments = `-- name: ExistingAttachments :many
-SELECT sha256
+SELECT sha256, size, ready
 FROM attachment
 WHERE user_id = $1
   AND sha256 = ANY($2::text[])
@@ -94,21 +94,26 @@ type ExistingAttachmentsParams struct {
 	Shas   []string
 }
 
-// 批量核对这个账号已经有哪些附件索引行，供客户端在同步上传前一次查清缺失的
-// 哈希，避免逐个发 HEAD 请求（Z8）。
-func (q *Queries) ExistingAttachments(ctx context.Context, arg ExistingAttachmentsParams) ([]string, error) {
+type ExistingAttachmentsRow struct {
+	Sha256 string
+	Size   int64
+	Ready  bool
+}
+
+// 只有预留未确认的少数行需要到对象存储核实，避免写对象后进程中断留下未确认的索引。
+func (q *Queries) ExistingAttachments(ctx context.Context, arg ExistingAttachmentsParams) ([]ExistingAttachmentsRow, error) {
 	rows, err := q.db.Query(ctx, existingAttachments, arg.UserID, arg.Shas)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ExistingAttachmentsRow{}
 	for rows.Next() {
-		var sha256 string
-		if err := rows.Scan(&sha256); err != nil {
+		var i ExistingAttachmentsRow
+		if err := rows.Scan(&i.Sha256, &i.Size, &i.Ready); err != nil {
 			return nil, err
 		}
-		items = append(items, sha256)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -230,6 +235,27 @@ func (q *Queries) ListAllAttachments(ctx context.Context) ([]ListAllAttachmentsR
 		return nil, err
 	}
 	return items, nil
+}
+
+const markAttachmentReady = `-- name: MarkAttachmentReady :execrows
+UPDATE attachment SET ready = true
+WHERE user_id = $1 AND sha256 = $2
+  AND size = $3
+`
+
+type MarkAttachmentReadyParams struct {
+	UserID string
+	Sha256 string
+	Size   int64
+}
+
+// 预留计入配额，但对象写入成功后才供客户端查重。
+func (q *Queries) MarkAttachmentReady(ctx context.Context, arg MarkAttachmentReadyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markAttachmentReady, arg.UserID, arg.Sha256, arg.Size)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const renewAttachment = `-- name: RenewAttachment :one

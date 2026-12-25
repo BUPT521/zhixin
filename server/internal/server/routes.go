@@ -116,6 +116,9 @@ func (rt routes) DeleteV1Cloud(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (rt routes) GetV2SyncEvents(w http.ResponseWriter, r *http.Request, params api.GetV2SyncEventsParams) {
+	rt.sync.Events(w, r, params.XSchemaVersion)
+}
 func (rt routes) GetV2SyncState(w http.ResponseWriter, r *http.Request, params api.GetV2SyncStateParams) {
 	rt.sync.State(w, r, params)
 }
@@ -147,6 +150,9 @@ func (rt routes) PutV1SyncDevices(w http.ResponseWriter, r *http.Request) {
 func (rt routes) PostV1BlobsExists(w http.ResponseWriter, r *http.Request) {
 	rt.blobs.Exists(w, r)
 }
+func (rt routes) PostV1BlobsDownloads(w http.ResponseWriter, r *http.Request) {
+	rt.blobs.Downloads(w, r)
+}
 func (rt routes) PostV1BlobsUploads(w http.ResponseWriter, r *http.Request) {
 	rt.blobs.StartUpload(w, r)
 }
@@ -159,8 +165,8 @@ func (rt routes) PatchV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Requ
 func (rt routes) DeleteV1BlobsUploadsUploadId(w http.ResponseWriter, r *http.Request, uploadId string) {
 	rt.blobs.DeleteUpload(w, r, uploadId)
 }
-func (rt routes) GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string, _ api.GetV1BlobsSha256Params) {
-	rt.blobs.Get(w, r, sha256)
+func (rt routes) GetV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string, params api.GetV1BlobsSha256Params) {
+	rt.blobs.Get(w, r, sha256, params.Direct != nil && *params.Direct)
 }
 func (rt routes) HeadV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256 string) {
 	rt.blobs.Head(w, r, sha256)

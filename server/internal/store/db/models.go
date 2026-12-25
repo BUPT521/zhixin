@@ -42,6 +42,7 @@ type Attachment struct {
 	UserID     string
 	Sha256     string
 	Size       int64
+	Ready      bool
 	CreatedAt  pgtype.Timestamptz
 	ProbeAt    pgtype.Timestamptz
 	Generation int64

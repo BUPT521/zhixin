@@ -128,7 +128,7 @@ void main() {
       expect((await first.repo.cursor()).lastSeq, 3);
       expect(await rig.assets.verify(rig.db, otherHash), isTrue);
       expect(
-        events.any((e) => e?.bytes == other.length && e?.size == other.length),
+        events.any((e) => e?.bytes == other.length && e?.size == 0),
         isTrue,
       );
     } finally {
@@ -141,7 +141,7 @@ void main() {
     expect((await first.status()).lastSyncedAt, isNull);
     expect(first.progress, isNull);
     expect(await rig.assets.verify(rig.db, assetHash), isFalse);
-    expect(server.blobDownloadAttempts, 2);
+    expect(server.blobDownloadAttempts, 4, reason: '慢附件失败后单独重试两次');
 
     server.onBlobDownload = null;
     await first.close();
@@ -163,6 +163,6 @@ void main() {
       assetBytes,
       reason: '重启补拉之后附件应能离线打开',
     );
-    expect(server.blobDownloadAttempts, 3, reason: '只重试失败的附件');
+    expect(server.blobDownloadAttempts, 5, reason: '只重试失败的附件');
   });
 }

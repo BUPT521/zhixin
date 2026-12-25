@@ -522,16 +522,15 @@ class AppComposition {
             ? null
             : () => _cloudSync?.releaseSyncCursor() ?? Future<void>.value(),
         acceptsSession: managesSpaces
-            ? (session) =>
-                  syncScopeFor(session.userId, session.serverOrigin) == spaceId
+            ? (session) => session.spaceId == spaceId
             : null,
         onSignedIn: managesSpaces
-            ? (session, profile) async {
+            ? (session, profile, {required restoring}) async {
                 // 登录成功不另外提示；清掉还没显示的“登录已失效”。
                 onAccountNotice?.call('');
                 await spaceCoordinator.changeSpace(
-                  syncScopeFor(session.userId, session.serverOrigin),
-                  adoptLocal: spaceId == AppSpaces.local,
+                  session.spaceId,
+                  adoptLocal: !restoring && spaceId == AppSpaces.local,
                   label: profile == null || profile.displayLabel.isEmpty
                       ? null
                       : '${profile.displayLabel} · ${Uri.parse(session.serverOrigin).authority}',

@@ -157,6 +157,7 @@ void main() {
       MaterialPageRoute<void>(builder: (_) => const AccountPage()),
     );
     await waitFor(tester, find.text('退出登录'), rounds: 150);
+    await waitFor(tester, find.text('本机空间'), rounds: 150);
   }
 
   /// 点一行分组入口；行在长页面的下面，先滚到可点位置。
@@ -203,6 +204,39 @@ void main() {
     }
     expect(current(), value, reason: '自动同步开关要落到 $value');
   }
+
+  testWidgets('添加账号可以取消，选择已保存账号时直接请求打开对应空间', (tester) async {
+    await seedSignedIn(tester);
+    final other = await tester.runAsync(() async {
+      final store = AccountStore(SecureSecretStore());
+      final all = await store.accounts();
+      final session = AccountSession(
+        userId: 'other',
+        serverOrigin: serverUrl,
+        accessToken: 'other-access',
+        refreshToken: 'other-refresh',
+        accessExpiresAt: DateTime.now().add(const Duration(hours: 1)),
+        refreshExpiresAt: DateTime.now().add(const Duration(days: 1)),
+      );
+      all.others[session.spaceId] = StoredAccount(
+        session,
+        null,
+        'other@example.com',
+      );
+      await store.writeAccounts(all);
+      return session.spaceId;
+    });
+    await pumpAccountApp(tester);
+    await openAccountPage(tester);
+    await tapRow(tester, '添加账号');
+    expect(find.text('忘记密码'), findsOneWidget);
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(changes, isEmpty);
+    await tapRow(tester, 'other@example.com');
+    await waitForSpaceChange(tester, id: other!, deleteCurrent: false);
+    expect(changes, hasLength(1));
+  });
 
   testWidgets('删除其他空间后即使无法重新统计容量也立即撤下已删除的入口', (tester) async {
     final storage = _SpaceListWithReadFailure(spaces.device);

@@ -93,3 +93,8 @@ type ReservationStore interface {
 type RangeOpener interface {
 	OpenRange(ctx context.Context, userID, sha string, start, end int64) (io.ReadCloser, int64, error)
 }
+
+// Presigner 是可选能力：为附件签发短时直连下载地址；ok 为 false 表示当前未启用直连。
+type Presigner interface {
+	PresignGet(ctx context.Context, userID, sha string) (url, referer string, ok bool, err error)
+}
