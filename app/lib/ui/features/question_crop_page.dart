@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:crop_your_image/crop_your_image.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -78,16 +79,32 @@ Future<void> saveQuestionCrop(
 }
 
 class _QuestionCropPageState extends State<QuestionCropPage> {
+  static const double _stagePadding = 18;
+  static const Color _lightStageColor = Color(0xFF1A1B1E);
+  static const Color _darkStageColor = Color(0xFF141518);
+  static const Color _maskColor = Color(0x99000000);
+
   final CropController _controller = CropController();
+  final ValueNotifier<bool> _adjusting = ValueNotifier<bool>(false);
 
   Uint8List? _bytes;
   String? _error;
   bool _saving = false;
+  bool _cropReady = false;
+  bool _hasAdjusted = false;
+  Size _stageSize = Size.zero;
+  Rect? _lastImageRect;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _adjusting.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -108,6 +125,66 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
         ),
       );
     }
+  }
+
+  /// 初始框选范围保留原图自然比例并内缩一小圈，避免像包默认那样强行切成
+  /// 1:1 正方形或让四角拖拽柄紧贴画布边缘。
+  Rect _initialCropRect(Rect viewportRect, Rect imageRect) {
+    final dx = (imageRect.width * 0.06).clamp(
+      0.0,
+      math.min(20.0, imageRect.width * 0.15),
+    );
+    final dy = (imageRect.height * 0.06).clamp(
+      0.0,
+      math.min(20.0, imageRect.height * 0.15),
+    );
+    final rect = Rect.fromLTRB(
+      imageRect.left + dx,
+      imageRect.top + dy,
+      imageRect.right - dx,
+      imageRect.bottom - dy,
+    );
+    // 极端长条图或极小图低于最小可拖尺寸时回退为整张图，避免负宽或无法拖动。
+    if (rect.width < 40 || rect.height < 40) return imageRect;
+    return rect;
+  }
+
+  void _onStatusChanged(CropStatus status) {
+    if (!mounted) return;
+    if (status == CropStatus.ready && !_cropReady) {
+      setState(() => _cropReady = true);
+    }
+  }
+
+  void _onImageMoved(Rect imageRect) {
+    _lastImageRect = imageRect;
+  }
+
+  void _onMoved(Rect cropRect, Rect _) {
+    final imageRect = _lastImageRect;
+    if (!mounted || imageRect == null || _stageSize.isEmpty) return;
+    final initial = _initialCropRect(Offset.zero & _stageSize, imageRect);
+    final adjusted =
+        (cropRect.left - initial.left).abs() > 1.0 ||
+        (cropRect.top - initial.top).abs() > 1.0 ||
+        (cropRect.right - initial.right).abs() > 1.0 ||
+        (cropRect.bottom - initial.bottom).abs() > 1.0;
+    if (adjusted != _hasAdjusted) {
+      setState(() => _hasAdjusted = adjusted);
+    }
+  }
+
+  void _setAdjusting(bool value) {
+    if (_adjusting.value == value || !mounted) return;
+    _adjusting.value = value;
+  }
+
+  void _resetCrop() {
+    final bytes = _bytes;
+    if (bytes == null || !_cropReady || _saving || !_hasAdjusted) return;
+    ZhixinHaptics.light();
+    _controller.image = bytes;
+    if (_hasAdjusted) setState(() => _hasAdjusted = false);
   }
 
   Future<void> _confirm() async {
@@ -168,6 +245,10 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final light = context.isLight;
+    final stageColor = light ? _lightStageColor : _darkStageColor;
+    final hasError = _error != null;
+
     return DetailScaffold(
       safeBottom: false,
       header: ZhixinHeader(
@@ -180,28 +261,22 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
             onPressed: _saving ? null : () => Navigator.of(context).pop(),
           ),
         ],
+        actions: [
+          ZhixinHeaderAction(
+            key: const ValueKey('question-crop-reset'),
+            tooltip: '还原框选范围',
+            icon: FLucideIcons.rotateCcw,
+            onPressed: !_saving && _cropReady && _hasAdjusted
+                ? _resetCrop
+                : null,
+          ),
+        ],
       ),
       child: SafeArea(
         bottom: false,
         child: Column(
           children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                theme.space.page,
-                theme.space.xs,
-                theme.space.page,
-                theme.space.sm,
-              ),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  widget.allowRetake ? '拖动四角框住一道题，拍糊了可点重拍。' : '拖动四角框住一道题。',
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
+            _hintStrip(theme),
             Expanded(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -212,15 +287,9 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
                 ),
                 child: ZhixinHero(
                   tag: ZhixinHeroTags.image(widget.sourcePath),
-                  child: Container(
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: theme.colors.card,
-                      borderRadius: theme.radius.card,
-                      border: Border.all(color: theme.colors.outlineVariant),
-                    ),
-                    child: _stage(theme),
-                  ),
+                  child: hasError
+                      ? _errorStage(theme)
+                      : _darkroomStage(theme, stageColor, light: light),
                 ),
               ),
             ),
@@ -231,39 +300,203 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
     );
   }
 
-  Widget _stage(ZhixinTheme theme) {
-    if (_error != null) {
-      return Center(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.symmetric(horizontal: theme.space.xl),
-          child: InlineNotice(
-            message: _error!,
-            onRetry: () => Navigator.of(context).pop(),
-            retryLabel: '返回',
+  Widget _hintStrip(ZhixinTheme theme) {
+    final label = widget.allowRetake
+        ? '拖动四角框住一道题，拍糊了可点重拍。'
+        : '拖动四角框住一道题，也可拖动框内移动。';
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        theme.space.page,
+        theme.space.xs,
+        theme.space.page,
+        theme.space.sm + 2,
+      ),
+      child: Center(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              FLucideIcons.scan,
+              size: 14,
+              color: theme.colors.onSurfaceVariant,
+            ),
+            SizedBox(width: theme.space.xs + 2),
+            Flexible(
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: theme.text.caption.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _errorStage(ZhixinTheme theme) => Center(
+    child: SingleChildScrollView(
+      padding: EdgeInsets.symmetric(horizontal: theme.space.sm),
+      child: InlineNotice(
+        message: _error!,
+        onRetry: () => Navigator.of(context).pop(),
+        retryLabel: '返回',
+      ),
+    ),
+  );
+
+  /// 暗房衬底画布：外框衬底色取蒙层与画布色的混合结果，消除内边距一圈的
+  /// 明暗接缝；浅色主题下用哑光深灰托出试卷纸面，深色主题下加极细轮廓线与
+  /// 纯黑背景分层。内部留出半个手柄宽度的内边距，四角括号拖到图片边缘时不会
+  /// 被圆角裁切。
+  Widget _darkroomStage(
+    ZhixinTheme theme,
+    Color stageColor, {
+    required bool light,
+  }) {
+    final outerColor = Color.alphaBlend(_maskColor, stageColor);
+    return ClipRSuperellipse(
+      key: const ValueKey('question-crop-stage'),
+      borderRadius: theme.radius.feature,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(
+            borderRadius: theme.radius.feature,
+            side: light
+                ? BorderSide.none
+                : BorderSide(
+                    color: theme.colors.outlineVariant.withValues(alpha: 0.65),
+                    width: 0.75,
+                  ),
           ),
         ),
-      );
-    }
+        child: RepaintBoundary(
+          child: ColoredBox(
+            color: outerColor,
+            child: _stageContent(theme, stageColor),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stageContent(ZhixinTheme theme, Color stageColor) {
     final bytes = _bytes;
     if (bytes == null) {
       return const PageLoading();
     }
-    return Crop(
-      image: bytes,
-      controller: _controller,
-      onCropped: _onCropped,
-      interactive: true,
-      baseColor: theme.colors.card,
-      maskColor: const Color(0x73000000),
-      progressIndicator: const forui.FCircularProgress(),
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _setAdjusting(true),
+      onPointerUp: (_) => _setAdjusting(false),
+      onPointerCancel: (_) => _setAdjusting(false),
+      child: Padding(
+        padding: const EdgeInsets.all(_stagePadding),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final size = Size(
+              constraints.maxWidth.roundToDouble(),
+              constraints.maxHeight.roundToDouble(),
+            );
+            _stageSize = size;
+            return Crop(
+              // `crop_your_image` 2.0.1 的 `_CropEditorState` 没有在尺寸变化时重算
+              // `viewportSize`、`imageRect` 和 `cropRect`，保留尺寸键以确保旋转或
+              // 改窗后重建编辑器。
+              key: ValueKey(size),
+              image: bytes,
+              controller: _controller,
+              onCropped: _onCropped,
+              onStatusChanged: _onStatusChanged,
+              onImageMoved: _onImageMoved,
+              onMoved: _onMoved,
+              // 使用 false 以完整呈现整张原图并允许拖动框内平移；
+              // `crop_your_image` 开启 interactive 时会在首帧强制 scaleToCover，
+              // 裁掉横拍题图的左右两侧并禁用整框拖动。
+              interactive: false,
+              initialRectBuilder: InitialRectBuilder.withBuilder(
+                _initialCropRect,
+              ),
+              baseColor: stageColor,
+              maskColor: _maskColor,
+              radius: 0,
+              clipBehavior: Clip.none,
+              cornerDotBuilder: (_, alignment) =>
+                  _CropCornerHandle(alignment: alignment),
+              overlayBuilder: (_, _) => _CropFrameOverlay(showGrid: _adjusting),
+              progressIndicator: const forui.FCircularProgress(
+                style: .delta(
+                  iconStyle: .delta(
+                    size: PageLoading.diameter,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 
+  forui.FButtonStyleDelta _footerButtonStyle(ZhixinTheme theme) =>
+      forui.FButtonStyleDelta.delta(
+        decoration: .delta([
+          .all(
+            .shapeDelta(
+              shape: const RoundedSuperellipseBorder(
+                borderRadius: kCapsuleRadius,
+              ),
+            ),
+          ),
+        ]),
+        contentStyle: .delta(
+          constraints: const BoxConstraints(
+            minWidth: ZhixinSpace.controlHeight,
+            minHeight: ZhixinSpace.controlHeight,
+          ),
+          padding: .value(
+            EdgeInsets.symmetric(horizontal: theme.space.lg, vertical: 12),
+          ),
+        ),
+      );
+
   /// 底栏：重拍与确认是这一页唯一的两个动作，放弃只留标题栏的 X。
   ///
-  /// 底部包一层 [SafeArea]：手势条或 Home 条不能压住“使用这张图”。
+  /// 底部包一层 [SafeArea]：手势条或 Home 条不能压住“使用这张图”。字号放大或
+  /// 宽度偏窄时改为纵向排列，避免“使用这张图”被截断或横向溢出。
   Widget _footer() {
     final theme = context.zhixin;
+    final buttonStyle = _footerButtonStyle(theme);
+    final disabled = _saving || _bytes == null;
+
+    final retakeButton = forui.FButton(
+      key: const ValueKey('question-crop-retake'),
+      variant: forui.FButtonVariant.secondary,
+      style: buttonStyle,
+      mainAxisSize: MainAxisSize.min,
+      onPress: disabled ? null : _retake,
+      prefix: const Icon(FLucideIcons.camera),
+      child: const Text('重拍', maxLines: 1, overflow: TextOverflow.ellipsis),
+    );
+    final confirmButton = forui.FButton(
+      key: const ValueKey('question-crop-confirm'),
+      style: buttonStyle,
+      mainAxisSize: MainAxisSize.min,
+      onPress: disabled ? null : _confirm,
+      prefix: _saving
+          ? const forui.FCircularProgress(
+              size: forui.FCircularProgressSizeVariant.sm,
+            )
+          : const Icon(FLucideIcons.check),
+      child: const Text('使用这张图', maxLines: 1, overflow: TextOverflow.ellipsis),
+    );
+
+    final scaled = MediaQuery.textScalerOf(context).scale(14) > 19;
+
     return ZhixinToastClearance(
       child: SafeArea(
         key: const ValueKey('question-crop-footer'),
@@ -271,44 +504,274 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             theme.space.page,
-            0,
+            theme.space.xs,
             theme.space.page,
             theme.space.md,
           ),
-          child: Row(
-            children: [
-              if (widget.allowRetake) ...[
-                Expanded(
-                  child: forui.FButton(
-                    key: const ValueKey('question-crop-retake'),
-                    variant: forui.FButtonVariant.secondary,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: _saving || _bytes == null ? null : _retake,
-                    prefix: const Icon(FLucideIcons.camera),
-                    child: const Text('重拍'),
-                  ),
-                ),
-                SizedBox(width: theme.space.md),
-              ],
-              Expanded(
-                child: forui.FButton(
-                  key: const ValueKey('question-crop-confirm'),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final stackButtons =
+                  widget.allowRetake && (scaled || constraints.maxWidth < 300);
+              if (stackButtons) {
+                return Column(
                   mainAxisSize: MainAxisSize.min,
-                  onPress: _saving || _bytes == null ? null : _confirm,
-                  prefix: _saving
-                      ? const forui.FCircularProgress(
-                          size: forui.FCircularProgressSizeVariant.sm,
-                        )
-                      : const Icon(FLucideIcons.check),
-                  child: const Text('使用这张图'),
-                ),
-              ),
-            ],
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    retakeButton,
+                    SizedBox(height: theme.space.sm),
+                    confirmButton,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  if (widget.allowRetake) ...[
+                    Expanded(child: retakeButton),
+                    SizedBox(width: theme.space.md),
+                  ],
+                  Expanded(child: confirmButton),
+                ],
+              );
+            },
           ),
         ),
       ),
     );
   }
+}
+
+/// 框选框四角的 L 形手柄：底层叠一层半透明深色描边，亮纸面和深桌面下都清晰。
+class _CropCornerHandle extends StatelessWidget {
+  const _CropCornerHandle({required this.alignment});
+
+  final EdgeAlignment alignment;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 32,
+    child: RepaintBoundary(
+      child: CustomPaint(painter: _CropCornerPainter(alignment)),
+    ),
+  );
+}
+
+class _CropCornerPainter extends CustomPainter {
+  const _CropCornerPainter(this.alignment);
+
+  final EdgeAlignment alignment;
+
+  static final Path _path = Path()
+    ..moveTo(-1.5, 12.5)
+    ..lineTo(-1.5, -1.5)
+    ..lineTo(12.5, -1.5);
+  static final Paint _haloPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 5.5
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..color = Colors.black.withValues(alpha: 0.36);
+  static final Paint _strokePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 3.5
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round
+    ..color = Colors.white;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final (sx, sy) = switch (alignment) {
+      EdgeAlignment.topLeft => (1.0, 1.0),
+      EdgeAlignment.topRight => (-1.0, 1.0),
+      EdgeAlignment.bottomLeft => (1.0, -1.0),
+      EdgeAlignment.bottomRight => (-1.0, -1.0),
+    };
+    canvas.save();
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(sx, sy);
+
+    canvas.drawPath(_path, _haloPaint);
+    canvas.drawPath(_path, _strokePaint);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _CropCornerPainter oldDelegate) =>
+      oldDelegate.alignment != alignment;
+}
+
+/// 框选框内部覆层：静止时只画清晰的白色边框与四边中点短杠，拖动时淡入三分线
+/// 辅助对齐题干与横线，不遮挡静止阅读。
+class _CropFrameOverlay extends StatefulWidget {
+  const _CropFrameOverlay({required this.showGrid});
+
+  final ValueListenable<bool> showGrid;
+
+  @override
+  State<_CropFrameOverlay> createState() => _CropFrameOverlayState();
+}
+
+class _CropFrameOverlayState extends State<_CropFrameOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _gridOpacity = AnimationController(
+    vsync: this,
+    value: widget.showGrid.value ? 1.0 : 0.0,
+  );
+  late final _CropGridPainter _gridPainter = _CropGridPainter(_gridOpacity);
+  Duration _duration = Duration.zero;
+  Curve _curve = Curves.linear;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.showGrid.addListener(_syncGrid);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final theme = context.zhixin;
+    _duration = context.motionOf(theme.motion.fast);
+    _curve = theme.motion.move;
+    if (_duration == Duration.zero) {
+      _gridOpacity
+        ..stop()
+        ..value = widget.showGrid.value ? 1.0 : 0.0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _CropFrameOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.showGrid != widget.showGrid) {
+      oldWidget.showGrid.removeListener(_syncGrid);
+      widget.showGrid.addListener(_syncGrid);
+      _syncGrid();
+    }
+  }
+
+  void _syncGrid() {
+    final target = widget.showGrid.value ? 1.0 : 0.0;
+    if (_duration == Duration.zero) {
+      _gridOpacity
+        ..stop()
+        ..value = target;
+      return;
+    }
+    _gridOpacity.animateTo(target, duration: _duration, curve: _curve);
+  }
+
+  @override
+  void dispose() {
+    widget.showGrid.removeListener(_syncGrid);
+    _gridOpacity.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      const RepaintBoundary(child: CustomPaint(painter: _CropBorderPainter())),
+      RepaintBoundary(child: CustomPaint(painter: _gridPainter)),
+    ],
+  );
+}
+
+class _CropBorderPainter extends CustomPainter {
+  const _CropBorderPainter();
+
+  static final Paint _borderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5
+    ..color = Colors.white.withValues(alpha: 0.94);
+  static final Paint _tickHalo = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 4.5
+    ..strokeCap = StrokeCap.round
+    ..color = Colors.black.withValues(alpha: 0.28);
+  static final Paint _tickPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.5
+    ..strokeCap = StrokeCap.round
+    ..color = Colors.white;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Rect.fromLTWH(0.75, 0.75, size.width - 1.5, size.height - 1.5);
+    canvas.drawRect(rect, _borderPaint);
+
+    const tickLength = 18.0;
+    const minSpan = 88.0;
+
+    void drawTick(Offset start, Offset end) {
+      canvas.drawLine(start, end, _tickHalo);
+      canvas.drawLine(start, end, _tickPaint);
+    }
+
+    if (size.width >= minSpan) {
+      final cx = size.width / 2;
+      drawTick(
+        const Offset(0, 1.25).translate(cx - tickLength / 2, 0),
+        const Offset(0, 1.25).translate(cx + tickLength / 2, 0),
+      );
+      drawTick(
+        Offset(cx - tickLength / 2, size.height - 1.25),
+        Offset(cx + tickLength / 2, size.height - 1.25),
+      );
+    }
+    if (size.height >= minSpan) {
+      final cy = size.height / 2;
+      drawTick(
+        Offset(1.25, cy - tickLength / 2),
+        Offset(1.25, cy + tickLength / 2),
+      );
+      drawTick(
+        Offset(size.width - 1.25, cy - tickLength / 2),
+        Offset(size.width - 1.25, cy + tickLength / 2),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CropBorderPainter oldDelegate) => false;
+}
+
+class _CropGridPainter extends CustomPainter {
+  _CropGridPainter(this.opacity) : super(repaint: opacity);
+
+  final Animation<double> opacity;
+
+  final Paint _haloPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5;
+  final Paint _linePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 0.75;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final alpha = opacity.value.clamp(0.0, 1.0);
+    if (size.isEmpty || alpha <= 0.0) return;
+    _haloPaint.color = Colors.black.withValues(alpha: 0.16 * alpha);
+    _linePaint.color = Colors.white.withValues(alpha: 0.52 * alpha);
+
+    void drawGuide(Offset start, Offset end) {
+      canvas.drawLine(start, end, _haloPaint);
+      canvas.drawLine(start, end, _linePaint);
+    }
+
+    for (final factor in const [1 / 3, 2 / 3]) {
+      final x = size.width * factor;
+      final y = size.height * factor;
+      drawGuide(Offset(x, 0), Offset(x, size.height));
+      drawGuide(Offset(0, y), Offset(size.width, y));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CropGridPainter oldDelegate) =>
+      oldDelegate.opacity != opacity;
 }
 
 /// 把相机原图压到长边 [maxSide] 以内，作为框选页的输入。

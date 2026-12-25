@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crop_your_image/crop_your_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -87,11 +88,118 @@ void main() {
     expect(find.widgetWithText(forui.FButton, '使用这张图'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('横拍题图保持自然比例并完整呈现，拖动后可还原框选范围', (tester) async {
+    await _pumpCrop(tester, allowRetake: true, width: 160, height: 100);
+    // 等待 Crop 完成图片解析。
+    for (
+      var i = 0;
+      i < 60 && find.byType(forui.FCircularProgress).evaluate().isNotEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.byType(forui.FCircularProgress), findsNothing);
+    expect(find.byKey(const ValueKey('question-crop-stage')), findsOneWidget);
+
+    final resetFinder = find.byKey(const ValueKey('question-crop-reset'));
+    expect(resetFinder, findsOneWidget);
+    expect(
+      tester
+          .widget<forui.FHeaderAction>(
+            find.descendant(
+              of: resetFinder,
+              matching: find.byType(forui.FHeaderAction),
+            ),
+          )
+          .onPress,
+      isNull,
+    );
+
+    final stageRect = tester.getRect(
+      find.byKey(const ValueKey('question-crop-stage')),
+    );
+    // 框选框按横图宽大于高的比例初始化，不强制裁成正方形。
+    final cropImageRect = tester.getRect(find.byType(Image));
+    expect(cropImageRect.width, greaterThan(cropImageRect.height));
+    expect(cropImageRect.left, greaterThanOrEqualTo(stageRect.left));
+    expect(cropImageRect.right, lessThanOrEqualTo(stageRect.right));
+
+    // 从图片内部向右下方拖动，触发框选调整并启用还原按钮。
+    await tester.dragFrom(cropImageRect.center, const Offset(20, 12));
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(
+      tester
+          .widget<forui.FHeaderAction>(
+            find.descendant(
+              of: resetFinder,
+              matching: find.byType(forui.FHeaderAction),
+            ),
+          )
+          .onPress,
+      isNotNull,
+    );
+
+    await tester.tap(resetFinder);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(
+      tester
+          .widget<forui.FHeaderAction>(
+            find.descendant(
+              of: resetFinder,
+              matching: find.byType(forui.FHeaderAction),
+            ),
+          )
+          .onPress,
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('按住与松开框选画布时只驱动三分线淡入淡出，不重建 Crop', (tester) async {
+    await _pumpCrop(tester, allowRetake: true, width: 160, height: 100);
+    for (
+      var i = 0;
+      i < 60 && find.byType(forui.FCircularProgress).evaluate().isNotEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.byType(forui.FCircularProgress), findsNothing);
+    final stage = find.byKey(const ValueKey('question-crop-stage'));
+    expect(
+      find.descendant(of: stage, matching: find.byType(AnimatedOpacity)),
+      findsNothing,
+    );
+    final cropFinder = find.byType(Crop);
+    final initialCrop = tester.widget<Crop>(cropFinder);
+    final cropImageRect = tester.getRect(find.byType(Image));
+
+    final gesture = await tester.startGesture(cropImageRect.center);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(identical(tester.widget<Crop>(cropFinder), initialCrop), isTrue);
+
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(identical(tester.widget<Crop>(cropFinder), initialCrop), isTrue);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 /// 起一个框选页：原图用临时目录里真实的小图，读完再断言，测试结束时文件已经
 /// 释放，删除临时目录不会因为读取还没结束而失败。
-Future<void> _pumpCrop(WidgetTester tester, {required bool allowRetake}) async {
+Future<void> _pumpCrop(
+  WidgetTester tester, {
+  required bool allowRetake,
+  int width = 8,
+  int height = 8,
+}) async {
   final dir = Directory.systemTemp.createTempSync('crop-footer-test');
   addTearDown(() async {
     try {
@@ -102,7 +210,9 @@ Future<void> _pumpCrop(WidgetTester tester, {required bool allowRetake}) async {
   });
   final file = File(p.join(dir.path, 'shot.jpg'))
     ..writeAsBytesSync(
-      Uint8List.fromList(img.encodeJpg(img.Image(width: 8, height: 8))),
+      Uint8List.fromList(
+        img.encodeJpg(img.Image(width: width, height: height)),
+      ),
     );
   await tester.runAsync(() async {
     await tester.pumpWidget(
