@@ -2,6 +2,7 @@ package pg
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -65,4 +66,33 @@ func TestTransferReservations(t *testing.T) {
 	check("b", "download", 1, false)
 	day = day.AddDate(0, 0, -1)
 	check("b", "upload", 6, true)
+}
+
+func TestTransferWaitCancellationAndDirections(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	if err := createAccount(ctx, s, auth.User{ID: "wait", PasswordHash: "h"}, "wait@b.cn"); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().UTC()
+	for range cap(s.transferUpload) {
+		leave, err := s.enterTransfer(ctx, "upload")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer leave()
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if ok, err := s.ReserveTransfer(canceled, "wait", "upload", day, 1, 1, 1); ok || !errors.Is(err, context.Canceled) {
+		t.Fatalf("reserve: %v %v", ok, err)
+	}
+	if err := s.ReleaseTransfer(canceled, "wait", "upload", day, 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("refund: %v", err)
+	}
+	other, stop := context.WithTimeout(ctx, 2*time.Second)
+	defer stop()
+	if ok, err := s.ReserveTransfer(other, "wait", "download", day, 1, 1, 1); !ok || err != nil {
+		t.Fatalf("download: %v %v", ok, err)
+	}
 }
