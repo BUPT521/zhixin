@@ -233,6 +233,7 @@ class MarkdownText extends StatelessWidget {
     this.large = false,
     this.textStyle,
     this.htmlTags,
+    this.inlinePatterns,
     this.imageBuilder,
     this.phase,
     this.settling = false,
@@ -255,6 +256,9 @@ class MarkdownText extends StatelessWidget {
   /// 自定义 HTML 标签表；为空时使用禁止 `img` 与 `svg` 的 [zhixinHtmlTags]。
   final Map<String, HtmlTag?>? htmlTags;
 
+  /// 自定义行内扩展规则；为空时沿用顶层唯一的 [zhixinInlinePatterns]，不破坏分段缓存。
+  final List<InlinePattern>? inlinePatterns;
+
   /// 自定义图片构建器；为空时继续使用不发起静默网络请求的占位。
   final ImageBuilder? imageBuilder;
 
@@ -271,6 +275,7 @@ class MarkdownText extends StatelessWidget {
     final resolvedTextStyle =
         textStyle ?? (large ? theme.text.bodyLarge : theme.text.bodyMedium);
     final resolvedHtmlTags = htmlTags ?? zhixinHtmlTags;
+    final resolvedInlinePatterns = inlinePatterns ?? zhixinInlinePatterns;
     final resolvedImageBuilder = imageBuilder ?? _blockedImage;
     // 选择区在生成中也套上：Flutter 的 Text 在有没有选择区时会搭出不同的
     // 结构，收尾时才套会让每一段都换掉渲染对象、重新排版。正文按段缓存，
@@ -289,7 +294,7 @@ class MarkdownText extends StatelessWidget {
           style: resolvedTextStyle,
           html: true,
           htmlTags: resolvedHtmlTags,
-          inlinePatterns: zhixinInlinePatterns,
+          inlinePatterns: resolvedInlinePatterns,
           blockComponents: zhixinBlockComponents,
           inlineLatexBuilder: _inlineFormula,
           blockLatexBuilder: _blockFormula,
@@ -617,7 +622,7 @@ class MarkdownText extends StatelessWidget {
                   useDollarSignsForLatex: true,
                   html: true,
                   htmlTags: htmlTags ?? zhixinHtmlTags,
-                  inlinePatterns: zhixinInlinePatterns,
+                  inlinePatterns: inlinePatterns ?? zhixinInlinePatterns,
                   blockComponents: zhixinBlockComponents,
                   inlineLatexBuilder: _inlineFormula,
                   blockLatexBuilder: _blockFormula,
