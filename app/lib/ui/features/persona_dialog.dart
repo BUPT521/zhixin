@@ -14,6 +14,7 @@ import '../design/theme.dart';
 import '../design/zhixin_form.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_dialog.dart';
+import 'navigation.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../design/zhixin_toast.dart';
@@ -39,11 +40,10 @@ Future<void> showPersonaStyleSheet(BuildContext context) async {
     return;
   }
   if (!context.mounted) return;
-  await showZhixinSheet<void>(
+  await showTaskPage<void>(
     context: context,
     title: '对话与学习风格',
     subtitle: '仅影响提问、引导与语气。',
-    detents: standardSheetDetents,
     builder: (sheetContext) => _PersonaStyleSheet(catalog: catalog),
   );
 }

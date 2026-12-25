@@ -7,7 +7,7 @@ import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/design/zhixin_sheet.dart';
 
 /// 手机横屏（三百来点高）的几处排法：收状态栏的判断、补回的顶部留白、
-/// 对话框把按钮并到标题行、多段面板直接停在近全屏。
+/// 对话框把按钮并到标题行、短菜单按内容取高。
 void main() {
   group('LandscapeSystemBars.shouldHide', () {
     test('手机横屏收起状态栏，竖屏与平板横屏不收', () {
@@ -119,25 +119,20 @@ void main() {
     );
   });
 
-  testWidgets('手机横屏里多段面板直接停在近全屏', (tester) async {
+  testWidgets('手机横屏里短菜单按内容取高', (tester) async {
     await setSize(tester, const Size(792, 363));
     await tester.pumpWidget(
       app(
         (context) => showZhixinSheet<void>(
           context: context,
           title: '导入材料',
-          detents: const [0.45, 0.7],
-          builder: (context) => const SizedBox(height: 600),
+          builder: (context) => const Text("选择文件"),
         ),
       ),
     );
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
 
-    final sheet = tester.widget<DraggableScrollableSheet>(
-      find.byType(DraggableScrollableSheet),
-    );
-    expect(sheet.initialChildSize, closeTo(0.92, 0.001));
-    expect(sheet.maxChildSize, closeTo(0.92, 0.001));
+    expect(tester.getSize(find.byType(ZhixinSheet)).height, lessThan(200));
   });
 }

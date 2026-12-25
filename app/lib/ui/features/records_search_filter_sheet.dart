@@ -4,15 +4,16 @@ import '../../domain/models/evidence.dart';
 import '../../domain/models/material.dart';
 import '../../domain/models/study.dart';
 import '../shared/workspace_widgets.dart';
+import 'navigation.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 
-/// 记录查找的筛选面板：查找范围按“本机全部记录、一个标签、一份材料”三组列出。
+/// 记录查找的筛选页：查找范围按“本机全部记录、一个标签、一份材料”三组列出。
 ///
 /// 与记录列表的筛选面板（`records_filter_sheet.dart`）分开：列表页筛的是作答
 /// 状态与标签归属，查找页筛的是这一次查找的范围，选项来源与作用都不同。选中
-/// 一项就生效并收起面板；已经筛过时标题右侧给出“清除”。范围只影响这一次查找，
-/// 回答时使用的范围由当前讨论决定，这一句写在面板副标题里，不随选项滚动。
+/// 一项就生效并返回；已经筛过时标题右侧给出“清除”。范围只影响这一次查找，
+/// 回答时使用的范围由当前讨论决定，这一句写在页面副标题里，不随选项滚动。
 Future<void> showRecordsSearchFilterSheet(
   BuildContext context, {
   required List<Tag> goals,
@@ -21,7 +22,7 @@ Future<void> showRecordsSearchFilterSheet(
   required ValueChanged<EvidenceScope> onSelected,
 }) async {
   final scoped = scope.kind != EvidenceScopeKind.all;
-  await showZhixinSheet<void>(
+  await showTaskPage<void>(
     context: context,
     title: '筛选记录',
     subtitle: '仅作用于本次查找',
@@ -31,7 +32,6 @@ Future<void> showRecordsSearchFilterSheet(
             onCleared: () => onSelected(const EvidenceScope.userAll()),
           )
         : null,
-    detents: largeSheetDetents,
     builder: (sheetContext) {
       void close() => Navigator.of(sheetContext).pop();
       void choose(EvidenceScope next) {

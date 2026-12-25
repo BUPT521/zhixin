@@ -30,7 +30,6 @@ import '../design/zhixin_form.dart';
 import '../design/zhixin_dialog.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_select.dart';
-import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 
 const int _maxTextPreviewRunes = 20000;
@@ -62,7 +61,7 @@ Future<void> _deleteTempFile(String path) async {
   }
 }
 
-/// 接收一次系统分享或分屏拖拽内容并在主界面展示确认面板。
+/// 接收一次系统分享或分屏拖拽内容并在主界面展示确认页。
 ///
 /// Word 与 PDF 文档复用材料页的解析、预览与确认后经 `MaterialService.importDocx`
 /// 或 `MaterialService.importPdf` 写入；TXT 与 Markdown 先按纯文本预览并区分文件流
@@ -101,12 +100,12 @@ Future<bool> handleIncomingShare(
   }
 
   final expectedEpoch = scope.library.material.dataEpoch;
-  final outcome = await showZhixinSheet<_ShareIntakeOutcome>(
+  final outcome = await showTaskPage<_ShareIntakeOutcome>(
     context: context,
     title: '分享到知新',
-    detents: standardSheetDetents,
-    builder: (sheetContext) =>
-        _ShareIntakeSheetBody(payload: payload, expectedEpoch: expectedEpoch),
+    builder: (sheetContext) => SingleChildScrollView(
+      child: _ShareIntakeBody(payload: payload, expectedEpoch: expectedEpoch),
+    ),
   );
   if (outcome == null || !context.mounted) {
     await cleanupSharePayloadFiles(payload);
@@ -281,21 +280,22 @@ Future<bool> _handleTextFileShare(
   if (!context.mounted) return false;
   final goals = await loadMaterialGoalChoices(context);
   if (goals == null || !context.mounted) return false;
-  final outcome = await showZhixinSheet<_ShareIntakeOutcome>(
+  final outcome = await showTaskPage<_ShareIntakeOutcome>(
     context: context,
     title: '分享到知新',
-    detents: largeSheetDetents,
-    builder: (sheetContext) => _ShareIntakeSheetBody(
-      payload: payload,
-      textDocument: textDocument,
-      goals: goals,
-      expectedEpoch: expectedEpoch,
+    builder: (sheetContext) => SingleChildScrollView(
+      child: _ShareIntakeBody(
+        payload: payload,
+        textDocument: textDocument,
+        goals: goals,
+        expectedEpoch: expectedEpoch,
+      ),
     ),
   );
   if (outcome == null || !context.mounted) return false;
   switch (outcome) {
     case _ShareToDiscussion(:final text, :final imagePaths):
-      // 文件分享与普通文本共用确认面板，打开讨论页后也必须立即释放接收流程。
+      // 文件分享与普通文本共用确认页，打开讨论页后也必须立即释放接收流程。
       unawaited(
         openNewDiscussion(
           context,
@@ -321,7 +321,7 @@ String _pdfImportName(ShareDocument doc) {
   return isPdfFile(name) ? name : '$name.pdf';
 }
 
-/// PDF 分享的确认面板与端侧导入。
+/// PDF 分享的确认页与端侧导入。
 ///
 /// 与 Word 相同，读完分享缓存后先清理临时副本再让用户确认；确认之后才用
 /// [PdfImportTask] 驱动 PDFium 逐页读取文字层，解析取消或失败时不写材料。
@@ -450,8 +450,8 @@ String _suggestFileTitle(String fileName) {
   return base.isEmpty ? '分享的材料' : truncateCodePoints(base, 60, ellipsis: '');
 }
 
-class _ShareIntakeSheetBody extends StatefulWidget {
-  const _ShareIntakeSheetBody({
+class _ShareIntakeBody extends StatefulWidget {
+  const _ShareIntakeBody({
     required this.payload,
     required this.expectedEpoch,
     this.textDocument,
@@ -464,10 +464,10 @@ class _ShareIntakeSheetBody extends StatefulWidget {
   final List<({String id, String title, bool active})> goals;
 
   @override
-  State<_ShareIntakeSheetBody> createState() => _ShareIntakeSheetBodyState();
+  State<_ShareIntakeBody> createState() => _ShareIntakeBodyState();
 }
 
-class _ShareIntakeSheetBodyState extends State<_ShareIntakeSheetBody> {
+class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
   late final TextEditingController _title = TextEditingController(
     text: widget.textDocument != null
         ? _suggestFileTitle(widget.textDocument!.fileName)

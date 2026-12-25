@@ -8,7 +8,6 @@ import 'package:zhixin/domain/rules/builtin_personas.dart';
 import 'package:zhixin/domain/rules/uuid_v5.dart';
 import 'package:zhixin/platform/system_share_channel.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
-import 'package:zhixin/ui/design/zhixin_sheet.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
@@ -143,7 +142,7 @@ void main() {
 
     await openMineEntry(tester, '对话与学习风格');
     final sheetCaptain = find.descendant(
-      of: find.byType(ZhixinSheet),
+      of: find.byType(DetailScaffold),
       matching: find.text('验收船长'),
     );
     await waitFor(tester, sheetCaptain);

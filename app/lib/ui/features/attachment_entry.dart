@@ -49,31 +49,35 @@ Future<AttachmentChoice?> chooseAttachment(BuildContext context) {
     context: context,
     title: '添加内容',
     subtitle: '图片随这次提问一起发送；文件先存成材料，回答时按页读到。',
-    builder: (sheetContext) => GroupCard(
+    builder: (sheetContext) => ZhixinSheetList(
       children: [
-        GroupRow(
-          key: const ValueKey('attachment-camera'),
-          icon: FLucideIcons.camera,
-          title: '拍摄照片',
-          onPress: () =>
-              Navigator.of(sheetContext)
-                  .pop(const PhotoAttachment(ImageSource.camera)),
-        ),
-        GroupRow(
-          key: const ValueKey('attachment-gallery'),
-          icon: FLucideIcons.images,
-          title: '从相册选择',
-          onPress: () =>
-              Navigator.of(sheetContext)
-                  .pop(const PhotoAttachment(ImageSource.gallery)),
-        ),
-        GroupRow(
-          key: const ValueKey('attachment-file'),
-          icon: FLucideIcons.fileText,
-          title: '从文件选择',
-          subtitle: 'PDF、PPT、Word 与纯文本',
-          onPress: () =>
-              Navigator.of(sheetContext).pop(const DocumentAttachment()),
+        GroupCard(
+          children: [
+            GroupRow(
+              key: const ValueKey('attachment-camera'),
+              icon: FLucideIcons.camera,
+              title: '拍摄照片',
+              onPress: () =>
+                  Navigator.of(sheetContext)
+                      .pop(const PhotoAttachment(ImageSource.camera)),
+            ),
+            GroupRow(
+              key: const ValueKey('attachment-gallery'),
+              icon: FLucideIcons.images,
+              title: '从相册选择',
+              onPress: () =>
+                  Navigator.of(sheetContext)
+                      .pop(const PhotoAttachment(ImageSource.gallery)),
+            ),
+            GroupRow(
+              key: const ValueKey('attachment-file'),
+              icon: FLucideIcons.fileText,
+              title: '从文件选择',
+              subtitle: 'PDF、PPT、Word 与纯文本',
+              onPress: () =>
+                  Navigator.of(sheetContext).pop(const DocumentAttachment()),
+            ),
+          ],
         ),
       ],
     ),

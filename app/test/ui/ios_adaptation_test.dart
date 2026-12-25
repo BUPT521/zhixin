@@ -272,34 +272,33 @@ void main() {
     }
   });
 
-  testWidgets('ZhixinSheet 支持多段高度 detents，打开时底层页面不缩放', (tester) async {
+  testWidgets('ZhixinSheet 打开时底层页面不缩放', (tester) async {
     await tester.pumpWidget(
       _wrap(
         Builder(
           builder: (context) => TextButton(
             onPressed: () => showZhixinSheet<void>(
               context: context,
-              title: '多段面板',
-              detents: const [0.5, 0.9],
+              title: '普通面板',
               builder: (_) => const SizedBox(height: 600, child: Text('长内容')),
             ),
-            child: const Text('打开多段'),
+            child: const Text('打开普通'),
           ),
         ),
       ),
     );
 
-    final pageRect = tester.getRect(find.text('打开多段'));
+    final pageRect = tester.getRect(find.text('打开普通'));
 
-    await tester.tap(find.text('打开多段'));
+    await tester.tap(find.text('打开普通'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(DraggableScrollableSheet), findsOneWidget);
-    expect(find.text('多段面板'), findsOneWidget);
+    expect(find.byType(DraggableScrollableSheet), findsNothing);
+    expect(find.text('普通面板'), findsOneWidget);
     // 底层页面原地不动：没有缩放、没有圆角裁切。
-    expect(tester.getRect(find.text('打开多段')), pageRect);
+    expect(tester.getRect(find.text('打开普通')), pageRect);
 
-    // 从顶部拖拽条向下拖过最低档时面板跟着下沉；未过阈值松手弹簧归位。
+    // 从顶部拖拽条向下拖动时面板跟着下沉；未过阈值松手弹簧归位。
     final handleDrag = await tester.startGesture(
       tester.getRect(find.byType(ZhixinSheet)).topCenter + const Offset(0, 12),
     );
@@ -309,14 +308,14 @@ void main() {
     expect(tester.getRect(find.byType(ZhixinSheet)).top, greaterThan(0));
     await handleDrag.up();
     await tester.pumpAndSettle();
-    expect(find.text('多段面板'), findsOneWidget);
-    expect(tester.getRect(find.text('打开多段')), pageRect);
+    expect(find.text('普通面板'), findsOneWidget);
+    expect(tester.getRect(find.text('打开普通')), pageRect);
 
     // 点遮罩关闭，底层页面始终停在原位。
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
-    expect(find.text('多段面板'), findsNothing);
-    expect(tester.getRect(find.text('打开多段')), pageRect);
+    expect(find.text('普通面板'), findsNothing);
+    expect(tester.getRect(find.text('打开普通')), pageRect);
   });
 
   testWidgets('TabScaffold 滚动后顶栏浮现渐变羽化且动作保持独立液态玻璃按钮', (tester) async {

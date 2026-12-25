@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/question.dart';
+import 'navigation.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../shared/workspace_widgets.dart';
@@ -18,7 +19,6 @@ Future<void> showRecordsMasterySheet(
     context: context,
     title: editing ? '调整掌握度' : '掌握度',
     subtitle: editing ? '已掌握的题目不再自动复习。' : null,
-    detents: standardSheetDetents,
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(
@@ -50,18 +50,17 @@ Future<void> showRecordsMasterySheet(
   if (picked != null) onSelected(picked.value);
 }
 
-/// 标签筛选面板：选项来自当前已读题目的标签名称。
+/// 标签筛选页：选项来自当前已读题目的标签名称。
 Future<void> showRecordsTagSheet(
   BuildContext context, {
   required List<String> tags,
   required String? selected,
   required ValueChanged<String?> onSelected,
 }) async {
-  final picked = await showZhixinSheet<({String? value})>(
+  final picked = await showTaskPage<({String? value})>(
     context: context,
     title: '标签',
     subtitle: '仅作用于题目',
-    detents: standardSheetDetents,
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(
@@ -97,7 +96,6 @@ Future<void> showRecordsDueSheet(
     context: context,
     title: '到期',
     subtitle: '仅作用于题目',
-    detents: standardSheetDetents,
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(

@@ -541,13 +541,8 @@ class MarkdownText extends StatelessWidget {
       title: '引用 [$id]',
       builder: (sheetContext) {
         final theme = sheetContext.zhixin;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            theme.space.page,
-            theme.space.sm,
-            theme.space.page,
-            theme.space.md,
-          ),
+        return SingleChildScrollView(
+          padding: EdgeInsets.symmetric(vertical: theme.space.sm),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -609,13 +604,8 @@ class MarkdownText extends StatelessWidget {
       title: '脚注 [$number]',
       builder: (sheetContext) {
         final theme = sheetContext.zhixin;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            theme.space.page,
-            theme.space.sm,
-            theme.space.page,
-            theme.space.md,
-          ),
+        return SingleChildScrollView(
+          padding: EdgeInsets.symmetric(vertical: theme.space.sm),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -675,13 +665,8 @@ class MarkdownText extends StatelessWidget {
       title: '公式',
       builder: (sheetContext) {
         final theme = sheetContext.zhixin;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            theme.space.page,
-            theme.space.sm,
-            theme.space.page,
-            theme.space.md,
-          ),
+        return SingleChildScrollView(
+          padding: EdgeInsets.symmetric(vertical: theme.space.sm),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

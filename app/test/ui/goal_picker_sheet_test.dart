@@ -9,13 +9,14 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/ui/shared/goal_picker.dart';
+import 'package:zhixin/ui/features/tag_picker.dart';
 
 import '../support/app_settle.dart';
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
-/// 归属选择：单选面板始终留一条“无归属”，多选标签面板按常用、非常用与未使用
-/// 分组，搜索与新建都在面板里，读不到标签时只提示、不打开面板。
+/// 归属选择：单选面板始终留一条“无归属”，多选标签页按常用、非常用与未使用
+/// 分组，搜索与新建都在页面里，读不到标签时只提示、不打开页面。
 void main() {
   registerWorkspaceTests();
 
@@ -166,7 +167,7 @@ void main() {
     expect(find.byKey(const ValueKey('tag-picker-option-l1')), findsNothing);
   });
 
-  testWidgets('多选标签面板可以新建标签，保存时把它一起交出', (tester) async {
+  testWidgets('多选标签页可以新建标签，保存时把它一起交出', (tester) async {
     await openScope(tester);
     await pushHost(tester, {
       '打开标签': (context) async {
@@ -178,7 +179,7 @@ void main() {
     await settlePlan(tester);
     expect(find.text('还没有标签'), findsOneWidget);
 
-    // 先取消一次新建：面板保持原样，选项没有多出来。
+    // 先取消一次新建：页面保持原样，选项没有多出来。
     await tester.tap(find.byKey(const ValueKey('tag-picker-create')));
     await tester.pumpAndSettle();
     expect(
@@ -202,7 +203,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await settlePlan(tester);
 
-    // 新建的标签立刻出现在面板里并处于选中状态。
+    // 新建的标签立刻出现在页面里并处于选中状态。
     expect(find.text('极限'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
     await settlePlan(tester);
@@ -214,7 +215,7 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('未使用标签可以就地删除，确认之后库里与面板里都不再有它', (tester) async {
+  testWidgets('未使用标签可以就地删除，确认之后库里与页面里都不再有它', (tester) async {
     await openScope(tester);
     final created = (await tester.runAsync(
       () => scope!.study.plan.createTag(title: '旧标签'),
@@ -260,7 +261,7 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('读取标签列表失败时只提示，不打开面板', (tester) async {
+  testWidgets('读取标签列表失败时只提示，不打开页面', (tester) async {
     await openScope(tester);
     _replacePlan(scope!, _FailingPlan(scope!.study.plan, {'allTags'}));
     await pushHost(tester, {
@@ -320,6 +321,7 @@ void main() {
     await tester.tap(find.text('删除').last);
     await settlePlan(tester);
     expect(find.textContaining('删除标签没有完成'), findsOneWidget);
+    await clearToasts(tester);
     expect(option, findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
     await settlePlan(tester);

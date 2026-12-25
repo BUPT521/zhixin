@@ -35,7 +35,7 @@ void main() {
         scaffold: true,
       );
 
-  /// 面板内容在三档高度里展开，按手机竖屏的高度装宿主，选项才不会落到屏幕外。
+  /// 按手机竖屏尺寸核对选项与筛选结果。
   Future<void> pumpHost(
     WidgetTester tester,
     String label,
@@ -66,6 +66,7 @@ void main() {
       await tester.tap(find.text('掌握度'));
       await tester.pumpAndSettle();
       expect(find.text('全部掌握度'), findsOneWidget);
+      expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(550));
       expect(
         selected(tester, const ValueKey('records-filter-mastery-all')),
         isTrue,

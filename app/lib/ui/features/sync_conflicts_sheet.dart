@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/sync_conflict.dart';
 import '../design/theme.dart';
+import 'navigation.dart';
 import '../design/zhixin_sheet.dart';
 import '../shared/format.dart';
 import '../shared/workspace_widgets.dart';
@@ -15,11 +16,10 @@ enum SyncConflictsAction { retry, ignore }
 Future<SyncConflictsAction?> showSyncConflictsSheet(
   BuildContext context, {
   required SyncConflictSummary summary,
-}) => showZhixinSheet<SyncConflictsAction>(
+}) => showTaskPage<SyncConflictsAction>(
   context: context,
   title: '同步冲突',
   subtitle: '以下云端记录已跳过，其他记录正常同步。',
-  detents: standardSheetDetents,
   builder: (sheetContext) => _SyncConflictsBody(summary: summary),
 );
 

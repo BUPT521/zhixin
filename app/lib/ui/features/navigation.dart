@@ -15,6 +15,8 @@ library;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../design/zhixin_header.dart';
+import '../shared/workspace_widgets.dart' show DetailScaffold;
 import 'about_page.dart';
 import 'account_page.dart';
 import 'camera_capture_page.dart';
@@ -49,6 +51,69 @@ Future<T?> _push<T>(
   MaterialPageRoute<T>(
     builder: (routeContext) => SpaceSwitchGuard(child: builder(routeContext)),
     fullscreenDialog: fullscreenDialog,
+  ),
+);
+
+/// 搜索、多选和长内容共用详情页的返回导航、阅读宽度与键盘避让。
+Future<T?> showTaskPage<T>({
+  required BuildContext context,
+  required String title,
+  String? subtitle,
+  Widget? trailing,
+  required WidgetBuilder builder,
+}) => _push<T>(
+  context,
+  (_) => DetailScaffold(
+    header: ZhixinHeader(
+      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      showBack: true,
+      actions: [?trailing],
+    ),
+    child: Builder(
+      builder: (context) {
+        final theme = context.zhixin;
+        return Padding(
+          padding: theme.space.scrollInsets(context, bottom: 0),
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // 横屏或键盘弹出时保留输入框和操作区，外层可滚动。保持组件树稳定，避免输入失焦。
+                final minimum = MediaQuery.textScalerOf(context).scale(240);
+                final body = builder(context);
+                final content = Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (subtitle != null)
+                      Padding(
+                        padding: EdgeInsets.only(bottom: theme.space.md),
+                        child: Text(
+                          subtitle,
+                          style: theme.text.bodySmall.copyWith(
+                            color: theme.colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    Expanded(child: body),
+                  ],
+                );
+                return SingleChildScrollView(
+                  primary: false,
+                  child: SizedBox(
+                    height: constraints.maxHeight < minimum
+                        ? minimum
+                        : constraints.maxHeight,
+                    child: content,
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      },
+    ),
   ),
 );
 

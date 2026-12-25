@@ -533,8 +533,9 @@ void main() {
     expect(tester.testTextInput.isVisible, isFalse);
     final field = tester.widget<EditableText>(
       find.descendant(
-        of: find.byType(RecordsSearchPanel),
-        matching: find.byType(EditableText),
+        skipOffstage: false,
+        of: find.byType(RecordsSearchPanel, skipOffstage: false),
+        matching: find.byType(EditableText, skipOffstage: false),
       ),
     );
     expect(field.focusNode.hasFocus, isFalse);

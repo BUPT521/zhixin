@@ -196,7 +196,7 @@ void main() {
     expect(action, SyncConflictsAction.ignore);
   });
 
-  testWidgets('点遮罩关闭面板时交回空，不替用户选一个动作', (tester) async {
+  testWidgets('返回上一页时交回空，不替用户选一个动作', (tester) async {
     SyncConflictsAction? action = SyncConflictsAction.ignore;
     var called = false;
     await pumpHost(tester, (context) async {
@@ -207,7 +207,7 @@ void main() {
       called = true;
     });
 
-    await tester.tapAt(const Offset(10, 10));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(called, isTrue);
     expect(action, isNull);

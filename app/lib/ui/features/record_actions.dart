@@ -6,7 +6,7 @@ import '../../domain/models/question.dart';
 import '../../domain/models/study.dart';
 import '../../domain/models/write_result.dart';
 import '../shared/failure_feedback.dart';
-import '../shared/goal_picker.dart';
+import 'tag_picker.dart';
 import '../shared/undo_feedback.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_toast.dart';

@@ -35,7 +35,6 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_icon_button.dart';
 import '../design/zhixin_menu.dart';
-import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 
 /// 底部页码滑条为正文与提问输入条让出的高度。
@@ -575,39 +574,34 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         actionKind: 'correct_material_page',
       );
       if (!mounted) return;
-      await showZhixinSheet<void>(
+      await showTaskPage<void>(
         context: context,
         title: '${material.position(page.pageNo)}的更正记录',
-        builder: (sheetContext) => ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7,
-          ),
-          child: SingleChildScrollView(
-            padding: EdgeInsets.only(bottom: theme.space.xs),
-            child: pageReceipts.isEmpty
-                ? Text('这一页暂无可撤销的近期更正。', style: theme.text.bodyMedium)
-                : GroupCard(
-                    children: [
-                      for (final receipt in pageReceipts)
-                        GroupRow(
-                          icon: FLucideIcons.penLine,
-                          title: timeText(receipt.createdAt),
-                          subtitle: receipt.summary,
-                          suffix: forui.FButton(
-                            variant: forui.FButtonVariant.ghost,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => _undoCorrection(
-                              receipt.id,
-                              closeSheet: sheetContext,
-                            ),
-                            child: const Text('撤销'),
+        builder: (sheetContext) => SingleChildScrollView(
+          padding: EdgeInsets.only(bottom: theme.space.xs),
+          child: pageReceipts.isEmpty
+              ? Text('这一页暂无可撤销的近期更正。', style: theme.text.bodyMedium)
+              : GroupCard(
+                  children: [
+                    for (final receipt in pageReceipts)
+                      GroupRow(
+                        icon: FLucideIcons.penLine,
+                        title: timeText(receipt.createdAt),
+                        subtitle: receipt.summary,
+                        suffix: forui.FButton(
+                          variant: forui.FButtonVariant.ghost,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => _undoCorrection(
+                            receipt.id,
+                            closeSheet: sheetContext,
                           ),
-                          onPress: null,
-                          mutedWhenDisabled: false,
+                          child: const Text('撤销'),
                         ),
-                    ],
-                  ),
-          ),
+                        onPress: null,
+                        mutedWhenDisabled: false,
+                      ),
+                  ],
+                ),
         ),
       );
     } catch (error, stack) {
@@ -665,11 +659,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         showToast(context, '第 $page 页暂无关联题目');
         return;
       }
-      final selected = await showZhixinSheet<String>(
+      final selected = await showTaskPage<String>(
         context: context,
         title: '第 $page 页的题目',
-        builder: (sheet) => Column(
-          mainAxisSize: MainAxisSize.min,
+        builder: (sheet) => ListView(
           children: [
             for (final q in matches)
               forui.FButton(

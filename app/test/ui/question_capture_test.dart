@@ -203,15 +203,14 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('发现重复时关掉面板等于放弃这次录入，题目数不变', (tester) async {
+  testWidgets('发现重复时返回上一页等于放弃这次录入，题目数不变', (tester) async {
     await openCapture(tester);
     await tester.runAsync(() => scope!.chat.learning.capture(stem: '求条件概率'));
     await fill(tester, stem: '求条件概率');
     await submit(tester);
     await waitFor(tester, find.text('发现可能重复的题目'));
 
-    // 面板可以从上方遮罩处关掉，等同于没有选择。
-    await tester.tapAt(const Offset(195, 40));
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 300));
 

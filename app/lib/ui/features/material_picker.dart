@@ -14,6 +14,7 @@ import '../shared/failure_feedback.dart';
 import '../shared/search_page_frame.dart';
 import '../shared/search_state.dart';
 import '../shared/workspace_widgets.dart';
+import 'navigation.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../design/zhixin_toast.dart';
@@ -114,10 +115,9 @@ Future<Material?> showNotePicker(
     showToast(context, '还没有可以追加的笔记，可以先选“新建笔记”');
     return null;
   }
-  final picked = await showZhixinSheet<Material>(
+  final picked = await showTaskPage<Material>(
     context: context,
     title: '追加到哪份笔记',
-    detents: standardSheetDetents,
     builder: (context) => ZhixinSheetList(
       children: [
         GroupCard(
@@ -171,7 +171,7 @@ Future<MaterialSelection?> showMaterialPicker(
     showToast(context, '还没有材料，前往“学习库 → 材料”导入');
     return null;
   }
-  final material = await showZhixinSheet<Material>(
+  final material = await showTaskPage<Material>(
     context: context,
     title: '查找材料',
     builder: (_) => MaterialPicker(
@@ -190,12 +190,10 @@ Future<MaterialSelection?> showMaterialPicker(
     );
     return null;
   }
-  final page = await showZhixinSheet<MaterialPage>(
+  final page = await showTaskPage<MaterialPage>(
     context: context,
     title:
         '《${material.title}》的${material.sourceKind == MaterialSourceKind.docx ? '哪一个片段' : '哪一页'}',
-    detents: standardSheetDetents,
-    primaryList: true,
     builder: (context) => ListView.builder(
       primary: true,
       shrinkWrap: true,
@@ -258,7 +256,7 @@ Future<List<MaterialPage>?> _readPages(
 
 /// 材料候选：按标题、来源和页标签过滤，查询变化后只显示最后一次请求的结果。
 ///
-/// 没有查询时显示打开面板时读到的全部材料；有查询时由本地查找分页返回，超过
+/// 没有查询时显示打开页面时读到的全部材料；有查询时由本地查找分页返回，超过
 /// 一页时继续加载，较早的命中也能翻到。没有命中时保留查询并给出清除操作。
 class MaterialPicker extends StatefulWidget {
   const MaterialPicker({
@@ -267,7 +265,7 @@ class MaterialPicker extends StatefulWidget {
     this.initialMaterialId,
   });
 
-  /// 打开面板时读到的全部材料；没有查询时直接列出这一份。
+  /// 打开页面时读到的全部材料；没有查询时直接列出这一份。
   final List<Material> materials;
 
   final String? initialMaterialId;
@@ -285,7 +283,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
     key: (match) => match.material.id,
   );
 
-  /// 已经应用的查询词；空串表示按打开面板时读到的全部材料显示。
+  /// 已经应用的查询词；空串表示按打开页面时读到的全部材料显示。
   String _appliedQuery = '';
 
   /// 查找失败的就地说明。

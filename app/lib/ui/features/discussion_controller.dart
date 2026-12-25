@@ -25,7 +25,7 @@ import 'discussion_card_actions.dart';
 import 'discussion_search_controller.dart';
 import 'discussion_stream.dart';
 import '../shared/failure_feedback.dart';
-import '../shared/goal_picker.dart';
+import 'tag_picker.dart';
 import '../design/haptics.dart';
 import 'material_picker.dart';
 import 'navigation.dart';

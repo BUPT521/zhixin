@@ -6,26 +6,24 @@ import '../../app_scope.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/text.dart';
 import '../design/theme.dart';
-import '../design/zhixin_sheet.dart';
+import 'navigation.dart';
 import '../design/zhixin_ticks.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/image_preview.dart';
 import '../shared/workspace_widgets.dart';
 
-/// 关闭面板取消本次操作，空字符串表示另存新题，其余值为选中的原题编号。
+/// 返回时取消本次操作，空字符串表示另存新题，其余值为选中的原题编号。
 Future<String?> chooseDuplicateQuestion(
   BuildContext context,
   List<Question> candidates,
   String stem,
 ) {
   if (!context.mounted) return Future.value();
-  return showZhixinSheet<String>(
+  return showTaskPage<String>(
     context: context,
     title: '发现可能重复的题目',
     subtitle: '发现相似题。选择原题将直接作答，不另存本次内容',
-    detents: largeSheetDetents,
-    primaryList: true,
     builder: (sheet) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -42,7 +40,7 @@ Future<String?> chooseDuplicateQuestion(
 /// 选一道已有题目，供题目提案“追加到已有题目”使用（02 第 3.2 节）。
 ///
 /// 打开时读一次题库，按题干在本机过滤，不调用模型，也不改任何数据；返回选中
-/// 题目的编号，取消或题库为空时返回空。[proposalStem] 只用来写面板说明，让
+/// 题目的编号，取消或题库为空时返回空。[proposalStem] 只用来写页面说明，让
 /// 用户对照着找原题。
 Future<String?> showQuestionPicker(
   BuildContext context, {
@@ -72,12 +70,10 @@ Future<String?> showQuestionPicker(
     return null;
   }
   final stem = proposalStem.trim();
-  return showZhixinSheet<String>(
+  return showTaskPage<String>(
     context: context,
     title: '追加到哪道题',
     subtitle: stem.isEmpty ? '仅新增一次作答。' : '对照“${_clip(stem, 24)}”选择原题，仅新增一次作答。',
-    detents: largeSheetDetents,
-    primaryList: true,
     builder: (_) => QuestionPicker(questions: questions),
   );
 }
@@ -91,7 +87,7 @@ String _clip(String text, int max) {
 class QuestionPicker extends StatefulWidget {
   const QuestionPicker({super.key, required this.questions});
 
-  /// 打开面板时读到的题目，按题库默认顺序（最近更新在前）列出。
+  /// 打开页面时读到的题目，按题库默认顺序（最近更新在前）列出。
   final List<Question> questions;
 
   @override

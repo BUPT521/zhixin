@@ -15,6 +15,7 @@ import '../shared/copy.dart';
 import 'docx_review_dialog.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
+import 'tag_picker.dart';
 import '../shared/live_view.dart';
 import '../shared/undo_feedback.dart';
 import 'navigation.dart';

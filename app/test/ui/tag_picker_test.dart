@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/design/theme.dart';
-import 'package:zhixin/ui/shared/goal_picker.dart';
+import 'package:zhixin/ui/features/tag_picker.dart';
 
 void main() {
   List<Tag>? picked;
@@ -51,6 +51,7 @@ void main() {
     await tester.tap(find.text('打开标签'));
     await tester.pumpAndSettle();
 
+    expect(find.byType(BottomSheet), findsNothing);
     expect(find.text('常用标签'), findsOneWidget);
     expect(find.text('非常用标签'), findsOneWidget);
     expect(find.text('未使用标签'), findsOneWidget);
@@ -73,6 +74,20 @@ void main() {
 
     await tester.enterText(find.byType(EditableText).first, '导数');
     await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 350);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<EditableText>(find.byType(EditableText).first)
+          .controller
+          .text,
+      '导数',
+    );
+    expect(
+      find.byKey(const ValueKey('tag-picker-save')).hitTestable(),
+      findsOneWidget,
+    );
 
     expect(find.byKey(const ValueKey('tag-picker-option-l2')), findsOneWidget);
     expect(find.byKey(const ValueKey('tag-picker-option-p1')), findsNothing);
@@ -84,6 +99,10 @@ void main() {
     await tester.tap(find.text('打开标签'));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('tag-picker-delete-u1')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('tag-picker-delete-u1')));
     await tester.pumpAndSettle();
 

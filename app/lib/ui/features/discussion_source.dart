@@ -8,7 +8,6 @@ import '../shared/failure_feedback.dart';
 import 'navigation.dart';
 import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
-import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 
 /// 讨论页“查看原文”的来源弹窗：读出讨论当前所在的那一页原文。
@@ -36,7 +35,7 @@ Future<void> showDiscussionSourceSheet(
     }
     final page = await library.page(materialId, page0);
     if (!context.mounted) return;
-    await showZhixinSheet<void>(
+    await showTaskPage<void>(
       context: context,
       title: pageNo == null
           ? current.materialLabel
@@ -49,43 +48,37 @@ Future<void> showDiscussionSourceSheet(
           openMaterial(context, materialId, pageNo: pageNo);
         }
 
-        return SizedBox(
-          height: MediaQuery.sizeOf(sheetContext).height * 0.6,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.only(
-              top: theme.space.sm,
-              bottom: theme.space.lg,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (content.trim().isEmpty)
-                  EmptyState(
-                    icon: FLucideIcons.fileText,
-                    title: '当前页还没有原文',
-                    description: '补充原文后，可以在这里查看这一页。',
-                    action: forui.FButton(
-                      variant: forui.FButtonVariant.secondary,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: openFull,
-                      child: const Text('打开完整材料'),
-                    ),
-                  )
-                else ...[
-                  SelectableText(content, style: theme.text.bodyLarge),
-                  SizedBox(height: theme.space.lg),
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: forui.FButton(
-                      variant: forui.FButtonVariant.secondary,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: openFull,
-                      child: const Text('打开完整材料'),
-                    ),
+        return SingleChildScrollView(
+          padding: EdgeInsets.only(top: theme.space.sm, bottom: theme.space.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (content.trim().isEmpty)
+                EmptyState(
+                  icon: FLucideIcons.fileText,
+                  title: '当前页还没有原文',
+                  description: '补充原文后，可以在这里查看这一页。',
+                  action: forui.FButton(
+                    variant: forui.FButtonVariant.secondary,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: openFull,
+                    child: const Text('打开完整材料'),
                   ),
-                ],
+                )
+              else ...[
+                SelectableText(content, style: theme.text.bodyLarge),
+                SizedBox(height: theme.space.lg),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: forui.FButton(
+                    variant: forui.FButtonVariant.secondary,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: openFull,
+                    child: const Text('打开完整材料'),
+                  ),
+                ),
               ],
-            ),
+            ],
           ),
         );
       },

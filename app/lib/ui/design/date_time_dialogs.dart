@@ -474,7 +474,7 @@ class _CupertinoPickerSheetBody extends StatelessWidget {
         ),
         // 标题行与滚轮之间的分隔线：同卡片内的一像素描边线，不再手写 Divider。
         const CardDivider(gap: 0),
-        SizedBox(height: 216, child: picker),
+        Flexible(child: SizedBox(height: 216, child: picker)),
       ],
     );
   }

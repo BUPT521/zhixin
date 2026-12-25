@@ -20,7 +20,7 @@
 | D2-2 | 第二批 | 列表长按预览菜单（Context Menu）与行内滑动动作（Swipe Actions） | 待修 | `zhixin_list_actions.dart`、`records_page.dart`、`materials_list.dart`、`plan_items_tab.dart`、`plan_goals_tab.dart`、`memory_page.dart`（菜单与滑动已做，预览背景模糊同样缺 iOS 系统“降低透明度”原生通道读取） |
 | D2-3 | 第二批 | 共享元素转场（拍题缩略图、接着来条目、材料阅读页） | 已做 | `motion.dart`、`now_page.dart`、`materials_list.dart`、`materials_page.dart`、`discussion_message.dart`、`discussion_chat.dart`、`learning_page.dart`、`camera_capture_page.dart`、`question_crop_page.dart` |
 | D2-4 | 第二批 | iOS 日期/时间选择器滚轮分流 | 已做 | `date_time_dialogs.dart` |
-| D2-5 | 第二批 | 多段高度 Sheet（Detents） | 已做（底层页面微缩已下线，见 [ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)） | `zhixin_sheet.dart`、`share_intake_sheet.dart`、`goal_picker.dart`、`material_picker.dart` |
+| D2-5 | 第二批 | 底部面板按内容取高，复杂操作使用独立页面 | 已做 | `zhixin_sheet.dart`、`navigation.dart` |
 | D3-0 | 第三批 | iOS 上架合规（IAP 内购、备案资质、更新跳转、加密与隐私清单） | 待排期 | `quota_purchase_controller.dart`、`update_notice.dart`、`Info.plist`、`PrivacyInfo.xcprivacy`、[积分规则](积分规则.md)、[计量与计费审查](archive/2026/计量与计费审查.md) |
 | D3-1 | 第三批 | iOS 工程脚手架、Keychain 生命周期、目录保护、无网重试与权限说明 | 待排期 | `app/ios/`、`Info.plist`、首次启动引导与原生辅助通道 |
 | D3-2 | 第三批 | iOS 系统扩展接收（Share Extension 与选中文字 Action Extension） | 待排期 | `share_intake_channel.dart`、`app/ios/` |
@@ -87,7 +87,7 @@
 2. **Context Menu 与 Swipe Actions**：学习库的讨论、材料和题目均可左滑改标签，只有已提交且没有草稿的题目可以右滑重做。点行尾“更多”与长按条目共用预览菜单，背景模糊遵循 `context.reduceTransparency`。目标页和全部事项的滑动操作按各自的列表定义执行。
 3. **共享元素转场**：拍题缩略图 → 裁剪/看图页、今天页“接着来”条目 → 讨论页或题目页、`材料标题` → 材料阅读页；`ZhixinHero` 显式启用 `transitionOnUserGestures: true`，保证 iOS 边缘右滑返回时共享元素随手势连续还原而不是松手后瞬移回原位。
 4. **iOS 原生日期/时间选择器与紧凑日历**：`date_time_dialogs.dart` 在 iOS 端分流使用滚轮面板（`CupertinoDatePicker`），面板内的“取消 / 确定”操作改用无水波纹的 `CupertinoButton`；Android 与桌面端的日期选择则通过 `zhixin_calendar.dart` 的 `ZhixinDatePickerDialog` 提供与知新设计系统统一的紧凑日历对话框。
-5. **多段高度 Sheet（Detents）**：支持半屏/全屏两段吸附与跟手拖拽切换；打开面板时底层页面保持原尺寸，不跟随面板缩放（[ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)）。
+5. 确认和简单菜单使用底部面板，面板按内容取高，达到可用高度的 72% 后在内部滚动。当可用高度不足 480 个逻辑像素时，上限放宽到 90%。搜索、多选、分享导入和长文阅读使用独立页面，用户可以通过返回键取消操作。打开面板时底层页面保持原尺寸（[ADR-0110](adr/0110-浮层打开时不再缩放底层页面.md)）。
 
 ---
 

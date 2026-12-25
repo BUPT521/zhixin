@@ -1,6 +1,6 @@
-// 分享导入的出口：不支持的格式、关掉面板、文件损坏、标题为空与图片超上限。
+// 分享导入的出口：不支持的格式、关掉页面、文件损坏、标题为空与图片超上限。
 //
-// 外部投递进来的内容多半不完整：格式不认识、文件已被移走、解析失败，或者在面板
+// 外部投递进来的内容多半不完整：格式不认识、文件已被移走、解析失败，或者在页面
 // 里被用户关掉。这些出口都不写材料、不留下临时副本，并且要说明为什么没有导入。
 // 这里直接调 handleIncomingShare，把每种负载单独走一遍。
 
@@ -15,7 +15,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/platform/share_intake_channel.dart';
 import 'package:zhixin/ui/design/zhixin_select.dart';
-import 'package:zhixin/ui/design/zhixin_sheet.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/share_intake_sheet.dart';
 import 'package:zhixin/ui/shared/goal_picker.dart';
@@ -65,8 +64,7 @@ void main() {
   Future<void> pumpShareHost(WidgetTester tester, SharePayload payload) async {
     scope = await pumpAppScope(
       tester,
-      // 窗口给得高一些，让面板里的按钮一次排开：这里核对的是面板内容，滑动与
-      // 吸附高度由面板自己的用例覆盖。
+      // 加高窗口，便于核对全部导入选项。
       size: const Size(390, 2400),
       home: _ShareLauncher(probe: probe, payload: payload),
     );
@@ -86,7 +84,7 @@ void main() {
         const Duration(milliseconds: 20),
       );
       if (finder.evaluate().isNotEmpty) {
-        // 弹层与面板有自己的进出动画：等它停稳再点里面的控件。
+        // 弹层与页面有自己的进出动画：等它停稳再点里面的控件。
         await tester.pump(const Duration(milliseconds: 600));
         return;
       }
@@ -110,7 +108,7 @@ void main() {
     fail('等待分享接收返回超时');
   }
 
-  /// 只推进几帧，用来核对还开着的面板里的内容。
+  /// 只推进几帧，用来核对还开着的页面里的内容。
   Future<void> pumpFrames(WidgetTester tester) async {
     for (var round = 0; round < 6; round++) {
       await tester.pump(const Duration(milliseconds: 100));
@@ -127,15 +125,11 @@ void main() {
     await tester.pump();
   }
 
-  /// 面板里的按钮可能排在滚动区下面：先滚到它，再点。
-  Future<void> tapSheetAction(WidgetTester tester, String label) async {
+  /// 页面里的按钮可能排在滚动区下面：先滚到它，再点。
+  Future<void> tapPageAction(WidgetTester tester, String label) async {
     final target = find.text(label);
-    // 半屏高度下按钮在滚动区之外：先把面板拉到最高档，再继续在内容里上滑。
-    for (var round = 0; round < 12; round++) {
-      if (target.hitTestable().evaluate().isNotEmpty) break;
-      await tester.drag(find.byType(ZhixinSheet).last, const Offset(0, -240));
-      await tester.pump(const Duration(milliseconds: 100));
-    }
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
     await tester.tap(target);
     await tester.pump();
   }
@@ -147,7 +141,7 @@ void main() {
     return count!;
   }
 
-  /// 面板里的标题输入框；正文预览本身也是可选的 EditableText，不能按第一个取。
+  /// 页面里的标题输入框；正文预览本身也是可选的 EditableText，不能按第一个取。
   Finder titleField() => find.descendant(
     of: find.byType(forui.FTextField),
     matching: find.byType(EditableText),
@@ -207,7 +201,7 @@ void main() {
     expect(await materialCount(tester), 0);
   });
 
-  testWidgets('关掉确认面板不算导入，材料库里什么也不多', (tester) async {
+  testWidgets('关掉确认页面不算导入，材料库里什么也不多', (tester) async {
     await pumpShareHost(
       tester,
       const SharePayload(
@@ -219,12 +213,12 @@ void main() {
 
     await receive(tester);
     await pumpUntil(tester, find.text('分享到知新'));
-    await tester.tapAt(const Offset(10, 10));
+    await tester.binding.handlePopRoute();
     await pumpUntilFinished(tester);
     await pumpFrames(tester);
 
     expect(find.text('分享到知新'), findsNothing);
-    expect(probe.result, isFalse, reason: '直接关掉面板什么也不导入');
+    expect(probe.result, isFalse, reason: '直接关掉页面什么也不导入');
     expect(await materialCount(tester), 0);
   });
 
@@ -252,7 +246,7 @@ void main() {
       await entered.future;
     });
     try {
-      await tapSheetAction(tester, '导入为材料');
+      await tapPageAction(tester, '导入为材料');
       await tester.binding.handlePopRoute();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('分享到知新'), findsOneWidget);
@@ -284,7 +278,7 @@ void main() {
 
     await receive(tester);
     await pumpUntil(tester, find.text('拖入文本文件'));
-    await tapSheetAction(tester, '带入新讨论');
+    await tapPageAction(tester, '带入新讨论');
     await pumpUntil(tester, find.byType(DiscussionPage));
     await pumpUntilFinished(tester);
 
@@ -314,7 +308,7 @@ void main() {
         file: ShareDocument(path: long.path, name: '很长的讲义.txt'),
       ),
     );
-    // 标签在面板打开之前写进库里：面板据此列出归属选项。
+    // 标签在页面打开之前写进库里：页面据此列出归属选项。
     await tester.runAsync(() => scope!.testing.tasks.createGoal(title: '概率练习'));
 
     await receive(tester);
@@ -329,7 +323,7 @@ void main() {
     expect(
       find.byType(ZhixinSelect<GoalChoice>),
       findsOneWidget,
-      reason: '有标签时确认面板给出归属选择',
+      reason: '有标签时确认页面给出归属选择',
     );
     expect(
       tester.widget<EditableText>(titleField().first).controller.text,
@@ -337,13 +331,13 @@ void main() {
       reason: '标题默认取文件名',
     );
 
-    await tester.tapAt(const Offset(10, 10));
+    await tester.binding.handlePopRoute();
     await pumpUntilFinished(tester);
     expect(probe.result, isFalse);
     expect(long.existsSync(), isFalse);
   });
 
-  testWidgets('标题为空时先提示填标题，不写材料也不关闭面板', (tester) async {
+  testWidgets('标题为空时先提示填标题，不写材料也不关闭页面', (tester) async {
     await pumpShareHost(
       tester,
       const SharePayload(
@@ -359,10 +353,10 @@ void main() {
     await tester.tap(find.text('导入为材料'));
     await pumpUntil(tester, find.text('请输入材料标题。'));
 
-    expect(find.text('分享到知新'), findsOneWidget, reason: '校验失败时面板留着');
+    expect(find.text('分享到知新'), findsOneWidget, reason: '校验失败时页面留着');
     expect(await materialCount(tester), 0);
 
-    await tester.tapAt(const Offset(10, 10));
+    await tester.binding.handlePopRoute();
     await pumpUntilFinished(tester);
     expect(probe.result, isFalse);
   });
@@ -393,7 +387,7 @@ void main() {
       reason: '标题取第一行并截到 32 个字',
     );
 
-    await tester.tapAt(const Offset(10, 10));
+    await tester.binding.handlePopRoute();
     await pumpUntilFinished(tester);
     expect(probe.result, isFalse);
   });
@@ -439,7 +433,7 @@ void main() {
     expect(await materialCount(tester), 0);
   });
 
-  testWidgets('文本文件已被移走时说明读不到文件，不进入确认面板', (tester) async {
+  testWidgets('文本文件已被移走时说明读不到文件，不进入确认页面', (tester) async {
     final missing = p.join(directory.path, '已经移走的笔记.txt');
     await pumpShareHost(
       tester,
@@ -454,12 +448,12 @@ void main() {
     await pumpUntil(tester, find.text('无法读取分享的文件，原文件可能已被移走'));
     await pumpUntilFinished(tester);
 
-    expect(find.text('分享到知新'), findsNothing, reason: '读不到文件就不开确认面板');
+    expect(find.text('分享到知新'), findsNothing, reason: '读不到文件就不开确认页面');
     expect(probe.result, isFalse);
     expect(await materialCount(tester), 0);
   });
 
-  testWidgets('PDF 文件已被移走时说明读不到文件，不进入确认面板', (tester) async {
+  testWidgets('PDF 文件已被移走时说明读不到文件，不进入确认页面', (tester) async {
     final missing = p.join(directory.path, '已经移走的讲义.pdf');
     await pumpShareHost(
       tester,

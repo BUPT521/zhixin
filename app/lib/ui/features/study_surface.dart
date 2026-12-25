@@ -378,14 +378,18 @@ class StudySurface {
             final choice = await showZhixinSheet<ConversationRecord>(
               context: context,
               title: '最近讨论',
-              builder: (sheet) => GroupCard(
+              builder: (sheet) => ZhixinSheetList(
                 children: [
-                  for (final record in records)
-                    GroupRow(
-                      icon: FLucideIcons.messageCircle,
-                      title: nowDiscussionTitle(record),
-                      onPress: () => Navigator.of(sheet).pop(record),
-                    ),
+                  GroupCard(
+                    children: [
+                      for (final record in records)
+                        GroupRow(
+                          icon: FLucideIcons.messageCircle,
+                          title: nowDiscussionTitle(record),
+                          onPress: () => Navigator.of(sheet).pop(record),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             );

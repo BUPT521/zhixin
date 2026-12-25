@@ -32,7 +32,7 @@ import '../shared/failure_feedback.dart';
 import '../shared/live_view.dart';
 import '../shared/streaming_reply.dart';
 import '../shared/undo_feedback.dart';
-import '../shared/goal_picker.dart';
+import 'tag_picker.dart';
 import '../shared/workspace_widgets.dart';
 import 'capture_entry.dart'
     show

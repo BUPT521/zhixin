@@ -660,11 +660,10 @@ class _RecordsPageState extends State<RecordsPage>
     try {
       final counts = await AppScope.of(context).chat.learning.masteryByTag();
       if (!mounted) return;
-      final id = await showZhixinSheet<String>(
+      final id = await showTaskPage<String>(
         context: context,
         title: '管理标签与掌握度',
         subtitle: '一道题计入所属的每个标签；点按可编辑。',
-        detents: standardSheetDetents,
         builder: (sheet) => ZhixinSheetList(
           children: [
             for (final tag in tags)
@@ -1667,7 +1666,6 @@ class _RecordsPageState extends State<RecordsPage>
     final choice = await showZhixinSheet<_MaterialImportChoice>(
       context: context,
       title: '材料与笔记',
-      detents: standardSheetDetents,
       builder: (sheet) => ZhixinSheetList(
         children: [
           GroupCard(
