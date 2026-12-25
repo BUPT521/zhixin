@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -242,9 +243,13 @@ class FakeServer {
     final method = request.method;
     final isJson =
         (request.headers['content-type'] ?? '').contains('application/json') &&
-        request.body.isNotEmpty;
+        request.bodyBytes.isNotEmpty;
     final body = isJson
-        ? (jsonDecode(request.body) as Map).cast<String, Object?>()
+        ? (jsonDecode(
+            request.headers['content-encoding'] == 'gzip'
+                ? utf8.decode(gzip.decode(request.bodyBytes))
+                : request.body,
+          ) as Map).cast<String, Object?>()
         : const <String, Object?>{};
 
     if (method == 'GET' && path == '/readyz') {

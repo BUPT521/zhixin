@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -48,7 +47,8 @@ func (s *transferStats) recordRequest(r *http.Request, w *transferResponse, elap
 	var kind string
 	var n int64
 	switch {
-	case strings.HasPrefix(r.Pattern, "GET /v2/sync/pull"), strings.HasPrefix(r.Pattern, "POST /v2/sync/push"):
+	case r.Pattern == "GET /v2/sync/pull", r.Pattern == "POST /v2/sync/push",
+		r.Pattern == "POST /v2/sync/rebaseline", r.Pattern == "POST /v2/sync/rebaseline/{session_id}/chunk":
 		kind = "sync"
 	case r.Pattern == "GET /v1/blobs/{sha256}", r.Pattern == "GET /v1/backups/{id}":
 		if w.status == 307 {

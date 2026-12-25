@@ -103,7 +103,7 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2
 		return
 	}
 	var in api.PostV2SyncPushJSONRequestBody
-	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
+	if !httpx.DecodeGzipJSON(w, r, h.maxBytes, &in) {
 		return
 	}
 	deviceID, _ := ValidateDeviceID(params.XDeviceId)
@@ -212,7 +212,7 @@ func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.
 		return
 	}
 	var in api.PostV2SyncRebaselineJSONRequestBody
-	if !httpx.DecodeJSON(w, r, MaxRebaselineBytes, &in) {
+	if !httpx.DecodeGzipJSON(w, r, MaxRebaselineBytes, &in) {
 		return
 	}
 	deviceID, _ := ValidateDeviceID(params.XDeviceId)
@@ -289,7 +289,7 @@ func (h *Handler) RebaselineChunk(w http.ResponseWriter, r *http.Request, sessio
 		return
 	}
 	var in api.PostV2SyncRebaselineSessionIdChunkJSONRequestBody
-	if !httpx.DecodeJSON(w, r, h.maxBytes, &in) {
+	if !httpx.DecodeGzipJSON(w, r, h.maxBytes, &in) {
 		return
 	}
 	res, err := h.svc.RebaselineChunk(r.Context(), p.UserID, sessionID.String(), in.Rows)
