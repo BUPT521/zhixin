@@ -77,7 +77,7 @@ void main() {
         .widgetList<Text>(find.byType(Text))
         .map((text) => text.data ?? '')
         .join('|');
-    expect(rowText, contains('标签：'));
+    expect(rowText, isNot(contains('标签：')));
     expect(rowText, contains('等 4 个'), reason: '题目行显示多个标签并截断');
   });
 

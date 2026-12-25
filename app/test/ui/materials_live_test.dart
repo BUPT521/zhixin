@@ -120,7 +120,7 @@ void main() {
     });
     await openMaterialsTab(tester);
     await pumpUntil(tester, find.text('概率讲义'));
-    expect(find.text('Word 文档 · 2 个片段'), findsOneWidget);
+    expect(find.text('Word 文档'), findsOneWidget);
     expect(find.text('第 1 / 2 个片段'), findsOneWidget);
 
     await tester.tap(find.text('概率讲义'));

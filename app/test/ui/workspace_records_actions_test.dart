@@ -8,6 +8,8 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/write_result.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/record_actions.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
@@ -175,8 +177,10 @@ void main() {
     final row = find.byKey(ValueKey('record-row-$conversationId'));
     await pumpUntil(tester, row);
 
-    // 取消：确认句写明移入回收站，关掉之后记录还在列表里。
-    await tester.longPress(row);
+    // 行尾按钮和长按打开同一份菜单。
+    await tester.tap(
+      find.descendant(of: row, matching: find.byType(ZhixinRowMenuButton)),
+    );
     await settle(tester);
     await tester.tap(find.text('清空记录'));
     await settle(tester);
@@ -244,10 +248,11 @@ void main() {
       return [for (final tag in record!.tags) tag.id];
     }
 
-    // 关掉选择器：不写库，也不留提示条。
-    await tester.longPress(row);
+    // 右滑不打开讨论，左滑直接改标签。关掉选择器不写库。
+    await tester.drag(row, const Offset(160, 0));
     await settle(tester);
-    await tester.tap(find.text('改标签'));
+    expect(row, findsOneWidget);
+    await tester.drag(row, const Offset(-160, 0));
     await settle(tester);
     expect(find.text('这条讨论的标签'), findsWidgets);
     await tester.binding.handlePopRoute();
@@ -282,6 +287,74 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('材料左滑改标签，更多菜单删除后仍留在列表并支持撤销', (tester) async {
+    await openApp(tester);
+    final id = await tester.runAsync(
+      () => scope!.library.material.create(title: '矩阵讲义'),
+    );
+    await openTab(tester, recordsTabMaterials);
+    final row = find.byKey(ValueKey('material-row-$id'));
+    await pumpUntil(tester, row);
+    await tester.drag(row, const Offset(160, 0));
+    await settle(tester);
+    expect(row, findsOneWidget);
+    await tester.drag(row, const Offset(-160, 0));
+    await settle(tester);
+    expect(find.text('这份材料的标签'), findsWidgets);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+
+    await tester.tap(
+      find.descendant(of: row, matching: find.byType(ZhixinRowMenuButton)),
+    );
+    await settle(tester);
+    expect(find.text('添加一页'), findsOneWidget);
+    await tester.tap(find.text('删除材料'));
+    await settle(tester);
+    expect(find.text('删除「矩阵讲义」'), findsOneWidget);
+    await tester.tap(dialogButton('删除'));
+    await pumpUntilGone(tester, row);
+    await pumpUntil(tester, undoButton());
+    await tester.tap(undoButton());
+    await pumpUntil(tester, row);
+    await clearToasts(tester);
+  });
+
+  testWidgets('题目左滑改标签，只有已提交且没有草稿的题目右滑重做', (tester) async {
+    await openApp(tester);
+    final ids = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final done = await learning.capture(stem: '已提交的题目');
+      final attempt = await learning.openAttempt(done);
+      await learning.submit(
+        attemptId: attempt.id,
+        answerText: '一次作答',
+        isCorrect: true,
+      );
+      final draft = await learning.capture(stem: '有草稿的题目');
+      final open = await learning.openAttempt(draft);
+      await learning.saveDraft(attemptId: open.id, draftText: '一半的答案');
+      return (done: done, draft: draft);
+    }))!;
+    await openTab(tester, recordsTabQuestions);
+    final draft = find.byKey(ValueKey('question-row-${ids.draft}'));
+    final done = find.byKey(ValueKey('question-row-${ids.done}'));
+    await pumpUntil(tester, draft);
+    await tester.drag(draft, const Offset(160, 0));
+    await settle(tester);
+    expect(find.byType(LearningPage), findsNothing);
+    await tester.drag(draft, const Offset(-160, 0));
+    await settle(tester);
+    expect(find.text('这道题的标签'), findsWidgets);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tester.drag(done, const Offset(160, 0));
+    await settle(tester);
+    final page = tester.widget<LearningPage>(find.byType(LearningPage));
+    expect(page.questionId, ids.done);
+    expect(page.startFreshAttempt, isTrue);
+  });
+
   testWidgets('删除题目先确认：取消留在题库，确认之后移入回收站并可撤销恢复', (tester) async {
     await openApp(tester);
     final questionId = (await tester.runAsync(
@@ -293,7 +366,9 @@ void main() {
     await pumpUntil(tester, row);
 
     // 取消：确认句说明移入回收站保留十四天，关掉之后题目还在列表里。
-    await tester.longPress(row);
+    await tester.tap(
+      find.descendant(of: row, matching: find.byType(ZhixinRowMenuButton)),
+    );
     await settle(tester);
     await tester.tap(find.text('删除题目'));
     await settle(tester);
@@ -404,7 +479,7 @@ void main() {
 
     await tester.longPress(questionRow);
     await settle(tester);
-    await tester.tap(find.text('移到标签'));
+    await tester.tap(find.text('改标签'));
     await settle(tester);
     await tester.tap(find.byKey(ValueKey('tag-picker-option-${seeded.goal}')));
     await settle(tester);

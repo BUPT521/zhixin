@@ -166,17 +166,25 @@ void main() {
         ),
       );
       expect(find.text('线性代数讲义'), findsOneWidget);
-      expect(find.text('PDF 文档 · 5 页'), findsOneWidget);
+      expect(find.text('PDF 文档'), findsOneWidget);
       expect(find.text('第 2 / 5 页'), findsOneWidget);
       expect(find.byIcon(FLucideIcons.ellipsis), findsOneWidget);
       final progress = tester.widget<FractionallySizedBox>(
         find.byType(FractionallySizedBox),
       );
       expect(progress.widthFactor, 0.4);
+      expect(tester.getSize(find.byWidget(progress.child!)).height, 4);
+      expect(
+        tester.getSize(find.byWidget(progress.child!)).width,
+        closeTo(tester.getSize(find.byWidget(progress)).width * 0.4, 0.01),
+      );
 
       await tester.tap(find.text('线性代数讲义'));
       await tester.pumpAndSettle();
       expect(opened, 1);
+      await tester.tap(find.text('第 2 / 5 页'));
+      await tester.pumpAndSettle();
+      expect(opened, 2);
       expect(tester.takeException(), isNull);
     });
 
@@ -194,7 +202,7 @@ void main() {
           scaffold: true,
         ),
       );
-      expect(find.text('Word 文档 · 4 个片段'), findsOneWidget);
+      expect(find.text('Word 文档'), findsOneWidget);
       expect(find.text('第 4 / 4 个片段'), findsOneWidget);
       expect(
         tester

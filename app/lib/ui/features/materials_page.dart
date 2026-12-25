@@ -624,37 +624,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
-  /// 删除材料：材料与页码一起进入回收站，提示条提供撤销。
   Future<void> _delete(Material material) async {
-    final confirmed = await confirmZhixin(
-      context: context,
-      title: '删除「${material.title}」',
-      content: const Text('将移入回收站保留 14 天，可在“我的 → 回收站”还原。'),
-      confirmLabel: '删除',
-      destructive: true,
-    );
-    if (!confirmed || !mounted) return;
-    try {
-      final result = await AppScope.of(context).library.material
-          .delete(material.id);
-      if (!mounted) return;
-      final receiptId = result.receiptId;
-      if (receiptId != null) {
-        showUndoToast(context, '已把材料移入回收站', receiptId);
-      } else {
-        showToast(context, result.skippedReason ?? '这份材料已经删除');
-      }
-      Navigator.maybePop(context);
-    } catch (error, stack) {
-      if (!mounted) return;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '删除这份材料',
-        kind: 'material_delete',
-      );
-    }
+    final deleted = await deleteLibraryMaterial(context, material);
+    if (mounted && deleted) Navigator.maybePop(context);
   }
 
   /// 当前显示的页；还没读到页面时为空。

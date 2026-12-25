@@ -2,12 +2,14 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/physics.dart' show SpringSimulation, Tolerance;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'haptics.dart';
 import 'theme.dart';
 import '../shared/workspace_widgets.dart';
 import 'zhixin_glass.dart';
+import 'zhixin_icon_button.dart';
 
 /// 长按预览菜单中的单个动作项。
 class ZhixinContextAction {
@@ -104,6 +106,28 @@ class ZhixinInteractiveRow extends StatelessWidget {
   }
 }
 
+/// 点击与长按共用这一行的预览、定位和操作列表。
+class ZhixinRowMenuButton extends StatelessWidget {
+  const ZhixinRowMenuButton({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final menu = context.findAncestorStateOfType<_ContextMenuRowState>()!;
+    return SizedBox.square(
+      dimension: 44,
+      child: ZhixinIconButton(
+        icon: FLucideIcons.ellipsis,
+        tooltip: label,
+        iconSize: 20,
+        iconColor: context.zhixin.colors.onSurfaceVariant,
+        onPressed: menu._showContextMenu,
+      ),
+    );
+  }
+}
+
 /// 承载就近定位弹出的上下文菜单宿主；行本身不随长按缩放。
 class _ContextMenuRow extends StatefulWidget {
   const _ContextMenuRow({
@@ -125,7 +149,7 @@ class _ContextMenuRow extends StatefulWidget {
 class _ContextMenuRowState extends State<_ContextMenuRow> {
   final GlobalKey _anchorKey = GlobalKey();
 
-  Future<void> _showContextMenu(BuildContext context) async {
+  Future<void> _showContextMenu() async {
     final box = _anchorKey.currentContext?.findRenderObject() as RenderBox?;
     final anchorRect = box == null || !box.hasSize
         ? null
@@ -223,7 +247,7 @@ class _ContextMenuRowState extends State<_ContextMenuRow> {
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onLongPress: () => _showContextMenu(context),
+      onLongPress: _showContextMenu,
       child: KeyedSubtree(key: _anchorKey, child: widget.child),
     );
   }

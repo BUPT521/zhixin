@@ -208,6 +208,7 @@ void main() {
     expect(find.text('矩阵秩的讨论'), findsOneWidget);
     expect(find.text('高数讲义'), findsNothing);
     expect(find.text('求极限'), findsNothing);
+    await preview(tester, 'library-discussions');
     // 选中的标签胶囊与全应用选中态一致：主色浅底配主色文字。
     ShapeDecoration chipDecoration(String key) =>
         tester
@@ -241,7 +242,8 @@ void main() {
     expect(find.text('高数讲义'), findsOneWidget);
     expect(find.text('线代讲义'), findsNothing);
     expect(find.textContaining('第 2 / 5 页'), findsOneWidget);
-    expect(find.textContaining('纯文本 · 5 页'), findsOneWidget);
+    expect(find.text('纯文本 · 高等数学'), findsOneWidget);
+    await preview(tester, 'library-materials');
 
     await selectTab(tester, recordsTabQuestions);
     // 25 道题超出首屏，滚到最早的一道再核对辅助行；滚动位置留到下一步验证。
@@ -256,7 +258,9 @@ void main() {
     await settle(tester);
     expect(find.text('求极限'), findsOneWidget);
     expect(find.text('矩阵的秩'), findsNothing);
-    expect(find.text('草稿未提交 · 标签：高等数学、极限 · 尚未安排复习'), findsWidgets);
+    expect(find.text('草稿未提交'), findsNothing);
+    expect(find.text('高等数学、极限'), findsWidgets);
+    expect(find.text('尚未安排复习'), findsWidgets);
     expect(find.byType(ZhixinMasteryTicks), findsWidgets);
 
     // 切到材料再切回来，滚动位置仍在。
@@ -491,6 +495,11 @@ void main() {
         nextReviewAt: fixedNow.add(const Duration(hours: 2)),
       );
       final later = await createQuestion('以后才复习的一道', tagNames: ['极限']);
+      final draft = await scope!.chat.learning.openAttempt(later);
+      await scope!.chat.learning.saveDraft(
+        attemptId: draft.id,
+        draftText: '未完成的答案',
+      );
       await schedule(
         later,
         mastery: QuestionMastery.unmastered,
@@ -513,8 +522,12 @@ void main() {
     expect(find.text('以后才复习的一道'), findsOneWidget);
     expect(find.text('已经掌握的一道'), findsOneWidget);
     // 标签按对象上的标签列表写进辅助行与筛选面板，常用标签排在前面。
-    expect(find.text('草稿未提交 · 标签：极限 · 已到期'), findsOneWidget);
-    expect(find.text('草稿未提交 · 标签：积分 · 今天到期'), findsOneWidget);
+    expect(find.text('草稿未提交'), findsOneWidget);
+    expect(find.text('极限'), findsNWidgets(2));
+    expect(find.text('积分'), findsOneWidget);
+    expect(find.text('已逾期'), findsOneWidget);
+    expect(find.text('今天复习'), findsOneWidget);
+    await preview(tester, 'library-questions');
     expect(find.text('已掌握'), findsOneWidget);
 
     // 标签：只留“积分”的那一道；筛选入口与面板都写“标签”。
