@@ -356,6 +356,52 @@ func TestEmbedOnceMarksUnbilledOnTooLargeAndNonRetryable4xx(t *testing.T) {
 	}
 }
 
+func TestEmbeddingResponseRequiresDenseFiniteVectors(t *testing.T) {
+	for _, tc := range []struct {
+		vector string
+		dims   int
+	}{
+		{`[]`, 0}, {`[null,1]`, 2}, {`["1",2]`, 2}, {`[[1,2]]`, 2},
+		{`[1e100,2]`, 2}, {`[false,1]`, 0}, {`{}`, 0}, {`"invalid!"`, 0},
+	} {
+		for _, protocol := range []ProviderProtocol{ProviderProtocolOpenAI, ProviderProtocolDashScope} {
+			key := "data"
+			if protocol == ProviderProtocolDashScope {
+				key = "embeddings"
+			}
+			body := []byte(`{"` + key + `":[{"embedding":` + tc.vector + `}]}`)
+			if _, err := parseEmbedChunkByProtocol(protocol, body, 1, tc.dims); !errors.Is(err, errBadUpstream) {
+				t.Errorf("%s 应拒绝不可用向量 %s，得到 %v", protocol, tc.vector, err)
+			}
+		}
+	}
+}
+
+func TestEmbeddingsRejectInconsistentDimensionsWithoutCharging(t *testing.T) {
+	for _, tc := range []struct {
+		name, request string
+		batchSize     int
+		replies       []string
+	}{
+		{"requested", `{"model":"emb","input":"a","dimensions":3}`, 1, []string{`{"embedding":[1,2]}`}},
+		{"one batch", `{"model":"emb","input":["a","b"]}`, 2, []string{`{"embedding":[1,2]},{"embedding":[1]}`}},
+		{"two batches", `{"model":"emb","input":["a","b"]}`, 1, []string{`{"embedding":[1,2]}`, `{"embedding":[1]}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			q := &stubPDFQuota{settled: -1}
+			p := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {
+				reply := tc.replies[calls.Add(1)-1]
+				_, _ = io.WriteString(w, `{"data":[`+reply+`],"usage":{"total_tokens":10000}}`)
+			}, ProviderProtocolOpenAI, 0, tc.batchSize, 1<<20, q)
+			rec := callEmbeddings(p, tc.request, "key", true)
+			if rec.Code != http.StatusBadGateway || q.settled != 0 {
+				t.Fatalf("维度不一致时应返回 502 并按 0 结算，得到 %d，结算 %d", rec.Code, q.settled)
+			}
+		})
+	}
+}
+
 func TestParseEmbedChunkValidatesBase64Dimensions(t *testing.T) {
 	encode := func(vals ...float32) string {
 		buf := make([]byte, len(vals)*4)
@@ -375,5 +421,11 @@ func TestParseEmbedChunkValidatesBase64Dimensions(t *testing.T) {
 	notVector := `{"data":[{"index":0,"embedding":"!!!invalid!!!"}]}`
 	if _, err := parseEmbedChunk([]byte(notVector), 1, 2); !errors.Is(err, errBadUpstream) {
 		t.Fatalf("invalid base64 for dimensioned model should fail, got %v", err)
+	}
+	for _, value := range []float32{float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1))} {
+		body := `{"data":[{"embedding":"` + encode(value, 2) + `"}]}`
+		if _, err := parseEmbedChunk([]byte(body), 1, 2); !errors.Is(err, errBadUpstream) {
+			t.Errorf("base64 向量不应包含 %v，得到 %v", value, err)
+		}
 	}
 }
