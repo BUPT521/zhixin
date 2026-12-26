@@ -150,15 +150,18 @@ extension _RangeDownloads on ServerClient {
       http.StreamedResponse? response,
     ) async {
       if (response == null) {
-        final req = _buildRequest('GET', uri, cancelToken: cancel)
-          ..followRedirects = false;
+        final (req, abort) = _buildRequest('GET', uri, cancel);
         req.headers.addAll({
           if (token.isNotEmpty) 'Authorization': 'Bearer $token',
           ...extraHeaders,
           'Range': 'bytes=$start-${end - 1}',
           'If-Range': validator,
         });
-        response = await _sendStreamedRequest(req, cancelToken: cancel);
+        response = await _sendStreamedRequest(
+          req,
+          abort: abort,
+          cancelToken: cancel,
+        );
       }
       if (response.statusCode != 206) {
         if (response.statusCode == 200) {

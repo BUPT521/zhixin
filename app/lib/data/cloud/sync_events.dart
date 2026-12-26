@@ -8,16 +8,19 @@ extension SyncEvents on ServerClient {
     required RequestCancelToken cancelToken,
   }) async* {
     if (cancelToken.isCancelled) return;
-    final request =
-        _buildRequest('GET', _uri('/v2/sync/events'), cancelToken: cancelToken)
-          ..followRedirects = false
-          ..headers.addAll({
-            ..._syncHeaders(''),
-            'Accept': 'text/event-stream',
-            'Authorization': 'Bearer $token',
-          });
+    final (request, abort) = _buildRequest(
+      'GET',
+      _uri('/v2/sync/events'),
+      cancelToken,
+    );
+    request.headers.addAll({
+      ..._syncHeaders(''),
+      'Accept': 'text/event-stream',
+      'Authorization': 'Bearer $token',
+    });
     final response = await _sendStreamedRequest(
       request,
+      abort: abort,
       cancelToken: cancelToken,
     );
     final type = response.headers['content-type']?.split(';').first.trim();

@@ -16,6 +16,111 @@ Future<Directory> _tempDir() =>
     Directory.systemTemp.createTemp('zhixin_server_fail_');
 
 void main() {
+  for (final headersReceived in [false, true]) {
+    testWidgets('等待同步${headersReceived ? '正文' : '响应头'}超时只中止当前请求', (
+      tester,
+    ) async {
+      final cancel = RequestCancelToken();
+      var aborted = false;
+      var attempts = 0;
+      final client = ServerClient(
+        baseUrl: 'https://server.test',
+        timeout: const Duration(seconds: 2),
+        httpClient: MockClient.streaming((request, _) async {
+          if (++attempts > 1) {
+            return http.StreamedResponse(
+              Stream.value(
+                utf8.encode(
+                  '{"head":1,"generation":1,"schema_version":43,"sync_protocol_version":2}',
+                ),
+              ),
+              200,
+            );
+          }
+          final stop = (request as http.Abortable).abortTrigger!;
+          unawaited(stop.then((_) => aborted = true));
+          if (!headersReceived) {
+            await stop;
+            throw http.RequestAbortedException(request.url);
+          }
+          return http.StreamedResponse(
+            Stream.fromFuture(
+              stop.then<List<int>>((_) {
+                throw http.RequestAbortedException(request.url);
+              }),
+            ),
+            200,
+          );
+        }),
+      );
+      final result = expectLater(
+        client.syncState('tok', cancelToken: cancel),
+        throwsA(isA<ServerProblem>().having((e) => e.code, 'code', 'offline')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await result;
+      expect(aborted, isTrue);
+      expect(cancel.isCancelled, isFalse);
+      expect((await client.syncState('tok', cancelToken: cancel)).head, 1);
+    });
+  }
+
+  test('下载跳转不等待不会结束的响应正文', () async {
+    final dir = await _tempDir();
+    addTearDown(() => dir.delete(recursive: true));
+    final body = StreamController<List<int>>();
+    addTearDown(body.close);
+    final client = ServerClient(
+      baseUrl: 'https://server.test',
+      httpClient: MockClient.streaming((request, _) async {
+        if (request.url.path.endsWith('/one')) {
+          return http.StreamedResponse(
+            body.stream,
+            307,
+            headers: {'location': '/v1/backups/two'},
+          );
+        }
+        expect(body.hasListener, isFalse);
+        return http.StreamedResponse(Stream.value([1, 2, 3]), 200);
+      }),
+    );
+    final target = File(p.join(dir.path, 'file.zip'));
+    final result = await client
+        .backupDownloadTo('tok', 'one', target)
+        .timeout(const Duration(seconds: 3));
+    expect(result.length, 3);
+  });
+
+  test('上传备份后回执一直没有正文，停止读取并按离线处理', () async {
+    final dir = await _tempDir();
+    addTearDown(() => dir.delete(recursive: true));
+    final body = StreamController<List<int>>();
+    addTearDown(body.close);
+    final client = ServerClient(
+      baseUrl: 'https://server.test',
+      timeout: const Duration(milliseconds: 50),
+      httpClient: MockClient.streaming((_, stream) async {
+        await stream.drain<void>();
+        return http.StreamedResponse(body.stream, 201);
+      }),
+    );
+    await expectLater(
+      client
+          .backupUpload(
+            'tok',
+            file: File(p.join(dir.path, 'file.zip'))
+              ..writeAsBytesSync([1, 2, 3]),
+            sha256: 'a' * 64,
+            schemaVersion: 43,
+            deviceName: '测试设备',
+          )
+          .timeout(const Duration(seconds: 3)),
+      throwsA(isA<ServerProblem>().having((e) => e.code, 'code', 'offline')),
+    );
+    expect(body.hasListener, isFalse);
+  });
+
   test('没有注入工厂时顺手构造一个客户端并关闭', () async {
     final baseUrl = await withServerClient(
       'server.test/',
