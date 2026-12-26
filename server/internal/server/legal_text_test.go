@@ -8,10 +8,10 @@ import (
 
 // legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
 // 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
-const legalTextVersion = 10
+const legalTextVersion = 11
 
 // legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
-const legalUpdatedAt = "2026-12-23"
+const legalUpdatedAt = "2026-12-26"
 
 // TestEmbeddedDocuments 守住正文本身：两份文档都编进了可执行文件，标题与开头
 // 一级标题一致，更新日期与版本号是写死的值而不是 Dart 里的变量。
@@ -40,7 +40,8 @@ func TestEmbeddedDocuments(t *testing.T) {
 		t.Fatal("用户须知没有写明 .zhixin.zip 备份包不加密")
 	}
 	// 两扇门的扣费口径：应用门先免费后购买，开放门只用购买积分。
-	if !strings.Contains(terms.Markdown, "应用门的请求先用当天的免费额度") ||
+	if !strings.Contains(terms.Markdown, "同一功能更换服务来源或重试不另加价") ||
+		!strings.Contains(terms.Markdown, "应用门的请求先用当天的免费额度") ||
 		!strings.Contains(terms.Markdown, "开放门只接受个人 API 密钥，只从你购买的积分中扣减，不占用每日免费额度") {
 		t.Fatal("用户须知没有写明应用门与开放门的扣费口径")
 	}

@@ -23,8 +23,7 @@ func estimateLlmTextTokens(text string) int64 {
 }
 
 // estimateEmbeddingTextTokens 估算一段嵌入输入按 Qwen 系列 tokenizer 计的输入
-// Token 数，只用于额度预留与没有上游用量时的路由统计估算；结算只认来源报告的
-// usage，不按估算追补（ADR-0084）。
+// Token 数，用户积分按成功交付的输入统一计量，采购成本优先使用供应商报告。
 //
 // 权重按 2026-12-20 的校准确定：用公开的 Qwen3-0.6B 与 Qwen3-Embedding-0.6B
 // tokenizer 测量重新抽取的 16,342 个英文教材片段（4,421,271 字符，两个 tokenizer
@@ -85,8 +84,7 @@ const estimatedImageTokens = 2048
 
 // maxReservedOutputTokens 是预留时给输出留的上限。客户端允许把输出上限请求到
 // 32768，但实际回答多在数千 token；按上限全额乘四会先占掉一大截额度，结算时再
-// 退回，靠近额度末尾的请求因此被误拒。预留只按常见长度占位，超出部分在结算时
-// 按来源报告的 usage 补记。
+// 退回，靠近额度末尾的请求因此被误拒。预留只按常见长度占位，交付后按可见内容和授权上限结算。
 const maxReservedOutputTokens = 4096
 
 // reservedOutput 返回一次请求在预留里按多少输出 token 计。
@@ -113,7 +111,7 @@ func estimateChatInput(fields map[string]json.RawMessage) int64 {
 		Arguments string          `json:"arguments"`
 	}
 	if json.Unmarshal(fields["input"], &items) != nil {
-		return total
+		return total + estimateLlmContent(fields["input"])
 	}
 	for _, item := range items {
 		// 一条输入条目自身的包装：角色、类型与 id 这类字段。

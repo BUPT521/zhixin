@@ -95,7 +95,7 @@ type Proxy struct {
 // points 负责账号页的积分视图；两种能力由装配处按消费方分别注入。
 func NewRoutedHandler(cfg config.LLMConfig, router *Router, quota Quota, points Points, loc *time.Location, log *slog.Logger) *Proxy {
 	if setter, ok := quota.(quotaLimits); ok {
-		setter.SetQuotaLimits(cfg.DailyMicroYuan, cfg.InstanceDailyMicroYuan, cfg.MicroYuanPerPoint)
+		setter.SetQuotaLimits(cfg.DailyMicroYuan, 0, cfg.MicroYuanPerPoint)
 	}
 	if setter, ok := quota.(interface{ SetProviderBudget(int64) }); ok {
 		setter.SetProviderBudget(cfg.ProviderDailyMicroYuan)
@@ -305,6 +305,16 @@ func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	// 免费额度由积分配置而来，是面值的整数倍，这里的除法不会丢掉零头。
 	out.FreePoints = limit / max(1, perPoint)
+	if store, ok := p.quota.(SpendingStore); ok {
+		usage, err := store.AccountUsageForTask(r.Context(), pr.UserID, day, "")
+		if err != nil {
+			httpx.WriteInternal(w, r, p.log, err)
+			return
+		}
+		out.FreeRemaining = &usage.FreeRemaining
+		out.ReservedPoints = &usage.ReservedPoints
+		out.PaidUsedPoints = &usage.PaidUsedPoints
+	}
 	// 积分只在开通收款的实例上有：当天已核销多少、副本里还剩多少，账号页按这两个
 	// 数写“免费额度用完之后今天用了多少、还剩多少”（ADR-0069）。两个字段各按自己
 	// 的数据是否可用决定返回与否：副本缺失时已核销积分照常返回，不跟着一起变 null。
@@ -502,7 +512,25 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
-	day := p.day()
+	purpose := "chat"
+	if !standard {
+		switch name := r.Header.Get("X-Zhixin-Purpose"); name {
+		case "hint", "explain":
+			purpose = name
+		case "grade":
+			// A grading task requires the structured result tool. A plain chat cannot
+			// opt out of billing by setting a purpose header.
+			if !hasGradeTool(fields["tools"]) {
+				httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "grading requires grade_attempt")
+				return
+			}
+			purpose = name
+		}
+	}
+	r, day, ok := p.priceRequest(w, r, model.Name, purpose, fields, false)
+	if !ok {
+		return
+	}
 	reserve := p.budget(r, userID, day, model)
 
 	// 流式响应套一层守卫：总时限从发起上游请求时开始，空闲时限从收到响应体之后
@@ -538,11 +566,13 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	session := routingSessionKey(userID, opts.SessionID, r.Header, fields["prompt_cache_key"], fields["input"])
 	stripClientHints(fields)
 	plan := attemptPlan{
-		model:      model,
-		session:    session,
-		candidates: p.router.candidates(model, session, need),
-		reserve:    reserve,
+		model:        model,
+		session:      session,
+		candidates:   p.router.candidates(model, session, need),
+		reserve:      reserve,
+		waitForWrite: !stream,
 	}
+	defer plan.finishDelivery(false)
 	reply, err := p.dispatch(reqCtx, &plan, fields, stream, output, deadline)
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -568,6 +598,10 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		}
 		if errors.Is(err, errInstanceBusy) {
 			httpx.TooMany(w, r, 1)
+			return
+		}
+		if errors.Is(err, ErrTaskConflict) {
+			writeTaskConflict(w, r)
 			return
 		}
 		if errors.Is(err, ErrQuotaExceeded) {
@@ -605,7 +639,8 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		defer reply.releaseBody()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(reply.status)
-		_, _ = w.Write(reply.body)
+		n, writeErr := w.Write(reply.body)
+		plan.finishDelivery(writeErr == nil && n == len(reply.body))
 		return
 	}
 
@@ -628,6 +663,7 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	case r.Context().Err() != nil || clientWriteFailed:
 		outcome = healthOutcome{reason: "客户端已取消请求"}
 		result.clientCanceled = true
+		result.userStopped = r.Context().Err() == context.Canceled && !clientWriteFailed
 	case errors.Is(context.Cause(reqCtx), errStreamShutdown) && end == responseInterrupted:
 		outcome = healthOutcome{reason: "服务停机中断回答"}
 		result.clientCanceled = true
@@ -646,6 +682,10 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 			slog.Int64("limit_bytes", p.cfg.MaxResponseBytes))
 	}
 	p.logStream(plan.model.Name, reply.route, &reply.stats, streamResult(reqCtx, end, streamErr, clientWriteFailed))
+	result.firstMS = reply.firstMS
+	if result.firstMS == 0 && !reply.started.IsZero() && !reply.stats.first.IsZero() && (result.delivered.text || result.delivered.tool) {
+		result.firstMS = max(1, reply.stats.first.Sub(reply.started).Milliseconds())
+	}
 	result.outputLimited = end == responseOutputLimit
 	p.finishAttempt(&plan, reply.attempt, result, reply.status, outcome)
 }
@@ -957,6 +997,9 @@ func retryable(status int) bool {
 }
 
 type chatReply struct {
+	started time.Time
+	firstMS int64
+
 	stats      streamStats
 	route      liveRoute
 	status     int
@@ -986,9 +1029,11 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 	var lastErr error = errors.New("no usable route")
 	var reply chatReply
 	// 预留按与客户端相同的口径估算：输入按请求里的文字与图片算，不按请求体
-	// 字节数算；输出按常见长度占位。估算一律当作未命中缓存，结算时再按来源报告
-	// 的 usage 多退少补。
+	// 字节数算；输出按常见长度占位。上游预留按未命中缓存估算，用户按有效交付计量。
 	estimate := Usage{Input: estimateChatInput(fields), Output: reservedOutput(output)}
+	plan.contextTokens = estimate.Input + output
+	wait, _ := p.firstOutputBudget(plan, 0, deadline)
+	plan.prepareRoutes(p.router, estimate, wait, nil)
 	for i, rt := range plan.candidates {
 		if !p.attemptsRemain(plan) {
 			break
@@ -1084,6 +1129,7 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 			}
 			// 首个有效输出之前先暂存，收到响应头、心跳与开场事件后仍能换路。
 			if firstOutput <= 0 {
+				reply.started = attemptStarted
 				reply.stream = resp.Body
 				return reply, nil
 			}
@@ -1149,6 +1195,8 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 				continue
 			}
 			reply.stream = &prefixed{head: bytes.NewReader(gate.buf), body: resp.Body}
+			p.router.observeFirst(plan.model, rt, p.now().Sub(attemptStarted))
+			reply.firstMS = max(1, p.now().Sub(attemptStarted).Milliseconds())
 			p.metrics.ObserveLLMFirstOutput(plan.model.Name, rt.Provider.ID, p.now().Sub(attemptStarted))
 			return reply, nil
 		}
@@ -1215,9 +1263,23 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 				b, release = rewritten, rewriteRelease
 			}
 		}
-		p.finishAttemptCompleted(plan, attempt, reply.status, amount,
-			estimateResponseOutput(response.Output),
-			end == responseCompleted, end == responseOutputLimit, outcome)
+		delivered := newDelivery(ctx)
+		if outcome.scope != routeFailure {
+			if adapter := newDSMLAdapter(rt, fields); adapter != nil {
+				var normalized responseObject
+				if json.Unmarshal(b, &normalized) == nil {
+					response = normalized
+				}
+			}
+			delivered.output(response.Output)
+		}
+		outputEstimate := estimateResponseOutput(response.Output)
+		p.finishAttempt(plan, attempt, attemptResult{
+			usage: amount, delivered: delivered, outputEstimate: outputEstimate,
+			unbilled: end != responseCompleted && end != responseOutputLimit && outputEstimate <= 0 && amount.Total() <= 0,
+			success:  end == responseCompleted, outputLimited: end == responseOutputLimit,
+			firstMS: max(1, p.now().Sub(attemptStarted).Milliseconds()),
+		}, reply.status, outcome)
 		if outcome.scope == routeFailure {
 			release()
 			lastErr = errors.New(outcome.reason)
@@ -1226,6 +1288,12 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 		// 正文交给写回方，占位要等到写回结束才归还。
 		reply.body, reply.completion, reply.release = b, end, release
 		return reply, nil
+	}
+	if plan.providerRefusal != nil {
+		return reply, plan.providerRefusal
+	}
+	if plan.started == 0 && plan.capacityBusy {
+		return reply, errInstanceBusy
 	}
 	return reply, lastErr
 }
@@ -1249,17 +1317,6 @@ func (p *Proxy) finishAttemptFailed(plan *attemptPlan, attempt routeAttempt, sta
 // finishAttemptStopped 只在交付前调用。取消或预算用完时，未取得实际用量的尝试记 0。
 func (p *Proxy) finishAttemptStopped(plan *attemptPlan, attempt routeAttempt, status int, usage Usage, clientCanceled bool, outcome healthOutcome) {
 	p.finishAttempt(plan, attempt, attemptResult{usage: usage, unbilled: usage.Total() <= 0, clientCanceled: clientCanceled}, status, outcome)
-}
-
-// finishAttemptCompleted 结束一次拿到完整响应对象的尝试：success 与 outputLimited
-// 来自响应状态。失败且没有正文和用量时记 0，其余按上游用量或正文估算结算。
-func (p *Proxy) finishAttemptCompleted(plan *attemptPlan, attempt routeAttempt, status int, usage Usage, outputEstimate int64, success, outputLimited bool, outcome healthOutcome) {
-	p.finishAttempt(plan, attempt, attemptResult{
-		usage:          usage,
-		outputEstimate: outputEstimate,
-		unbilled:       !success && !outputLimited && outputEstimate <= 0 && usage.Total() <= 0,
-		success:        success, outputLimited: outputLimited,
-	}, status, outcome)
 }
 
 // firstOutputBudget 给这一次流式尝试分到等待首个有效输出的时间：不超过
@@ -1400,18 +1457,21 @@ func (p *Proxy) writeQuotaExceeded(w http.ResponseWriter, r *http.Request, userI
 	switch reason {
 	case QuotaReasonPoints:
 		detail = "available points are not enough for this request"
-	case QuotaReasonInstance:
-		detail = "instance daily budget used up"
+	case QuotaReasonConsent:
+		detail = "purchase authorization required"
+	case QuotaReasonPolicy:
+		detail = "spending limit reached"
 	case QuotaReasonSyncing:
 		detail = "the points balance is being synced; retry later"
 	}
 	httpx.WriteProblemExtra(w, r, http.StatusTooManyRequests, httpx.CodeQuotaExceeded, detail,
 		map[string]any{
-			"reason":      string(reason),
-			"day":         day,
-			"kind":        string(kind),
-			"used_points": MicroYuanToPoints(used, p.cfg.MicroYuanPerPoint),
-			"free_points": limit / max(1, p.cfg.MicroYuanPerPoint),
+			"reason":           string(reason),
+			"estimated_points": quotedPoints(r),
+			"day":              day,
+			"kind":             string(kind),
+			"used_points":      MicroYuanToPoints(used, p.cfg.MicroYuanPerPoint),
+			"free_points":      limit / max(1, p.cfg.MicroYuanPerPoint),
 		})
 }
 
@@ -1890,6 +1950,7 @@ func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, bo
 // paced 为真时正文增量按 stream_pacer 摊开（应用门，ADR-0116）；开放门传 false，
 // 原速转发（ADR-0156 决定 3）。
 func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time, stats *streamStats, adapter *dsmlAdapter, paced bool) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
+	result.delivered = newDelivery(ctx)
 	now := p.now
 	if now == nil {
 		now = time.Now
@@ -2074,6 +2135,9 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 			}
 			end = max(end, ev.completion)
 			result.outputEstimate += ev.outputEstimate
+			for _, line := range ev.lines {
+				result.delivered.forwarded(line)
+			}
 			if ev.usage.Total() > 0 {
 				result.usage = ev.usage
 			}

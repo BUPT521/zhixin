@@ -122,6 +122,8 @@ class PdfRangeJob {
   }
 
   bool _uploaded = false;
+  UsageTask? _usageTask;
+  int? _maxPoints;
   final _done = <int>{};
   int get completed => _done.length;
   int get total => to - from + 1;
@@ -243,6 +245,8 @@ class PdfRangeJob {
       return;
     }
     running = true;
+    _usageTask = UsageTask('pdf');
+    _maxPoints = null;
     cancelling = false;
     _cancelToken = RequestCancelToken();
     uploadSent = 0;
@@ -297,6 +301,8 @@ class PdfRangeJob {
       _pendingBatchCosts.clear();
       _reusedFromDisk.clear();
       _uploaded = false;
+      _usageTask = null;
+      _maxPoints = null;
       _service._busy.remove(_id);
       running = false;
       current = 0;

@@ -136,7 +136,7 @@ void main() {
       expect(status.canPurchasePoints, isTrue, reason: '$reason 可以买积分继续');
     }
     for (final reason in [
-      QuotaExhaustedReason.instance,
+      QuotaExhaustedReason.policy,
       QuotaExhaustedReason.syncing,
       null,
     ]) {

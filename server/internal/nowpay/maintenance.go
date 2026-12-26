@@ -22,7 +22,7 @@ type MaintenanceStore interface {
 	DeleteOrphanCharges(ctx context.Context, before time.Time, limit int) (int64, error)
 	// ChargeStatusCounts 返回核销流水按状态的计数。
 	ChargeStatusCounts(ctx context.Context) (map[string]int64, error)
-	// InstanceUsed 返回实例账本当天的用量。
+	// InstanceUsed 返回当天的采购账用量。
 	InstanceUsed(ctx context.Context, day string) (int64, error)
 	// DailyChargeReconciliation 返回指定记账日各账号的应核销计费量及流水汇总。
 	DailyChargeReconciliation(ctx context.Context, day string) ([]AccountCharges, error)
@@ -169,7 +169,7 @@ func MaintenanceLoop(ctx context.Context, store MaintenanceStore, loc *time.Loca
 	})
 }
 
-// reconcile 记录核销流水按状态的计数与实例账本当天的用量。
+// reconcile 记录核销流水按状态的计数与当天的采购账用量。
 func reconcile(ctx context.Context, store MaintenanceStore, day string, log *slog.Logger) {
 	counts, err := store.ChargeStatusCounts(ctx)
 	if err != nil {
@@ -188,7 +188,7 @@ func reconcile(ctx context.Context, store MaintenanceStore, day string, log *slo
 		"succeeded", counts[StatusSucceeded],
 		"failed", counts[StatusFailed],
 		"abandoned", counts[StatusAbandoned],
-		"instance_micro_yuan", instance)
+		"provider_micro_yuan", instance)
 }
 
 // reconcileAccounts 核对已经结束的自然日，分别报告申请和确认核销的差额。

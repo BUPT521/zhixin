@@ -3,6 +3,7 @@ package llmproxy
 import (
 	"context"
 	"errors"
+	"github.com/BUPT521/zhixin/server/internal/api"
 	"log/slog"
 	"net/http"
 	"time"
@@ -12,6 +13,11 @@ import (
 )
 
 type attemptResult struct {
+	failureScope, failureReason string
+	delivered                   delivery
+	firstMS                     int64
+	userStopped                 bool
+
 	// usage 是来源报告的原始用量，额度结算、账号统计与路由统计都从这里取数。
 	// 没有来源用量时它为零值，结算改按估算；是否按 0 结算由 unbilled 决定。
 	usage Usage
@@ -59,32 +65,82 @@ func (e quotaReservationError) Unwrap() error { return e.cause }
 func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) attemptBudget {
 	// 用量记到这次调用所用的模型代理密钥上；用访问令牌时编号为空字符串。
 	keyID := auth.MustPrincipal(r.Context()).KeyID
+	task, _ := r.Context().Value(priceKey{}).(*pricedTask)
+	if task == nil {
+		task = &pricedTask{prices: api.UserTariff{InputPoints: 500, OutputPoints: 1000, EmbeddingPoints: 50}}
+	}
 	return func(route liveRoute, estimate Usage, first bool) (finishAttempt, error) {
-		want, priced := reserveCostMicroYuan(model.Kind, route.Route, estimate)
+		supplier, priced := reserveCostMicroYuan(model.Kind, route.Route, estimate)
 		if !priced {
 			return nil, quotaReservationError{cause: errRouteMissingPrice}
 		}
-		// Reserve 要么拿到完整的 want，要么返回带原因的错误；不再按剩余量截断，
-		// 因此这里不需要退回预留，429 也能说清是哪种额度用完（ADR-0071、ADR-0072）。
-		attemptRequest := r.WithContext(WithReservation(r.Context()))
+		want := customerUnits(task.prices, model.Kind, estimate.Input, estimate.Output)
+		task.quoted = want
+		a := task.Accounting
+		for _, other := range model.Live {
+			if other.Priority < route.Priority {
+				a.IsBackup = true
+				break
+			}
+		}
+		a.ProviderReserved = supplier
+		a.ProviderID = route.ProviderID
+		a.Route = route.UpstreamModel
+		a.Priority = route.Priority
+		a.RouteWeight = route.Weight
+		a.AttemptNo = task.attempts + 1
+		a.Reason = route.SelectionReason
+		a.ProcurementVersion = route.ModelUpdatedAt.UTC().Format(time.RFC3339Nano)
+		ctx := WithReservation(r.Context())
+		a.AttemptID = ReservationID(ctx)
+		attemptRequest := r.WithContext(WithAccounting(ctx, a))
 		reserved, err := p.quota.Reserve(attemptRequest.Context(), userID, day, model.Kind, keyID, want)
 		if err != nil {
 			return nil, quotaReservationError{cause: err}
 		}
+		task.attempts++
+		start := time.Now()
 		return func(result attemptResult) {
 			var attempt SettleAttempt
 			if !result.notSent {
 				attempt = attemptOf(!result.success)
 			}
-			su, ok := settledUsage(model.Kind, estimate, &result)
-			var actual int64
-			if ok {
-				if c, okPrice := CostMicroYuan(model.Kind, route.Route, su); okPrice {
-					actual = c
+			a.FailureScope = result.failureScope
+			a.FailureReason = result.failureReason
+			a.LatencyMS = time.Since(start).Milliseconds()
+			a.FirstTokenMS = result.firstMS
+			a.CachedReported = result.usage.CachedReported
+			su, hasUsage := settledUsage(model.Kind, estimate, &result)
+			switch {
+			case result.notSent:
+				a.CostStatus = "zero"
+			case result.usage.Total() > 0:
+				a.CostStatus = "reported"
+				a.ProviderActual, _ = CostMicroYuan(model.Kind, route.Route, result.usage)
+				if result.usage.CachedReported && result.usage.Cached > 0 {
+					uncached := result.usage
+					uncached.Cached = 0
+					gross, _ := CostMicroYuan(model.Kind, route.Route, uncached)
+					a.CacheSavedMicroYuan = max(0, gross-a.ProviderActual)
 				}
+				if model.Kind == KindEmbedding && result.estimated > 0 {
+					// Only some chunks reported their tokens. Keep that cost and estimate the rest.
+					all := result.usage
+					all.Input += result.estimated
+					a.ProviderActual, _ = CostMicroYuan(model.Kind, route.Route, all)
+					a.CostStatus = "estimated"
+				}
+			case hasUsage:
+				a.ProviderActual, _ = CostMicroYuan(model.Kind, route.Route, su)
+				a.CostStatus = "estimated"
+			case result.unbilled && result.failureScope != "route":
+				a.CostStatus = "zero"
+			default:
+				a.CostStatus = "unknown"
 			}
-			// 结算失败不能让回答失败：内容已经交付。预留的补退与待补偿记录由额度
-			// 实现负责，这里只留下一条能对上请求与用量的日志（ADR-0086）。
+			var actual int64
+			a.Outcome, actual = billDelivery(model.Kind, a, keyID != "", estimate, result, task)
+			attemptRequest = attemptRequest.WithContext(WithAccounting(ctx, a))
 			if err := p.settle(attemptRequest, userID, day, model.Kind, keyID, reserved, actual, result.usage, attempt); err != nil {
 				p.logSettlementFailure(attemptRequest.Context(), userID, day, model.Kind, keyID, reserved, actual, err)
 			}
@@ -95,7 +151,7 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 			p.logRouteUsage(r.Context(), routeUsageEvent{
 				day: day, kind: model.Kind, model: model.Name,
 				providerID: route.ProviderID, upstreamModel: route.UpstreamModel,
-				first: first, canceled: canceled, costMicroYuan: actual, result: result,
+				first: first, canceled: canceled, costMicroYuan: a.ProviderActual, result: result,
 			})
 		}, nil
 	}
@@ -176,12 +232,16 @@ func settledUsage(kind Kind, estimate Usage, result *attemptResult) (Usage, bool
 		result.estimated = estimatedTokens(estimate, *result)
 	}
 	switch {
-	case result.notSent || result.unbilled:
+	case result.notSent:
+		return Usage{}, false
+	case kind == KindEmbedding && result.success && result.usage.Total() == 0:
+		return Usage{Input: estimate.Input}, true
+	case result.unbilled:
 		return Usage{}, false
 	case result.usage.Total() > 0:
 		return result.usage, true
 	case kind == KindEmbedding:
-		return Usage{}, false
+		return Usage{Input: result.estimated}, result.estimated > 0 && result.success
 	case result.outputEstimate > 0:
 		return Usage{Input: estimate.Input, Output: result.outputEstimate}, true
 	default:
@@ -199,21 +259,21 @@ func estimatedTokens(estimate Usage, result attemptResult) int64 {
 	return estimate.Input + result.outputEstimate
 }
 
-// 同一请求可能换来源重试，预留编号用于区分各次结算。只记录密钥编号，不记录凭据或正文。
+// 同一请求可能换来源重试，预留编号用于区分各次结算。仅用请求与预留编号定位待核对记录。
 func (p *Proxy) logSettlementFailure(ctx context.Context, userID, day string, kind Kind, keyID string, reserved, actual int64, err error) {
 	p.log.Error("settle llm usage",
 		slog.String("request_id", httpx.RequestIDFrom(ctx)),
 		slog.String("reservation_id", ReservationID(ctx)),
-		slog.String("user_id", userID),
+
 		slog.String("day", day),
 		slog.String("kind", string(kind)),
-		slog.String("api_key_id", keyID),
-		slog.Int64("reserved_micro_yuan", reserved),
-		slog.Int64("cost_micro_yuan", actual),
+		slog.Bool("personal_api", keyID != ""),
+		slog.Int64("reserved_units", reserved),
+		slog.Int64("billed_units", actual),
 		slog.String("error", err.Error()))
 }
 
-// settle 即使客户端断开也结算本次预留。reserved 与 actual 都以微元计，
+// settle 即使客户端断开也结算本次预留。reserved 与 actual 都以最小积分单位计，
 // usage 是来源报告的原始用量，只用于统计缓存命中，不参与扣减；attempt 是这次
 // 尝试与它是否失败，只进 llm_usage 的尝试统计，让后台看得见按 0 结算的调用。
 //

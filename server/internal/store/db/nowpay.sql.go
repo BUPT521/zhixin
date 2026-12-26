@@ -73,6 +73,13 @@ WITH usage AS (
   FROM llm_usage
   WHERE day = $3::date
   GROUP BY user_id
+), allocation AS (
+  SELECT user_id,
+    COALESCE(SUM(free_units),0)::bigint AS app_free,
+    COALESCE(SUM(billed_units-free_units),0)::bigint AS app_paid
+  FROM llm_attempt
+  WHERE day=$3::date AND user_id IS NOT NULL AND api_key_id=''
+  GROUP BY user_id
 ), charges AS (
   SELECT user_id,
          SUM(points) FILTER (WHERE status <> 'failed')::bigint AS applied,
@@ -82,6 +89,8 @@ WITH usage AS (
   GROUP BY user_id
 )
 SELECT usage.user_id, usage.app_micro_yuan, usage.key_micro_yuan,
+       COALESCE(allocation.app_free,0)::bigint AS app_free,
+       COALESCE(allocation.app_paid,0)::bigint AS app_paid,
        COALESCE(quota.daily_points * $1::bigint,
                 $2::bigint)::bigint AS daily_micro_yuan,
        COALESCE(charges.applied, 0)::bigint AS applied,
@@ -89,7 +98,9 @@ SELECT usage.user_id, usage.app_micro_yuan, usage.key_micro_yuan,
 FROM usage
 LEFT JOIN llm_quota AS quota USING (user_id)
 LEFT JOIN charges USING (user_id)
+LEFT JOIN allocation USING (user_id)
 WHERE quota.daily_points IS NOT NULL OR $2::bigint > 0
+   OR allocation.app_paid > 0 OR usage.key_micro_yuan > 0
 ORDER BY usage.user_id
 `
 
@@ -103,12 +114,14 @@ type DailyChargeReconciliationRow struct {
 	UserID         string
 	AppMicroYuan   int64
 	KeyMicroYuan   int64
+	AppFree        int64
+	AppPaid        int64
 	DailyMicroYuan int64
 	Applied        int64
 	Charged        int64
 }
 
-// 每个账号的已结算成本微元与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
+// 每个账号的已结算积分子单位与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
 // 已结算成本按调用凭据拆成应用门与开放门两份：免费额度只冲抵应用门用量，开放门
 // 用量整额由购买积分承担（ADR-0156 决定 4）。
 func (q *Queries) DailyChargeReconciliation(ctx context.Context, arg DailyChargeReconciliationParams) ([]DailyChargeReconciliationRow, error) {
@@ -124,6 +137,8 @@ func (q *Queries) DailyChargeReconciliation(ctx context.Context, arg DailyCharge
 			&i.UserID,
 			&i.AppMicroYuan,
 			&i.KeyMicroYuan,
+			&i.AppFree,
+			&i.AppPaid,
 			&i.DailyMicroYuan,
 			&i.Applied,
 			&i.Charged,

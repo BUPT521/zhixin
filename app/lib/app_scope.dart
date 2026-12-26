@@ -24,6 +24,7 @@ import 'data/repository/memory_repository.dart';
 import 'data/repository/question_repository.dart';
 import 'data/repository/task_repository.dart';
 import 'domain/rules/time_policy.dart';
+import 'domain/models/model_usage.dart';
 import 'platform/app_paths.dart';
 import 'platform/first_frame.dart';
 import 'startup_failure_page.dart';
@@ -51,6 +52,7 @@ class AppScope extends StatefulWidget {
     this.waitForData = true,
     this.afterSpaceSwitch = false,
     this.onAccountNotice,
+    this.confirmSpend,
     this.onTakeAccountNotice,
   });
 
@@ -80,6 +82,7 @@ class AppScope extends StatefulWidget {
   final bool afterSpaceSwitch;
 
   final void Function(String notice)? onAccountNotice;
+  final ConfirmSpend? confirmSpend;
   final String Function()? onTakeAccountNotice;
   final Clock? clock;
 
@@ -112,6 +115,7 @@ class AppScopeState extends State<AppScope> {
     ai: widget.ai,
     updates: widget.updates,
     onAccountNotice: widget.onAccountNotice,
+    confirmSpend: widget.confirmSpend,
     syncFirstRoundImmediately: widget.afterSpaceSwitch,
   );
 

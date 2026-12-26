@@ -7,7 +7,8 @@ String quotaMessage(Object? reason) => switch (reason) {
   'account' => '今日免费额度已经用完，可以在账号页购买积分之后继续，也可以等次日恢复',
   'points' => '购买积分余额不足，可以在账号页购买积分之后继续',
   'provider' => '全站今日模型和文档解析预算已用完，请在额度恢复后重试',
-  'instance' => '全站今日免费预算已经用完，请稍后再试',
+  'consent' => '本次需要确认使用购买积分，可在账号页调整消费授权',
+  'policy' => '超出消费授权或限额，可在账号页调整消费设置',
   'syncing' => '积分余额正在同步，请稍后重试',
   _ => '今日额度已经用完，请稍后再试',
 };
@@ -91,6 +92,7 @@ class ServerProblem implements Exception {
     'conflict' => '云端数据已经变化，请先同步再试',
     'model_not_allowed' => '服务端不允许使用这个模型',
     'quota_exceeded' => _quotaExceededMessage,
+    'task_conflict' => '服务端已有本次请求，请在账号页核对积分明细，避免重复发送',
     'not_found' => '云端没有这条记录',
     'invalid_request' => _schemaIssue ?? '服务端没有接受这次请求',
     'redirect_blocked' => '服务地址发生了跨域跳转，已停止这次请求',
@@ -605,7 +607,12 @@ class ServerQuota {
     this.pdfUsedPoints = 0,
     this.chargedPoints,
     this.remainingPoints,
+    this.freeRemaining,
+    this.reservedPoints,
+    this.paidUsedPoints,
   });
+
+  final double? freeRemaining, reservedPoints, paidUsedPoints;
 
   factory ServerQuota.fromJson(Map<String, Object?> json) => ServerQuota(
     day: json['day'] as String? ?? '',
@@ -618,6 +625,9 @@ class ServerQuota {
     // 没有开通收款时服务端不回这两项，界面不显示积分那一行。
     chargedPoints: _points(json['charged_points']),
     remainingPoints: _points(json['remaining_points']),
+    freeRemaining: (json['free_remaining'] as num?)?.toDouble(),
+    reservedPoints: (json['reserved_points'] as num?)?.toDouble(),
+    paidUsedPoints: (json['paid_used_points'] as num?)?.toDouble(),
   );
 
   /// 积分字段缺失或为 null 时按未开通收款处理；0 是有效值。

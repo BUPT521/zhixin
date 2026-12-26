@@ -3,7 +3,7 @@
 -- 没有这份记录，这笔预留会一直占着当天的额度。
 
 -- 记一条结算失败：reserved_micro_yuan 是没能退回的预留，cost_micro_yuan 是这次
--- 没有记进已结算用量的成本微元，只用于日志与人工核对，不参与退预留。
+-- 没有记进已结算用量的积分子单位，只用于日志与人工核对，不参与退预留。
 -- name: AddSettlementFailure :exec
 INSERT INTO llm_settlement_failure (user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan)
 VALUES (
@@ -35,7 +35,10 @@ DELETE FROM llm_settlement_failure WHERE id = sqlc.arg(id) AND NOT in_flight;
 -- （进程在结算之前退出，或者失败记录也没写进去），清掉之后额度判定不会再被它们
 -- 占住。实例账本按自然日各记各的，不跟着改（ADR-0086）。
 -- name: ClearReservationsBefore :execrows
-WITH expired AS (
+WITH interrupted AS (
+  UPDATE llm_attempt SET outcome='interrupted', cost_status='unknown', settled_at=now()
+  WHERE day < sqlc.arg(before)::date AND outcome='pending'
+), expired AS (
   DELETE FROM llm_settlement_failure WHERE day < sqlc.arg(before)::date
 )
 UPDATE llm_usage
@@ -53,5 +56,5 @@ WHERE id = $1 AND user_id = $2 AND day = $3 AND kind = $4
   AND api_key_id = $5 AND reserved_micro_yuan = $6 AND in_flight;
 
 -- name: MarkReservationFailed :execrows
-UPDATE llm_settlement_failure SET in_flight = FALSE, cost_micro_yuan = $2, created_at = now()
+UPDATE llm_settlement_failure SET in_flight = FALSE, cost_micro_yuan = $2, provider_actual = $3, created_at = now()
 WHERE id = $1 AND in_flight;

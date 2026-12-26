@@ -43,6 +43,7 @@ func validProviderProtocol(protocol ProviderProtocol) bool {
 // ProviderRecord 是存储里的一个模型来源：一个基础地址、调用协议与一把 key。
 // key 只以密文保存（secretbox），明文只在路由快照里出现。
 type ProviderRecord struct {
+	Limits
 	ID           string
 	Name         string
 	BaseURL      string
@@ -55,8 +56,28 @@ type ProviderRecord struct {
 	UpdatedAt time.Time
 }
 
+// Limits 的零值表示管理员没有设置上限。来源和路由分别检查，同层同名组共享。
+type Limits struct {
+	LimitGroup         string
+	MaxConcurrent, RPM int
+	TPM                int64
+}
+
+func (l Limits) valid() bool {
+	return (l.LimitGroup == "" || ValidProviderID(l.LimitGroup)) &&
+		l.MaxConcurrent >= 0 && l.MaxConcurrent <= 10000 &&
+		l.RPM >= 0 && l.RPM <= 10_000_000 &&
+		l.TPM >= 0 && l.TPM <= 1_000_000_000_000
+}
+
+func (l Limits) configured() bool {
+	return l.MaxConcurrent > 0 || l.RPM > 0 || l.TPM > 0
+}
+
 // Route 把一个对外模型指到某个来源上的一个模型名。
 type Route struct {
+	Limits
+	ContextWindow int
 	ProviderID    string
 	UpstreamModel string
 	// Priority 小的先试；同一优先级内按 Weight 随机分流。
@@ -68,9 +89,7 @@ type Route struct {
 	// tools 时只走支持函数调用的路由，输入里带图片时只走支持视觉的路由。未声明的能力默认关闭。
 	SupportsTools  bool
 	SupportsImages bool
-	// 路由单价，单位微元每百万 token（1 元 = 1,000,000 微元，ADR-0072）。
-	// 聊天路由使用 InputPrice、CachedInputPrice 与 OutputPrice；嵌入路由只使用
-	// InputPrice。第一步允许为空（未填写单价），第二步起切换为启动强制校验。
+	// 从优先级组读出的采购报价，单位微元每百万 Token，用户价目独立维护。
 	CachedInputPrice *int64
 	InputPrice       *int64
 	OutputPrice      *int64
@@ -79,13 +98,19 @@ type Route struct {
 
 // ModelRecord 是客户端看到的一个模型名与它的全部路由。
 type ModelRecord struct {
-	Name       string
-	Kind       Kind
-	Enabled    bool
-	Dimensions int // 0 表示没有配置；只用于嵌入模型
-	Note       string
-	Routes     []Route
-	UpdatedAt  time.Time
+	ModelVersion string
+	Name         string
+	Kind         Kind
+	Enabled      bool
+	Dimensions   int // 0 表示没有配置；只用于嵌入模型
+	Note         string
+	Routes       []Route
+	UpdatedAt    time.Time
+}
+
+func (r Route) SameProcurementPrice(other Route) bool {
+	equal := func(a, b *int64) bool { return a == b || (a != nil && b != nil && *a == *b) }
+	return equal(r.InputPrice, other.InputPrice) && equal(r.CachedInputPrice, other.CachedInputPrice) && equal(r.OutputPrice, other.OutputPrice)
 }
 
 // Catalog 保存管理后台配置的来源与模型。PutModel 整体替换路由；DeleteProvider

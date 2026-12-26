@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/BUPT521/zhixin/server/internal/config"
 	"io"
 	"net/http"
 	"os"
@@ -74,7 +75,9 @@ func (p *Proxy) SetPDFParser(blobs PdfBlobReader, images PdfImageSink, parser Pd
 // 调用云端解析后端精细解析请求页范围并结算 KindPDF 用量。首次导入 PDF 的轻量解析在
 // 客户端完成，这里只处理客户端按需请求的页面（ADR-0132）。未配置解析后端时返回 503，
 // 不扣减积分。
-func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
+func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request)    { p.pdfRequest(w, r, false) }
+func (p *Proxy) EstimatePDF(w http.ResponseWriter, r *http.Request) { p.pdfRequest(w, r, true) }
+func (p *Proxy) pdfRequest(w http.ResponseWriter, r *http.Request, estimateOnly bool) {
 	pr := auth.MustPrincipal(r.Context())
 	if p.cfg.RequireVerifiedContact && p.verifyContact != nil {
 		verified, err := p.verifyContact(r.Context(), pr.UserID)
@@ -239,7 +242,24 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 				pages[page.Number] = page
 			}
 		}
-		p.metrics.AddPDFCachePages(len(pages), (in.PageTo-in.PageFrom+1)-len(pages))
+		if !estimateOnly {
+			p.metrics.AddPDFCachePages(len(pages), (in.PageTo-in.PageFrom+1)-len(pages))
+		}
+	}
+	newPages := int64(in.PageTo - in.PageFrom + 1 - len(pages))
+	if estimateOnly {
+		store, ok := p.quota.(TariffStore)
+		if !ok {
+			httpx.WriteProblem(w, r, 503, httpx.CodeUnavailable, "tariff unavailable")
+			return
+		}
+		price, err := store.CurrentTariff(ctx)
+		if err != nil {
+			httpx.WriteInternal(w, r, p.log, err)
+			return
+		}
+		httpx.WriteJSON(w, 200, map[string]any{"new_pages": newPages, "reused_pages": len(pages), "max_points": float64(newPages) * price.PdfPagePoints})
+		return
 	}
 	missing := missingPDFRanges(in.PageFrom, in.PageTo, pages)
 	if len(missing) > 32 {
@@ -259,11 +279,28 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		}
 		defer releaseParse()
 	}
-	want := int64(in.PageTo-in.PageFrom+1-len(pages)) * perPage
-	day := p.day()
-	reservation := WithReservation(ctx)
+	r, day, ok := p.priceRequest(w, r, "pdf", "pdf", in, false)
+	if !ok {
+		return
+	}
+	task := r.Context().Value(priceKey{}).(*pricedTask)
+	want := newPages * pageUnits(task.prices)
+	task.quoted = want
+	a := task.Accounting
+	a.AttemptNo = 1
+	a.ProviderID = "pdf"
+	a.Route = "pdf"
+	a.ProcurementVersion = strconv.FormatInt(perPage, 10)
+	a.ProviderReserved = newPages * perPage
+	reservation := WithReservation(r.Context())
+	a.AttemptID = ReservationID(reservation)
+	reservation = WithAccounting(reservation, a)
 	reserved, err := p.quota.Reserve(reservation, pr.UserID, day, KindPDF, pr.KeyID, want)
 	if err != nil {
+		if errors.Is(err, ErrTaskConflict) {
+			writeTaskConflict(w, r)
+			return
+		}
 		if errors.Is(err, ErrQuotaExceeded) {
 			p.writeQuotaExceeded(w, r, pr.UserID, day, KindPDF, quotaReasonOf(err))
 			return
@@ -282,7 +319,15 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 	parseStarted := time.Now()
 	prepareDur := parseStarted.Sub(prepStarted)
 	cachedPages := len(pages)
+	a.CostStatus = "reported"
 	parseErr := parsePDFRanges(parseCtx, parser, pr.UserID, sha, source, raw, missing, func(span pdfRange, out PdfParsedOutput) error {
+		// A supplier may bill a page even when it has no usable text.
+		if out.CostMicroYuan > 0 && out.CostMicroYuan <= int64(span.last-span.first+1)*100_000_000 {
+			a.ProviderActual += out.CostMicroYuan
+		} else {
+			a.ProviderActual += int64(span.last-span.first+1) * perPage
+			a.CostStatus = "estimated"
+		}
 		before := len(fresh)
 		for _, page := range filterPDFPages(out.Pages, span.first, span.last) {
 			item := parsedPDFPage(page, out.Images)
@@ -299,15 +344,26 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}, p.log)
 	parseDur := time.Since(parseStarted)
-	// 最后一段完成时客户端也可能已经离开。保留已保存的识别结果，
-	// 但在写回前取消的请求与中途失败一样，按 0 结算。
+	a.LatencyMS = parseDur.Milliseconds()
+	a.Outcome = "success"
+	if len(fresh) == 0 {
+		a.Outcome = "failed"
+	}
+	if parseErr != nil {
+		a.Outcome = "failed"
+		a.CostStatus = "unknown"
+	}
+	// 解析完成后仍可能取消。已缓存的页面与上游成本保留，未交付的结果不扣用户积分。
 	var resultPages []api.PdfParsePage
 	if parseErr == nil {
 		if ctx.Err() == nil {
 			resultPages = p.deliverPDF(ctx, pr.UserID, in.PageFrom, in.PageTo, pages)
 		}
-		parseErr = ctx.Err()
+		if parseErr = ctx.Err(); parseErr != nil {
+			a.Outcome = "canceled"
+		}
 	}
+	reservation = WithAccounting(reservation, a)
 	if parseErr != nil {
 		p.settlePDF(reservation, pr.UserID, day, pr.KeyID, reserved, 0, true)
 		if p.log != nil {
@@ -346,8 +402,8 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	actualCost := int64(len(fresh)) * perPage
-	p.settlePDF(reservation, pr.UserID, day, pr.KeyID, reserved, actualCost, false)
+	actualCost := int64(len(fresh)) * pageUnits(task.prices)
+
 	if p.log != nil {
 		p.log.Info("pdf parse completed",
 			"request_id", httpx.RequestIDFrom(ctx),
@@ -362,10 +418,14 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 			"total_ms", time.Since(prepStarted).Milliseconds(),
 		)
 	}
-	httpx.WriteJSON(w, http.StatusOK, api.PdfParseResult{
-		Pages:      resultPages,
-		CostPoints: MicroYuanToTenthPoints(actualCost, p.cfg.MicroYuanPerPoint),
-	})
+	w.Header().Set("Content-Type", "application/json")
+	result := api.PdfParseResult{Pages: resultPages, CostPoints: float64(actualCost) / float64(config.PointUnits)}
+	if err := json.NewEncoder(w).Encode(result); err != nil {
+		a.Outcome = "canceled"
+		actualCost = 0
+		reservation = WithAccounting(reservation, a)
+	}
+	p.settlePDF(reservation, pr.UserID, day, pr.KeyID, reserved, actualCost, false)
 }
 
 // filterPDFPages 只保留 page_no 落在 [pageFrom, pageTo] 内的页，同一页码只保留
@@ -449,7 +509,8 @@ func (p *Proxy) settlePDF(reservation context.Context, userID, day, keyID string
 		outcome = "failed"
 	}
 	p.metrics.IncLLMAttempt(string(KindPDF), outcome, true)
-	p.metrics.AddLLMCostMicroYuan(string(KindPDF), actual)
+	a, _ := AccountingFrom(reservation)
+	p.metrics.AddLLMCostMicroYuan(string(KindPDF), a.ProviderActual)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(reservation), 5*time.Second)
 	defer cancel()
 	if err := p.quota.Settle(ctx, userID, day, KindPDF, keyID, reserved, actual, Usage{}, attemptOf(failed)); err != nil {

@@ -120,7 +120,7 @@ String _failureSuffix(LlmFailure? failure) =>
 
 /// 模型失败之后重新回答的下一步；按失败类型给，不重复读异常原文。
 ///
-/// 额度用完再按具体原因分开：账号免费额度与积分不足都有购买积分的价值，实例预算
+/// 额度用完再按具体原因分开：账号免费额度与积分不足都有购买积分的价值，服务预算
 /// 用完与余额副本同步中只能等恢复，因此这几种不给购买入口。
 String _modelNextStep(LlmFailure? failure, QuotaExhaustedReason? quotaReason) =>
     switch (failure) {
@@ -134,6 +134,7 @@ String _modelNextStep(LlmFailure? failure, QuotaExhaustedReason? quotaReason) =>
                 quotaReason == QuotaExhaustedReason.points
             ? '${quotaMessage(quotaReason?.name)}，再点「重试」。'
             : '${quotaMessage(quotaReason?.name)}。',
+      LlmFailure.taskConflict => '请先在账号页核对积分明细，避免重复发送。',
       LlmFailure.contextLimit => '请缩短问题或减少图片后，再点「重试」。',
       LlmFailure.modelNotAllowed => '当前服务未启用此模型，请联系管理员后再试。',
       LlmFailure.badResponse || LlmFailure.toolUnsupported => '未返回可用结果，请点「重试」。',

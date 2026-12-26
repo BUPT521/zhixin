@@ -615,6 +615,65 @@ void main() {
     expect(reply.gradeResult?.errorLine, isNull);
   });
 
+  test('批改正文缺少判定时强制纠正一次，同一任务内仍无有效结论就停止', () async {
+    for (final valid in [true, false]) {
+      final requests = <http.Request>[];
+      final service = await serviceWith(
+        MockClient((request) async {
+          requests.add(request);
+          if (requests.length == 1) return _chatReply(text: '待判定');
+          final body = jsonDecode(utf8.decode(request.bodyBytes)) as Map;
+          expect(body['tool_choice']['name'], gradeAttemptTool);
+          return _chatReply(
+            text: '',
+            calls: [
+              _callItem('grade', gradeAttemptTool, {
+                'model_result': valid ? 'correct' : 'invalid',
+                'model_basis': '计算无误',
+              }),
+            ],
+          );
+        }),
+      );
+      final reply = service.ask(
+        context: BuddyContext(
+          now: DateTime(2026, 11, 7),
+          mode: BuddyMode.grade,
+          attempt: const Attempt(id: 'a-1', questionId: 'q-1', answerText: '1'),
+        ),
+        history: const [],
+        text: '帮我批改这次作答',
+      );
+      if (valid) {
+        final result = await reply;
+        expect(result.gradeResult?.modelBasis, '计算无误');
+        expect(result.text, contains('计算无误'));
+        expect(result.text, isNot(contains('待判定')));
+      } else {
+        await expectLater(
+          reply,
+          throwsA(
+            isA<LlmException>().having(
+              (e) => e.failure,
+              'failure',
+              LlmFailure.badResponse,
+            ),
+          ),
+        );
+      }
+      expect(requests, hasLength(2));
+      expect(
+        requests.map((r) => r.headers['X-Zhixin-Purpose']),
+        everyElement('grade'),
+      );
+      expect(
+        requests.map((r) => r.headers['X-Zhixin-Task-Id']).toSet(),
+        hasLength(1),
+      );
+      expect(requests.map((r) => r.headers['X-Zhixin-Step-Id']), ['1', '2']);
+    }
+  });
+
   test('批改工具参数错误时可修正后再成功提交', () async {
     var requests = 0;
     final service = await serviceWith(

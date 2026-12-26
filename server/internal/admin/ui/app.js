@@ -3,6 +3,7 @@ import {
   initSegmented, initSearchFields, positionSegmentedThumb,
 } from './shared.js';
 import { loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters } from './catalog.js';
+import { loadStatistics, resetStatistics } from './statistics.js';
 import { loadKeyUsage, resetKeyUsage, openKeyUsage } from './key-usage.js';
 import { loadAccounts, resetAccounts, openAccountSearch } from './accounts.js';
 import { loadRetention, resetRetention } from './retention.js';
@@ -205,6 +206,7 @@ function logout(msg) {
   const wasSignedIn = !$('#app').hidden;
   state.token = '';
   sessionStorage.removeItem('zhixin-admin-token');
+  resetStatistics();
   resetKeyUsage();
   resetRetention();
   resetAccounts();
@@ -296,6 +298,7 @@ document.addEventListener('admin:catalog-updated', updateGlobalHealth);
 // ---- 标签页与 Hash 路由（桌面侧栏 + 移动端胶囊底栏 + Sheet） ----
 const tabs = [...document.querySelectorAll('.tabs [role=tab]')];
 const loaders = {
+  statistics: loadStatistics,
   'key-usage': (userID) => (userID ? openKeyUsage(userID) : loadKeyUsage()),
   accounts: (userID) => (userID ? openAccountSearch(userID) : loadAccounts()),
   retention: loadRetention,
@@ -324,6 +327,7 @@ const SHEET_GROUPS = [
     title: '运营管理',
     items: [
       { id: 'accounts', label: '账号管理', icon: 'accounts' },
+      { id: 'statistics', label: '模型统计', icon: 'retention' },
       { id: 'key-usage', label: '密钥用量', icon: 'keys' },
       { id: 'retention', label: '留存', icon: 'retention' },
       { id: 'errors', label: '错误上报', icon: 'alertCircle' },

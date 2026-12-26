@@ -17,6 +17,7 @@ func healthRecords(rows []db.LlmHealth) map[string]llmproxy.HealthRecord {
 	records := make(map[string]llmproxy.HealthRecord, len(rows))
 	for _, row := range rows {
 		records[row.ScopeKey] = llmproxy.HealthRecord{
+			Capacity: row.Capacity, RecoveredAt: row.RecoveredAt.Time,
 			Failures: int(row.Failures), CoolingUntil: row.CoolingUntil.Time, ProbeUntil: row.ProbeUntil.Time,
 			Generation: row.Generation, LastError: row.LastError, LastErrorAt: row.LastErrorAt.Time, LastSuccessAt: row.LastSuccessAt.Time,
 		}
@@ -56,6 +57,7 @@ func (s *Store) UpdateHealth(ctx context.Context, keys []string, apply func(time
 		for _, row := range rows {
 			r := records[row.ScopeKey]
 			next := db.SaveLLMHealthParams{
+				Capacity: r.Capacity, RecoveredAt: healthTimestamp(r.RecoveredAt),
 				ScopeKey:      row.ScopeKey,
 				Failures:      int32(r.Failures),
 				CoolingUntil:  healthTimestamp(r.CoolingUntil),

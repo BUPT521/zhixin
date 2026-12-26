@@ -106,8 +106,8 @@ func (s *Store) Points(ctx context.Context, userID, day string) (llmproxy.Points
 	return points, nil
 }
 
-// paidMicroYuan 返回免费额度之外还能预留的成本微元、是否还有积分可用，以及是否
-// 已安排一次余额刷新。paidUsage 是当天两扇门按购买积分口径累计的成本微元，由
+// paidMicroYuan 返回免费额度之外还能预留的积分子单位、是否还有积分可用，以及是否
+// 已安排一次余额刷新。paidUsage 是当天两扇门按购买积分口径累计的积分子单位，由
 // 调用方用 SplitCost.Chargeable 算好；余额过期时，这次预留仍按当前副本判断。
 func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, paidUsage, freeLimit int64) (microYuan int64, hasPoints, syncing bool, err error) {
 	if !s.balanceReady.Load() {
@@ -136,15 +136,23 @@ func (s *Store) availableAcrossDays(ctx context.Context, q *db.Queries, userID s
 	if available == 0 {
 		return 0, nil
 	}
-	held, err := q.HeldPointsOtherDays(ctx, db.HeldPointsOtherDaysParams{UserID: text(userID), CurrentDay: date, FreeLimit: freeLimit, PerPoint: max(1, s.nowpay.MicroYuanPerPoint())})
+	days, err := q.HeldPointsOtherDays(ctx, db.HeldPointsOtherDaysParams{UserID: text(userID), CurrentDay: date})
 	if err != nil {
 		return 0, fmt.Errorf("pg: 读取跨日占用积分失败: %w", err)
 	}
-	return max(0, available-held), nil
+	for _, day := range days {
+		used := llmproxy.SplitCost{App: day.AppMicroYuan, Key: day.KeyMicroYuan, AppFree: day.AppFree, AppPaid: day.AppPaid}
+		due := used.Chargeable(freeLimit, freeLimit > 0)
+		available -= pointBudgetFor(due, day.Applied, available, max(1, s.nowpay.MicroYuanPerPoint())).Due
+		if available <= 0 {
+			return 0, nil
+		}
+	}
+	return available, nil
 }
 
 // pointBudget 是一次积分换算的三个结果：展示用的尚未占用整积分、放行用的剩余
-// 成本微元、扣减用的本次应申请积分。
+// 积分子单位、扣减用的本次应申请积分。
 type pointBudget struct {
 	Points    int64
 	MicroYuan int64
@@ -152,11 +160,11 @@ type pointBudget struct {
 }
 
 // pointBudgetFor 是积分口径唯一的换算函数。paidUsage 是当天已经结算、超出免费
-// 额度的成本微元；applied 是当天已经申请的积分；available 是余额副本减去未反映
-// 核销之后的可用积分，负值表示副本未知；perPoint 是一个积分覆盖的成本微元。
+// 额度的积分子单位；applied 是当天已经申请的积分；available 是余额副本减去未反映
+// 核销之后的可用积分，负值表示副本未知；perPoint 是一个积分覆盖的积分子单位。
 //
 // 展示与放行先按已结算用量占用的整积分与不足一分的余量收口，剩下的才是尚未占用
-// 的整积分与还能预留的微元；扣减只看当天还没有申请的差额，再按可用积分截断。
+// 的整积分与还能预留的积分子单位；扣减只看当天还没有申请的差额，再按可用积分截断。
 // 两者从同一份原始量与同一段换算里来，不再各自维护一套修正（ADR-0073）。
 func pointBudgetFor(paidUsage, applied, available, perPoint int64) pointBudget {
 	if perPoint <= 0 {

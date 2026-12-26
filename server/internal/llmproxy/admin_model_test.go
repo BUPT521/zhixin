@@ -190,9 +190,11 @@ func TestAdminUpdateAndDeleteModel(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "bad/name") }), http.StatusBadRequest, httpx.CodeInvalidRequest)
 
 	// 新增一条备用路由并调整优先级。
+	alias := adminChatRoute("up", "backup")
+	alias.VerifiedVersion = strPtr("m")
 	rec := adminCall(t, api.AdminModelInput{
 		Kind: api.Chat, Name: strPtr("chat-model"), Enabled: boolPtr(true),
-		Routes: []api.AdminRouteInput{adminChatRoute("up", "m"), adminChatRoute("up", "backup")},
+		Routes: []api.AdminRouteInput{adminChatRoute("up", "m"), alias},
 	}, func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "chat-model") })
 	updated := adminResponse[api.AdminModel](t, rec, http.StatusOK)
 	if len(updated.Routes) != 2 || updated.Routes[1].UpstreamModel != "backup" {

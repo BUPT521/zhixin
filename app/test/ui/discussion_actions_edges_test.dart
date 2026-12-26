@@ -578,10 +578,10 @@ void main() {
       (
         const LlmException(
           LlmFailure.quotaExhausted,
-          '实例限额',
-          quotaReason: QuotaExhaustedReason.instance,
+          '消费授权',
+          quotaReason: QuotaExhaustedReason.policy,
         ),
-        '全站今日免费预算已经用完，请稍后再试',
+        '超出消费授权或限额，可在账号页调整消费设置',
       ),
       (const LlmException(LlmFailure.offline, '断网'), '可以点下方重试'),
       (StateError('意外崩溃'), '重新回答没有完成'),

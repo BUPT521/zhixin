@@ -228,7 +228,12 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 		return
 	}
 
-	day := p.day()
+	purpose, _ := parseEmbeddingPurpose(fields["purpose"])
+	background = background || (!opts.standard && purpose == EmbeddingPurposeDocument)
+	r, day, ok := p.priceRequest(w, r, m.Name, string(purpose), fields, background)
+	if !ok {
+		return
+	}
 
 	ctx := r.Context()
 	if p.cfg.StreamTotalTimeout > 0 {
@@ -238,7 +243,7 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 	}
 	plan := attemptPlan{
 		model: m, candidates: p.router.candidates(m, "", capabilities{}), reserve: p.budget(r, userID, day, m),
-		background: background,
+		background: background, waitForWrite: true,
 	}
 	// 一次嵌入请求的响应整段留在内存里：各批正文合起来不超过一个响应上限，合并后
 	// 的正文再有同样大小的一份。先从实例预算里预留，占不到时按实例繁忙结束；后台
@@ -249,9 +254,12 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 		return
 	}
 	defer release()
+	defer plan.finishDelivery(false)
 	res := p.embed(ctx, &plan, fields, inputs)
 	var budgetError quotaReservationError
 	switch {
+	case errors.Is(res.err, ErrTaskConflict):
+		writeTaskConflict(w, r)
 	case errors.Is(res.err, ErrQuotaExceeded):
 		p.writeQuotaExceeded(w, r, userID, day, KindEmbedding, p.quotaReason(res.err, opts.standard))
 	case errors.Is(res.err, errInstanceBusy):
@@ -274,7 +282,8 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(res.body)
+		n, writeErr := w.Write(res.body)
+		plan.finishDelivery(writeErr == nil && n == len(res.body))
 		// 服务端不再保存向量：嵌入改为无状态代理（ADR-0156 决定 1）。
 	}
 }
@@ -331,6 +340,11 @@ type embedResult struct {
 func (p *Proxy) embed(ctx context.Context, plan *attemptPlan, fields map[string]json.RawMessage, inputs []string) embedResult {
 	last := embedResult{err: errors.New("no usable route")}
 	estimate := embeddingEstimate(inputs)
+	plan.inputCount = len(inputs)
+	for _, input := range inputs {
+		plan.contextTokens = max(plan.contextTokens, estimateEmbeddingTextTokens(input))
+	}
+	plan.prepareRoutes(p.router, Usage{Input: estimate}, 0, nil)
 	for _, rt := range plan.candidates {
 		if !p.attemptsRemain(plan) {
 			break
@@ -342,8 +356,8 @@ func (p *Proxy) embed(ctx context.Context, plan *attemptPlan, fields map[string]
 		if !started {
 			continue
 		}
-		concurrency := embedConcurrency
-		if attempt.lease.source.probe || attempt.lease.route.probe {
+		concurrency := attempt.capacity.use.concurrent
+		if attempt.lease.probing() {
 			concurrency = 1
 		}
 		res, retry := p.embedOnce(ctx, plan.model, rt, fields, inputs, concurrency)
@@ -376,6 +390,12 @@ func (p *Proxy) embed(ctx context.Context, plan *attemptPlan, fields map[string]
 			return res
 		}
 		last = res
+	}
+	if plan.providerRefusal != nil {
+		return embedResult{err: plan.providerRefusal}
+	}
+	if plan.started == 0 && plan.capacityBusy {
+		return embedResult{err: errInstanceBusy}
 	}
 	return last
 }

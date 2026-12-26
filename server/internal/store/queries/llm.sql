@@ -5,20 +5,21 @@
 -- 不会让另一个位置的 $n 顺序悄悄错位。
 
 -- name: ListLLMProviders :many
-SELECT id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at
+SELECT *
 FROM llm_provider
 ORDER BY id;
 
 -- name: GetLLMProvider :one
-SELECT id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at
+SELECT *
 FROM llm_provider
 WHERE id = sqlc.arg(id);
 
 -- name: UpsertLLMProvider :exec
-INSERT INTO llm_provider (id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at)
+INSERT INTO llm_provider (id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at, limit_group, max_concurrent, rpm, tpm)
 VALUES (
   sqlc.arg(id), sqlc.arg(name), sqlc.arg(base_url), sqlc.arg(protocol), sqlc.arg(api_key_sealed),
-  sqlc.arg(key_hint), sqlc.arg(enabled), sqlc.arg(note), sqlc.arg(updated_at)
+  sqlc.arg(key_hint), sqlc.arg(enabled), sqlc.arg(note), sqlc.arg(updated_at),
+  sqlc.arg(limit_group), sqlc.arg(max_concurrent), sqlc.arg(rpm), sqlc.arg(tpm)
 )
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
@@ -26,6 +27,10 @@ ON CONFLICT (id) DO UPDATE SET
   protocol = EXCLUDED.protocol,
   api_key_sealed = EXCLUDED.api_key_sealed,
   key_hint = EXCLUDED.key_hint,
+  limit_group = EXCLUDED.limit_group,
+  max_concurrent = EXCLUDED.max_concurrent,
+  rpm = EXCLUDED.rpm,
+  tpm = EXCLUDED.tpm,
   enabled = EXCLUDED.enabled,
   note = EXCLUDED.note,
   updated_at = EXCLUDED.updated_at;
@@ -37,22 +42,23 @@ DELETE FROM llm_provider WHERE id = sqlc.arg(id);
 SELECT count(*) FROM llm_route WHERE provider_id = sqlc.arg(provider_id);
 
 -- name: ListLLMModels :many
-SELECT name, kind, enabled, dimensions, note, updated_at
+SELECT *
 FROM llm_model
 ORDER BY name;
 
 -- name: ListLLMRoutes :many
-SELECT model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, cached_input_price, input_price, output_price
-FROM llm_route
-ORDER BY model, position;
+SELECT r.*, g.cached_input_price, g.input_price, g.output_price
+FROM llm_route r JOIN llm_route_group g USING (model, priority)
+ORDER BY r.model, r.position;
 
 -- name: UpsertLLMModel :exec
-INSERT INTO llm_model (name, kind, enabled, dimensions, note, updated_at)
+INSERT INTO llm_model (name, model_version, kind, enabled, dimensions, note, updated_at)
 VALUES (
-  sqlc.arg(name), sqlc.arg(kind), sqlc.arg(enabled), sqlc.narg(dimensions),
+  sqlc.arg(name), sqlc.arg(model_version), sqlc.arg(kind), sqlc.arg(enabled), sqlc.narg(dimensions),
   sqlc.arg(note), sqlc.arg(updated_at)
 )
 ON CONFLICT (name) DO UPDATE SET
+  model_version = EXCLUDED.model_version,
   kind = EXCLUDED.kind,
   enabled = EXCLUDED.enabled,
   dimensions = EXCLUDED.dimensions,
@@ -60,14 +66,18 @@ ON CONFLICT (name) DO UPDATE SET
   updated_at = EXCLUDED.updated_at;
 
 -- name: DeleteLLMRoutesForModel :exec
-DELETE FROM llm_route WHERE model = sqlc.arg(model);
+DELETE FROM llm_route_group WHERE model = sqlc.arg(model);
+
+-- name: InsertLLMRouteGroup :exec
+INSERT INTO llm_route_group (model, priority, cached_input_price, input_price, output_price)
+VALUES (sqlc.arg(model), sqlc.arg(priority), sqlc.narg(cached_input_price), sqlc.narg(input_price), sqlc.narg(output_price));
 
 -- name: InsertLLMRoute :exec
-INSERT INTO llm_route (model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, cached_input_price, input_price, output_price, position)
+INSERT INTO llm_route (model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, limit_group, max_concurrent, rpm, tpm, context_window, position)
 VALUES (
   sqlc.arg(model), sqlc.arg(provider_id), sqlc.arg(upstream_model), sqlc.arg(priority),
   sqlc.arg(weight), sqlc.arg(max_batch), sqlc.arg(enabled), sqlc.arg(supports_tools),
-  sqlc.arg(supports_images), sqlc.narg(cached_input_price), sqlc.narg(input_price), sqlc.narg(output_price), sqlc.arg(position)
+  sqlc.arg(supports_images), sqlc.arg(limit_group), sqlc.arg(max_concurrent), sqlc.arg(rpm), sqlc.arg(tpm), sqlc.arg(context_window), sqlc.arg(position)
 );
 
 -- name: DeleteLLMModel :execrows

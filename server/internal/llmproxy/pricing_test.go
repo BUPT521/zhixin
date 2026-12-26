@@ -1,0 +1,282 @@
+package llmproxy
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BUPT521/zhixin/server/internal/api"
+	"github.com/BUPT521/zhixin/server/internal/auth"
+)
+
+func (d *delivery) function(name, args string) {
+	d.recordCall(name, args, "", nil)
+}
+
+func TestDeliveryBillingIndependentOfSupplierAndStreamBoundaries(t *testing.T) {
+	rates := &pricedTask{prices: api.UserTariff{InputPoints: 500, OutputPoints: 1000, EmbeddingPoints: 50, PdfPagePoints: 1}}
+	var text, stream, grade, query delivery
+	text.addText("abc中文")
+	for _, chunk := range []string{"a", "bc", "中", "文"} {
+		stream.forwarded([]byte(`data: {"type":"response.output_text.delta","delta":"` + chunk + `"}` + "\n\n"))
+	}
+	stream.forwarded([]byte(`data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"abc中文"}]}]}}` + "\n\n"))
+	if !reflect.DeepEqual(text, stream) || stream.units() != 3 {
+		t.Fatalf("stream=%+v text=%+v", stream, text)
+	}
+	grade.function("grade_attempt", `{"model_result":"correct"}`)
+	query.function("search_sources", `{"query":"练习"}`)
+	for _, tc := range []struct {
+		name, purpose string
+		result        attemptResult
+		state         string
+		want          int64
+	}{
+		{"missing usage", "chat", attemptResult{success: true, delivered: text}, "success", 106},
+		{"cached and hidden output", "chat", attemptResult{success: true, delivered: stream, usage: Usage{Input: 900, Cached: 890, Output: 2000}}, "success", 106},
+		{"discarded", "chat", attemptResult{usage: Usage{Input: 900, Output: 2000}}, "failed", 0},
+		{"interruption", "chat", attemptResult{delivered: stream}, "interrupted", 0},
+		{"stop", "chat", attemptResult{userStopped: true, clientCanceled: true, delivered: stream}, "canceled", 106},
+		{"no decision", "grade", attemptResult{success: true, delivered: text}, "failed", 0},
+		{"valid grade", "grade", attemptResult{success: true, delivered: grade}, "success", 100 + 2*grade.units()},
+		{"read tool", "chat", attemptResult{success: true, delivered: query}, "step", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, got := billDelivery(KindChat, Accounting{Purpose: tc.purpose}, false, Usage{Input: 100}, tc.result, rates)
+			if state != tc.state || got != tc.want {
+				t.Fatalf("%s %d, want %s %d", state, got, tc.state, tc.want)
+			}
+		})
+	}
+	if n := customerUnits(rates.prices, KindEmbedding, 100, 10000); n != 10 || pageUnits(rates.prices) != 2000 {
+		t.Fatalf("embedding=%d pdf=%d", n, pageUnits(rates.prices))
+	}
+}
+
+func TestGradeRequiresStructuredTool(t *testing.T) {
+	if hasGradeTool(nil) || hasGradeTool([]byte(`[{"type":"function","name":"other","description":"grade_attempt"}]`)) || !hasGradeTool([]byte(`[{"type":"function","name":"grade_attempt"}]`)) {
+		t.Fatal("incorrect grade capability")
+	}
+}
+
+func TestStringInputUsesVisibleTextUnits(t *testing.T) {
+	if n := estimateChatInput(map[string]json.RawMessage{"input": json.RawMessage(`"abc中文"`)}); n != 35 {
+		t.Fatalf("string input units=%d", n)
+	}
+}
+
+func TestGradeDeliveryMatchesAppSchema(t *testing.T) {
+	for _, args := range []string{
+		`{"model_result":"correct"}`,
+		`{"model_result":"partial","error_line":1,"model_basis":"符号","first_error_point":"第一行","suggested_mastery":"basic","suggested_tags":["函数"]}`,
+		`{"model_result":"uncertain","error_line":null,"model_basis":null,"first_error_point":null,"suggested_mastery":null,"suggested_tags":null}`,
+		`{"model_result":"wrong","model_basis":" ` + strings.Repeat("𠀀", 120) + ` "}`,
+	} {
+		if !validGradeArguments(args) {
+			t.Errorf("有效批改被拒绝 %s", args)
+		}
+	}
+	for _, args := range []string{
+		`{}`, `null`, `{"model_result":true}`, `{"model_result":"unknown"}`,
+		`{"MODEL_RESULT":"correct"}`, `{"model_result":"correct","extra":null}`,
+		`{"model_result":"correct","error_line":0}`,
+		`{"model_result":"correct","error_line":1.5}`,
+		`{"model_result":"correct","model_basis":"` + strings.Repeat("字", 121) + `"}`,
+		`{"model_result":"correct","model_basis":false}`,
+		`{"model_result":"correct","first_error_point":1}`,
+		`{"model_result":"correct","suggested_mastery":"unrated"}`,
+		`{"model_result":"correct","suggested_tags":[" "]}`,
+		`{"model_result":"correct","suggested_tags":["\ufeff"]}`,
+		`{"model_result":"correct","suggested_tags":[null]}`,
+		`{"model_result":"correct","suggested_tags":"函数"}`,
+		`{"model_result":"correct","suggested_tags":["a","b","c","d","e","f"]}`,
+	} {
+		var d delivery
+		d.function("grade_attempt", args)
+		if d.firstGradeArguments() > 0 {
+			t.Errorf("客户端会拒绝的批改不能结算 %s", args)
+		}
+	}
+}
+
+func TestDeliveryMatchesAppStream(t *testing.T) {
+	delta := sseEvent(`{"type":"response.output_text.delta","delta":"答"}`)
+	message := sseEvent(`{"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"答"}]}}`)
+	staged := sseEvent(`{"type":"response.output_item.done","item":{"type":"function_call","name":"propose_questions","arguments":"{}"}}`)
+	probe := sseEvent(`{"type":"response.output_item.done","item":{"type":"function_call","name":"submit_probe","arguments":"{\"ok\":true}"}}`)
+	brokenQuery := sseEvent(`{"type":"response.output_item.done","item":{"type":"function_call","name":"search_sources","arguments":"{"}}`)
+	refusal := sseEvent(`{"type":"response.refusal.delta","delta":"拒"}`)
+	summary := sseEvent(`{"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"汇总"}]}]}}`)
+	complete := sseEvent(`{"type":"response.completed"}`)
+	limited := sseEvent(`{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}`)
+	failed := sseEvent(`{"type":"response.failed"}`)
+	for _, tc := range []struct {
+		name, stream, state string
+		want                int64
+		personal            bool
+	}{
+		{"message without deltas", message + complete, "success", 102, false},
+		{"no duplicate body", delta + message + summary, "success", 102, false},
+		{"missing delivered text", staged + summary, "step", 0, false},
+		{"tool-only probe", probe + complete, "step", 0, false},
+		{"query correction", delta + brokenQuery + complete, "step", 0, false},
+		{"refusal", refusal + complete, "failed", 0, false},
+		{"refusal after text", delta + refusal + complete, "failed", 0, false},
+		{"failure after text", delta + failed, "interrupted", 0, false},
+		{"truncated message", message + limited, "truncated", 102, false},
+		{"personal API refusal", refusal + complete, "success", 102, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			principal := auth.Principal{UserID: "synthetic"}
+			if tc.personal {
+				principal.KeyID = "synthetic-key"
+			}
+			ctx := auth.WithPrincipal(t.Context(), principal)
+			ctx = context.WithValue(ctx, priceKey{}, &pricedTask{Accounting: Accounting{Purpose: "chat"}})
+			result, end, _, writeFailed := (&Proxy{}).copyStreamContext(ctx, httptest.NewRecorder(), strings.NewReader(tc.stream), nil, time.Time{})
+			if result.delivered.calls != nil {
+				t.Fatal("聊天无需记录批改调用顺序")
+			}
+			if writeFailed {
+				t.Fatal("模拟流写入失败")
+			}
+			result.outputLimited = end == responseOutputLimit
+			rates := &pricedTask{prices: api.UserTariff{InputPoints: 500, OutputPoints: 1000}}
+			state, units := billDelivery(KindChat, Accounting{Purpose: "chat"}, tc.personal, Usage{Input: 100}, result, rates)
+			if state != tc.state || units != tc.want {
+				t.Errorf("得到 %s，用户 %d，预期 %s，用户 %d", state, units, tc.state, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeliveryMatchesAppResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, items, purpose, state string
+		want                        int64
+	}{
+		{"refusal", `[{"type":"message","content":[{"type":"refusal","refusal":"拒"}]}]`, "chat", "failed", 0},
+		{"refusal voids grade", `[{"type":"refusal","refusal":"拒"},{"type":"function_call","name":"grade_attempt","arguments":"{\"model_result\":\"correct\"}"}]`, "grade", "failed", 0},
+		{"conflicting grade id", `[{"type":"function_call","call_id":"same","name":"grade_attempt","arguments":"{"},{"type":"function_call","call_id":"same","name":"grade_attempt","arguments":"{\"model_result\":\"correct\"}"}]`, "grade", "failed", 0},
+		{"only valid text", `[{"type":"message","content":[{"type":"refusal","refusal":"拒"},{"type":"output_text","text":"答"},{"text":"未标类型"}]}]`, "chat", "success", 102},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var items []map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(tc.items), &items); err != nil {
+				t.Fatal(err)
+			}
+			var d delivery
+			d.output(items)
+			rates := &pricedTask{prices: api.UserTariff{InputPoints: 500, OutputPoints: 1000}}
+			state, units := billDelivery(KindChat, Accounting{Purpose: tc.purpose}, false, Usage{Input: 100}, attemptResult{success: true, delivered: d}, rates)
+			if state != tc.state || units != tc.want {
+				t.Errorf("得到 %s，用户 %d，预期 %s，用户 %d", state, units, tc.state, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeliveryGradeUsesOutputOrder(t *testing.T) {
+	later := []byte(sseEvent(`{"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","call_id":"same","name":"grade_attempt","arguments":"{\"model_result\":\"correct\"}"}}`))
+	priorInvalid := []byte(sseEvent(`{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"same","name":"grade_attempt","arguments":"{}"}}`))
+	first := []byte(sseEvent(`{"type":"response.output_item.done","item":{"output_index":0,"type":"function_call","call_id":"other","name":"grade_attempt","arguments":"{\"model_result\":\"partial\",\"error_line\":1}"}}`))
+	ctx := context.WithValue(t.Context(), priceKey{}, &pricedTask{Accounting: Accounting{Purpose: "grade"}})
+	d := newDelivery(ctx)
+	d.forwarded(later)
+	d.forwarded(priorInvalid)
+	if d.firstGradeArguments() != 0 {
+		t.Fatal("调用编号冲突，先完成也不能计入")
+	}
+	d.forwarded(first)
+	want := estimateLlmTextTokens("grade_attempt") + estimateLlmTextTokens(`{"model_result":"partial","error_line":1}`)
+	if d.firstGradeArguments() != want {
+		t.Fatal("应按调用序号接受第一项有效批改")
+	}
+	for i := 3; i < 130; i++ {
+		d.recordCall("grade_attempt", "{}", "", &i)
+	}
+	if len(d.calls) > 128 || d.firstGradeArguments() != 0 {
+		t.Fatal("无法核对完整顺序时不能按有效批改结算")
+	}
+}
+
+type deliveryQuota struct {
+	stubPDFQuota
+	receipt Accounting
+}
+
+func (q *deliveryQuota) Settle(ctx context.Context, _, _ string, _ Kind, _ string, _, actual int64, _ Usage, _ SettleAttempt) error {
+	q.settled = actual
+	q.receipt, _ = AccountingFrom(ctx)
+	return nil
+}
+
+func TestDeliveryToolsOnlyBillCompletedAppResults(t *testing.T) {
+	const valid = `{"model_result":"correct"}`
+	var grade, invalid, staged, streamed, summaryOnly, withText, mixed delivery
+	grade.function("grade_attempt", valid)
+	invalid.addText("请核对")
+	invalid.function("grade_attempt", `{"model_result":"correct","error_line":0}`)
+	staged.function("propose_questions", `{"items":["写出条件"]}`)
+	withText = staged
+	withText.addText("请核对")
+	mixed.function("grade_attempt", valid)
+	mixed.function("grade_attempt", valid)
+	mixed.function("search_sources", `{"query":"约分"}`)
+	terminal := []byte(`data: {"type":"response.completed","response":{"output":[{"type":"function_call","name":"grade_attempt","arguments":"{\"model_result\":\"correct\"}"}]}}` + "\n\n")
+	streamed.forwarded([]byte(`data: {"type":"response.output_item.done","item":{"type":"function_call","name":"grade_attempt","arguments":"{\"model_result\":\"correct\"}"}}` + "\n\n"))
+	streamed.forwarded(terminal)
+	summaryOnly.addText("草稿")
+	summaryOnly.forwarded(terminal)
+	for _, tc := range []struct {
+		name, purpose string
+		result        attemptResult
+		personal      bool
+		state         string
+		units         int64
+	}{
+		{"invalid grade", "grade", attemptResult{success: true, delivered: invalid}, false, "failed", 0},
+		{"incomplete grade", "grade", attemptResult{outputLimited: true, delivered: grade}, false, "failed", 0},
+		{"stopped grade", "grade", attemptResult{clientCanceled: true, userStopped: true, delivered: grade}, false, "failed", 0},
+		{"missing item", "grade", attemptResult{success: true, delivered: summaryOnly}, false, "failed", 0},
+		{"streamed grade", "grade", attemptResult{success: true, delivered: streamed}, false, "success", 100 + 2*grade.units()},
+		{"only first accepted grade", "grade", attemptResult{success: true, delivered: mixed}, false, "success", 100 + 2*grade.units()},
+		{"staged without text", "chat", attemptResult{success: true, delivered: staged}, false, "step", 0},
+		{"staged with text", "chat", attemptResult{success: true, delivered: withText}, false, "success", 100 + 2*withText.units()},
+		{"discarded staged arguments", "chat", attemptResult{outputLimited: true, delivered: withText}, false, "truncated", 106},
+		{"personal function", "chat", attemptResult{success: true, delivered: staged}, true, "success", 100 + 2*staged.units()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &deliveryQuota{}
+			p := newUnitPDFProxy(baseConfig(), q)
+			r := httptest.NewRequest(http.MethodPost, "/v1/llm/responses", nil)
+			principal := auth.Principal{UserID: "synthetic"}
+			if tc.personal {
+				principal.KeyID = "synthetic-key"
+			}
+			r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
+			r, day, ok := p.priceRequest(httptest.NewRecorder(), r, "test", tc.purpose, nil, false)
+			if !ok {
+				t.Fatal("准备测试价目失败")
+			}
+			price := ptr64(1_000_000)
+			route := liveRoute{Route: Route{InputPrice: price, CachedInputPrice: price, OutputPrice: price}}
+			model := &liveModel{ModelRecord: ModelRecord{Kind: KindChat}}
+			finish, err := p.budget(r, principal.UserID, day, model)(route, Usage{Input: 100}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := tc.result
+			result.usage = Usage{Input: 240, Output: 60}
+			finish(result)
+			if q.receipt.Outcome != tc.state || q.settled != tc.units || q.receipt.ProviderActual != 300 {
+				t.Errorf("得到 %s，用户 %d，采购 %d，预期 %s，用户 %d，采购 300", q.receipt.Outcome, q.settled, q.receipt.ProviderActual, tc.state, tc.units)
+			}
+		})
+	}
+}

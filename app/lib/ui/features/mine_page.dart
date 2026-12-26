@@ -17,6 +17,7 @@ import '../shared/copy.dart';
 import 'cloud_sync_prompts.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
+import '../shared/quota_text.dart' show pointAmount;
 import '../design/haptics.dart';
 import 'navigation.dart';
 import 'now_widgets.dart' show dashboardMaxWidth;
@@ -1036,6 +1037,9 @@ class _AccountCard extends StatelessWidget {
     final quota = this.quota;
     if (quota == null) return '暂时无法读取';
     if (quota.freePoints <= 0) return '不限';
+    if (quota.freeRemaining case final value?) {
+      return '${pointAmount(value)} 积分';
+    }
     final remaining = quota.freePoints > quota.usedPoints
         ? quota.freePoints - quota.usedPoints
         : 0;
@@ -1049,7 +1053,10 @@ class _AccountCard extends StatelessWidget {
     final remaining = quota.freePoints > quota.usedPoints
         ? quota.freePoints - quota.usedPoints
         : 0;
-    return (remaining / quota.freePoints).clamp(0.0, 1.0);
+    return ((quota.freeRemaining ?? remaining) / quota.freePoints).clamp(
+      0.0,
+      1.0,
+    );
   }
 
   /// 购买余额：服务端只在开通购买积分时才给这一列；已开通但暂时拿不到余额副本

@@ -1091,6 +1091,7 @@ class DiscussionController extends ChangeNotifier {
         LlmFailure.auth => '请重新登录后再试',
         LlmFailure.contactUnverified => '请联系服务管理员',
         LlmFailure.quotaExhausted => quotaMessage(error.quotaReason?.name),
+        LlmFailure.taskConflict => '请先在账号页核对积分明细，避免重复发送',
         _ => '可以点下方重试',
       };
       _failReply(context, '重新回答失败（${error.shortText}）；$next。');

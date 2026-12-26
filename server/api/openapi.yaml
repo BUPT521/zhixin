@@ -1210,13 +1210,64 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ModelList" }
+  /v1/llm/usage:
+    get:
+      tags: [llm]
+      summary: 消费授权、统一价目、可用额度和任务回执
+      parameters:
+        - {name: task_id, in: query, schema: {type: string, maxLength: 64}}
+      responses:
+        "200":
+          description: 仅返回当前账号，指定任务编号时可查询跨日回执
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountUsage" }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/llm/policy:
+    put:
+      tags: [llm]
+      summary: 更新本账号消费权限，限额 0 表示不另设上限
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SpendingPolicy" }
+      responses:
+        "200":
+          description: 已生效的消费权限
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpendingPolicy" }
+        "400": { $ref: "#/components/responses/Problem" }
+  /v1/materials/pdf/estimate:
+    post:
+      tags: [llm]
+      summary: 核验账号原件与可复用页，估计积分，不调用解析服务
+      description: 请求头 X-Zhixin-PDF-Reuse 与解析接口相同。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PdfParseRequest" }
+      responses:
+        "200":
+          description: 当前缺页、复用页及最高积分
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [new_pages, reused_pages, max_points]
+                properties:
+                  new_pages: { type: integer }
+                  reused_pages: { type: integer }
+                  max_points: { type: number, format: double }
+        "404": { $ref: "#/components/responses/Problem" }
   /v1/llm/quota:
     get:
       tags: [llm]
       summary: 今日用量与额度
       description: |
-        应用门的额度视图。`used_points` 是聊天、嵌入与云端 PDF 解析当天已结算成本
-        按积分计的合计，`free_points` 是账号当天的每日免费积分。使用模型代理密钥
+        应用门的额度视图。`used_points` 是聊天、嵌入与云端 PDF 解析当天已结算积分合计，`free_points` 是账号当天的每日免费积分。使用模型代理密钥
         的调用（开放门）同样按账号汇总在这里，但不占每日免费积分，全部由已购买
         积分承担（ADR-0156 决定 4）。
       responses:
@@ -1230,6 +1281,9 @@ paths:
       tags: [llm]
       summary: OpenAI Responses 代理
       description: |
+        可带 X-Zhixin-Task-Id 与 X-Zhixin-Step-Id（最多 64 位），重复或内容冲突返回 409 task_conflict。
+        X-Zhixin-Purpose 区分用途。X-Zhixin-Allow-Paid 为 1 时授权本任务，X-Zhixin-Max-Points 限制本轮最高积分。
+        未授权购买积分时按账号策略返回 429 consent 或 policy，extra.estimated_points 给出预估。
         客户端唯一的对话线格式（ADR-0052）。请求体按 Responses 组装：`model`、
         `instructions`、`input` 条目（`message`、`function_call`、
         `function_call_output`）、扁平的 `tools`、`tool_choice`、
@@ -1261,7 +1315,7 @@ paths:
         `model_not_allowed`（400）、`contact_unverified`（403）、
         `quota_exceeded`（429）、`unavailable`（503）、`upstream_failed`（502），
         `quota_exceeded` 的 `extra.reason` 取 `account`（免费额度与积分都用完）、
-        `points`（有积分但不够这一次）、`instance`（全站免费预算用完）、`provider`（全站模型与解析总预算用完）与
+        `points`（有积分但不够这一次）、`consent`（需确认消费）、`policy`（已达消费限制）、`provider`（全站模型与解析总预算用完）与
         `syncing`（余额副本缺失或过期，服务端刚排了一次查询，稍后重试即可），
         客户端按原因决定是否引导购买，见 ADR-0073；`extra` 另带按积分计的
         `used_points` 与 `free_points`。
@@ -1348,6 +1402,9 @@ paths:
       tags: [llm]
       summary: Embeddings 代理，支持批量与查询、文档用途
       description: |
+        可带 X-Zhixin-Task-Id 与 X-Zhixin-Step-Id（最多 64 位），重复或内容冲突返回 409 task_conflict。
+        X-Zhixin-Purpose 区分用途。X-Zhixin-Allow-Paid 为 1 时授权本任务，X-Zhixin-Max-Points 限制本轮最高积分。
+        未授权购买积分时按账号策略返回 429 consent 或 policy，extra.estimated_points 给出预估。
         请求体沿用 OpenAI Embeddings 的响应形状，并增加必填的 `purpose`：
         `query` 是用户检索查询，`document` 是材料、题目等待索引的文本。用途由请求体
         明确给出，不从其他请求头推断；服务端把 `purpose` 传给支持查询与文档角色的
@@ -1412,13 +1469,13 @@ paths:
       tags: [open]
       summary: 开放门的 Responses 代理，标准协议、只接受模型代理密钥
       description: |
+        支持 Idempotency-Key。同一编号复用不同请求或重复提交已完成任务返回 409 task_conflict。
         开放门给用户自己的脚本与第三方工具使用，只接受模型代理密钥（`zx_` 开头，
         用登录令牌调 `POST /v1/me/api-keys` 签发），用访问令牌调用返回 403
         `key_required`。请求与响应是标准 OpenAI Responses 形状，不读知新的本轮
         预算与讨论标识扩展；服务端仍按账号散列 `prompt_cache_key` 供来源缓存亲和，
         第三方会话头也照旧识别（ADR-0063、ADR-0156 决定 3）。
-        这条门的额度只使用已购买积分：不享每日免费积分，也不计入全站免费成本预算
-        （`llm_instance_usage`），当天免费额度只冲抵应用门的用量（ADR-0156 决定 4）。
+        这条门的额度只使用已购买积分：不享每日免费积分，当天免费额度只冲抵应用门的用量（ADR-0156 决定 4）。
         没有可用的购买积分余额、实例没有开通收款，或余额副本缺失、过期时返回
         429 `quota_exceeded`，`extra.reason` 为 `points`，全站总预算不足时为 `provider`。用量照常按账号记入
         `llm_usage`，按签发这次调用的密钥分列，后台可查。
@@ -1489,6 +1546,7 @@ paths:
       tags: [open]
       summary: 开放门的 Embeddings 代理，标准 OpenAI 形状
       description: |
+        支持 Idempotency-Key。同一编号复用不同请求或重复提交已完成任务返回 409 task_conflict。
         开放门给用户自己的脚本与第三方工具使用，只接受模型代理密钥，用访问令牌
         调用返回 403 `key_required`。请求与响应沿用 OpenAI Embeddings 形状，
         `purpose` 可选：`query` 表示检索查询，`document` 表示进入索引的文本，
@@ -1497,8 +1555,8 @@ paths:
         `input` 只接受字符串或字符串数组，条数上限由
         `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 决定。其余未识别的字段在转发前删除，
         不因为第三方客户端的多余参数让整次请求失败。
-        开放门的额度只使用已购买积分：不享每日免费积分，也不计入全站免费成本
-        预算，余额不足或实例没有开通收款时返回 429 `quota_exceeded`，
+        开放门的额度只使用已购买积分：不享每日免费积分。
+        余额不足或实例没有开通收款时返回 429 `quota_exceeded`，
         `extra.reason` 为 `points`，全站总预算不足时为 `provider`（ADR-0156 决定 3、4）。服务端不保存向量，
         每次请求都直接转发给来源（ADR-0156 决定 1）。
       requestBody:
@@ -1529,6 +1587,9 @@ paths:
       tags: [llm]
       summary: 按页精细解析已上传的 PDF 材料并计入共享积分
       description: |
+        可带 X-Zhixin-Task-Id 与 X-Zhixin-Step-Id（最多 64 位），重复或内容冲突返回 409 task_conflict。
+        X-Zhixin-Purpose 区分用途。X-Zhixin-Allow-Paid 为 1 时授权本任务，X-Zhixin-Max-Points 限制本轮最高积分。
+        未授权购买积分时按账号策略返回 429 consent 或 policy，extra.estimated_points 给出预估。
         首次导入 PDF 由客户端在端侧完成轻量文字提取，本接口只负责按需精细解析（ADR-0132）。
         这条接口属于应用门，只接受账号会话令牌；模型代理密钥调用返回 403
         `key_scope_denied`，开放门不提供 PDF 精细解析（ADR-0156 决定 3）。
@@ -1536,7 +1597,7 @@ paths:
         命中页不调用上游、不预留或扣分。缺少此请求头时不读取或写入缓存。原始字节连同未命中的页范围
          `[page_from, page_to]`（1-based 闭区间）交给当前实例配置的解析服务，上游只应处理
         请求的缺页范围。服务端只保留范围内的页，按 `page_no` 去重并升序返回（复杂页可附
-        关联图像哈希），并按实际成本通过统一积分链路计入每日免费额度与已购买积分余额：
+        关联图像哈希），并按任务受理时的积分价目计入每日免费额度与已购买积分余额：
         额度预留按未命中页数乘以每页单价计算，结算时只计算新识别且正文非空的页，
         同一页码只计一次，没有成功页时不扣分（ADR-0125）。未确认邮箱
         返回 403 `contact_unverified`；PDF 附件尚未上传返回 404 `not_found`；积分不足返回
@@ -1789,12 +1850,54 @@ paths:
               schema: { $ref: "#/components/schemas/AdminProbe" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /admin/v1/statistics:
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 任务、路由、积分、采购和异常对账
+      parameters:
+        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90}}
+        - {name: purpose, in: query, schema: {type: string}}
+        - {name: gate, in: query, schema: {type: string}}
+        - {name: workload, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: tasks 按任务统计，routes 和 procurement 按尝试统计，points 按结算汇总，anomalies 为对账异常
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks, routes, points, procurement, anomalies, prices]
+                properties:
+                  tasks: {type: object, additionalProperties: true}
+                  routes: {type: array, items: {type: object, additionalProperties: true}}
+                  points: {type: object, additionalProperties: true}
+                  procurement: {type: object, additionalProperties: true}
+                  anomalies: {type: array, items: {type: object, additionalProperties: true}}
+                  prices: { $ref: "#/components/schemas/UserTariff" }
+  /admin/v1/tariff:
+    put:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 按当前版本发布用户积分价目，不更改路由采购价
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserTariff" }
+      responses:
+        "200":
+          description: 新版本
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserTariff" }
+        "409": { $ref: "#/components/responses/Problem" }
   /admin/v1/key-usage:
     get:
       tags: [admin]
       security: [{ admin: [] }]
-      summary: 按接入密钥汇总的托管用量与折算积分
-      description: 只读对账视图。返回区间内每把密钥的已结算成本、在途预留、缓存命中与最近使用时间，对话与嵌入分开；访问令牌发起的调用记在 key_id 为空字符串的一行。约合积分按 micro_yuan_per_point 折算，不参与额度与核销。
+      summary: 按接入密钥汇总的托管用量与积分
+      description: 只读对账视图。返回区间内每把密钥的已结算积分子单位、在途预留、缓存命中与最近使用时间，对话与嵌入分开；访问令牌发起的调用记在 key_id 为空字符串的一行。约合积分按 micro_yuan_per_point 折算，不参与额度与核销。
       parameters:
         - name: days
           in: query
@@ -2219,8 +2322,14 @@ paths:
       tags: [admin]
       security: [{ admin: [] }]
       summary: 按路由发一次最小请求，检查这个模型能否调用
-      description: 聊天模型发一句“ping”并限制一个 token，嵌入模型嵌入一个短句。两个路由参数都省略时按正常路由规则调用，同时指定时只测试该条路由。探测不计入账号额度或路由用量。
+      description: 预览只返回候选顺序和排除原因，不发起请求或占用试探名额。实际探测时聊天模型发一句“ping”，嵌入模型嵌入一个短句。两个路由参数都省略时按正常路由规则调用，同时指定时只测试该条路由。探测不计入账号额度。
       parameters:
+        - { name: preview, in: query, schema: { type: boolean } }
+        - { name: tools, in: query, schema: { type: boolean } }
+        - { name: images, in: query, schema: { type: boolean } }
+        - { name: tokens, in: query, schema: { type: integer, minimum: 1, maximum: 100000000 } }
+        - { name: wait_ms, in: query, schema: { type: integer, minimum: 1, maximum: 1800000 } }
+        - { name: session, in: query, schema: { type: string, maxLength: 64 } }
         - name: provider_id
           in: query
           schema: { type: string, minLength: 1, maxLength: 32 }
@@ -2575,6 +2684,10 @@ components:
       type: object
       required: [ok, latency_ms]
       properties:
+        model_version: { type: string }
+        preview:
+          type: array
+          items: { $ref: "#/components/schemas/AdminRoutePreview" }
         ok: { type: boolean }
         status: { type: integer, description: 提供方的 HTTP 状态码，连不上时省略 }
         latency_ms: { type: integer, format: int64 }
@@ -2587,6 +2700,19 @@ components:
           type: array
           description: 模型测试实际执行的路由，按尝试顺序列出
           items: { $ref: "#/components/schemas/AdminProbeAttempt" }
+    AdminRoutePreview:
+      type: object
+      required: [provider_id, upstream_model, priority, rank, reason, in_flight, requests, tokens, first_output_ms]
+      properties:
+        provider_id: { type: string }
+        upstream_model: { type: string }
+        priority: { type: integer }
+        rank: { type: integer, description: 1 为首选，0 为排除 }
+        reason: { type: string }
+        in_flight: { type: integer }
+        requests: { type: integer }
+        tokens: { type: integer, format: int64 }
+        first_output_ms: { type: integer, format: int64 }
     AdminProbeAttempt:
       type: object
       required: [provider_id, upstream_model, ok, recovery_probe]
@@ -2609,8 +2735,12 @@ components:
         cooling_until: { type: string, format: date-time }
     AdminProvider:
       type: object
-      required: [id, name, base_url, protocol, enabled, has_key, note, health]
+      required: [id, name, base_url, protocol, enabled, has_key, note, health, limit_group, max_concurrent, rpm, tpm]
       properties:
+        limit_group: { type: string, maxLength: 32, description: 同层同名组共用限额，留空时独立。多个限额取非零最小值 }
+        max_concurrent: { type: integer, minimum: 0, maximum: 10000, description: 最大在途请求数，0 不限 }
+        rpm: { type: integer, minimum: 0, maximum: 10000000, description: 每分钟请求上限，0 不限 }
+        tpm: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 每分钟 Token 上限，0 不限 }
         id: { type: string }
         name: { type: string }
         base_url: { type: string }
@@ -2634,6 +2764,10 @@ components:
       required: [base_url]
       additionalProperties: false
       properties:
+        limit_group: { type: string, maxLength: 32, description: 同层同名组共用限额，留空时独立。多个限额取非零最小值 }
+        max_concurrent: { type: integer, minimum: 0, maximum: 10000, description: 最大在途请求数，0 不限 }
+        rpm: { type: integer, minimum: 0, maximum: 10000000, description: 每分钟请求上限，0 不限 }
+        tpm: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 每分钟 Token 上限，0 不限 }
         id:
           type: string
           pattern: "^[a-z0-9][a-z0-9_-]{0,31}$"
@@ -2656,8 +2790,8 @@ components:
       type: object
       required: [cost_micro_yuan, reserved_micro_yuan, input_tokens, cached_tokens, attempts, failures]
       properties:
-        cost_micro_yuan: { type: integer, format: int64, description: 已结算成本微元 }
-        reserved_micro_yuan: { type: integer, format: int64, description: 尚未结算的在途预留成本微元 }
+        cost_micro_yuan: { type: integer, format: int64, description: 已结算的最小积分单位数 }
+        reserved_micro_yuan: { type: integer, format: int64, description: 在途预留的最小积分单位数 }
         input_tokens: { type: integer, format: int64, description: 上游报告的输入量 }
         cached_tokens: { type: integer, format: int64, description: input_tokens 中命中上游缓存的部分 }
         attempts: { type: integer, format: int64, description: 尝试次数，含失败；失败按 0 结算，只有它有记录才看得出调用发生过 }
@@ -2692,7 +2826,7 @@ components:
         timezone: { type: string }
         from_day: { type: string, format: date, description: 统计区间的首日 }
         to_day: { type: string, format: date, description: 统计区间的末日 }
-        micro_yuan_per_point: { type: integer, format: int64, description: 一个积分覆盖的成本微元，与核销同一配置 }
+        micro_yuan_per_point: { type: integer, format: int64, description: 账本每积分的固定细分单位数，独立于采购成本 }
         keys:
           type: array
           items: { $ref: "#/components/schemas/AdminKeyUsage" }
@@ -2877,7 +3011,7 @@ components:
       description: 一个账号的模型额度：覆盖值与最终生效值。没有覆盖值时覆盖项省略，表示这一项用实例默认值
       required: [daily_points, default_daily_points, note]
       properties:
-        daily_points: { type: integer, format: int64, description: 聊天与嵌入共用的生效每日免费积分 }
+        daily_points: { type: integer, format: int64, description: 聊天、嵌入与 PDF 解析共用的生效每日免费积分 }
         default_daily_points: { type: integer, format: int64, description: 实例配置的默认每日免费积分（ZHIXIN_LLM_DAILY_FREE_POINTS） }
         daily_points_override:
           type: integer
@@ -2891,9 +3025,9 @@ components:
       required: [day, chat_micro_yuan, embedding_micro_yuan, pdf_micro_yuan]
       properties:
         day: { type: string, format: date, description: 统计自然日 }
-        chat_micro_yuan: { type: integer, format: int64, description: 聊天当天已结算的成本微元 }
-        embedding_micro_yuan: { type: integer, format: int64, description: 嵌入当天已结算的成本微元 }
-        pdf_micro_yuan: { type: integer, format: int64, description: 云端 PDF 解析当天已结算的成本微元 }
+        chat_micro_yuan: { type: integer, format: int64, description: 聊天当天已结算的最小积分单位数 }
+        embedding_micro_yuan: { type: integer, format: int64, description: 嵌入当天已结算的最小积分单位数 }
+        pdf_micro_yuan: { type: integer, format: int64, description: 云端 PDF 解析当天已结算的最小积分单位数 }
     AdminPointCharge:
       type: object
       description: 一笔积分核销流水；只读，后台不提供撤销或补扣
@@ -2902,7 +3036,7 @@ components:
         id: { type: string, description: 流水编号，同时是提交给即刻收的请求号 }
         day: { type: string, format: date, description: 记账自然日 }
         points: { type: integer, format: int64, description: 这次申请的积分 }
-        cost_micro_yuan: { type: integer, format: int64, description: 这次申请对应的成本微元 }
+        cost_micro_yuan: { type: integer, format: int64, description: 这次申请对应的最小积分单位数 }
         status:
           type: string
           enum: [pending, processing, succeeded, failed, abandoned, waived]
@@ -2962,7 +3096,7 @@ components:
       additionalProperties: false
       description: 整体替换一个账号的额度覆盖值；省略或为 null 的项回到实例默认值
       properties:
-        daily_points: { type: integer, format: int64, minimum: 1, maximum: 1000000, nullable: true, description: 聊天与嵌入共用的每日免费积分；null 表示用实例默认值 }
+        daily_points: { type: integer, format: int64, minimum: 1, maximum: 1000000, nullable: true, description: 聊天、嵌入与 PDF 解析共用的每日免费积分；null 表示用实例默认值 }
         note: { type: string, maxLength: 200, description: 备注，例如调整原因 }
     AdminAccountDelete:
       type: object
@@ -3005,8 +3139,13 @@ components:
         offset: { type: integer, description: 这一页的起始位置 }
     AdminRoute:
       type: object
-      required: [provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, state, health]
+      required: [provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, state, health, context_window, limit_group, max_concurrent, rpm, tpm]
       properties:
+        limit_group: { type: string, maxLength: 32, description: 同层同名组共用限额，留空时独立。多个限额取非零最小值 }
+        max_concurrent: { type: integer, minimum: 0, maximum: 10000, description: 最大在途请求数，0 不限 }
+        rpm: { type: integer, minimum: 0, maximum: 10000000, description: 每分钟请求上限，0 不限 }
+        tpm: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 每分钟 Token 上限，0 不限 }
+        context_window: { type: integer, minimum: 0, maximum: 100000000, description: 路由能接受的上下文 Token 数，0 为未设置 }
         provider_id: { type: string }
         upstream_model: { type: string, description: 来源侧的模型名，例如 qwen3.7-text-embedding-flash }
         priority: { type: integer, description: 数字小的先试 }
@@ -3025,6 +3164,12 @@ components:
       required: [provider_id, upstream_model]
       additionalProperties: false
       properties:
+        limit_group: { type: string, maxLength: 32, description: 同层同名组共用限额，留空时独立。多个限额取非零最小值 }
+        max_concurrent: { type: integer, minimum: 0, maximum: 10000, description: 最大在途请求数，0 不限 }
+        rpm: { type: integer, minimum: 0, maximum: 10000000, description: 每分钟请求上限，0 不限 }
+        tpm: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 每分钟 Token 上限，0 不限 }
+        context_window: { type: integer, minimum: 0, maximum: 100000000 }
+        verified_version: { type: string, maxLength: 128, description: 来源模型名与模型版本不同时应明确填写经核验的相同模型版本 }
         provider_id: { type: string }
         upstream_model: { type: string, minLength: 1, maxLength: 128 }
         priority: { type: integer, minimum: 0, maximum: 100, default: 0 }
@@ -3038,8 +3183,9 @@ components:
         output_price: { type: integer, format: int64, minimum: 0, maximum: 1000000000, description: 输出单价，单位微元每百万 token；只用于聊天路由 }
     AdminModel:
       type: object
-      required: [name, kind, enabled, available, note, routes]
+      required: [name, model_version, kind, enabled, available, note, routes]
       properties:
+        model_version: { type: string, description: 所有路由共同提供的模型版本 }
         name: { type: string }
         kind: { $ref: "#/components/schemas/ModelKind" }
         enabled: { type: boolean }
@@ -3062,6 +3208,7 @@ components:
       required: [kind, routes]
       additionalProperties: false
       properties:
+        model_version: { type: string, maxLength: 128, description: 固定版本，省略时使用第一条来源的上游模型名。各组采购单价独立，同组路由必须同价 }
         name:
           type: string
           pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
@@ -3096,6 +3243,7 @@ components:
             - key_required
             - not_found
             - conflict
+            - task_conflict
             - payload_too_large
             - storage_full
             - model_not_allowed
@@ -3432,17 +3580,65 @@ components:
       required: [status]
       properties:
         status: { type: string, const: ok }
+    SpendingPolicy:
+      type: object
+      required: [mode, daily_paid_limit, background_paid, foreground_reserve, key_limits]
+      properties:
+        mode: {type: string, enum: [ask, never, auto]}
+        daily_paid_limit: {type: integer, format: int64, minimum: 0}
+        background_paid: {type: boolean}
+        foreground_reserve: {type: integer, format: int64, minimum: 0}
+        key_limits: {type: object, additionalProperties: {type: integer, format: int64, minimum: 0}}
+    UserTariff:
+      type: object
+      required: [version, input_points, output_points, embedding_points, pdf_page_points, image_tokens]
+      properties:
+        version: {type: string}
+        input_points: {type: integer, format: int64, minimum: 1, maximum: 1000000}
+        output_points: {type: integer, format: int64, minimum: 1, maximum: 1000000}
+        embedding_points: {type: integer, format: int64, minimum: 1, maximum: 1000000}
+        pdf_page_points: {type: number, format: double, minimum: 0.0005, maximum: 1000}
+        image_tokens: {type: integer, format: int64, description: 每张图固定计量单位，当前为 2048}
+    AccountUsage:
+      type: object
+      required: [free_remaining, free_unlimited, reserved_points, paid_used_points, tasks, policy, prices]
+      properties:
+        free_remaining: {type: number, format: double}
+        free_unlimited: {type: boolean}
+        reserved_points: {type: number, format: double}
+        paid_used_points: {type: number, format: double}
+        prices: { $ref: "#/components/schemas/UserTariff" }
+        policy: { $ref: "#/components/schemas/SpendingPolicy" }
+        tasks:
+          type: array
+          items:
+            type: object
+            required: [task_id, purpose, outcome, points, free_points, paid_points, created_at]
+            properties:
+              task_id: {type: string}
+              purpose: {type: string}
+              outcome: {type: string}
+              is_key: {type: boolean}
+              points: {type: number, format: double}
+              free_points: {type: number, format: double}
+              paid_points: {type: number, format: double}
+              created_at: {type: string, format: date-time}
+              settled_at: {type: string, format: date-time}
+              duration_ms: {type: integer, format: int64}
     LLMQuota:
       type: object
       description: |
         账号当天的模型与在线解析额度，一律以积分表示，客户端不再换算（docs/积分规则.md 第 10 条）。
       required: [day, used_points, free_points, chat_used_points, embedding_used_points, pdf_used_points]
       properties:
+        free_remaining: {type: number, format: double}
+        reserved_points: {type: number, format: double}
+        paid_used_points: {type: number, format: double}
         day: { type: string, format: date }
         used_points:
           type: integer
           format: int64
-          description: 聊天、嵌入和云端 PDF 解析当天已结算用量的合计折成积分，向上取整；不含在途预留
+          description: 聊天、嵌入和云端 PDF 解析当天已结算用量的积分合计，向上取整；不含在途预留
         free_points:
           type: integer
           format: int64
