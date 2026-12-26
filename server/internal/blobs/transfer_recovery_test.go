@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,6 +33,37 @@ type recoveryWriter struct {
 }
 
 func (w *recoveryWriter) UsePrepaid(n int64) { w.paid += n }
+
+type ticketErrorWriter struct {
+	*httptest.ResponseRecorder
+	tickets  *downloadTickets
+	unlocked bool
+}
+
+func (w *ticketErrorWriter) WriteHeader(code int) {
+	if w.tickets.mu.TryLock() {
+		w.unlocked = true
+		w.tickets.mu.Unlock()
+	}
+	w.ResponseRecorder.WriteHeader(code)
+}
+
+func TestTicketErrorResponseOutsideLock(t *testing.T) {
+	h := &Handler{}
+	id := h.tickets.issue("user", shaA, 4)
+	h.tickets.dir = filepath.Join(t.TempDir(), "missing")
+	for ticket, want := range map[string]int{"expired": 409, id: 503} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Header.Set(ticketHeader, ticket)
+		w := &ticketErrorWriter{ResponseRecorder: httptest.NewRecorder(), tickets: &h.tickets}
+		if _, ok := h.proxyCredit(w, req, "user", shaA, 4, 4); ok || w.Code != want || !w.unlocked {
+			t.Fatalf("credit=%v status=%d unlocked=%v", ok, w.Code, w.unlocked)
+		}
+	}
+	if h.tickets.index[id].remaining != 4 {
+		t.Fatal("failed claim consumed credit")
+	}
+}
 
 func TestFallbackRestoresPaidUpload(t *testing.T) {
 	dir := t.TempDir()
