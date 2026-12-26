@@ -25,6 +25,7 @@ import '../../domain/models/question.dart';
 import '../../domain/models/study.dart';
 import '../../domain/rules/text.dart';
 import '../../domain/rules/time_format.dart';
+import '../../platform/picked_file.dart';
 import 'discussion_activity.dart';
 import 'sync_progress.dart';
 import '../shared/copy.dart';
@@ -1839,12 +1840,11 @@ class _RecordsPageState extends State<RecordsPage>
         type: FileType.custom,
         allowedExtensions: const ['docx'],
       );
-      if (file == null || !mounted) return;
-      final document = await DocxImport.read(
-        file.name,
-        file.readAsByteStream(),
-      );
-      if (!mounted) return;
+      final document = await readPickedFile(file, (source) async {
+        if (!mounted) return null;
+        return DocxImport.read(source.name, source.readAsByteStream());
+      });
+      if (document == null || !mounted) return;
       final goals = await _loadGoals();
       if (goals == null || !mounted) return;
       final selection = await showDocxReview(
@@ -1880,41 +1880,42 @@ class _RecordsPageState extends State<RecordsPage>
         type: FileType.custom,
         allowedExtensions: const ['pdf'],
       );
-      if (picked == null || !mounted) return;
-      final size = await picked.length();
-      if (!mounted) return;
-      if (size != null && size > maxPdfBytes) {
-        showToast(context, 'PDF 文件超过 512 MB 限制');
-        return;
-      }
+      final parsed = await readPickedFile(picked, (source) async {
+        if (!mounted) return null;
+        final size = await source.length();
+        if (!mounted) return null;
+        if (size != null && size > maxPdfBytes) {
+          showToast(context, 'PDF 文件超过 512 MB 限制');
+          return null;
+        }
 
-      if (!mounted) return;
-      final goals = await scope.study.plan.goals();
-      if (!mounted) return;
-      final choice = await showGoalChoice(
-        context,
-        goals: goals,
-        initialGoalId: _goalId,
-        title: '这份 PDF 属于哪个标签',
-        note: '本机提取文字（不上传）；扫描页留空。',
-      );
-      if (choice == null || !mounted) return;
-      final task = PdfImportTask();
-      showActionToast(
-        context,
-        '正在本机解析 PDF…',
-        label: '取消',
-        onPressed: task.cancel,
-      );
-      setState(() => _importingPdf = true);
-      final parsed = await service.importPdf(
-        fileName: picked.name,
-        stream: picked.readAsByteStream(),
-        goalId: choice.goalId,
-        expectedEpoch: service.dataEpoch,
-        task: task,
-      );
-      if (!mounted) return;
+        final goals = await scope.study.plan.goals();
+        if (!mounted) return null;
+        final choice = await showGoalChoice(
+          context,
+          goals: goals,
+          initialGoalId: _goalId,
+          title: '这份 PDF 属于哪个标签',
+          note: '本机提取文字（不上传）；扫描页留空。',
+        );
+        if (choice == null || !mounted) return null;
+        final task = PdfImportTask();
+        showActionToast(
+          context,
+          '正在本机解析 PDF…',
+          label: '取消',
+          onPressed: task.cancel,
+        );
+        setState(() => _importingPdf = true);
+        return service.importPdf(
+          fileName: source.name,
+          stream: source.readAsByteStream(),
+          goalId: choice.goalId,
+          expectedEpoch: service.dataEpoch,
+          task: task,
+        );
+      });
+      if (parsed == null || !mounted) return;
       showToast(context, '已导入 ${parsed.pageCount} 页 PDF');
       await _openImportedMaterial(
         parsed.materialId,
@@ -1957,11 +1958,11 @@ class _RecordsPageState extends State<RecordsPage>
         type: FileType.custom,
         allowedExtensions: textFileExtensions,
       );
-      if (file == null || !mounted) return;
-      final document = await TextImport.read(
-        file.name,
-        file.readAsByteStream(),
-      );
+      final document = await readPickedFile(file, (source) async {
+        if (!mounted) return null;
+        return TextImport.read(source.name, source.readAsByteStream());
+      });
+      if (document == null || !mounted) return;
       final goals = await scope.study.plan.goals();
       if (!mounted) return;
       final choice = await showGoalChoice(
@@ -2016,18 +2017,17 @@ class _RecordsPageState extends State<RecordsPage>
         type: FileType.custom,
         allowedExtensions: const ['pptx'],
       );
-      if (file == null || !mounted) return;
-      final size = await file.length();
-      if (!mounted) return;
-      if (size != null && size > maxPptxBytes) {
-        showToast(context, 'PPTX 文件超过 16 MB 上限');
-        return;
-      }
-      final document = await PptxImport.read(
-        file.name,
-        file.readAsByteStream(),
-      );
-      if (!mounted) return;
+      final document = await readPickedFile(file, (source) async {
+        if (!mounted) return null;
+        final size = await source.length();
+        if (!mounted) return null;
+        if (size != null && size > maxPptxBytes) {
+          showToast(context, 'PPTX 文件超过 16 MB 上限');
+          return null;
+        }
+        return PptxImport.read(source.name, source.readAsByteStream());
+      });
+      if (document == null || !mounted) return;
       final goals = await scope.study.plan.goals();
       if (!mounted) return;
       final choice = await showGoalChoice(
@@ -2039,7 +2039,7 @@ class _RecordsPageState extends State<RecordsPage>
       );
       if (choice == null || !mounted) return;
       setState(() => _importingDocument = true);
-      final title = file.name
+      final title = document.fileName
           .replaceAll(RegExp(r'\.pptx$', caseSensitive: false), '')
           .trim();
       final id = await service.importPptx(
