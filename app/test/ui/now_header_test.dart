@@ -57,7 +57,7 @@ void main() {
     await openApp(tester, clock: () => DateTime(2026, 12, 17, 10));
 
     expect(find.textContaining('早上好。'), findsOneWidget);
-    expect(find.text('先做一件事'), findsOneWidget);
+    expect(find.text('想从哪里开始？'), findsOneWidget);
     expect(find.byKey(const ValueKey('now-start-photo')), findsOneWidget);
     expect(find.byKey(const ValueKey('now-start-import')), findsOneWidget);
     expect(find.byKey(const ValueKey('now-start-ask')), findsOneWidget);
@@ -148,7 +148,7 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.text('先做一件事'), findsOneWidget);
+    expect(find.text('想从哪里开始？'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -159,7 +159,7 @@ void main() {
 
     final theme = tester.element(find.byType(NowPage)).zhixin;
     expect(find.byKey(const ValueKey('now-search')), findsOneWidget);
-    expect(find.text('先做一件事'), findsOneWidget);
+    expect(find.text('想从哪里开始？'), findsOneWidget);
     expect(
       find.ancestor(
         of: find.byType(NowPage),

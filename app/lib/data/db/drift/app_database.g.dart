@@ -7669,6 +7669,29 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<String>('id'));
   }
 
+  Selectable<PlanTargetsResult> planTargets(String itemIds) {
+    return customSelect(
+      'SELECT l.source_id, q.id AS question_id, m.id AS material_id, p.page_no AS page_no, substr(q.stem, 1, 240) AS question_text, m.title AS material_title, m.source_kind AS material_kind FROM link AS l LEFT JOIN question AS q ON l.target_table = \'question\' AND q.id = l.target_id AND q.deleted_at IS NULL LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL LEFT JOIN material AS m ON (l.target_table = \'material\' OR p.id IS NOT NULL) AND m.id = COALESCE(p.material_id, l.target_id) AND m.deleted_at IS NULL WHERE l.source_table = \'plan_item\' AND l.kind = \'about\' AND l.deleted_at IS NULL AND l.source_id IN (SELECT value FROM json_each(?1)) ORDER BY l.created_at DESC, l.id',
+      variables: [Variable<String>(itemIds)],
+      readsFrom: {
+        this.links,
+        this.questions,
+        this.materials,
+        this.materialPages,
+      },
+    ).map(
+      (QueryRow row) => PlanTargetsResult(
+        sourceId: row.read<String>('source_id'),
+        questionId: row.readNullable<String>('question_id'),
+        materialId: row.readNullable<String>('material_id'),
+        pageNo: row.readNullable<int>('page_no'),
+        questionText: row.readNullable<String>('question_text'),
+        materialTitle: row.readNullable<String>('material_title'),
+        materialKind: row.readNullable<String>('material_kind'),
+      ),
+    );
+  }
+
   Selectable<PlanItemRow> itemById(String id) {
     return customSelect(
       'SELECT * FROM plan_item WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
@@ -10011,6 +10034,25 @@ class EvidenceQuestionsCurrentResult {
     this.originLink,
     this.materialId,
     this.pageNo,
+  });
+}
+
+class PlanTargetsResult {
+  final String sourceId;
+  final String? questionId;
+  final String? materialId;
+  final int? pageNo;
+  final String? questionText;
+  final String? materialTitle;
+  final String? materialKind;
+  PlanTargetsResult({
+    required this.sourceId,
+    this.questionId,
+    this.materialId,
+    this.pageNo,
+    this.questionText,
+    this.materialTitle,
+    this.materialKind,
   });
 }
 

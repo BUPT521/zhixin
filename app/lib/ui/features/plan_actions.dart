@@ -63,6 +63,7 @@ class TodoActions {
         initial: item,
         onSave: (draft) => plan.updateItem(
           id: item.id,
+          initial: draft.initial,
           title: draft.title,
           startAt: draft.startAt,
         ),
@@ -211,7 +212,7 @@ class TodoActions {
                       prefix: const Icon(FLucideIcons.check),
                       child: const Text('完成待办'),
                     )
-                  else
+                  else if (item.done)
                     forui.FButton(
                       variant: forui.FButtonVariant.ghost,
                       mainAxisSize: MainAxisSize.min,
@@ -321,7 +322,7 @@ class PlanActions {
               prefix: const Icon(FLucideIcons.rotateCcw),
               child: const Text('重做'),
             ),
-          if (item.open && item.questionId == null)
+          if (item.open && !item.hasLinks)
             forui.FButton(
               onPress: () => Navigator.pop(sheetContext, _ItemCommand.capture),
               prefix: const Icon(FLucideIcons.imagePlus),
@@ -337,7 +338,7 @@ class PlanActions {
               prefix: const Icon(FLucideIcons.check),
               child: const Text('完成待办'),
             ),
-          if (!item.open)
+          if (item.done)
             forui.FButton(
               variant: forui.FButtonVariant.ghost,
               mainAxisSize: MainAxisSize.min,
@@ -383,12 +384,25 @@ class PlanActions {
               if (item.startAt case final startAt?)
                 fact(FLucideIcons.calendar, '开始于 ${todoStartDetail(startAt)}'),
               SizedBox(height: theme.space.page),
-              if (item.questionId != null) ...[
+              if (item.hasUnavailableTargets) ...[
+                Text(
+                  item.targets.isEmpty ? '关联内容暂时无法打开' : '部分关联内容暂时无法打开',
+                  style: theme.text.bodyMedium,
+                ),
+                SizedBox(height: theme.space.sm),
+              ],
+              if (item.targets.isNotEmpty) ...[
                 forui.FButton(
                   onPress: () =>
                       Navigator.pop(sheetContext, _ItemCommand.study),
                   prefix: const Icon(FLucideIcons.play),
-                  child: const Text('回到原题'),
+                  child: Text(
+                    item.targets.length > 1
+                        ? '选择关联内容'
+                        : item.targets.single.isQuestion
+                        ? '回到原题'
+                        : '查看材料',
+                  ),
                 ),
                 SizedBox(height: theme.space.sm),
               ],

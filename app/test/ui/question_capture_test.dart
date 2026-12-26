@@ -164,6 +164,34 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('录题期间待办关联了另一题，保留新题和原关联', (tester) async {
+    const id = 'concurrent';
+    await openCapture(tester, planItemId: id);
+    await fill(tester, stem: '求三角形面积');
+    final other = await tester.runAsync(() async {
+      final source = await scope!.testing.questions.create(stem: '求梯形面积');
+      await scope!.testing.tasks.createItem(
+        id: id,
+        title: '求面积',
+        questionId: source,
+      );
+      return source;
+    });
+    await submit(tester);
+    await waitFor(tester, find.textContaining('原来的关联已保留'));
+    expect(find.textContaining('题目已保存'), findsOneWidget);
+    expect(
+      (await storedQuestions(tester)).map((q) => q.stem),
+      unorderedEquals(['求三角形面积', '求梯形面积']),
+    );
+    expect(
+      (await tester.runAsync(() => scope!.testing.tasks.byId(id)))!.questionId,
+      other,
+    );
+    expect(opened, isEmpty);
+    await clearToasts(tester);
+  });
+
   testWidgets('既没有文字也没有图片时对话框不关闭，输入题目内容后说明消失', (tester) async {
     await openCapture(tester);
 

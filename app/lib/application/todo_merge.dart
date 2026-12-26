@@ -7,7 +7,7 @@
 ///    编号倒序；到期复习题排在人工待办之后，按下次复习时间升序。
 /// 2. 同一道题只生成一条临时复习行，人工待办分别保留：人工待办已经关联这道题时，这一行保留人工待办的
 ///    标题与开始日期，到期题不再生成临时行；临时行没有持久化待办。
-/// 3. 确认完成只改持久化的待办行；临时行在题目页作答确认之后自然消失。
+/// 3. 确认完成只改持久化的待办行；临时行随复习日期更新。
 library;
 
 import '../domain/models/question.dart';
@@ -23,7 +23,7 @@ class TodoRow {
 
   /// 这一行对应的题目：人工待办关联的题，或到期的题。
   ///
-  /// 人工待办关联的题只在它同时到期时才有值，用来显示“到期”标记；没有到期
+  /// 人工待办关联的题只在它同时到期时才有值，用来区分已有安排与临时建议；没有到期
   /// 的待办这一项为空，界面按标题展示。
   final Question? question;
 
@@ -66,8 +66,8 @@ List<TodoRow> mergeTodoRows({
   final covered = <String>{};
   for (final item in orderedTodoItems(items)) {
     final questionId = item.questionId;
-    if (questionId != null) {
-      covered.add(questionId);
+    for (final target in item.targets) {
+      if (target.isQuestion) covered.add(target.id);
     }
     rows.add(TodoRow(item: item, question: dueById[questionId]));
     if (limit != null && rows.length >= limit) return rows;
@@ -89,7 +89,7 @@ List<TodoRow> mergeTodoRows({
 List<PlanItem> orderedTodoItems(List<PlanItem> items) {
   final open = [
     for (final item in items)
-      if (item.open || item.status == PlanItemStatus.unknown) item,
+      if (!item.deleted && !item.done) item,
   ];
   open.sort(_byStart);
   return open;

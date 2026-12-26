@@ -26,17 +26,10 @@ class NowHome {
 
 /// 桌面小组件用的计数：只有数量与到期时刻，不含标题、正文与编号。
 class DeskCounts {
-  const DeskCounts({
-    required this.todo,
-    required this.dueAt,
-    required this.linkedDueAt,
-  });
+  const DeskCounts({required this.todo, required this.dueAt});
 
-  /// 全部未完成的人工待办，桌面刷新时才扣除已到期的关联题。
+  /// 全部未完成的人工待办，关联题进入复习期也保留原安排。
   final int todo;
-
-  /// 有人工待办的复习题到期时刻，同题只记录一次。
-  final List<DateTime> linkedDueAt;
 
   /// 已经到期与 [ContinueService.deskHorizon] 之内将要到期的复习时刻，升序。
   final List<DateTime> dueAt;
@@ -97,20 +90,19 @@ class ContinueService {
       );
 
   /// 桌面小组件的计数订阅：题目或待办写入之后重新给出。
-  Stream<DeskCounts> watchDesk() =>
-      _runtime.watch(tables: const {'question', 'plan_item'}, read: _loadDesk);
+  Stream<DeskCounts> watchDesk() => _runtime.watch(
+    tables: const {'question', 'plan_item', 'link'},
+    read: _loadDesk,
+  );
 
   Future<DeskCounts> _loadDesk() async {
     final current = await (_upcoming ?? activity)();
-    final linked = {for (final item in current.todoItems) ?item.questionId};
+    final rows = current.todoRows;
     return DeskCounts(
-      todo: current.todoItems.length,
-      linkedDueAt: [
-        for (final question in current.dueQuestions)
-          if (linked.contains(question.id)) ?question.nextReviewAt,
-      ]..sort(),
+      todo: rows.where((row) => row.persistent).length,
       dueAt: [
-        for (final question in current.dueQuestions) ?question.nextReviewAt,
+        for (final row in rows)
+          if (row.temporaryDue) ?row.dueAt,
       ]..sort(),
     );
   }

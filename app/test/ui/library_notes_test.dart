@@ -99,7 +99,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('第 1 / 1 页'), findsOneWidget);
+    expect(find.text('1 页'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });

@@ -8,6 +8,7 @@ library;
 import '../../application/continue_service.dart';
 import '../../domain/models/conversation.dart';
 import '../../domain/models/time_values.dart';
+import '../../domain/rules/text.dart';
 import '../shared/format.dart';
 
 /// 首读期间和失败后都保留时段问候，失败原因与重试只在内容区说明。
@@ -20,6 +21,16 @@ String nowDiscussionTitle(ConversationRecord record) {
   final line = record.lastUserMessage?.split('\n').first.trim();
   if (line != null && line.isNotEmpty) return line;
   return record.displayTitle;
+}
+
+/// 仅摘录用户最后一条消息。标题已经取自这句话时不重复，也不拿搭子的回答补空。
+String? nowDiscussionExcerpt(ConversationRecord record) {
+  if (record.title.trim().isEmpty) return null;
+  final message = record.lastUserMessage?.trim();
+  if (message == null || message.isEmpty || message == record.title.trim()) {
+    return null;
+  }
+  return truncateCodePoints(message, 100);
 }
 
 /// 最近时间：不到一分钟写“刚刚”，一小时内写分钟，当天写小时，昨天写“昨天”，
@@ -42,7 +53,7 @@ String nowRelativeTime(DateTime time, DateTime now) {
 DateTime _calendarDay(DateTime local) =>
     DateTime.utc(local.year, local.month, local.day);
 
-/// 待办右侧的开始说法：今天、明天、月日；带时刻时在后面接上钟点。
+/// 待办的开始时间：今天、明天、月日；带时刻时在后面接上钟点。
 ///
 /// 没有开始日期时返回空串，行尾不写状态；开始日期只到天的待办写“今天”“明天”
 /// 或月日，带时刻的写“今天 09:00”这种形式（[ClockTime] 固定 24 小时制）。
@@ -77,14 +88,11 @@ String _withStartTime(String date, DateTime startAt) {
   return '$date ${ClockTime(start.hour, start.minute).format()}';
 }
 
-/// 到期复习题右侧的说法：今天到期、昨天到期或已过期 N 天。
+/// 只显示建议日期，经过这一天也不视为用户错过了自己的安排。
 String dueReviewLabel(DateTime dueAt, DateTime now) {
   final due = dueAt.toLocal();
-  final current = now.toLocal();
-  final days = _calendarDay(current).difference(_calendarDay(due)).inDays;
-  if (days <= 0) return '今天到期';
-  if (days == 1) return '昨天到期';
-  return '已过期 $days 天';
+  final date = DateTime(due.year, due.month, due.day);
+  return '建议复习日：${todoStartLabel(date, now)}';
 }
 
 /// 五个时段的第一句：5–11 早上，11–13 中午，13–18 下午，18–23 晚上，其余是深夜。
@@ -93,5 +101,5 @@ String _timeGreeting(int hour) {
   if (hour >= 11 && hour < 13) return '中午好。';
   if (hour >= 13 && hour < 18) return '下午好。';
   if (hour >= 18 && hour < 23) return '晚上好。';
-  return '这么晚还在学。';
+  return '你好。';
 }

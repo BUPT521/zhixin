@@ -62,7 +62,7 @@ void main() {
     final home = tester.widget<LiveView<NowHome>>(
       find.byType(LiveView<NowHome>),
     );
-    final starter = find.text('先做一件事');
+    final starter = find.text('想从哪里开始？');
     final before = tester.getRect(starter);
     home.onError!(StateError('refresh'), StackTrace.current);
     await tester.pump();
@@ -77,9 +77,9 @@ void main() {
 
   testWidgets('对话首屏跟随写入更新，不需要手动重读', (tester) async {
     await openApp(tester, size: const Size(390, 2400));
-    expect(find.text('先做一件事'), findsOneWidget);
+    expect(find.text('想从哪里开始？'), findsOneWidget);
     expect(find.text('拍一道题'), findsOneWidget);
-    const greetings = {'早上好。', '中午好。', '下午好。', '晚上好。', '这么晚还在学。'};
+    const greetings = {'早上好。', '中午好。', '下午好。', '晚上好。', '你好。'};
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
       isIn(greetings),
@@ -100,16 +100,13 @@ void main() {
       find.descendant(of: now, matching: find.text('条件概率')),
       findsOneWidget,
     );
-    expect(
-      find.descendant(of: now, matching: find.text('0 道题')),
-      findsOneWidget,
-    );
+    expect(find.descendant(of: now, matching: find.text('0 道题')), findsNothing);
     expect(
       find.descendant(of: now, matching: find.text('最近讨论')),
       findsOneWidget,
     );
     // 库非空之后问候不再写起步引导，空库的三条起步动作换成新对话引导。
-    expect(find.text('先做一件事'), findsNothing);
+    expect(find.text('想从哪里开始？'), findsNothing);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('now-greeting'))).data,
       isNot(contains('从一道题、一份讲义或一个问题开始')),
@@ -143,7 +140,8 @@ void main() {
     );
     expect(find.byKey(ValueKey('now-todo-$itemId')), findsNothing);
     expect(find.text('整理第三章条件概率例题'), findsNothing);
-    expect(find.text('还没有待办'), findsOneWidget);
+    expect(find.text('添加待办'), findsOneWidget);
+    expect(find.text('还没有待办'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -156,7 +154,7 @@ void main() {
     await settle(tester);
     expect(find.byType(MemoryPage), findsOneWidget);
     expect(find.text('还没有学习记忆'), findsOneWidget);
-    expect(find.text('搭子会记住你的学习偏好与习惯，例如“先给提示再给解答”。'), findsOneWidget);
+    expect(find.text('你可以写下希望搭子记住的事。搭子提出的记忆，经过你确认才会保存。'), findsOneWidget);
 
     // 新增写进库，页面跟随订阅重读：空状态换成这条记忆，常驻标记出现。
     final result = await seed(

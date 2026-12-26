@@ -52,6 +52,63 @@ void main() {
     expect(counted.selects, 2);
     expect(await reader.todosForSingleQuestion('missing'), isEmpty);
     expect(counted.selects, 3, reason: '无候选时无需查询关联');
+    final open = await reader.items();
+    expect(counted.selects, 5, reason: '待办与全部有效关联只读两次');
+    final pair = open.singleWhere((item) => item.id == multi);
+    expect(pair.questionId, isNull);
+    expect(
+      pair.targets.map((target) => target.id),
+      unorderedEquals([question, other]),
+    );
+    expect(
+      pair.targets.map((target) => target.title),
+      unorderedEquals(['求导', '求积分']),
+    );
+    final linked = open.singleWhere((item) => item.id == mixed);
+    expect(linked.questionId, isNull);
+    expect(
+      linked.targets.singleWhere((target) => !target.isQuestion).title,
+      '讲义',
+    );
+  });
+
+  test('先同步关联再同步题目时，多项待办始终保留，已到达的题目可以打开', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final tasks = TaskRepository(rig.db);
+    final question = await QuestionRepository(rig.db).create(stem: '重做');
+    final id = await tasks.createItem(title: '核对笔记再重做', questionId: question);
+    final missing = await tasks.createItem(title: '读原文');
+    await rig.transactions.run((txn) async {
+      for (final item in [id, missing]) {
+        await links.putLink(
+          txn,
+          'about',
+          'plan_item',
+          item,
+          'question',
+          'incoming',
+        );
+      }
+    });
+    final partial = (await tasks.byId(id))!;
+    expect(partial.targets.single.id, question);
+    expect(partial.questionId, isNull);
+    expect(partial.hasUnavailableTargets, isTrue);
+    final empty = (await tasks.byId(missing))!;
+    expect(empty.hasLinks, isTrue);
+    expect(empty.targets, isEmpty);
+    expect(await tasks.todosForSingleQuestion(question), isEmpty);
+
+    await QuestionRepository(rig.db).create(id: 'incoming', stem: '原文');
+    final complete = (await tasks.byId(id))!;
+    expect(complete.hasUnavailableTargets, isFalse);
+    expect(
+      complete.targets.map((t) => t.id),
+      unorderedEquals([question, 'incoming']),
+    );
+    expect(await tasks.todosForSingleQuestion(question), isEmpty);
+    expect((await tasks.byId(missing))!.targets.single.title, '原文');
   });
 
   test('同一事务重复改动同一行只写一次待推队列，未命中更新不入队', () async {

@@ -105,7 +105,6 @@ class StudySurface(private val activity: MainActivity) {
                             activity,
                             call.argument<Number>("todo")?.toInt() ?: 0,
                             call.argument<List<Number>>("due").orEmpty().map { it.toLong() },
-                            call.argument<List<Number>>("linkedDue").orEmpty().map { it.toLong() },
                         )
                         result.success(null)
                     }
@@ -239,7 +238,7 @@ class StudySurface(private val activity: MainActivity) {
             (!fromNewIntent && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0)
         ) return
         val key = action.removePrefix(ActionWidget.PREFIX)
-        if (key !in setOf("resume", "new", "recent", "next", "review", "camera") &&
+        if (key !in setOf("resume", "new", "recent", "next", "todo", "review", "camera") &&
             !key.matches(Regex("live-[0-9a-f]{32}"))
         ) return
         pending = key

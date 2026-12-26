@@ -103,7 +103,7 @@ void main() {
 
     // 默认条件下列出的就是全部有效记忆；库是空的，用记忆自己的空态。
     expect(find.text('还没有学习记忆'), findsOneWidget);
-    expect(find.textContaining('搭子会记住你的学习偏好与习惯'), findsOneWidget);
+    expect(find.textContaining('经过你确认才会保存'), findsOneWidget);
 
     // 点中已经生效的那一项不重复查询，面板照常收起。
     await selectOption(tester, '全部记忆');

@@ -6,7 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/learning_service.dart';
 import 'package:zhixin/application/plan_service.dart';
+import 'package:zhixin/data/repository/link_repository.dart' as links;
+import 'package:zhixin/domain/models/material.dart' show MaterialSourceKind;
 import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/ui/features/materials_page.dart';
 import 'package:zhixin/ui/features/plan_actions.dart';
 import 'package:zhixin/ui/features/plan_entry.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
@@ -83,6 +86,109 @@ void main() {
     await settlePlan(tester);
     expect(find.text('未找到该待办，可能已被删除。'), findsOneWidget);
     expect(find.text('编辑待办'), findsNothing, reason: '找不到时不开操作面板');
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('目标还未同步的待办保留关联，不能用录题替换', (tester) async {
+    await openScope(tester);
+    final id = (await tester.runAsync(
+      () => scope!.testing.tasks.createItem(
+        title: '待同步题目',
+        questionId: 'not-yet-synced',
+      ),
+    ))!;
+    await pushHost(tester, {'查看': (context) => openPlanDetail(context, id)});
+    await tester.tap(find.text('查看'));
+    await settlePlan(tester);
+    expect(find.text('关联内容暂时无法打开'), findsOneWidget);
+    expect(find.text('贴一道题'), findsNothing);
+    expect(find.text('回到原题'), findsNothing);
+    expect(find.text('完成待办'), findsOneWidget);
+  });
+
+  testWidgets('待办关联的多道题和材料可以分别打开，取消选择或原记录变化不会打开别项', (tester) async {
+    await openScope(tester);
+    final seed = (await tester.runAsync(() async {
+      final data = scope!.testing;
+      final q1 = await data.questions.create(stem: '试求两个条件的交集');
+      final q2 = await data.questions.create(title: '计算条件概率', stem: '试求指定的概率');
+      final material = await data.materials.create(
+        title: '条件概率讲义',
+        kind: MaterialSourceKind.docx,
+        totalPages: 2,
+      );
+      await data.materials.addPage(
+        materialId: material,
+        pageNo: 1,
+        content: '第一页',
+      );
+      final page = await data.materials.addPage(
+        materialId: material,
+        pageNo: 2,
+        content: '计算的条件',
+      );
+      final id = await data.tasks.createItem(title: '核对原文', questionId: q1);
+      await scope!.study.plan.transactions.run((txn) async {
+        await links.putLink(txn, 'about', 'plan_item', id, 'question', q2);
+        await links.putLink(
+          txn,
+          'about',
+          'plan_item',
+          id,
+          'material_page',
+          page,
+        );
+      });
+      return (id: id, q2: q2, material: material);
+    }))!;
+    final linked = (await readItem(tester, seed.id))!;
+    await pushHost(tester, {'查看': (context) => openPlanItem(context, linked)});
+    Future<void> choose() async {
+      await tester.tap(find.text('查看'));
+      await settlePlan(tester);
+      expect(find.text('试求两个条件的交集'), findsOneWidget);
+      expect(find.text('计算条件概率'), findsOneWidget);
+      expect(find.text('条件概率讲义'), findsOneWidget);
+      expect(find.text('材料 · 第 2 个片段'), findsOneWidget);
+    }
+
+    await choose();
+    navigator.currentState!.pop();
+    await settlePlan(tester);
+    expect(find.byType(LearningPage), findsNothing);
+    await choose();
+    await tester.tap(find.text('计算条件概率'));
+    await settlePlan(tester);
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).questionId,
+      seed.q2,
+    );
+    navigator.currentState!.pop();
+    await settlePlan(tester);
+    await choose();
+    await tester.tap(find.text('条件概率讲义'));
+    await settlePlan(tester);
+    expect(
+      tester
+          .widget<MaterialDetailPage>(find.byType(MaterialDetailPage))
+          .materialId,
+      seed.material,
+    );
+    expect(
+      tester
+          .widget<MaterialDetailPage>(find.byType(MaterialDetailPage))
+          .pageFrom,
+      2,
+    );
+    navigator.currentState!.pop();
+    await settlePlan(tester);
+    await choose();
+    await tester.runAsync(() => scope!.testing.tasks.deleteItem(seed.id));
+    await tester.tap(find.text('计算条件概率'));
+    await settlePlan(tester);
+    expect(find.byType(LearningPage), findsNothing);
+    expect(find.byType(MaterialDetailPage), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });

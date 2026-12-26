@@ -119,9 +119,8 @@ class MaterialProgressRow extends StatelessWidget {
     final read = material.lastReadPage;
     // 还没有任何一页时不写“第 1 / 0 页”，也不画进度线，只说明还没有原文。
     final empty = total <= 0;
-    // 单页材料（如单页笔记）默认已停在第 1 页，不再画占满整行的进度线。
-    final showProgress = total > 1;
-    final ratio = empty ? 0.0 : (read / total).clamp(0.0, 1.0);
+    // 第 1 页也是新材料的默认位置。无法区分时只说明总页数，不推断阅读进度。
+    final showProgress = read > 1 && read <= total;
     final tags = libraryTags(material.tagNames);
     final meta = [
       material.kindLabel,
@@ -133,9 +132,11 @@ class MaterialProgressRow extends StatelessWidget {
         : TextSpan(
             style: muted,
             children: [
-              const TextSpan(text: '第 '),
-              TextSpan(text: '${read.clamp(1, total)}', style: figureStyle),
-              TextSpan(text: ' / $total', style: figureStyle),
+              if (showProgress) ...[
+                const TextSpan(text: '第 '),
+                TextSpan(text: '$read / ', style: figureStyle),
+              ],
+              TextSpan(text: '$total', style: figureStyle),
               TextSpan(text: ' $unit'),
             ],
           );
@@ -201,7 +202,7 @@ class MaterialProgressRow extends StatelessWidget {
             ),
           if (showProgress) ...[
             SizedBox(height: theme.space.sm),
-            _ProgressLine(value: ratio),
+            _ProgressLine(value: read / total),
           ],
         ],
       ),
@@ -209,7 +210,7 @@ class MaterialProgressRow extends StatelessWidget {
   }
 }
 
-/// 一条细进度线，使用主题色表示已读部分。
+/// 一条细进度线，使用主题色表示上次所在的页码。
 class _ProgressLine extends StatelessWidget {
   const _ProgressLine({required this.value});
 

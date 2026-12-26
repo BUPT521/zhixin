@@ -135,7 +135,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('预读之后直接看到的讲义'), findsOneWidget);
-    expect(find.text('第 1 / 5 页'), findsOneWidget);
+    expect(find.text('5 页'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

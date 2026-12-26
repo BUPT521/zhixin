@@ -92,14 +92,22 @@ void main() {
     );
   });
 
-  test('桌面计数只合并同一道到期题的一项待办，其他待办与首屏一致', () async {
+  test('桌面保留同题的多条个人待办，关联的到期题不再另作复习建议', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     final now = DateTime.utc(2026, 11, 10, 9);
     final activity = NowActivity(
       todoItems: const [
-        PlanItem(id: 'a', title: '重做', questionId: 'q'),
-        PlanItem(id: 'b', title: '整理思路', questionId: 'q'),
+        PlanItem(
+          id: 'a',
+          title: '重做',
+          targets: [PlanTarget.question('q', '题目')],
+        ),
+        PlanItem(
+          id: 'b',
+          title: '整理思路',
+          targets: [PlanTarget.question('q', '题目')],
+        ),
         PlanItem(id: 'c', title: '阅读讲义'),
       ],
       dueQuestions: [Question(id: 'q', nextReviewAt: now)],
@@ -112,13 +120,9 @@ void main() {
     );
 
     final counts = await service.watchDesk().first;
-    expect(counts.dueAt, [now]);
+    expect(counts.dueAt, isEmpty);
     expect(counts.todo, 3);
-    expect(counts.linkedDueAt, [now]);
-    expect(
-      counts.todo - counts.linkedDueAt.length + counts.dueAt.length,
-      activity.todoRows.length,
-    );
+    expect(counts.todo + counts.dueAt.length, activity.todoRows.length);
   });
 
   test('订阅中的首页摘要在写入之后重读一次', () async {

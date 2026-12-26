@@ -701,7 +701,7 @@ void main() {
       await finishTransition(tester);
       await pumpUntil(tester, find.text('概率讲义'));
       expect(find.text('Word 文档'), findsOneWidget);
-      expect(find.text('第 1 / 2 个片段'), findsOneWidget);
+      expect(find.text('2 个片段'), findsOneWidget);
 
       await tester.tap(find.byType(ZhixinRowMenuButton).first);
       await finishTransition(tester);
@@ -782,7 +782,17 @@ void main() {
           scaffold: true,
         ),
       );
-      expect(find.text('第 1 / 1 页'), findsOneWidget);
+      expect(find.text('1 页'), findsOneWidget);
+      expect(find.byType(FractionallySizedBox), findsNothing);
+
+      await tester.pumpWidget(
+        pageHost(
+          MaterialProgressRow(material: sample(totalPages: 120), onTap: _noop),
+          scaffold: true,
+        ),
+      );
+      expect(find.text('120 页'), findsOneWidget);
+      expect(find.textContaining('第 1 /'), findsNothing);
       expect(find.byType(FractionallySizedBox), findsNothing);
 
       await tester.pumpWidget(
@@ -790,7 +800,7 @@ void main() {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: MaterialProgressRow(
-              material: sample(lastReadPage: 1, totalPages: 120),
+              material: sample(lastReadPage: 2, totalPages: 240),
               onTap: _noop,
             ),
           ),
