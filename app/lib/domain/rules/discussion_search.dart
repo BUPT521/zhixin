@@ -1,4 +1,5 @@
 import '../models/chat_message.dart';
+import 'search_terms.dart' show literalMatchIndex;
 
 /// 讨论内查找：一条消息算一处命中。
 ///
@@ -7,14 +8,17 @@ import '../models/chat_message.dart';
 /// 已经保存的消息，不读网络、不写库，也不改消息顺序与已读状态。
 List<ChatMessage> searchDiscussionMessages(
   Iterable<ChatMessage> messages,
-  String query,
-) {
+  String query, {
+  bool requireBoundary = false,
+}) {
   final needle = query.trim().toLowerCase();
   if (needle.isEmpty) return const [];
   return [
     for (final message in messages)
       if (_searchable(message) &&
-          message.content.toLowerCase().contains(needle))
+          (requireBoundary
+              ? literalMatchIndex(message.content, needle) >= 0
+              : message.content.toLowerCase().contains(needle)))
         message,
   ];
 }

@@ -79,6 +79,7 @@ void main() {
       tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
       target.conversationId,
     );
+    expect(find.byKey(const ValueKey('discussion-search-bar')), findsNothing);
     await preview(tester, 'recall-context');
     await tester.binding.handlePopRoute();
     await settle(tester);
@@ -101,6 +102,118 @@ void main() {
     await settle(tester);
     expect(find.text(later), findsNothing);
     expect(tester.widget<EditableText>(field('all')).controller.text, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('同一讨论多处原文命中时先回到所点的一句，按消息切换且不弹键盘', (tester) async {
+    await openApp(tester);
+    const original = '例 3-2 的样本空间已经变了。';
+    const reply = '例 3-2 先限定在事件 B 中。';
+    final pair = (await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final id = await repo.create();
+      final first = await repo.append(
+        id,
+        role: MessageRole.user,
+        content: original,
+      );
+      for (var n = 0; n < 52; n++) {
+        await repo.append(
+          id,
+          role: MessageRole.user,
+          content: '接着看例 3-20 的条件 $n。',
+        );
+      }
+      final last = await repo.append(
+        id,
+        role: MessageRole.assistant,
+        content: reply,
+      );
+      return (first: first, last: last);
+    }))!;
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    await submit(tester, 'all', '例 3-2');
+    final excerpt = find.byWidgetPredicate(
+      (w) =>
+          w is Text &&
+          [original, reply].contains(w.data ?? w.textSpan?.toPlainText()),
+    );
+    await waitFor(tester, excerpt);
+    expect(excerpt, findsOneWidget);
+    final firstShown = find.text(original).evaluate().isNotEmpty;
+    final anchor = firstShown ? pair.first : pair.last;
+    final other = firstShown ? pair.last : pair.first;
+    Finder highlighted(ChatMessage message) => find.byWidgetPredicate(
+      (w) =>
+          w is DiscussionMessage && w.highlighted && w.message.id == message.id,
+    );
+    await tester.tap(excerpt);
+    await waitFor(tester, highlighted(anchor));
+    await settle(tester);
+    expect(find.textContaining('共 2 处'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(field('discussion')).focusNode.hasFocus,
+      isFalse,
+    );
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(tester.getCenter(highlighted(anchor)).dy, inInclusiveRange(60, 760));
+    await tester.tap(find.byKey(const ValueKey('discussion-search-next')));
+    await waitFor(tester, highlighted(other));
+    await settle(tester);
+    expect(tester.getCenter(highlighted(other)).dy, inInclusiveRange(60, 760));
+    await preview(tester, 'recall-matches');
+    await tester.tap(find.byKey(const ValueKey('discussion-search-close')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('discussion-search-bar')), findsNothing);
+    expect(highlighted(other), findsOneWidget);
+    expect(tester.getCenter(highlighted(other)).dy, inInclusiveRange(60, 760));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(tester.widget<EditableText>(field('all')).controller.text, '例 3-2');
+    expect(scope!.broughtSources.identities, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('回看时同步删除原话，命中数和原文一起更新', (tester) async {
+    await openApp(tester);
+    final removed = (await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final id = await repo.create();
+      final first = await repo.append(
+        id,
+        role: MessageRole.user,
+        content: '分母只剩下红球。',
+      );
+      await repo.append(
+        id,
+        role: MessageRole.assistant,
+        content: '分母取符合条件的总数。',
+      );
+      return first;
+    }))!;
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    await submit(tester, 'all', '分母');
+    final quote = find.byWidgetPredicate(
+      (w) =>
+          w is Text &&
+          [
+            '分母只剩下红球。',
+            '分母取符合条件的总数。',
+          ].contains(w.data ?? w.textSpan?.toPlainText()),
+    );
+    await waitFor(tester, quote);
+    await tester.tap(quote);
+    await waitFor(tester, find.byType(DiscussionPage));
+    await waitFor(tester, find.textContaining('共 2 处'));
+    await tester.runAsync(
+      () => scope!.testing.conversations.deleteMessage(removed.id),
+    );
+    await waitFor(tester, find.textContaining('共 1 处'));
+    await settle(tester);
+    expect(find.textContaining('只剩下红球', findRichText: true), findsNothing);
+    expect(find.textContaining('取符合条件的总数', findRichText: true), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -167,6 +280,55 @@ void main() {
     );
     expect(target, findsOneWidget);
     expect(tester.getCenter(target).dy, inInclusiveRange(60, 730));
+  });
+
+  testWidgets('点开前同步删去另一条命中，仅定位仍在的原话并收起查找', (tester) async {
+    await openApp(tester);
+    const first = '对称性是从哪里来的？';
+    const second = '对称性来自交换条件。';
+    final pair = (await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final id = await repo.create();
+      final a = await repo.append(id, role: MessageRole.user, content: first);
+      final b = await repo.append(
+        id,
+        role: MessageRole.assistant,
+        content: second,
+      );
+      return (a: a, b: b);
+    }))!;
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    await submit(tester, 'all', '对称性');
+    final quote = find.byWidgetPredicate(
+      (w) =>
+          w is Text &&
+          [first, second].contains(w.data ?? w.textSpan?.toPlainText()),
+    );
+    await waitFor(tester, quote);
+    final aShown = find.text(first).evaluate().isNotEmpty;
+    final kept = aShown ? pair.a : pair.b;
+    final gone = aShown ? pair.b : pair.a;
+    await tester.runAsync(
+      () => scope!.testing.conversations.deleteMessage(gone.id),
+    );
+    await tester.tap(quote);
+    await waitFor(tester, find.byType(DiscussionPage));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('discussion-search-bar')), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is DiscussionMessage && w.highlighted && w.message.id == kept.id,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(aShown ? second : first, findRichText: true),
+      findsNothing,
+    );
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('原话在查找后已删除时，不会定位到别人的解释或另一条消息', (tester) async {

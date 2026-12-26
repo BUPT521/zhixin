@@ -124,6 +124,7 @@ class DiscussionController extends ChangeNotifier {
   List<ChatMessage> _olderMessages = const [];
   List<ChatMessage> _draftMessages = const [];
   String? _initialMessageId;
+  String? _initialSearchQuery;
 
   bool _readFailed = false;
   bool _loadingOlder = false;
@@ -278,6 +279,7 @@ class DiscussionController extends ChangeNotifier {
     BuildContext context, {
     required String? conversationId,
     String? initialMessageId,
+    String? initialSearchQuery,
     required String initialText,
     String? initialDocumentId,
     required List<XFile> initialImages,
@@ -302,6 +304,7 @@ class DiscussionController extends ChangeNotifier {
     _context = context;
     _conversationId = conversationId;
     _initialMessageId = initialMessageId;
+    _initialSearchQuery = initialMessageId == null ? null : initialSearchQuery;
     _materialId = initialMaterialId ?? _materialId;
     _pageNo = initialPageNo ?? _pageNo;
 
@@ -357,6 +360,7 @@ class DiscussionController extends ChangeNotifier {
       id,
       olderMessages: _olderMessages,
       throughMessageId: _initialMessageId,
+      searchHistory: _initialSearchQuery != null,
     );
   }
 
@@ -458,11 +462,20 @@ class DiscussionController extends ChangeNotifier {
     final latestId = view.messages.lastOrNull?.id;
     if (firstResult && _initialMessageId != null) {
       if (current != null && ids.contains(_initialMessageId)) {
+        if (_initialSearchQuery case final query?) {
+          search.openAt(view.messages, query, _initialMessageId!);
+          if (!search.open) _resumePagedHistory();
+        }
         onRevealSearchHit();
       } else {
         _initialMessageId = null;
+        _resumePagedHistory();
         showResult(current == null ? '这条讨论已删除' : '没有找到原消息，已打开这条讨论');
       }
+      return;
+    }
+    if (_initialSearchQuery != null && search.open) {
+      search.refresh(current == null ? const [] : view.messages);
       return;
     }
     if ((firstResult && currentScrollOffset() > 0.5) ||
@@ -507,10 +520,28 @@ class DiscussionController extends ChangeNotifier {
     search.openBar(older: _olderMessages, offset: currentScrollOffset());
   }
 
+  // 查找期间订阅整条讨论。关掉查找或打开时已不足两处命中，就恢复分页读取。
+  void _resumePagedHistory() {
+    if (_initialSearchQuery == null) return;
+    _initialSearchQuery = null;
+    final context = _context;
+    if (context != null && context.mounted) {
+      _setStream(_createStream(context));
+    }
+  }
+
   void closeSearch() {
     if (!search.open) return;
+    final anchor = search.highlightedId;
     final restore = search.close();
     _olderMessages = restore.older;
+    if (_initialSearchQuery != null) {
+      _initialMessageId = anchor ?? _initialMessageId;
+      _resumePagedHistory();
+      _notify();
+      onRevealSearchHit();
+      return;
+    }
     _notify();
     onJumpToOffset(restore.offset);
   }

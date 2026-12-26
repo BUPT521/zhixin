@@ -222,12 +222,14 @@ class DiscussionService {
     String id, {
     List<ChatMessage> olderMessages = const [],
     String? throughMessageId,
+    bool searchHistory = false,
   }) => runtime.watch(
     tables: ScreenTables.conversation,
     read: () => conversationView(
       id,
       olderMessages: olderMessages,
       throughMessageId: throughMessageId,
+      searchHistory: searchHistory,
     ),
   );
 
@@ -235,12 +237,17 @@ class DiscussionService {
     String id, {
     List<ChatMessage> olderMessages = const [],
     String? throughMessageId,
+    bool searchHistory = false,
   }) async {
     final questionsRepo = questions;
     final (record, goals, page, linkedQuestions) = await (
       conversations.byId(id),
       tasks.activeGoals(),
-      conversations.historyPage(id, throughMessageId: throughMessageId),
+      // 只有从全库进入多处匹配时才读取完整讨论。每次同步用同一份正文更新位置与计数。
+      searchHistory
+          ? messagesForSearch(id)
+                .then((messages) => (messages: messages, hasOlder: false))
+          : conversations.historyPage(id, throughMessageId: throughMessageId),
       questionsRepo == null
           ? Future<List<Question>>.value(const <Question>[])
           : questionsRepo.ofConversation(id),

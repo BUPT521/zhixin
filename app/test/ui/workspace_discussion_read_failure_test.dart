@@ -36,6 +36,7 @@ class _FlakyWatchDiscussion extends DiscussionService {
     String id, {
     List<ChatMessage> olderMessages = const [],
     String? throughMessageId,
+    bool searchHistory = false,
   }) {
     watches++;
     if (watches == 1) {
@@ -45,6 +46,7 @@ class _FlakyWatchDiscussion extends DiscussionService {
       id,
       olderMessages: olderMessages,
       throughMessageId: throughMessageId,
+      searchHistory: searchHistory,
     );
   }
 }

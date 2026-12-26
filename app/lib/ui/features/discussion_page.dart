@@ -12,6 +12,7 @@ class DiscussionPage extends StatelessWidget {
     super.key,
     this.conversationId,
     this.initialMessageId,
+    this.initialSearchQuery,
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
@@ -25,6 +26,7 @@ class DiscussionPage extends StatelessWidget {
 
   final String? conversationId;
   final String? initialMessageId;
+  final String? initialSearchQuery;
   final String? planItemId;
   final bool startNew;
 
@@ -47,6 +49,7 @@ class DiscussionPage extends StatelessWidget {
     return DiscussionChat(
       conversationId: conversationId,
       initialMessageId: initialMessageId,
+      initialSearchQuery: initialSearchQuery,
       planItemId: planItemId,
       startNew: startNew,
       initialText: initialText,

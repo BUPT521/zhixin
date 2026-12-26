@@ -155,7 +155,10 @@ class SearchService {
           kind == RecordSearchKind.discussion
           ? values.where((hit) => hit.kind == EvidenceKind.message)
           : values;
-      final entries = _entries(selected(hits));
+      final entries = _entries(
+        selected(hits),
+        detectRepeatedMessage: kind == RecordSearchKind.discussion,
+      );
       final fused = semanticHits.isEmpty
           ? entries
           : fuseSearch(entries, selected(semanticHits).toList());
@@ -262,7 +265,10 @@ class SearchService {
   }
 
   /// 按学习记录去重：同一条记录的题目、消息与作答只占一个位置。
-  static List<SearchEntry> _entries(Iterable<EvidenceHit> hits) {
+  static List<SearchEntry> _entries(
+    Iterable<EvidenceHit> hits, {
+    bool detectRepeatedMessage = false,
+  }) {
     final index = <String, SearchEntry>{};
     final order = <String>[];
     for (final hit in hits) {
@@ -279,6 +285,14 @@ class SearchService {
       }
       if (hit.kind == EvidenceKind.message &&
           entry.hits.any((item) => item.kind == EvidenceKind.message)) {
+        // 讨论仍只占一行。第二条逐字命中只用来判断是否有必要显示上一处和下一处。
+        if (detectRepeatedMessage &&
+            entry.hits.length == 1 &&
+            hit.literal &&
+            entry.hits.first.literal &&
+            hit.location.messageId != entry.hits.first.location.messageId) {
+          entry.hits.add(hit);
+        }
         continue;
       }
       entry.hits.add(hit);

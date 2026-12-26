@@ -37,7 +37,7 @@ class SearchPage extends StatefulWidget {
   final Tag? initialGoal;
   final Future<void> Function(String) onOpenLearning;
   final Future<void> Function(String) onOpenDiscussion;
-  final Future<void> Function(String, String)? onOpenMessage;
+  final Future<void> Function(String, String, String?)? onOpenMessage;
   final Future<void> Function(String) onOpenFreshAttempt;
   @override
   State<SearchPage> createState() => _SearchPageState();

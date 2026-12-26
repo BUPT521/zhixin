@@ -46,6 +46,7 @@ class DiscussionChat extends StatefulWidget {
     super.key,
     this.conversationId,
     this.initialMessageId,
+    this.initialSearchQuery,
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
@@ -59,6 +60,7 @@ class DiscussionChat extends StatefulWidget {
 
   final String? conversationId;
   final String? initialMessageId;
+  final String? initialSearchQuery;
   final String? planItemId;
   final bool startNew;
 
@@ -126,6 +128,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       context,
       conversationId: widget.conversationId,
       initialMessageId: widget.initialMessageId,
+      initialSearchQuery: widget.initialSearchQuery,
       initialText: widget.initialText,
       initialDocumentId: widget.initialDocumentId,
       initialImages: widget.initialImages,

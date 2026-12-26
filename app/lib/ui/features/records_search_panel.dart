@@ -78,7 +78,11 @@ class RecordsSearchPanel extends StatefulWidget {
 
   final Future<void> Function(String questionId) onOpenLearning;
   final Future<void> Function(String conversationId) onOpenDiscussion;
-  final Future<void> Function(String conversationId, String messageId)?
+  final Future<void> Function(
+    String conversationId,
+    String messageId,
+    String? query,
+  )?
   onOpenMessage;
 
   /// 已提交且没有草稿时开始一次新作答，未提供回调时不显示重做。
@@ -1021,7 +1025,13 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       final messageId = message?.location.messageId;
       final openMessage = widget.onOpenMessage;
       if (messageId != null && openMessage != null) {
-        await openMessage(conversationId, messageId);
+        // 只有同一讨论里确实有多条逐字命中时才展开查找。标题和近义片段仍可直接阅读。
+        final multiple =
+            entry.hits
+                .where((hit) => hit.literal && hit.kind == EvidenceKind.message)
+                .length >
+            1;
+        await openMessage(conversationId, messageId, multiple ? query : null);
       } else {
         await widget.onOpenDiscussion(conversationId);
       }

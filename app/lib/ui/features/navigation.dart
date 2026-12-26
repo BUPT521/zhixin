@@ -192,12 +192,14 @@ Future<void> openDiscussion(
   String conversationId, {
   String? planItemId,
   String? initialMessageId,
+  String? initialSearchQuery,
 }) => _pushConversation(
   context,
   (_) => DiscussionPage(
     conversationId: conversationId,
     planItemId: planItemId,
     initialMessageId: initialMessageId,
+    initialSearchQuery: initialSearchQuery,
   ),
 );
 
@@ -381,8 +383,12 @@ Future<void> openSearchPage(
     initialGoal: initialGoal,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
-    onOpenMessage: (id, messageId) =>
-        openDiscussion(route, id, initialMessageId: messageId),
+    onOpenMessage: (id, messageId, query) => openDiscussion(
+      route,
+      id,
+      initialMessageId: messageId,
+      initialSearchQuery: query,
+    ),
     onOpenFreshAttempt:
         onOpenFreshAttempt ?? (id) => openFreshAttempt(route, id),
   ),

@@ -49,6 +49,7 @@ class DiscussionSearch {
   /// 每次查询换一个编号，晚到的旧结果直接丢弃。
   final RequestGate _requests = RequestGate();
   String _lastText = '';
+  bool _requireBoundary = false;
   (String, Future<List<ChatMessage>>)? _pendingRead;
 
   bool open = false;
@@ -70,6 +71,49 @@ class DiscussionSearch {
   /// 查找命中的当前一条；查找关闭或没有命中时为空。
   String? get highlightedId =>
       !open || index < 0 || index >= hits.length ? null : hits[index].id;
+
+  /// 从学习库点开原话时，沿用查找词和被点中的消息，保留键盘收起的状态。
+  /// 读取期间可能发生同步或删除，若只剩一处原话，直接定位即可。
+  void openAt(List<ChatMessage> messages, String query, String messageId) {
+    if (open) return;
+    final matches = searchDiscussionMessages(
+      messages,
+      query,
+      requireBoundary: true,
+    );
+    final selected = matches.indexWhere((message) => message.id == messageId);
+    if (selected < 0 || matches.length < 2) return;
+    _clearHits();
+    input.text = query;
+    _lastText = query;
+    _requireBoundary = true;
+    allMessages = messages;
+    hits = matches;
+    index = selected;
+    ready = true;
+    open = true;
+    onChanged();
+  }
+
+  /// 用户没有切换位置时，新到的消息不应改变他正在读的那一句。
+  void refresh(List<ChatMessage> messages) {
+    if (!open || !ready) return;
+    final selected = highlightedId;
+    allMessages = messages;
+    hits = searchDiscussionMessages(
+      messages,
+      input.text,
+      requireBoundary: _requireBoundary,
+    );
+    index = hits.indexWhere((message) => message.id == selected);
+    if (index < 0 && hits.isNotEmpty) index = 0;
+    onChanged();
+    if (selected != null &&
+        highlightedId != null &&
+        selected != highlightedId) {
+      onReveal();
+    }
+  }
 
   /// 打开查找条：记下当前列表与滚动位置，关闭时原样恢复。
   void openBar({required List<ChatMessage> older, required double offset}) {
@@ -101,6 +145,7 @@ class DiscussionSearch {
 
   void _clearHits() {
     _lastText = '';
+    _requireBoundary = false;
     _pendingRead = null;
     loading = false;
     ready = false;
@@ -114,6 +159,7 @@ class DiscussionSearch {
     // 编辑器移动光标、调整选区也会通知，保留用户当前选中的命中。
     if (!open || input.text == _lastText) return;
     _lastText = input.text;
+    _requireBoundary = false;
     run(input.text);
   }
 
@@ -179,7 +225,11 @@ class DiscussionSearch {
   }
 
   void _apply(String query) {
-    final result = searchDiscussionMessages(allMessages, query);
+    final result = searchDiscussionMessages(
+      allMessages,
+      query,
+      requireBoundary: _requireBoundary,
+    );
     if (!isMounted()) return;
     hits = result;
     index = result.isEmpty ? -1 : 0;
