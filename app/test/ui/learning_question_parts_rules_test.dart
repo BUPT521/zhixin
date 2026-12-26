@@ -75,9 +75,9 @@ void main() {
     expect(const AnswerDraft(images: ['a']), const AnswerDraft(images: ['a']));
   });
 
-  test('按模型结论预选对错，只有正确与有误两种结论会替用户预选', () {
+  test('只有模型判为正确时预选做对了，其余结论由用户判定', () {
     expect(initialVerdict(AttemptModelResult.correct), isTrue);
-    expect(initialVerdict(AttemptModelResult.wrong), isFalse);
+    expect(initialVerdict(AttemptModelResult.wrong), isNull);
     expect(initialVerdict(AttemptModelResult.partial), isNull);
     expect(initialVerdict(AttemptModelResult.uncertain), isNull);
     expect(initialVerdict(AttemptModelResult.unknown), isNull);

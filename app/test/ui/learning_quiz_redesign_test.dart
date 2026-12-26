@@ -588,7 +588,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('模型判有误时预选做错了，直接确认按做错结算', (tester) async {
+  testWidgets('模型判有误时不预选对错，直接确认保留原掌握度与间隔', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     final server = FakeServer();
     final ai = _QuizAi((context, call) {
@@ -616,7 +616,11 @@ void main() {
     );
     await loginForModel(tester);
     final questionId = (await tester.runAsync(
-      () => scope!.chat.learning.capture(stem: '移项符号'),
+      () => scope!.testing.questions.create(
+        stem: '移项符号',
+        mastery: QuestionMastery.basic,
+        intervalDays: 4,
+      ),
     ))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
@@ -631,7 +635,7 @@ void main() {
     expect(find.text('第二步移项'), findsOneWidget);
     expect(find.text('移项之后符号应当相反。'), findsOneWidget);
     expect(find.text('没有发现错误'), findsNothing);
-    // 预选“做错了”：不再点判定直接确认，也按做错结算并降为未掌握、次日复习。
+    expect(find.text('批改结果「有误」，请手动选择对错，或直接确认按未判定记录。'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
     await settle(tester);
@@ -639,15 +643,15 @@ void main() {
       () => scope!.testing.attempts.forQuestion(questionId),
     ))!.single;
     expect(attempt.submitted, isTrue);
-    expect(attempt.isCorrect, isFalse);
+    expect(attempt.isCorrect, isNull);
     expect(attempt.modelResult, AttemptModelResult.wrong);
     final question = (await tester.runAsync(
       () => scope!.testing.questions.byId(questionId),
     ))!;
-    expect(question.mastery, QuestionMastery.unmastered);
-    expect(question.intervalDays, 1);
-    expect(question.nextReviewAt, now.add(const Duration(days: 1)));
-    expect(find.textContaining('（1 天后）'), findsOneWidget);
+    expect(question.mastery, QuestionMastery.basic);
+    expect(question.intervalDays, 4);
+    expect(question.nextReviewAt, now.add(const Duration(days: 4)));
+    expect(find.textContaining('（4 天后）'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -233,7 +233,8 @@ class AttemptRepository {
     final current = await txn.executor.selectGenerated(
       (db) => db.attemptById(attemptId).getSingleOrNull(),
     );
-    final change = AttemptGrading(
+    // 重批会替换整份模型结论。未返回的错点、行号和建议不能沿用上一轮。
+    final grading = AttemptGrading(
       result: result,
       basis: modelBasis?.trim().isEmpty ?? true ? null : modelBasis!.trim(),
       firstErrorPoint: firstErrorPoint?.trim().isEmpty ?? true
@@ -247,10 +248,8 @@ class AttemptRepository {
       ],
       model: model,
       gradedAt: txn.now.toUtc(),
+      extra: AttemptGrading.decode(current?.gradingJson)?.extra ?? const {},
     );
-    final grading =
-        (AttemptGrading.decode(current?.gradingJson) ?? const AttemptGrading())
-            .merge(change);
     await txn.writeSynced(
       'attempt',
       attemptId,

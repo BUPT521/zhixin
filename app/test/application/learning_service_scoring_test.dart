@@ -5,6 +5,8 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/learning_service.dart';
+import 'package:zhixin/application/undo_service.dart';
+import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
@@ -13,9 +15,11 @@ import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/result.dart';
+import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/domain/rules/notices.dart';
 
 import '../support/service_runtime.dart';
@@ -116,6 +120,120 @@ Future<Map<String, Object?>> _receipt(TestRig rig, String id) async =>
     )).single;
 
 void main() {
+  test('同一次作答重批为正确后清除旧错点和建议，撤销重批恢复原判', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final learning = rig.learning;
+    final question = await learning.capture(stem: '求 1 + 1');
+    final draft = await learning.openAttempt(question);
+    await learning.saveDraft(attemptId: draft.id, draftText: '相加\n2');
+    await rig.db.db.execute(
+      'UPDATE attempt SET grading_json = ? WHERE id = ?',
+      ['{"extension":42}', draft.id],
+    );
+    rig.ai.reply = BuddyReply(
+      text: '第二行有误。',
+      gradeResult: GradeAttemptDraft(
+        attemptId: draft.id,
+        modelResult: AttemptModelResult.wrong,
+        modelBasis: '加法结果错误',
+        firstErrorPoint: '相加',
+        errorLine: 2,
+        suggestedMastery: QuestionMastery.unmastered,
+        suggestedTags: const ['加法'],
+      ),
+    );
+    await learning.help(questionId: question, mode: BuddyMode.grade);
+    final original = await learning.loadQuestion(question);
+    expect(original.tagProposals.single.tags, ['加法']);
+    rig.ai.reply = BuddyReply(
+      text: '重新核对后答案正确。',
+      gradeResult: GradeAttemptDraft(
+        attemptId: draft.id,
+        modelResult: AttemptModelResult.correct,
+      ),
+    );
+    await learning.help(questionId: question, mode: BuddyMode.grade);
+    final retried = await learning.loadQuestion(question);
+    final latest = retried.openAttempt!;
+    expect(latest.modelResult, AttemptModelResult.correct);
+    expect(latest.isCorrect, isNull);
+    expect(latest.errorLine, isNull);
+    expect(latest.firstErrorPoint, isNull);
+    expect(latest.modelBasis, isNull);
+    expect(latest.grading!.suggestedMastery, isNull);
+    expect(latest.grading!.suggestedTags, isEmpty);
+    expect(latest.grading!.extra, {'extension': 42});
+    expect(retried.tagProposals, isEmpty);
+
+    final undo = UndoService(
+      receipts: learning.receipts,
+      transactions: rig.db.transactions,
+    );
+    await undo.undoReceipt(
+      retried.recentMessages.last.payload!.operations.single.receiptId,
+    );
+    final restored = await learning.loadQuestion(question);
+    expect(
+      restored.openAttempt!.grading!.toJson(),
+      original.openAttempt!.grading!.toJson(),
+    );
+    expect(restored.tagProposals.single.tags, ['加法']);
+  });
+
+  test('建议标签只接受本题当前提案，撤销后可重新决定，忽略后不能再次采用', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final learning = rig.learning;
+    final question = await learning.capture(stem: '求 2 的平方');
+    final other = await learning.capture(stem: '求极限');
+    final draft = await learning.openAttempt(question);
+    rig.ai.reply = BuddyReply(
+      text: '结果正确。',
+      gradeResult: GradeAttemptDraft(
+        attemptId: draft.id,
+        modelResult: AttemptModelResult.correct,
+        suggestedTags: const ['乘方'],
+      ),
+    );
+    await learning.help(questionId: question, mode: BuddyMode.grade);
+    final card = (await learning.loadQuestion(question)).tagProposals.single;
+    Future<WriteResult> accept(String id, {List<String>? tags}) =>
+        learning.acceptSuggestedTags(
+          questionId: id,
+          messageId: card.messageId,
+          proposalId: card.proposalId,
+          tags: tags ?? card.tags,
+        );
+    Future<void> dismiss() => learning.dismissSuggestedTags(
+      messageId: card.messageId,
+      proposalId: card.proposalId,
+    );
+    final rejected = throwsA(isA<UserFailure>());
+    await expectLater(accept(other), rejected);
+    await expectLater(accept(question, tags: ['旧建议']), rejected);
+    expect((await rig.questions.load(other))!.tagNames, isEmpty);
+    final receipt = (await accept(question)).receiptId!;
+    await expectLater(accept(question), rejected);
+    await expectLater(dismiss(), rejected);
+    final accepted = await learning.loadQuestion(question);
+    expect(accepted.tagProposals.single.receiptId, receipt);
+    expect(accepted.question.tagNames, ['乘方']);
+    final undo = UndoService(
+      receipts: learning.receipts,
+      transactions: rig.db.transactions,
+    );
+    await undo.undoReceipt(receipt);
+    await dismiss();
+    await expectLater(accept(question), rejected);
+    final dismissed = await learning.loadQuestion(question);
+    expect(dismissed.tagProposals, isEmpty);
+    expect(dismissed.question.tagNames, isEmpty);
+    expect((await learning.receipts.active()).map((item) => item.actionKind), [
+      'grade_attempt',
+    ]);
+  });
+
   test('提交作答按答错、未判定与手动掌握度分别推进调度', () async {
     final rig = await _buildRig();
     addTearDown(rig.close);

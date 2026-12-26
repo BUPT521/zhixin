@@ -1259,7 +1259,7 @@ class QuizCorrectionView extends StatefulWidget {
 
   final CorrectionForm form;
 
-  /// 用户选定的对错；为空表示未判定，模型判 partial/uncertain 时也不预选。
+  /// 用户选定的对错；为空表示未判定。
   final bool? verdict;
   final QuestionMastery? manualMastery;
   final MasteryPlan plan;

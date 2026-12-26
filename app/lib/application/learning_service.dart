@@ -119,19 +119,28 @@ class SuggestedTagProposal {
 /// [revertedReceipts] 是已经撤销的回执编号：采用之后又撤销的那一条重新按待
 /// 处理返回，回执过期或被清理过的不在此列，仍按已采用显示。
 ///
-/// 同一条作答重新批改会再写一条同编号的提案；按消息先后只保留最后一条，
-/// 旧的批改卡片不会和新的并排出现。
+/// 重批和撤销批改都会改变作答里的建议。只显示与当前批改一致的最后一条提案。
 List<SuggestedTagProposal> suggestedTagProposals(
   Iterable<ChatMessage> messages, {
+  required Iterable<Attempt> attempts,
   Set<String> revertedReceipts = const {},
 }) {
+  final current = {
+    for (final attempt in attempts) attempt.id: attempt.grading?.suggestedTags,
+  };
   final latest = <String, SuggestedTagProposal>{};
   for (final message in messages) {
     final payload = message.payload;
     if (payload == null) continue;
     for (final proposal in payload.tagProposals) {
       final tags = _proposalTags(proposal.input);
-      if (tags.isEmpty) continue;
+      final saved = current[proposal.id];
+      if (message.attemptId != proposal.id ||
+          tags.isEmpty ||
+          saved == null ||
+          !LearningService._sameTagNames(tags, saved)) {
+        continue;
+      }
       final receiptId = proposal.receiptId;
       latest[proposal.id] = SuggestedTagProposal(
         messageId: message.id,
@@ -299,7 +308,7 @@ class LearningService {
       openAttempt: open,
       recentMessages: threadMessages,
       memoryItems: memoryItems,
-      tagProposals: await _tagProposalsOf(threadMessages),
+      tagProposals: await _tagProposalsOf(threadMessages, recordAttempts),
       originConversationId: origin.conversationId,
       originDeleted: origin.deleted,
       helpThreadId: await conversations.firstHelpThreadId(
@@ -312,6 +321,7 @@ class LearningService {
   /// 批改消息里的建议标签与它们的回执状态；撤销过的采用回退成待处理。
   Future<List<SuggestedTagProposal>> _tagProposalsOf(
     List<ChatMessage> messages,
+    List<Attempt> records,
   ) async {
     final states = await receipts.statesForIds([
       for (final message in messages)
@@ -322,7 +332,11 @@ class LearningService {
       for (final entry in states.entries)
         if (entry.value == ReceiptState.reverted) entry.key,
     };
-    return suggestedTagProposals(messages, revertedReceipts: reverted);
+    return suggestedTagProposals(
+      messages,
+      attempts: records,
+      revertedReceipts: reverted,
+    );
   }
 
   /// 来源讨论只看链接指向的会话里是否真有用户发言；求助线程不算来源。
@@ -1161,6 +1175,32 @@ class LearningService {
     }
   }
 
+  /// 点击后在写事务内重新核对作答、批改与提案状态，避免旧卡片重复写入。
+  Future<(ChatMessagePayload, List<String>)> _pendingTagProposal(
+    WriteTransaction txn,
+    String messageId,
+    String proposalId, {
+    String? questionId,
+  }) async {
+    final attempt = await attempts.byId(proposalId, transaction: txn);
+    if (attempt == null ||
+        (questionId != null && attempt.questionId != questionId)) {
+      throw const UserFailure('找不到这道题对应的作答');
+    }
+    final messages = await conversations.messagesForQuestion(
+      attempt.questionId,
+    );
+    final proposals = await _tagProposalsOf(messages, [attempt]);
+    final current = proposals
+        .where((item) => item.messageId == messageId && item.pending)
+        .firstOrNull;
+    if (current == null) throw const UserFailure('这条建议标签已变更或已处理');
+    return (
+      messages.firstWhere((m) => m.id == messageId).payload!,
+      current.tags,
+    );
+  }
+
   /// 采用批改建议的标签（清单 B21）：把标签加到题目、写一条可撤销回执，并把
   /// 批改消息里的提案标为已采用。
   ///
@@ -1177,19 +1217,13 @@ class LearningService {
       ensureAnswerEpoch(runtime, requestEpoch);
       final question = await questions.byId(questionId, transaction: txn);
       if (question == null) throw const UserFailure('未找到这道题');
-      final message = await conversations.messageById(
+      final (payload, names) = await _pendingTagProposal(
+        txn,
         messageId,
-        transaction: txn,
+        proposalId,
+        questionId: questionId,
       );
-      final payload = message?.payload;
-      if (message == null || payload == null) {
-        throw const UserFailure('这条批改消息已经不在了');
-      }
-      final names = [
-        for (final tag in tags)
-          if (tag.trim().isNotEmpty) tag.trim(),
-      ];
-      if (names.isEmpty) throw const UserFailure('这条建议里没有可采用的标签');
+      if (!_sameTagNames(tags, names)) throw const UserFailure('建议标签已变更，请重新确认');
       final undo = UndoChanges(txn);
       await undo.capture('question', questionId, only: {'updated_at'});
       for (final name in names) {
@@ -1225,15 +1259,14 @@ class LearningService {
     required String messageId,
     required String proposalId,
   }) {
+    final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
-      final message = await conversations.messageById(
+      ensureAnswerEpoch(runtime, requestEpoch);
+      final (payload, _) = await _pendingTagProposal(
+        txn,
         messageId,
-        transaction: txn,
+        proposalId,
       );
-      final payload = message?.payload;
-      if (message == null || payload == null) {
-        throw const UserFailure('这条批改消息已经不在了');
-      }
       final resolved = payload.resolveTagProposal(proposalId, accepted: false);
       if (resolved == null) throw const UserFailure('这条建议标签已经处理过');
       await conversations.updatePayload(

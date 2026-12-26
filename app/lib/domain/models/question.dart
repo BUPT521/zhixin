@@ -149,21 +149,6 @@ class AttemptGrading {
       gradedAt == null &&
       suggestedTags.isEmpty &&
       extra.isEmpty;
-
-  /// 与 [change] 合并，保留本版不认识的键。
-  AttemptGrading merge(AttemptGrading change) => AttemptGrading(
-    result: change.result ?? result,
-    basis: change.basis ?? basis,
-    firstErrorPoint: change.firstErrorPoint ?? firstErrorPoint,
-    errorLine: change.errorLine ?? errorLine,
-    suggestedMastery: change.suggestedMastery ?? suggestedMastery,
-    model: change.model ?? model,
-    gradedAt: change.gradedAt ?? gradedAt,
-    suggestedTags: change.suggestedTags.isEmpty
-        ? suggestedTags
-        : change.suggestedTags,
-    extra: {...extra, ...change.extra},
-  );
 }
 
 /// 题名和正文随同一份 Markdown 同步。只解析有专用前缀和空行的首行，

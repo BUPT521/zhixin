@@ -16,6 +16,7 @@ import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/domain/models/study.dart';
 
@@ -239,22 +240,32 @@ void main() {
     addTearDown(rig.close);
     final learning = rig.learning;
     final questionId = await rig.questions.create(stem: '需要建议标签的题');
-    final conversationId = await rig.conversations.create(title: '批改线程');
+    final attempt = await learning.openAttempt(questionId);
+    const tags = ['甲', '乙', '丙'];
+    await learning.attempts.setModelAssessment(
+      attempt.id,
+      result: AttemptModelResult.correct,
+      suggestedTags: tags,
+    );
+    final conversationId = await rig.conversations.create(
+      title: '批改线程',
+      attemptId: attempt.id,
+    );
     final message = await rig.conversations.append(
       conversationId,
       role: MessageRole.assistant,
       content: '批改结论如下。',
       payload: const ChatMessagePayload().addTagProposal(
-        id: 'proposal-1',
-        tags: ['甲', '乙', '丙'],
+        id: attempt.id,
+        tags: tags,
       ),
     );
 
     final result = await learning.acceptSuggestedTags(
       questionId: questionId,
       messageId: message.id,
-      proposalId: 'proposal-1',
-      tags: const ['甲', '乙', '丙'],
+      proposalId: attempt.id,
+      tags: tags,
     );
     expect(result.receiptId, isNotNull);
     expect(

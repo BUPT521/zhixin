@@ -116,6 +116,11 @@ void main() {
       final attempt = await rig.attempts.ensureOpen(question);
       await rig.attempts.submit(attempt.id, answerText: '作答 $i');
       if (i <= 4) {
+        await rig.attempts.setModelAssessment(
+          attempt.id,
+          result: AttemptModelResult.correct,
+          suggestedTags: ['标签 $i'],
+        );
         final thread = await rig.conversations.create(
           title: '求助 $i',
           attemptId: attempt.id,

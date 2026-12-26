@@ -59,18 +59,9 @@ class AnswerDraft {
 /// 草稿自动保存的状态：没有草稿时为 idle，输入后先 saving，落库后 saved。
 enum DraftSaveStatus { idle, saving, saved, failed }
 
-/// 按批改结论预选这次的对错：correct 做对、wrong 做错。
-///
-/// partial 与 uncertain 没有替用户判对错，unknown 与没有批改时同样不预选，
-/// 界面上两个选项都不亮，用户自己选或直接按未判定确认。
-bool? initialVerdict(AttemptModelResult? result) => switch (result) {
-  AttemptModelResult.correct => true,
-  AttemptModelResult.wrong => false,
-  AttemptModelResult.partial ||
-  AttemptModelResult.uncertain ||
-  AttemptModelResult.unknown ||
-  null => null,
-};
+/// 只有批改正确时预选“做对了”，其余情况由用户选择或按未判定确认。
+bool? initialVerdict(AttemptModelResult? result) =>
+    result == AttemptModelResult.correct ? true : null;
 
 /// 模型结论在界面上的说法：`uncertain` 写“待核实”，其余与模型标签一致。
 String verdictLabel(AttemptModelResult result) => switch (result) {
