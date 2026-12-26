@@ -592,7 +592,7 @@ class _RecordsPageState extends State<RecordsPage>
     }
   }
 
-  /// 从对话页跳到“讨论”“材料”或“题目”：只切页签，常驻内容不重读。
+  /// 切换页签时复用已加载的内容。明确选择导入时，切换后直接显示材料菜单。
   void _onRequestChanged() {
     final request = widget.request.value;
     if (!mounted || request.sequence == _seenRequest) return;
@@ -605,7 +605,9 @@ class _RecordsPageState extends State<RecordsPage>
     });
     if (request.openCreate) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _tab == RecordsTab.materials) {
+        if (mounted &&
+            request.sequence == _seenRequest &&
+            _tab == RecordsTab.materials) {
           unawaited(_showImportMenu());
         }
       });
@@ -1963,17 +1965,16 @@ class _RecordsPageState extends State<RecordsPage>
         goals: goals,
         initialGoalId: _goalId,
         title: '导入文本材料',
-        note: '${file.name}，共 ${document.pages.length} 页。',
+        note:
+            '${truncateCodePoints(document.fileName, 40)}，共 ${document.pages.length} 页。$materialFileSyncNotice',
       );
       if (choice == null || !mounted) return;
       // 选完文件、确认标签之后才写入，进度只覆盖写入这一段。
       setState(() => _importingDocument = true);
       final title = p.basenameWithoutExtension(document.fileName).trim();
-      final id = await service.importMaterial(
+      final id = await service.importTextFile(
+        document: document,
         title: title.isEmpty ? '文本材料' : title,
-        kind: document.sourceKind,
-        sourceRef: document.fileName,
-        pages: document.pages,
         goalId: choice.goalId,
         expectedEpoch: epoch,
       );

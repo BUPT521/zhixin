@@ -32,6 +32,7 @@ import 'pdf_parse_cache.dart';
 import 'pptx_import.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
+import 'text_import.dart';
 import 'user_failure.dart';
 
 part 'pdf_range_job.dart';
@@ -532,6 +533,33 @@ class MaterialService {
         kind: kind,
         sourceRef: sourceRef,
         goalId: goalId,
+        transaction: txn,
+      );
+    });
+  }
+
+  /// 只有用户选定的文本文件有原件。直接分享的文字仍按普通材料保存。
+  Future<String> importTextFile({
+    required TextImport document,
+    required String title,
+    required int expectedEpoch,
+    String? goalId,
+  }) {
+    return transactions.run((txn) {
+      if (runtime.dataEpoch != expectedEpoch) {
+        throw const UserFailure('数据版本已变更，请重新选择文本文件');
+      }
+      return materials.createWithPages(
+        title: title,
+        kind: document.sourceKind,
+        sourceRef: document.fileName,
+        goalId: goalId,
+        pages: document.pages,
+        sourceFile: (
+          name: document.fileName,
+          hash: document.hash,
+          bytes: document.bytes,
+        ),
         transaction: txn,
       );
     });

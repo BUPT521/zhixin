@@ -21,6 +21,7 @@ import '../../domain/rules/text.dart';
 import '../../platform/share_intake_channel.dart';
 import 'capture_entry.dart' show kCaptureLimit;
 import 'docx_review_dialog.dart';
+import '../shared/copy.dart' show materialFileSyncNotice;
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
 import '../shared/image_preview.dart';
@@ -539,11 +540,9 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
       final materialService = AppScope.of(context).library.material;
       final textDoc = widget.textDocument;
       final id = textDoc != null
-          ? await materialService.importMaterial(
+          ? await materialService.importTextFile(
+              document: textDoc,
               title: title,
-              pages: textDoc.pages,
-              kind: textDoc.sourceKind,
-              sourceRef: textDoc.fileName,
               goalId: _goal.goalId,
               expectedEpoch: widget.expectedEpoch,
             )
@@ -689,6 +688,15 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
           SizedBox(height: theme.space.md),
         ],
         if (_hasTextContent) ...[
+          if (textDoc != null) ...[
+            Text(
+              '带入讨论只预填正文。选择“导入为材料”后，$materialFileSyncNotice',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+            SizedBox(height: theme.space.sm),
+          ],
           forui.FTextField(
             control: .managed(
               controller: _title,

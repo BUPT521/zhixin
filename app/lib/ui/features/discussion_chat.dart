@@ -25,6 +25,7 @@ import 'buddy_timeline.dart';
 import 'discussion_cards.dart' show AcceptedProposalAsset, tagProposalNames;
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
+import 'discussion_draft.dart';
 import 'source_panes.dart';
 import 'discussion_header.dart';
 import 'discussion_search.dart';
@@ -55,6 +56,7 @@ class DiscussionChat extends StatefulWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
+    this.homeDraft,
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
@@ -76,6 +78,7 @@ class DiscussionChat extends StatefulWidget {
 
   /// 首条消息写进记录之后回调，首页用它清空已经转进讨论的草稿。
   final VoidCallback? onSubmitted;
+  final HomeDraftHandoff? homeDraft;
 
   @override
   State<DiscussionChat> createState() => _DiscussionChatState();
@@ -129,6 +132,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       initialText: widget.initialText,
       initialDocumentId: widget.initialDocumentId,
       initialImages: widget.initialImages,
+      homeDraft: widget.homeDraft?.initial,
       autoSend: widget.autoSend,
       initialMaterialId: widget.initialMaterialId,
       initialPageNo: widget.initialPageNo,
@@ -519,7 +523,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
+    final body = ListenableBuilder(
       listenable: _controller,
       builder: (context, child) => SourcePanes(
         key: _panes,
@@ -529,6 +533,16 @@ class _DiscussionChatState extends State<DiscussionChat> {
         child: child!,
       ),
       child: _conversation(),
+    );
+    final handoff = widget.homeDraft;
+    if (handoff == null) return body;
+    return PopScope<Object?>(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && _controller.conversationId == null) {
+          handoff.onReturn(_controller.draftForHome());
+        }
+      },
+      child: body,
     );
   }
 

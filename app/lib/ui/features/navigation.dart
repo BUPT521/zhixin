@@ -25,6 +25,7 @@ import 'cloud_backup_page.dart';
 import 'transfer_page.dart';
 import 'developer_page.dart';
 import 'discussion_page.dart';
+import 'discussion_draft.dart';
 import 'embedding_settings_page.dart';
 import 'feedback_page.dart';
 import 'learning_page.dart';
@@ -212,6 +213,7 @@ Future<void> openNewDiscussion(
   int? pageNo,
   String? planItemId,
   VoidCallback? onSubmitted,
+  HomeDraftHandoff? homeDraft,
 }) => _pushConversation(
   context,
   (_) => DiscussionPage(
@@ -224,6 +226,7 @@ Future<void> openNewDiscussion(
     initialMaterialId: materialId,
     initialPageNo: pageNo,
     onSubmitted: onSubmitted,
+    homeDraft: homeDraft,
   ),
 );
 

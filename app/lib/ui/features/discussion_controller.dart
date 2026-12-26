@@ -273,6 +273,15 @@ class DiscussionController extends ChangeNotifier {
     if (!_disposed) _streamNotifier.value = next;
   }
 
+  HomeQuestionDraft draftForHome() => HomeQuestionDraft(
+    input: input.value.copyWith(composing: TextRange.empty),
+    images: List.unmodifiable(attachments.picked),
+    documents: Set.unmodifiable(attachments.documents),
+    tags: List.unmodifiable(_pendingTags),
+    materialId: _materialId,
+    pageNo: _pageNo,
+  );
+
   /// 初始化一次会话：挂接查找控制器、首读订阅与带入的文字或图片。
   void initialize(
     BuildContext context, {
@@ -281,6 +290,7 @@ class DiscussionController extends ChangeNotifier {
     required String initialText,
     String? initialDocumentId,
     required List<XFile> initialImages,
+    HomeQuestionDraft? homeDraft,
     bool autoSend = true,
     String? initialMaterialId,
     int? initialPageNo,
@@ -296,16 +306,22 @@ class DiscussionController extends ChangeNotifier {
         autoSend &&
         !composerBusy &&
         !_draft.hasContent &&
+        homeDraft == null &&
+        AppScope.of(context).broughtSources.isEmpty &&
         initialDocumentId == null;
     if (!composerBusy) {
+      if (homeDraft != null) {
+        _pendingTags = homeDraft.tags;
+        attachments.documents.addAll(homeDraft.documents);
+      }
       if (initialDocumentId != null) attachments.addSource(initialDocumentId);
       if (input.text.isEmpty) input.text = initialText;
     }
     _context = context;
     _conversationId = conversationId;
     _initialMessageId = initialMessageId;
-    _materialId = initialMaterialId ?? _materialId;
-    _pageNo = initialPageNo ?? _pageNo;
+    _materialId = initialMaterialId ?? homeDraft?.materialId ?? _materialId;
+    _pageNo = initialPageNo ?? homeDraft?.pageNo ?? _pageNo;
 
     _search = DiscussionSearch(
       input: TextEditingController(),
@@ -340,10 +356,11 @@ class DiscussionController extends ChangeNotifier {
     }
     readConfigured(context);
 
-    if (initialImages.isNotEmpty) {
+    final images = [...?homeDraft?.images, ...initialImages];
+    if (images.isNotEmpty) {
       // 图片已经在首页或分享面板取好，这里只摆进输入区；文字与图片由用户确认后再发。
       if (!composerBusy && attachments.picked.isEmpty) {
-        attachments.adopt(initialImages);
+        attachments.adopt(images);
       }
     } else if (canAutoSend && initialText.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import '../design/theme.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_header.dart';
+import '../design/zhixin_icon_button.dart';
+import 'discussion_draft.dart';
 import '../shared/copy.dart';
 
 /// 对话首屏的左右页边；比其它页面收一档，方案第 5 节写 20。
@@ -648,6 +650,8 @@ class NowComposerBar extends StatelessWidget {
     required this.onSend,
     required this.onAdd,
     required this.onCamera,
+    this.selected,
+    this.onClearSelections,
     this.busy = false,
   });
 
@@ -657,11 +661,14 @@ class NowComposerBar extends StatelessWidget {
   final VoidCallback onSend;
   final VoidCallback onAdd;
   final VoidCallback onCamera;
+  final HomeQuestionDraft? selected;
+  final VoidCallback? onClearSelections;
   final bool busy;
 
   @override
   Widget build(BuildContext context) {
-    return ComposerFrame(
+    final pending = selected;
+    final input = ComposerFrame(
       child: ComposerBar(
         controller: controller,
         focusNode: focusNode,
@@ -673,11 +680,73 @@ class NowComposerBar extends StatelessWidget {
         leadingKey: const ValueKey('now-composer-add'),
         fieldKey: const ValueKey('now-composer-input'),
         sendKey: const ValueKey('now-composer-send'),
-        emptyActionKey: const ValueKey('now-composer-camera'),
+        emptyActionKey: pending == null
+            ? const ValueKey('now-composer-camera')
+            : const ValueKey('now-composer-resume'),
         onPickImage: onAdd,
         onSend: onSend,
-        onEmptyAction: onCamera,
+        sendTooltip: pending == null ? '发送' : '查看并继续编辑',
+        emptyIcon: pending == null ? null : FLucideIcons.arrowRight,
+        emptyTooltip: pending == null ? null : '查看并继续编辑',
+        onEmptyAction: pending == null ? onCamera : onSend,
       ),
+    );
+    // 输入行保持同一个位置和焦点，选定的内容在键盘展开时也要可见。
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        pending == null
+            ? const SizedBox.shrink()
+            : _selectionRow(context, pending),
+        input,
+      ],
+    );
+  }
+
+  Widget _selectionRow(BuildContext context, HomeQuestionDraft draft) {
+    final label = [
+      if (draft.images.isNotEmpty) '${draft.images.length} 张图片',
+      if (draft.documents.isNotEmpty) '${draft.documents.length} 份文件',
+      if (draft.tags.isNotEmpty) '${draft.tags.length} 个标签',
+      if (draft.materialId != null) '已选材料',
+    ].join('、');
+    final theme = context.zhixin;
+    return Row(
+      children: [
+        Expanded(
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: const ValueKey('now-draft-open'),
+              onTap: busy ? null : onSend,
+              borderRadius: BorderRadius.circular(22),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '继续编辑 · $label',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.text.bodySmall.copyWith(
+                        color: theme.colors.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        ZhixinIconButton(
+          key: const ValueKey('now-draft-remove'),
+          tooltip: '移除已选内容，保留文字',
+          onPressed: busy ? null : onClearSelections,
+          icon: FLucideIcons.x,
+        ),
+      ],
     );
   }
 }

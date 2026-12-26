@@ -204,7 +204,7 @@ void main() {
     tester.testTextInput.hide();
     await settle(tester);
 
-    // 空库首屏的“导入一份讲义”走学习库的材料页签。
+    // 空库首屏的“导入材料”走学习库的材料页签。
     await tester.tap(find.byKey(const ValueKey('now-start-import')));
     await settle(tester);
     expect(find.byType(RecordsPage), findsOneWidget);
@@ -216,6 +216,9 @@ void main() {
           .selected,
       RecordsTab.materials,
     );
+    expect(find.byKey(const ValueKey('material-import-paste')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
     expect(find.text(emptyMaterials), findsOneWidget);
 
     await tester.tap(bottomTab(tabDialogue));

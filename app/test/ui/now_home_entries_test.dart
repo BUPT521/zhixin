@@ -79,7 +79,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('空库“导入一份讲义”切到学习库的材料页签', (tester) async {
+  testWidgets('空库“导入材料”直接打开导入菜单，取消不创建材料', (tester) async {
     await openApp(tester, size: const Size(390, 1200));
 
     await tester.tap(find.byKey(const ValueKey('now-start-import')));
@@ -88,6 +88,40 @@ void main() {
     expect(tabIndex(tester), 1);
     final records = tester.widget<RecordsPage>(find.byType(RecordsPage));
     expect(records.request.value.tab, RecordsTab.materials);
+    expect(find.byKey(const ValueKey('material-import-paste')), findsOneWidget);
+    expect(find.byKey(const ValueKey('material-import-pdf')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text(emptyMaterials), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('有记录时直接打开导入，取消后保留原问题且不重复弹出', (tester) async {
+    await openApp(tester, size: const Size(390, 920));
+    await tester.runAsync(
+      () => scope!.testing.conversations.create(title: '上次的讨论'),
+    );
+    await settle(tester);
+    await tester.enterText(composerInput(), '等我找到原文再问');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('now-guide-import')));
+    await settle(tester);
+    final paste = find.byKey(const ValueKey('material-import-paste'));
+    expect(paste, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    for (final label in [tabDialogue, tabLearning, tabDialogue]) {
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ZhixinBottomBar),
+          matching: find.text(label),
+        ),
+      );
+      await settle(tester);
+      expect(paste, findsNothing);
+    }
+    expect(find.text('等我找到原文再问'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
