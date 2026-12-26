@@ -60,6 +60,14 @@ func TestPDFCacheAcrossAccounts(t *testing.T) {
 	if _, err := h.stores.Blobs.Stat(t.Context(), bid, hash); err == nil {
 		t.Fatal("page image leaked before reuse")
 	}
+	// 来源账号注销时，另一账号尚未上传原件或取得页图。注销不能清除共享解析结果。
+	if code := h.json(http.MethodDelete, "/v1/me", a, map[string]string{"password": "password1"}, nil); code != http.StatusNoContent {
+		t.Fatalf("delete source account: %d", code)
+	}
+	if code := h.json(http.MethodGet, "/v1/me", a, nil, nil); code != http.StatusUnauthorized {
+		t.Fatalf("deleted account session: %d", code)
+	}
+	parse(b, 1, 1, 404)
 	upload(b)
 	// Only one point remains, so reserving both pages would fail.
 	out := parse(b, 1, 2, 200)
@@ -73,10 +81,6 @@ func TestPDFCacheAcrossAccounts(t *testing.T) {
 	if got := parse(b, 1, 2, 200); got.CostPoints != 0 || len(got.Pages) != 2 || stub.callCount() != 2 {
 		t.Fatalf("free hit at quota limit: %+v", got)
 	}
-	if err := h.stores.Blobs.DeleteUser(t.Context(), aid); err != nil {
-		t.Fatal(err)
-	}
-	// 来源账号附件删除后，共享解析结果仍保留，持有原件的接收账号继续免费命中（ADR-0167）。
 	if got := parse(b, 1, 1, 200); got.CostPoints != 0 || len(got.Pages) != 1 || got.Pages[0].Content != "页一" {
 		t.Fatalf("shared result deleted with owner: %+v", got)
 	}
