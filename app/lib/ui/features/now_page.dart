@@ -22,6 +22,7 @@ import '../shared/tab_aware_state.dart';
 import '../shared/workspace_widgets.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
+import 'discussion_draft.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
 import 'now_widgets.dart';
@@ -76,6 +77,8 @@ class _NowPageState extends State<NowPage>
   Timer? _reviewClock;
   final _input = TextEditingController();
   int _draftRevision = 0;
+  HomeQuestionDraft? _pending;
+  ValueListenable<int>? _dataVersion;
   final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   bool _opening = false;
@@ -130,6 +133,11 @@ class _NowPageState extends State<NowPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = AppScope.of(context);
+    if (_dataVersion != scope.dataVersion) {
+      _dataVersion?.removeListener(_resetDraft);
+      if (_dataVersion != null) _resetDraft();
+      _dataVersion = scope.dataVersion..addListener(_resetDraft);
+    }
     // 未显示的页面不提前订阅，也不在后台读；切到对话时再开始。
     if (_stream == null && isTabActive) _stream = _createStream();
     if (_signedIn == null && scope.dataReady) _loadAccountState();
@@ -139,6 +147,7 @@ class _NowPageState extends State<NowPage>
   void dispose() {
     _reviewClock?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _dataVersion?.removeListener(_resetDraft);
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -228,89 +237,85 @@ class _NowPageState extends State<NowPage>
   /// 取消就留在首屏，输入框里的文字原样保留。
   Future<void> _pickForDiscussion() async {
     if (_opening) return;
+    final version = _dataVersion?.value;
     final choice = await chooseAttachment(context);
-    if (choice == null || !mounted) return;
+    if (choice == null || !mounted || _dataVersion?.value != version) return;
     switch (choice) {
       case PhotoAttachment(:final source):
         await _newDiscussion(imageSource: source);
       case DocumentAttachment():
-        await _newDiscussionWithDocument();
+        await _newDiscussion(pickDocument: true);
     }
   }
 
-  /// 首条问题可能在用户返回后才写入。删掉再输入相同文字也算新草稿，移动光标不算。
-  ({String text, VoidCallback onSubmitted}) _captureDraft() {
-    final revision = _draftRevision;
-    return (
-      text: _input.text,
-      onSubmitted: () {
-        if (mounted && revision == _draftRevision) _input.clear();
-      },
-    );
+  void _resetDraft() {
+    _draftRevision++;
+    _input.clear();
+    if (_pending != null) setState(() => _pending = null);
   }
 
-  /// 选文件只把材料和草稿带入新讨论，用户确认后才发送。
-  Future<void> _newDiscussionWithDocument() async {
+  void _clearSelections() {
+    _draftRevision++;
+    setState(() => _pending = null);
+  }
+
+  /// 同一空间内，首页只接回这一次未发出的问题。返回后即使重写相同文字，
+  /// 晚到的提交也不能清空新草稿。已经有编号的讨论自行保留后续输入。
+  Future<void> _newDiscussion({
+    ImageSource? imageSource,
+    bool pickDocument = false,
+  }) async {
     if (_opening) return;
     setState(() => _opening = true);
+    final version = _dataVersion?.value;
+    bool sameSpace() => mounted && _dataVersion?.value == version;
     try {
-      final imported = await importDocumentAttachment(context);
-      if (imported == null || !mounted) return;
-      final draft = _captureDraft();
+      final photos = <XFile>[];
+      String? imported;
+      if (imageSource != null) {
+        final picked = await pickCaptureWithinLimit(
+          context,
+          imageSource,
+          current: _pending?.images.length ?? 0,
+        );
+        if (picked == null || !sameSpace()) return;
+        photos.add(picked);
+      } else if (pickDocument) {
+        imported = await importDocumentAttachment(context);
+        if (imported == null || !sameSpace()) return;
+      }
+      if (!mounted) return;
+      var revision = ++_draftRevision;
+      final initial = _pending;
       FocusManager.instance.primaryFocus?.unfocus();
       await openNewDiscussion(
         context,
-        initialText: draft.text,
+        initialText: _input.text,
         initialDocumentId: imported,
-        autoSend: false,
-        onSubmitted: draft.onSubmitted,
+        initialImages: photos,
+        autoSend: initial == null && imported == null && photos.isEmpty,
+        homeDraft: (
+          initial: initial,
+          onReturn: (draft) {
+            if (!sameSpace() || revision != _draftRevision) return;
+            _input.value = draft.input;
+            setState(() => _pending = draft.hasSelections ? draft : null);
+            revision = _draftRevision;
+          },
+        ),
+        onSubmitted: () {
+          if (sameSpace() && revision == _draftRevision) _resetDraft();
+        },
       );
     } finally {
       if (mounted) setState(() => _opening = false);
     }
   }
 
-  /// 新讨论带着首屏输入框的文字与图片进入；首条消息写进记录之后首屏才清空。
-  ///
-  /// 没有发送就退回首屏时草稿仍在，用户不必重写已经想好的问题。
-  Future<void> _newDiscussion({
-    ImageSource? imageSource,
-    bool autoSend = true,
-  }) async {
-    if (_opening) return;
-    final draft = _captureDraft();
-    final photos = <XFile>[];
-    if (imageSource != null) {
-      setState(() => _opening = true);
-      try {
-        final picked = await pickQuestionImage(context, imageSource);
-        if (picked == null || !mounted) return;
-        photos.add(picked);
-      } catch (error) {
-        if (!mounted) return;
-        showToast(context, captureErrorText(error));
-        return;
-      } finally {
-        if (mounted) setState(() => _opening = false);
-      }
-    }
-    if (!mounted) return;
-    setState(() => _opening = true);
-    FocusManager.instance.primaryFocus?.unfocus();
-    await openNewDiscussion(
-      context,
-      initialText: draft.text,
-      initialImages: photos,
-      autoSend: autoSend,
-      onSubmitted: draft.onSubmitted,
-    );
-    if (mounted) setState(() => _opening = false);
-  }
-
-  /// 输入条发送：有字时带着字开新讨论；空着时只把焦点放回输入框。
+  /// 带有未发出的图片、文件或上下文时，先回到讨论核对，不能从首页代发。
   void _sendFromComposer() {
     if (_opening) return;
-    if (_input.text.trim().isEmpty) {
+    if (_input.text.trim().isEmpty && _pending == null) {
       _inputFocus.requestFocus();
       return;
     }
@@ -673,8 +678,8 @@ class _NowPageState extends State<NowPage>
         NowStarterTile(
           key: const ValueKey('now-start-import'),
           icon: FLucideIcons.fileText,
-          title: '导入一份讲义',
-          subtitle: 'PDF、Word、PPT、Markdown 或纯文本',
+          title: '导入材料',
+          subtitle: 'PDF、Word、PPT 或文本文件',
           onPressed: widget.onOpenMaterials,
         ),
         const SizedBox(height: 10),
@@ -722,6 +727,8 @@ class _NowPageState extends State<NowPage>
         onSend: _sendFromComposer,
         onAdd: _pickForDiscussion,
         onCamera: _openCamera,
+        selected: _pending,
+        onClearSelections: _clearSelections,
       ),
     );
   }

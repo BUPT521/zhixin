@@ -136,3 +136,23 @@ SELECT NOT (
   EXISTS(SELECT 1 FROM plan_item WHERE deleted_at IS NULL) OR
   EXISTS(SELECT 1 FROM tag WHERE deleted_at IS NULL AND is_pinned = 1)
 ) AS empty;
+
+-- 只允许紧邻的上一条用户消息提供原图。软删只阻断沿用，不能越过它取更早的图。
+followupImageHashes(
+  REQUIRED :conversationId AS TEXT,
+  REQUIRED :currentId AS TEXT,
+  REQUIRED :sourceId AS TEXT
+):
+SELECT src.image_hashes_json FROM message src
+JOIN conversation c ON c.id = src.conversation_id
+JOIN message current_msg ON current_msg.conversation_id = c.id
+WHERE c.id = :conversationId AND c.deleted_at IS NULL
+  AND current_msg.id = :currentId AND current_msg.role = 'user'
+  AND current_msg.deleted_at IS NULL
+  AND src.id = :sourceId AND src.deleted_at IS NULL
+  AND src.id = (
+    SELECT prior.id FROM message prior
+    WHERE prior.conversation_id = c.id AND prior.role = 'user'
+      AND (prior.created_at, prior.id) < (current_msg.created_at, current_msg.id)
+    ORDER BY prior.created_at DESC, prior.id DESC LIMIT 1
+  );

@@ -19,6 +19,8 @@ enum QuestionMastery implements CodedEnum {
   @override
   final String label;
 
+  static const rated = [unmastered, vague, basic, mastered];
+
   static QuestionMastery fromValue(String? value) =>
       codedValueOr(QuestionMastery.values, value, unknown: unknown);
 }

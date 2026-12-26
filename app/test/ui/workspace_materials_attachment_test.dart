@@ -178,6 +178,89 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('新讨论未发送就返回，首页保留修改和整份文件，重新核对后才发送', (tester) async {
+    FilePickerPlatform.instance = _FixedFilePicker([
+      _FakePickedFile(name: '课堂笔记.txt', bytes: _utf8('概率论课堂笔记。')),
+    ]);
+    await openApp(tester, size: const Size(390, 844));
+    final home = find.descendant(
+      of: find.byKey(const ValueKey('now-composer-input')),
+      matching: editableFields(),
+    );
+    final chat = find.descendant(
+      of: find.byType(DiscussionPage),
+      matching: editableFields(),
+    );
+    await tester.enterText(home, '这一步');
+    await tester.tap(find.byKey(const ValueKey('now-composer-add')));
+    await settle(tester);
+    await tester.tap(find.text('从文件选择'));
+    await settle(tester);
+    const revised = '分母为什么是条件事件的概率？';
+    await tester.enterText(chat, revised);
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(tester.widget<EditableText>(home).controller.text, revised);
+    expect(find.text('继续编辑 · 1 份文件'), findsOneWidget);
+    expect(
+      await tester.runAsync(() => scope!.chat.discussion.records()),
+      isEmpty,
+    );
+    await preview(tester, 'home-pending-document');
+    await tester.tap(find.byKey(const ValueKey('now-composer-send')));
+    await settle(tester);
+    expect(tester.widget<EditableText>(chat).controller.text, revised);
+    expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
+    expect(
+      await tester.runAsync(() => scope!.chat.discussion.records()),
+      isEmpty,
+    );
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    final saved = await tester.runAsync(() async {
+      final record = (await scope!.chat.discussion.records()).single;
+      return scope!.testing.conversations.messages(record.id);
+    });
+    expect(
+      saved!.where((m) => m.role == MessageRole.user).single.content,
+      revised,
+    );
+    expect(tester.widget<EditableText>(home).controller.text, isEmpty);
+    expect(find.byKey(const ValueKey('now-draft-open')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('换库后首页和已打开的预览均不向新空间带入旧问题', (tester) async {
+    FilePickerPlatform.instance = _FixedFilePicker([
+      _FakePickedFile(name: '课堂笔记.txt', bytes: _utf8('相互独立。')),
+    ]);
+    await openApp(tester, size: const Size(390, 844));
+    final home = find.descendant(
+      of: find.byKey(const ValueKey('now-composer-input')),
+      matching: editableFields(),
+    );
+    await tester.enterText(home, '只留在原来的空间');
+    await tester.tap(find.byKey(const ValueKey('now-composer-add')));
+    await settle(tester);
+    await tester.tap(find.text('从文件选择'));
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('now-draft-open')));
+    await settle(tester);
+    expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
+    scope!.dataVersion.value++;
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(tester.widget<EditableText>(home).controller.text, isEmpty);
+    expect(find.byKey(const ValueKey('now-draft-open')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('附件文件先存成材料再带回编号，超限与读不出的只给提示', (tester) async {
     await pumpPage(tester);
 
@@ -192,7 +275,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(importedId, isNotNull);
-    expect(toastText('已存为材料《课堂笔记》，发送后会读到它'), findsOneWidget);
+    expect(toastText('已存为材料《课堂笔记》，本次提问可查找相关页'), findsOneWidget);
     final textMaterial = await tester.runAsync(
       () => scope!.library.material.byId(importedId!),
     );

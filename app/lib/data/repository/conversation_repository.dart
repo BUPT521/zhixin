@@ -622,6 +622,20 @@ class ConversationRepository {
     });
   }
 
+  /// 仅复核既有来源，不从同一讨论的其他历史消息补图。
+  Future<List<String>> followupImageHashes({
+    required String conversationId,
+    required String currentId,
+    required String sourceId,
+  }) async {
+    final hashes = await _db.selectGenerated(
+      (db) => db
+          .followupImageHashes(conversationId, currentId, sourceId)
+          .getSingleOrNull(),
+    );
+    return ChatMessage.decodeHashes(hashes);
+  }
+
   Future<void> deleteMessage(
     String messageId, {
     WriteTransaction? transaction,

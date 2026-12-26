@@ -31,8 +31,12 @@ const int gradeBasisMaxChars = 120;
 
 /// 每轮独立暂存提案；只有回答成功完成时，应用层才取出并展示或写入。
 class BuddyTurnTools {
-  BuddyTurnTools(BuddyContext context, {String userMessage = ''})
-    : _context = context {
+  BuddyTurnTools(
+    BuddyContext context, {
+    String userMessage = '',
+    List<String>? attachedImageHashes,
+  }) : _context = context,
+       _turnImageHashes = context.visibleTurnImages(attachedImageHashes) {
     for (final memory in context.promptMemories) {
       _remember(memory);
     }
@@ -72,6 +76,9 @@ class BuddyTurnTools {
           readBudget: budget,
           providedSources: _providedSources,
           pageLookup: context.materialPageLookup,
+          attachedMaterialIds: {
+            for (final file in context.attachedMaterials) file.id,
+          },
           seedKeys: seedKeys,
         ),
       if (capabilities.getAttempts && context.questionAttemptsLookup != null)
@@ -86,6 +93,7 @@ class BuddyTurnTools {
   late final AgentToolSet registry;
 
   final BuddyContext _context;
+  final List<String> _turnImageHashes;
   final _memories = _Proposals<MemoryDraft>(5, (draft) => draft.contentId);
   final _citations = _Proposals<CitationDraft>(5, (draft) => draft.contentId);
   static const _questionLimit = 5;
@@ -96,6 +104,7 @@ class BuddyTurnTools {
   final _seenMemories = <String, Memory>{};
   final _memoryCodes = <String, String>{};
   final _memoryReadBudget = AgentReadBudget(memoryReadBudgetChars);
+  final _readAttempts = <String>{};
 
   Memory _remember(Memory memory) {
     final known = _seenMemories[memory.id];
@@ -115,33 +124,46 @@ class BuddyTurnTools {
   }
 
   QueryTool _getAttempts() => QueryTool(
+    serialGroup: 'attempt_read',
     schema: _getAttemptsSchema,
     execute: (args, _) async {
       final lookup = _context.questionAttemptsLookup;
       if (lookup == null) {
         return const AgentToolResult.unchanged('本轮未开放作答历史查询');
       }
-      final questionId =
-          _optionalText(args, 'question_id') ?? _context.question?.id ?? '';
+      final currentId = _context.question?.id ?? _context.attempt?.questionId;
+      final questionId = _optionalText(args, 'question_id') ?? currentId ?? '';
       if (questionId.isEmpty) {
         return const AgentToolResult.invalid('缺少 question_id，且当前上下文没有关联题目');
       }
+      if (_context.mode != BuddyMode.chat && questionId != currentId) {
+        return const AgentToolResult.unchanged('本次求助只读取当前题目的作答');
+      }
       final limit = (args['limit'] as int? ?? 5).clamp(1, 10);
-      final list = await lookup(questionId, limit: limit);
+      final records = await lookup(questionId, limit: limit);
+      final list = records
+          .where((a) => a.questionId == questionId && a.submitted && !a.deleted)
+          .take(limit);
       if (list.isEmpty) {
-        return const AgentToolResult.unchanged('这道题暂无已提交作答');
+        return const AgentToolResult.unchanged('本轮范围内未查到这道题的已提交作答');
+      }
+      final fresh = list.where((a) => _readAttempts.add(a.id)).toList();
+      if (fresh.isEmpty) {
+        return const AgentToolResult.unchanged('这些作答本轮已经返回过，请使用已有记录');
       }
       return AgentToolResult({
         'question_id': questionId,
         'attempts': [
-          for (final a in list)
+          for (final a in fresh)
             {
               'attempt_id': a.id,
-              'submitted_at': a.submittedAt == null
-                  ? null
-                  : formatDateTime(a.submittedAt!),
+              'submitted_at': formatDateTime(a.submittedAt!),
               'judgment': a.judgmentLabel,
               'used_hint': a.hintUsed,
+              if (a.modelResult case final result?)
+                'model_result': result.value,
+              if (a.modelBasis?.trim().isNotEmpty == true)
+                'model_basis': a.modelBasis!.trim(),
               if (a.fullAnswerText.isNotEmpty) 'answer': a.fullAnswerText,
               if (a.imageHashes.isNotEmpty) 'image_count': a.imageHashes.length,
               if (a.feedback.trim().isNotEmpty) 'feedback': a.feedback.trim(),
@@ -161,7 +183,7 @@ class BuddyTurnTools {
         }
       }
       if (item['image_indices'] case final List indices) {
-        final count = _context.currentTurnImageHashes.length;
+        final count = _turnImageHashes.length;
         for (final index in indices.cast<int>()) {
           if (index >= count) {
             return count == 0
@@ -188,7 +210,7 @@ class BuddyTurnTools {
         final imageHashes = <String>[
           if (item['image_indices'] case final List indices)
             for (final index in indices.cast<int>().toSet())
-              _context.currentTurnImageHashes[index],
+              _turnImageHashes[index],
         ];
         // 材料与页码必须成对，避免拼出另一份材料的页码。
         final materialId = _optionalText(item, 'material_id');
@@ -244,9 +266,9 @@ class BuddyTurnTools {
         );
       }
       final masteryRaw = _optionalText(args, 'suggested_mastery');
-      final mastery = masteryRaw == null
-          ? null
-          : QuestionMastery.fromValue(masteryRaw);
+      final mastery = QuestionMastery.rated
+          .where((level) => level.value == masteryRaw)
+          .firstOrNull;
       final tags = <String>[
         if (args['suggested_tags'] case final List raw)
           for (final item in raw)
@@ -261,7 +283,7 @@ class BuddyTurnTools {
             attempt.imageHashes.isNotEmpty && attempt.fullAnswerText.isEmpty
             ? null
             : args['error_line'] as int?,
-        suggestedMastery: mastery == QuestionMastery.unknown ? null : mastery,
+        suggestedMastery: mastery,
         suggestedTags: tags,
       );
       return _staged;
@@ -297,8 +319,10 @@ class BuddyTurnTools {
   Future<AgentToolResult> _execMemorySearch(ToolArguments args) async {
     final reference = _optionalText(args, 'id') ?? '';
     if (reference.isNotEmpty) {
-      final memory = _memoryOf(reference) ?? await _lookup(reference);
-      if (memory == null || !memory.isValidAt(_context.now)) {
+      final memory = await _lookup(reference);
+      if (memory == null ||
+          !memory.isValidAt(_context.now) ||
+          memory.content.trim().isEmpty) {
         return const AgentToolResult.error('memory_not_found', '没有找到这条记忆');
       }
       if (_seenMemories.containsKey(memory.id)) {
@@ -330,7 +354,10 @@ class BuddyTurnTools {
         continuesTurn: true,
       );
     }
-    final found = await search(query, 5);
+    final found = (await search(query, 5)).where(
+      (memory) =>
+          memory.isValidAt(_context.now) && memory.content.trim().isNotEmpty,
+    );
     if (found.isEmpty) {
       return const AgentToolResult.unchanged('没有找到相关的记忆', continuesTurn: true);
     }
@@ -388,12 +415,12 @@ class BuddyTurnTools {
     ]);
   }
 
-  AgentToolResult _execMemoryUpdate(ToolArguments args) {
+  Future<AgentToolResult> _execMemoryUpdate(ToolArguments args) async {
     final ref = _optionalText(args, 'id') ?? '';
     if (ref.isEmpty) {
       return const AgentToolResult.invalid('edit 需要提供 id');
     }
-    final target = _memoryOf(ref);
+    final target = await _lookup(ref, seenOnly: true);
     if (target == null) return _notSeen;
     if (!target.active || !target.isValidAt(_context.now)) {
       return const AgentToolResult.error('memory_unavailable', '这条记忆已经删除或过期');
@@ -428,12 +455,12 @@ class BuddyTurnTools {
     ]);
   }
 
-  AgentToolResult _execMemoryDelete(ToolArguments args) {
+  Future<AgentToolResult> _execMemoryDelete(ToolArguments args) async {
     final ref = _optionalText(args, 'id') ?? '';
     if (ref.isEmpty) {
       return const AgentToolResult.invalid('remove 需要提供 id');
     }
-    final target = _memoryOf(ref);
+    final target = await _lookup(ref, seenOnly: true);
     if (target == null) return _notSeen;
     if (!target.active || !target.isValidAt(_context.now)) {
       return const AgentToolResult.error('memory_unavailable', '这条记忆已经删除或过期');
@@ -462,11 +489,20 @@ class BuddyTurnTools {
     '这条记忆本轮没有看过；先用 search_memories 找到它，或只改提示词里带编号的条目',
   );
 
-  Future<Memory?> _lookup(String reference) async {
+  /// 同一轮的编号只代表当时读到的版本，重读与提议修改前复查当前可用性。
+  Future<Memory?> _lookup(String reference, {bool seenOnly = false}) async {
+    final seen = _memoryOf(reference);
+    if (seenOnly && seen == null) return null;
     final lookup = _context.memoryLookup;
-    if (lookup == null) return null;
+    if (lookup == null) return seen;
+    final id = seen?.id ?? reference;
     try {
-      return await lookup(reference);
+      final latest = await lookup(id);
+      if (latest == null || latest.id != id || !latest.active) return null;
+      if (seen != null && !MemoryDraftSnapshot.of(seen).matches(latest)) {
+        return null;
+      }
+      return latest;
     } catch (_) {
       return null;
     }
@@ -476,6 +512,8 @@ class BuddyTurnTools {
     'id': _memoryCodes[memory.id],
     'is_pinned': memory.isPinned,
     'valid': memory.validLabel,
+    if (memory.validUntil case final until?)
+      'valid_until': formatDateTime(until),
     'content': memory.content,
   };
 
@@ -665,7 +703,10 @@ LlmTool get _gradeAttemptSchema {
         },
         'suggested_mastery': {
           'type': ['string', 'null'],
-          'enum': ['unmastered', 'vague', 'basic', 'mastered', null],
+          'enum': [
+            for (final level in QuestionMastery.rated) level.value,
+            null,
+          ],
           'description': text['tool.grade_attempt.suggested_mastery'],
         },
         'suggested_tags': {

@@ -64,7 +64,16 @@ void main() {
           feedback: '  移项之后符号要相反  ',
           submittedAt: DateTime(2026, 11, 5, 20, 30),
         ),
-        const Attempt(id: 'attempt-2', questionId: 'q-1'),
+        Attempt(
+          id: 'attempt-2',
+          questionId: 'q-1',
+          submittedAt: DateTime(2026, 11, 4),
+          isCorrect: false,
+          grading: const AttemptGrading(
+            result: AttemptModelResult.correct,
+            basis: '原批改遗漏符号',
+          ),
+        ),
       ],
     );
     final result = await invoke(turn, getAttemptsTool, {
@@ -85,7 +94,10 @@ void main() {
     expect(attempts.first['used_hint'], isTrue);
     expect(attempts.first['answer'], 'x = 1');
     expect(attempts.first['feedback'], '移项之后符号要相反');
-    expect(attempts.last['submitted_at'], isNull);
+    expect(attempts.last['judgment'], '有误');
+    expect(attempts.last['used_hint'], isFalse);
+    expect(attempts.last['model_result'], 'correct');
+    expect(attempts.last['model_basis'], '原批改遗漏符号');
     expect(attempts.last['answer'], isNull, reason: '空答案不写这个字段');
     expect(attempts.last['feedback'], isNull, reason: '空反馈不写这个字段');
   });
@@ -111,7 +123,45 @@ void main() {
     expect(read, isEmpty, reason: '提示词里已有的记忆不算这一轮读过');
   });
 
-  test('按编号读取提示词之外的记忆时才查库，读到的编号可以接着修改', () async {
+  test('同轮中途失效或内容变化后，旧编号不能再披露原文或提议修改', () async {
+    const original = Memory(id: 'current', content: '原始偏好');
+    Memory? current = original;
+    final ids = <String>[];
+    final turn = tools(
+      memories: const [original],
+      memoryLookup: (id) async {
+        ids.add(id);
+        return current;
+      },
+    );
+    final initial = await invoke(turn, searchMemoriesTool, {'id': 'm1'});
+    expect(initial.errorCode, isNull);
+    expect((initial.content as Map)['budget_left'], memoryReadBudgetChars);
+    expect(ids, ['current']);
+    for (final value in <Memory?>[
+      null,
+      Memory(id: 'current', content: '原始偏好', deletedAt: DateTime(2026, 11, 6)),
+      original.copyWith(validUntil: DateTime(2026, 11, 6)),
+      original.copyWith(content: '刚改过的偏好'),
+      const Memory(id: 'other', content: '其他记录'),
+    ]) {
+      current = value;
+      final result = await invoke(turn, searchMemoriesTool, {'id': 'm1'});
+      expect(result.errorCode, 'memory_not_found');
+      expect(result.content, '没有找到这条记忆');
+      for (final op in ['edit', 'remove']) {
+        final draft = await invoke(turn, updateMemoryTool, {
+          'op': op,
+          'id': 'm1',
+          if (op == 'edit') 'content': '提议修改',
+        });
+        expect(draft.errorCode, isNotNull);
+      }
+    }
+    expect(turn.finish('好。').memories, isEmpty);
+  });
+
+  test('按编号补读提示词之外的记忆，读到的编号可以接着修改', () async {
     const hidden = Memory(id: 'memory-hidden', content: '每周三晚上练半小时');
     final read = <String>[];
     final turn = tools(
@@ -162,6 +212,14 @@ void main() {
       {'id': 'memory-9'},
     );
     expect(broken.errorCode, 'memory_not_found');
+    final blank = await invoke(
+      tools(
+        memoryLookup: (id) async => Memory(id: id, content: ' '),
+      ),
+      searchMemoriesTool,
+      {'id': 'memory-9'},
+    );
+    expect(blank.errorCode, 'memory_not_found');
   });
 
   test('一条记忆超过本轮读取预算时按读取上限拒绝', () async {
@@ -229,7 +287,7 @@ void main() {
     expect(draft.source, MemorySource.inferred);
   });
 
-  test('删除没看过的编号按未读拒绝，删除已经过期的记忆按不可用拒绝', () async {
+  test('未读和过期的记忆都没有可供提案修改的编号', () async {
     final unseen = await invoke(
       tools(
         memories: const [Memory(id: 'memory-1', content: '先看例子')],
@@ -253,8 +311,66 @@ void main() {
       'op': 'remove',
       'id': 'm1',
     });
-    expect(expired.errorCode, 'memory_unavailable');
-    expect(expired.content, '这条记忆已经删除或过期');
+    expect(expired.errorCode, 'memory_not_seen');
     expect(expiredTurn.finish('好。').memories, isEmpty);
+  });
+
+  test('补读作答只返回指定题目有效提交，重复读取不算新进展', () async {
+    final now = DateTime.utc(2026, 11, 4);
+    final turn = tools(
+      questionAttemptsLookup: (_, {int limit = 5}) async => [
+        const Attempt(id: 'draft', questionId: 'q'),
+        Attempt(
+          id: 'deleted',
+          questionId: 'q',
+          submittedAt: now,
+          deletedAt: now,
+        ),
+        Attempt(id: 'other', questionId: 'q2', submittedAt: now),
+        Attempt(id: 'recent', questionId: 'q', submittedAt: now),
+        Attempt(id: 'older', questionId: 'q', submittedAt: now),
+      ],
+    );
+    Future<AgentToolResult> fetch(int limit) =>
+        invoke(turn, getAttemptsTool, {'question_id': 'q', 'limit': limit});
+    List ids(AgentToolResult batch) =>
+        ((batch.content as Map)['attempts'] as List)
+            .map((row) => (row as Map)['attempt_id'])
+            .toList();
+    expect(ids(await fetch(1)), ['recent']);
+    expect(ids(await fetch(2)), ['older']);
+    expect((await fetch(2)).madeProgress, isFalse);
+  });
+
+  test('无效记忆既不返回也不占用工具编号或预算', () async {
+    final read = <String>[];
+    final now = DateTime(2026, 11, 6, 9);
+    final stale = [
+      Memory(id: 'expired', content: '过期资料', validUntil: now),
+      Memory(id: 'deleted', content: '删除资料', deletedAt: now),
+      const Memory(id: 'blank', content: ' '),
+    ];
+    final turn = tools(
+      memories: [
+        ...stale,
+        const Memory(id: 'shown', content: '本轮条件'),
+      ],
+      memorySearch: (query, limit) async => [
+        ...stale,
+        const Memory(id: 'fresh', content: '新条件'),
+      ],
+      onMemoryRead: (item) => read.add(item.id),
+    );
+    final result = await invoke(turn, searchMemoriesTool, {'query': '条件'});
+    expect(read, ['fresh']);
+    final body = result.content as Map;
+    expect(body['budget_left'], memoryReadBudgetChars - 3);
+    expect(((body['results'] as List).single as Map)['id'], 'm2');
+    await invoke(turn, updateMemoryTool, {
+      'op': 'edit',
+      'id': 'm1',
+      'content': '本轮条件得到更正',
+    });
+    expect(turn.finish('请确认。').memories.single.targetId, 'shown');
   });
 }

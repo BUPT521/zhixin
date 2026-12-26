@@ -79,7 +79,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('空库“导入一份讲义”切到学习库的材料页签', (tester) async {
+  testWidgets('空库“导入材料”切到学习库的材料页签', (tester) async {
     await openApp(tester, size: const Size(390, 1200));
 
     await tester.tap(find.byKey(const ValueKey('now-start-import')));

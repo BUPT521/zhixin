@@ -41,13 +41,13 @@ const documentExtensions = ['pdf', 'pptx', 'docx', ...textFileExtensions];
 /// “添加内容”抽屉：图片与文件放在同一张卡片里，取消时返回 null。
 ///
 /// 两个来源的差别写在面板说明里：图片随这次提问一起发送，文件先存成材料，
-/// 回答时按页读到，之后还能在“记录 → 材料”里找到。来源的选择与具体读写
+/// 本轮可检索相关页，之后还能在学习库里找到。来源的选择与具体读写
 /// 由调用方处理，这里只交出选中的来源。
 Future<AttachmentChoice?> chooseAttachment(BuildContext context) {
   return showZhixinSheet<AttachmentChoice>(
     context: context,
     title: '添加内容',
-    subtitle: '图片随这次提问一起发送；文件先存成材料，回答时按页读到。',
+    subtitle: '图片随提问发送。文件先存成材料，发送问题时可查找并发送相关页的内容。',
     builder: (sheetContext) => ZhixinSheetList(
       children: [
         GroupCard(
@@ -86,7 +86,7 @@ Future<AttachmentChoice?> chooseAttachment(BuildContext context) {
 /// 选一个文档存成材料，并带入这次提问；返回新材料的编号。
 ///
 /// 取消、文件读不出来或写入失败时返回 null，失败原因已经用短提示给出；材料存好
-/// 之后把它第一处加入带入来源，发送这一条时回答按页读到全文，发送后自动清除。
+/// 之后加入这次提问的文件列表，允许按需查找相关原文，发送后清除本轮授权。
 Future<String?> importDocumentAttachment(BuildContext context) async {
   final scope = AppScope.of(context);
   final material = scope.library.material;
@@ -150,8 +150,10 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
         epoch: epoch,
       );
     }
-    if (!context.mounted) return id;
-    showToast(context, '已存为材料《${truncateCodePoints(title, 16)}》，发送后会读到它');
+    if (!context.mounted || !scope.mounted || epoch != material.dataEpoch) {
+      return null;
+    }
+    showToast(context, '已存为材料《${truncateCodePoints(title, 16)}》，本次提问可查找相关页');
     return id;
   } catch (error, stack) {
     if (!context.mounted) return null;

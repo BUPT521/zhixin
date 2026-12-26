@@ -265,22 +265,28 @@ void main() {
     );
   });
 
-  test('上下文里带上记忆、题目与同时有效的目标', () async {
-    final context = BuddyContext(
+  test('讨论可以参考其他目标，题目求助保留有效记忆并省略无关目标', () {
+    BuddyContext context(BuddyMode mode) => BuddyContext(
       now: DateTime(2026, 11, 6, 20),
       goals: const [
         Tag(id: 'goal-1', title: '概率论期末'),
         Tag(id: 'goal-2', title: '线性代数作业'),
       ],
       memories: const [Memory(id: 'memory-1', content: '放缩方向不确定')],
-      mode: BuddyMode.hint,
+      mode: mode,
     );
-    final prompt = buildBuddySystemPrompt(context);
+    final prompt = buildBuddySystemPrompt(context(BuddyMode.chat));
     expect(prompt, contains('放缩方向不确定'));
     expect(prompt, contains('概率论期末'));
     expect(prompt, contains('线性代数作业'));
     expect(prompt, contains('本次标签：没有标签（正常回答）'));
     expect(prompt, contains('工具'));
+    for (final mode in [BuddyMode.hint, BuddyMode.explain, BuddyMode.grade]) {
+      final scoped = buildBuddySystemPrompt(context(mode));
+      expect(scoped, contains('放缩方向不确定'));
+      expect(scoped, isNot(contains('概率论期末')));
+      expect(scoped, isNot(contains('线性代数作业')));
+    }
   });
 
   test('安排上下文带上优先顺序与开始时间', () async {

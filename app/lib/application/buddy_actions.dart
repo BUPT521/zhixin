@@ -36,7 +36,7 @@ class AppliedChange {
 }
 
 /// 一条记忆没有写入的原因。
-enum MemorySkipReason { tooLong, missingTarget, noChange }
+enum MemorySkipReason { tooLong, expired, missingTarget, noChange }
 
 /// 一条被跳过的记忆：哪条草案、为什么没有写入。
 class MemorySkip {
@@ -110,9 +110,8 @@ Future<ApplyResult> applyMemoryDrafts({
   final changes = <AppliedChange>[];
   final skipped = <MemorySkip>[];
   if (drafts.isEmpty) return const ApplyResult();
-  final now = clock();
-
   Future<ApplyResult> apply(WriteTransaction txn) async {
+    final now = clock();
     final existing = await memories.list();
     final keys = <String>{
       for (final memory in existing)
@@ -123,6 +122,18 @@ Future<ApplyResult> applyMemoryDrafts({
     for (final draft in drafts) {
       final content = draft.content.trim();
       if (content.isEmpty && draft.action != MemoryCardAction.delete) continue;
+      // 从生成提案到确认可能跨过有效期。过期的提案和旧记录都不能借编辑续期。
+      if (draft.validUntil?.isAfter(now) == false ||
+          draft.previous?.validUntil?.isAfter(now) == false) {
+        skipped.add(
+          MemorySkip(
+            reason: MemorySkipReason.expired,
+            draft: draft,
+            message: '这条记忆建议或原记录已经过期，没有改动。',
+          ),
+        );
+        continue;
+      }
       if (draft.tooLong) {
         skipped.add(
           MemorySkip(
@@ -203,12 +214,12 @@ Future<ApplyResult> applyMemoryDrafts({
             target.id,
             only: {'content', 'is_pinned', 'valid_until'},
           );
+          // 编辑与合并只改变用户核对的字段，保留原出处和手动整理的来源状态。
           await memories.updateContent(
             target.id,
             content: content,
             isPinned: nextPinned,
             validUntil: draft.validUntil,
-            link: link,
             transaction: txn,
           );
           final summary = '已修改记忆：$content';

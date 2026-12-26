@@ -587,9 +587,9 @@ void main() {
     await attempts.submit(first.id, answerText: '第一次答错', isCorrect: false);
     clock.advance(const Duration(days: 1));
 
-    // 第二次没有求助，自己答对。
+    // 第二次只记录做对，应用无法判断用户是否看过其他解法。
     final second = await attempts.ensureOpen(questionId);
-    await attempts.submit(second.id, answerText: '第二次独立做对', isCorrect: true);
+    await attempts.submit(second.id, answerText: '', isCorrect: true);
     final question = (await questions.byId(questionId))!;
 
     final context = await service.load(
@@ -609,8 +609,8 @@ void main() {
       MessageHelpKind.hint,
       MessageHelpKind.explain,
     ]);
-    expect(entries['第二次独立做对']!.attempt.usedHint, isFalse);
-    expect(entries['第二次独立做对']!.helpKinds, isEmpty);
+    expect(entries['']!.attempt.usedHint, isFalse);
+    expect(entries['']!.helpKinds, isEmpty);
 
     final prompt = buildBuddySystemPrompt(context);
     expect(prompt, contains('同题近期提交记录（只读）'));

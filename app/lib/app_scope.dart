@@ -240,6 +240,8 @@ class AppScopeState extends State<AppScope> {
   @override
   void initState() {
     super.initState();
+    // 替换资料库后同一个编号可能对应另一条记录，查找页选中的来源随旧库失效。
+    dataVersion.addListener(broughtSources.clear);
     ready = _initTracked();
     unawaited(
       ready
@@ -250,6 +252,7 @@ class AppScopeState extends State<AppScope> {
 
   @override
   void dispose() {
+    dataVersion.removeListener(broughtSources.clear);
     _composition.dispose();
     dataVersion.dispose();
     super.dispose();

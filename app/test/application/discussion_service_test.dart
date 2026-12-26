@@ -1474,7 +1474,13 @@ void main() {
     expect(accepted.applied, isTrue);
     final saved = (await h.memories.list()).single;
     expect(saved.content, '放缩方向不确定');
-    expect(saved.link?.kind, ZhixinLinkKind.conversation);
+    expect(
+      saved.link,
+      ZhixinLink.conversation(
+        conversationId,
+        messageId: result.assistantMessage.id,
+      ),
+    );
 
     items = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
@@ -1619,15 +1625,159 @@ void main() {
       messageId: items.single.messageId!,
       itemId: items.single.itemId,
       editedContent: '本周晚上只有半小时，周末多练题',
-      mergeTargetId: existingId,
+      mergeTarget: items.single.similarMemories.single,
     );
     expect(merged.applied, isTrue);
     expect(await h.memories.list(), hasLength(1));
     expect((await h.memories.byId(existingId))!.content, '本周晚上只有半小时，周末多练题');
     expect((await h.memories.byId(existingId))!.isPinned, isTrue);
+    expect((await h.memories.byId(existingId))!.link, isNull);
 
     await h.undo.undoReceipt(merged.change!.receiptId);
     expect((await h.memories.byId(existingId))!.content, '本周晚上只有半小时，周末照旧');
+  });
+
+  test('确认修改与撤销都保留第一次记忆建议的出处和当时的原话', () async {
+    final h = _Harness(
+      reply: const BuddyReply(
+        text: '这是最初的回答。',
+        memories: [MemoryDraft(content: '概率题先说明定义')],
+      ),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final first = await h.service.reply(text: '做概率题先提醒我看定义。');
+    final original = ZhixinLink.conversation(
+      first.assistantMessage.conversationId,
+      messageId: first.assistantMessage.id,
+    );
+    final created = await h.service.acceptMemoryItem(
+      conversationId: original.id,
+      messageId: first.assistantMessage.id,
+      itemId: first.assistantMessage.payload!.memoryItems.single.id,
+    );
+    final saved = (await h.memories.byId(created.change!.memoryId!))!;
+    h.ai.reply = BuddyReply(
+      text: '可以调整讲法。',
+      memories: [
+        MemoryDraft(
+          action: MemoryCardAction.update,
+          targetId: saved.id,
+          content: '先画图',
+          previous: MemoryDraftSnapshot.of(saved),
+        ),
+      ],
+    );
+    final second = await h.service.reply(text: '以后概率题先画图。');
+    final edited = await h.service.acceptMemoryItem(
+      conversationId: second.assistantMessage.conversationId,
+      messageId: second.assistantMessage.id,
+      itemId: second.assistantMessage.payload!.memoryItems.single.id,
+      editedContent: '条件概率题先画图',
+    );
+    final changed = (await h.memories.byId(saved.id))!;
+    expect(changed.content, '条件概率题先画图');
+    expect(changed.link, original);
+    final source = (await h.conversations.messageById(original.messageId!))!;
+    expect(source.content, '这是最初的回答。');
+    expect(source.payload!.memoryItems.single.content, saved.content);
+    await h.undo.undoReceipt(edited.change!.receiptId);
+    final restored = (await h.memories.byId(saved.id))!;
+    expect(restored.content, saved.content);
+    expect(restored.link, original);
+  });
+
+  test('合并前原记忆已有变化时保留最新记录和待确认建议，拒绝后不再写入', () async {
+    final h = _Harness(
+      reply: const BuddyReply(
+        text: '建议记下',
+        memories: [MemoryDraft(content: '考试期间先练选择题')],
+      ),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final id = await h.memories.create(content: '考试期间先练选择题，再做大题');
+    final result = await h.service.reply(text: '考试期间先练选择题。');
+    final conversationId = result.assistantMessage.conversationId;
+    final item = (await h.service.memoryItemsFromMessages(
+      await h.service.history(conversationId),
+    )).single;
+    final preview = item.similarMemories.single;
+    await h.memories.updateContent(id, content: '考试期间先练选择题，时间充足时再做大题');
+    await expectLater(
+      h.service.acceptMemoryItem(
+        conversationId: conversationId,
+        messageId: item.messageId!,
+        itemId: item.itemId,
+        editedContent: '考试期间只练选择题',
+        mergeTarget: preview,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    final current = (await h.service.memoryItemsFromMessages(
+      await h.service.history(conversationId),
+    )).single;
+    expect(current.pending, isTrue);
+    expect(current.receiptId, isNull);
+    expect(current.similarMemories.single.content, '考试期间先练选择题，时间充足时再做大题');
+    await h.service.dismissMemoryItem(
+      conversationId: conversationId,
+      messageId: item.messageId!,
+      itemId: item.itemId,
+    );
+    await expectLater(
+      h.service.acceptMemoryItem(
+        conversationId: conversationId,
+        messageId: item.messageId!,
+        itemId: item.itemId,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect((await h.memories.list()).single.content, '考试期间先练选择题，时间充足时再做大题');
+  });
+
+  test('待确认期间到期的新增、修改和删除建议均不写入或生成回执', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final until = h.now.add(const Duration(minutes: 10));
+    final id = await h.memories.create(content: '今天复习线性代数', validUntil: until);
+    final existing = (await h.memories.byId(id))!;
+    h.ai.reply = BuddyReply(
+      text: '建议已列出。',
+      memories: [
+        MemoryDraft(content: '这次先看定义', validUntil: until),
+        for (final action in [MemoryCardAction.update, MemoryCardAction.delete])
+          MemoryDraft(
+            action: action,
+            targetId: id,
+            content: '本周复习线性代数',
+            previous: MemoryDraftSnapshot.of(existing),
+          ),
+      ],
+    );
+    final result = await h.service.reply(text: '核对一下最近的安排');
+    final message = result.assistantMessage;
+    h.now = until;
+    expect(message.payload!.memoryItems, hasLength(3));
+    for (final draft in message.payload!.memoryItems) {
+      final expired = await h.service.acceptMemoryItem(
+        conversationId: message.conversationId,
+        messageId: message.id,
+        itemId: draft.id,
+      );
+      expect(expired.applied, isFalse);
+      expect(expired.skip?.reason, MemorySkipReason.expired);
+    }
+    final saved = (await h.memories.list()).single;
+    expect(saved.content, existing.content);
+    expect(saved.validUntil, existing.validUntil);
+    expect(await h.memories.activeForContext(now: until), isEmpty);
+    final after = (await h.conversations.messageById(message.id))!;
+    for (final draft in after.payload!.memoryItems) {
+      expect(draft.receiptId, isNull);
+      expect(draft.status, MemoryCardStatus.dismissed);
+    }
   });
 
   test('记忆写入失败时回答照常保存，确认失败后卡片留作待确认', () async {

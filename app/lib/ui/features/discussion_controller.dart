@@ -271,6 +271,15 @@ class DiscussionController extends ChangeNotifier {
     if (!_disposed) _streamNotifier.value = next;
   }
 
+  HomeQuestionDraft draftForHome() => HomeQuestionDraft(
+    input: input.value.copyWith(composing: TextRange.empty),
+    images: List.unmodifiable(attachments.picked),
+    documents: Set.unmodifiable(attachments.documents),
+    tags: List.unmodifiable(_pendingTags),
+    materialId: _materialId,
+    pageNo: _pageNo,
+  );
+
   /// 初始化一次会话：挂接查找控制器、首读订阅与带入的文字或图片。
   void initialize(
     BuildContext context, {
@@ -278,6 +287,7 @@ class DiscussionController extends ChangeNotifier {
     required String initialText,
     String? initialDocumentId,
     required List<XFile> initialImages,
+    HomeQuestionDraft? homeDraft,
     bool autoSend = true,
     String? initialMaterialId,
     int? initialPageNo,
@@ -291,15 +301,21 @@ class DiscussionController extends ChangeNotifier {
         autoSend &&
         !composerBusy &&
         !_draft.hasContent &&
+        homeDraft == null &&
+        AppScope.of(context).broughtSources.isEmpty &&
         initialDocumentId == null;
     if (!composerBusy) {
+      if (homeDraft != null) {
+        _pendingTags = homeDraft.tags;
+        attachments.documents.addAll(homeDraft.documents);
+      }
       if (initialDocumentId != null) attachments.addSource(initialDocumentId);
       if (input.text.isEmpty) input.text = initialText;
     }
     _context = context;
     _conversationId = conversationId;
-    _materialId = initialMaterialId ?? _materialId;
-    _pageNo = initialPageNo ?? _pageNo;
+    _materialId = initialMaterialId ?? homeDraft?.materialId ?? _materialId;
+    _pageNo = initialPageNo ?? homeDraft?.pageNo ?? _pageNo;
 
     _search = DiscussionSearch(
       input: TextEditingController(),
@@ -334,10 +350,11 @@ class DiscussionController extends ChangeNotifier {
     }
     readConfigured(context);
 
-    if (initialImages.isNotEmpty) {
+    final images = [...?homeDraft?.images, ...initialImages];
+    if (images.isNotEmpty) {
       // 图片已经在首页或分享面板取好，这里只摆进输入区；文字与图片由用户确认后再发。
       if (!composerBusy && attachments.picked.isEmpty) {
-        attachments.adopt(initialImages);
+        attachments.adopt(images);
       }
     } else if (canAutoSend && initialText.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -384,10 +401,8 @@ class DiscussionController extends ChangeNotifier {
     _notify();
   }
 
-  Set<String> sources(AppScopeState scope) => {
-    ...scope.broughtSources.identities,
-    ...attachments.documents.identities,
-  };
+  int sourceCount(AppScopeState scope) =>
+      scope.broughtSources.length + attachments.documents.length;
 
   /// 清空“已带入来源”并刷新输入区。
   void clearBroughtSources(BuildContext context) {
@@ -631,7 +646,8 @@ class DiscussionController extends ChangeNotifier {
     if (text.isEmpty && picks.isEmpty) return;
     final scope = AppScope.of(context);
     final version = scope.dataVersion.value;
-    final brought = sources(scope);
+    final brought = scope.broughtSources.identities;
+    final documents = Set<String>.unmodifiable(attachments.documents);
     ZhixinHaptics.light();
     final submittedRevision = _draft.beginSend();
     final cancel = _beginReply(retrying: false);
@@ -673,6 +689,7 @@ class DiscussionController extends ChangeNotifier {
         pageNo: _pageNo,
         tags: _conversationId == null ? _pendingTags : const [],
         broughtIdentities: brought,
+        attachedMaterialIds: documents,
         onUserMessage: handleUserMessage,
         onPartial: reply.showPartial,
         cancelToken: cancel,

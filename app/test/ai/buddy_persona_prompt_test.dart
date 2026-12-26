@@ -7,7 +7,7 @@ import 'package:zhixin/domain/rules/builtin_personas.dart';
 void main() {
   test('各人格下只有当前求助方式的规则生效，保留自选引导和直接求解', () {
     const instructions = {
-      BuddyMode.chat: '普通求解默认先给答案',
+      BuddyMode.chat: '普通求解直接给出答案',
       BuddyMode.hint: '用户只要简要提示',
       BuddyMode.explain: '用户已请求完整讲解',
       BuddyMode.grade: '当前为正式批改轮次',

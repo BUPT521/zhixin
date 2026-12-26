@@ -4,7 +4,7 @@ import 'package:zhixin/ai/llm_client.dart';
 
 import 'answer_quality_cases.dart';
 
-/// 第一版回答质量对照评测：检查样例本身完整，并确认构建出的提示词带上
+/// 回答质量对照评测：检查样例本身完整，并确认构建出的提示词带上
 /// 每例需要的上下文与边界。真实模型下的回答按 02 第 8.4 节的四项打分表
 /// 另行记录，不在自动化测试里伪造通过。
 void main() {

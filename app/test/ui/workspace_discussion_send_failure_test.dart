@@ -59,6 +59,7 @@ class _FailingDiscussion extends DiscussionService {
     String? questionId,
     String? attemptId,
     Set<String> broughtIdentities = const {},
+    Set<String> attachedMaterialIds = const {},
     void Function(ChatMessage message)? onUserMessage,
     void Function(String text)? onPartial,
     LlmCancelToken? cancelToken,
@@ -71,6 +72,7 @@ class _FailingDiscussion extends DiscussionService {
         conversationId: conversationId,
         text: text,
         imagePaths: imagePaths,
+        attachedMaterialIds: attachedMaterialIds,
         onUserMessage: (message) {
           savedImages = imagePaths;
           onUserMessage?.call(message);

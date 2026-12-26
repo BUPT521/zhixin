@@ -31,6 +31,7 @@ class EvidenceScopeRule {
       sourceTable: 'conversation',
       sourceId: c.id,
       conversationCondition: (conversationId) => c.id.equals(conversationId),
+      questionCondition: (questionId) => _threadOfQuestion(c, questionId),
       itemId: msg.id,
       kind: 'message',
     );
@@ -43,6 +44,7 @@ class EvidenceScopeRule {
     final filter = _scopeFilter(
       sourceTable: 'question',
       sourceId: q.id,
+      questionCondition: q.id.equals,
       conversationCondition: (conversationId) =>
           _originFrom(
             sourceTable: 'question',
@@ -63,6 +65,7 @@ class EvidenceScopeRule {
     final filter = _scopeFilter(
       sourceTable: 'question',
       sourceId: q.id,
+      questionCondition: q.id.equals,
       conversationCondition: (conversationId) =>
           _originFrom(
             sourceTable: 'question',
@@ -89,6 +92,9 @@ class EvidenceScopeRule {
         return filter == null ? active : active & filter;
       case EvidenceOrigin.answer:
         final clauses = <Expression<bool>>[];
+        if (scope.attachedMaterialIds.isNotEmpty) {
+          clauses.add(m.id.isIn(scope.attachedMaterialIds));
+        }
         for (final identity in scope.broughtIdentities) {
           // 43 起带入的材料页标识是 `material_page/<页主键>`，直接按页主键比较。
           final pageId = EvidenceId.tryParse(identity)?.pageId;
@@ -112,6 +118,7 @@ class EvidenceScopeRule {
     required Expression<String> sourceId,
     required Expression<bool> Function(String conversationId)
     conversationCondition,
+    required Expression<bool> Function(String questionId) questionCondition,
     required Expression<String> itemId,
     required String kind,
   }) {
@@ -132,7 +139,9 @@ class EvidenceScopeRule {
         };
       case EvidenceOrigin.answer:
         final clauses = <Expression<bool>>[];
-        if (scope.goalId == null) {
+        if (scope.questionId case final questionId?) {
+          clauses.add(questionCondition(questionId));
+        } else if (scope.goalId == null) {
           final conversationId = scope.conversationId;
           if (conversationId != null) {
             clauses.add(conversationCondition(conversationId));
@@ -151,6 +160,22 @@ class EvidenceScopeRule {
         }
         return _anyOf(clauses);
     }
+  }
+
+  /// 标签或题干相同都不能代替作答编号与题目编号的对应关系。
+  Expression<bool> _threadOfQuestion(Conversations c, String questionId) {
+    final attempt = db.alias(db.attempts, 'thread_attempt');
+    final question = db.alias(db.questions, 'thread_question');
+    final sub = db.selectOnly(attempt)
+      ..addColumns([attempt.id])
+      ..join([innerJoin(question, question.id.equalsExp(attempt.questionId))])
+      ..where(
+        attempt.id.equalsExp(c.attemptId) &
+            attempt.deletedAt.isNull() &
+            question.id.equals(questionId) &
+            question.deletedAt.isNull(),
+      );
+    return existsQuery(sub);
   }
 
   /// 主体是否带常用标签 [tagId]；标签本身已删除时不算。
@@ -285,7 +310,9 @@ Future<String?> helpThreadQuestionIdFor(
   EvidenceScope scope,
 ) async {
   final conversationId = scope.conversationId;
-  if (scope.origin != EvidenceOrigin.answer || conversationId == null) {
+  if (scope.origin != EvidenceOrigin.answer ||
+      scope.questionId != null ||
+      conversationId == null) {
     return null;
   }
   return db.helpThreadQuestionId(conversationId).getSingleOrNull();

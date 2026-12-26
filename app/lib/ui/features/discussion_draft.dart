@@ -1,7 +1,39 @@
 import 'package:flutter/widgets.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../app_scope.dart';
+import '../../domain/models/study.dart' show Tag;
 import 'discussion_attachments.dart';
+
+/// 只在首页与它发起的新讨论之间交接。没有发送时不建讨论，也不向其他入口带入。
+class HomeQuestionDraft {
+  const HomeQuestionDraft({
+    required this.input,
+    required this.images,
+    required this.documents,
+    required this.tags,
+    required this.materialId,
+    required this.pageNo,
+  });
+
+  final TextEditingValue input;
+  final List<XFile> images;
+  final Set<String> documents;
+  final List<Tag> tags;
+  final String? materialId;
+  final int? pageNo;
+
+  bool get hasSelections =>
+      images.isNotEmpty ||
+      documents.isNotEmpty ||
+      tags.isNotEmpty ||
+      materialId != null;
+}
+
+typedef HomeDraftHandoff = ({
+  HomeQuestionDraft? initial,
+  ValueChanged<HomeQuestionDraft> onReturn,
+});
 
 /// 一条讨论在当前空间内共用一份输入。页面退出时写入可能尚未完成，
 /// 因此重新进入时沿用这份输入和发送状态，由原来的写入回调确认结果。
@@ -28,7 +60,7 @@ class DiscussionDraft extends ChangeNotifier {
   bool get hasContent =>
       input.text.isNotEmpty ||
       attachments.picked.isNotEmpty ||
-      !attachments.documents.isEmpty;
+      attachments.documents.isNotEmpty;
   bool _sending = false;
   bool get sending => _sending;
   int _revision = 0;
