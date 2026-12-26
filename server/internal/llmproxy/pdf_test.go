@@ -480,12 +480,12 @@ func (b pdfErrBlobs) Open(context.Context, string, string) (io.ReadCloser, int64
 
 type pdfCancelCacheBlobs struct {
 	*pdfFakeBlobs
-	saved    int
+	saved    []CachedPDFPage
 	savedErr error
 }
 
 func (b *pdfCancelCacheBlobs) ReadPDFPages(context.Context, string, string, int, int) ([]CachedPDFPage, error) {
-	return nil, nil
+	return b.saved, nil
 }
 
 func (b *pdfCancelCacheBlobs) SavePDFPages(ctx context.Context, _, _ string, pages []CachedPDFPage) error {
@@ -493,7 +493,7 @@ func (b *pdfCancelCacheBlobs) SavePDFPages(ctx context.Context, _, _ string, pag
 		b.savedErr = err
 		return err
 	}
-	b.saved += len(pages)
+	b.saved = append(b.saved, pages...)
 	return nil
 }
 
@@ -529,8 +529,22 @@ func TestParsePDFSavesCacheWhenClientDisconnectsAfterParse(t *testing.T) {
 	if cacheBlobs.savedErr != nil {
 		t.Fatalf("SavePDFPages received canceled context: %v", cacheBlobs.savedErr)
 	}
-	if cacheBlobs.saved != 1 {
-		t.Fatalf("expected 1 cached page to be saved after disconnect, got %d", cacheBlobs.saved)
+	if len(cacheBlobs.saved) != 1 {
+		t.Fatalf("expected 1 cached page to be saved after disconnect, got %d", len(cacheBlobs.saved))
+	}
+	if quota.used != 0 || quota.reserved != 0 || len(quota.settles) != 1 || quota.settles[0].attempt != attemptOf(true) || rec.Body.Len() != 0 {
+		t.Fatalf("交付前取消应按 0 结算并释放预留，实际用量 %+v，写回 %d 字节", quota, rec.Body.Len())
+	}
+
+	retry := httptest.NewRequest(http.MethodPost, req.URL.Path, bytes.NewReader(body))
+	retry = retry.WithContext(auth.WithPrincipal(retry.Context(), auth.Principal{UserID: "pdf-user", ContactVerified: true}))
+	retry.Header.Set("X-Zhixin-PDF-Reuse", "1")
+	rec = httptest.NewRecorder()
+	proxy.ParsePDF(rec, retry)
+	var got api.PdfParseResult
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
+		len(got.Pages) != 1 || got.Pages[0].Content != "parsed" || got.CostPoints != 0 || len(quota.reserves) != 1 {
+		t.Fatalf("重试应命中已解析页且不再预留，得到 HTTP %d，结果 %+v，预留 %v", rec.Code, got, quota.reserves)
 	}
 }
 

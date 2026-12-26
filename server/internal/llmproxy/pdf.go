@@ -29,7 +29,7 @@ const (
 	maxPDFPageImagesBytes = 32 << 20
 	// maxConcurrentPDFParses 约束同时把PDF 落盘与切页的解析并发数。
 	maxConcurrentPDFParses = 2
-	// pdfCacheWriteTimeout 在客户端提前断开时仍给予已计费页结果落盘缓存的时间。
+	// pdfCacheWriteTimeout 在客户端提前断开时仍给予已识别页结果落盘缓存的时间。
 	pdfCacheWriteTimeout = 10 * time.Second
 )
 
@@ -299,6 +299,15 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}, p.log)
 	parseDur := time.Since(parseStarted)
+	// 最后一段完成时客户端也可能已经离开。保留已保存的识别结果，
+	// 但在写回前取消的请求与中途失败一样，按 0 结算。
+	var resultPages []api.PdfParsePage
+	if parseErr == nil {
+		if ctx.Err() == nil {
+			resultPages = p.deliverPDF(ctx, pr.UserID, in.PageFrom, in.PageTo, pages)
+		}
+		parseErr = ctx.Err()
+	}
 	if parseErr != nil {
 		p.settlePDF(reservation, pr.UserID, day, pr.KeyID, reserved, 0, true)
 		if p.log != nil {
@@ -354,7 +363,7 @@ func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 	httpx.WriteJSON(w, http.StatusOK, api.PdfParseResult{
-		Pages:      p.deliverPDF(ctx, pr.UserID, in.PageFrom, in.PageTo, pages),
+		Pages:      resultPages,
 		CostPoints: MicroYuanToTenthPoints(actualCost, p.cfg.MicroYuanPerPoint),
 	})
 }
