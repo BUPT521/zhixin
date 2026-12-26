@@ -30,7 +30,7 @@ func TestServiceSettings(t *testing.T) {
 			method = "GET"
 		}
 		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, httptest.NewRequest(method, "/admin/v1/settings/service", strings.NewReader(body)))
+		s.ServeHTTP(settingsWriter{rec, &s.mu, t}, httptest.NewRequest(method, "/admin/v1/settings/service", strings.NewReader(body)))
 		result := rec.Body.String()
 		if rec.Code != status {
 			t.Fatalf("status %d, want %d", rec.Code, status)

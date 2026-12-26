@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -83,7 +84,7 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2
 		return
 	}
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok {
-		h.recordDevice(r.Context(), p.UserID, deviceID, -1, version)
+		h.recordDevice(r.Context(), p.UserID, deviceID, 0, state.Generation, version)
 	}
 	out := api.SyncState{
 		Head:                state.Head,
@@ -146,6 +147,15 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2
 	})
 }
 
+// 客户端按时间文本匹配本轮回显，整秒和末尾零也要保留三位毫秒（01 D7）。
+// 已有更细精度的时间只换算到 UTC，不丢弃用于 LWW 比较的有效位。
+func syncRowTime(t time.Time) string {
+	if t.Nanosecond()%int(time.Millisecond) != 0 {
+		return t.UTC().Format(time.RFC3339Nano)
+	}
+	return t.UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
 func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2SyncPullParams) {
 	p := auth.MustPrincipal(r.Context())
 	version := params.XSchemaVersion
@@ -177,11 +187,11 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 	}
 	// 多页拉取的中间页不写设备名册，避免反复锁定 sync_account。
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok && (!page.HasMore || gen == 0 || page.ResetRequired) {
-		recordSeq := pos
+		recordSeq := min(pos, page.Head)
 		if gen == 0 || page.ResetRequired {
 			recordSeq = 0
 		}
-		h.recordDevice(r.Context(), p.UserID, deviceID, recordSeq, version)
+		h.recordDevice(r.Context(), p.UserID, deviceID, recordSeq, page.Generation, version)
 	}
 	h.metrics.AddSyncRows("pull", len(page.Rows))
 	w.Header().Set("Content-Type", "application/json")
@@ -191,25 +201,41 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 // 数据库按存储字节预选整行，响应还包含游标、时间戳与转义后的主键。
 // 在写响应头和扣下载额度前核对完整 JSON，超限时只保留前缀，余行留给下一页。
 func encodePullPage(page *PullPage, limit int64) ([]byte, error) {
-	out := api.SyncPullPage{
-		Head:          page.Head,
-		Generation:    page.Generation,
-		ResetRequired: page.ResetRequired,
-		HasMore:       page.HasMore,
-		Rows:          make([]api.SyncRow, len(page.Rows)),
+	// 在计量之前按客户端回显的时间精度编码，避免分页与实际传输的字节数不一致。
+	type pullRow struct {
+		api.SyncRow
+		UpdatedAt string `json:"updated_at"`
+		DeletedAt string `json:"deleted_at,omitempty"`
 	}
-	for i := range page.Rows {
-		row := &page.Rows[i]
-		out.Rows[i] = api.SyncRow{
-			TableName: row.TableName,
-			RowId:     row.RowID,
-			ServerSeq: row.ServerSeq,
-			UpdatedAt: row.UpdatedAt,
-			DeletedAt: row.DeletedAt,
+	rows := make([]pullRow, len(page.Rows))
+	for i, row := range page.Rows {
+		out := pullRow{
+			SyncRow: api.SyncRow{
+				TableName: row.TableName,
+				RowId:     row.RowID,
+				ServerSeq: row.ServerSeq,
+			},
+			UpdatedAt: syncRowTime(row.UpdatedAt),
+		}
+		if row.DeletedAt != nil {
+			out.DeletedAt = syncRowTime(*row.DeletedAt)
 		}
 		if row.Payload != nil {
-			out.Rows[i].Payload = &row.Payload
+			out.Payload = &page.Rows[i].Payload
 		}
+		rows[i] = out
+	}
+	out := struct {
+		api.SyncPullPage
+		Rows []pullRow `json:"rows"`
+	}{
+		SyncPullPage: api.SyncPullPage{
+			Head:          page.Head,
+			Generation:    page.Generation,
+			ResetRequired: page.ResetRequired,
+			HasMore:       page.HasMore,
+		},
+		Rows: rows,
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -367,7 +393,7 @@ func (h *Handler) Devices(w http.ResponseWriter, r *http.Request, params api.Get
 		return
 	}
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok {
-		h.recordDevice(r.Context(), p.UserID, deviceID, -1, params.XSchemaVersion)
+		h.recordDevice(r.Context(), p.UserID, deviceID, 0, 0, params.XSchemaVersion)
 	}
 	devices, err := h.svc.Devices(r.Context(), p.UserID)
 	if err != nil {
@@ -422,11 +448,11 @@ func SuppressRosterWrite(ctx context.Context) context.Context {
 }
 
 // recordDevice 记录通过结构版本校验的设备。
-func (h *Handler) recordDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) {
+func (h *Handler) recordDevice(ctx context.Context, userID, deviceID string, position, generation int64, schemaVersion int) {
 	if RosterWriteSuppressed(ctx) {
 		return
 	}
-	if err := h.svc.TouchDevice(ctx, userID, deviceID, position, schemaVersion); err != nil {
+	if err := h.svc.TouchDevice(ctx, userID, deviceID, position, generation, schemaVersion); err != nil {
 		h.log.Warn("cannot record a sync device",
 			slog.String("user_id", userID),
 			slog.String("device_id", deviceID),

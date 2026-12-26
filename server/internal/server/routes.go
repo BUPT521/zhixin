@@ -178,7 +178,7 @@ func (rt routes) PutV1BlobsSha256(w http.ResponseWriter, r *http.Request, sha256
 
 func (rt routes) GetV1Backups(w http.ResponseWriter, r *http.Request) { rt.backups.List(w, r) }
 func (rt routes) DeleteV1Backups(w http.ResponseWriter, r *http.Request) {
-	if rt.auth.ConfirmPassword(w, r) {
+	if rt.auth.ConfirmPassword(w, r) && rt.blobs.PurgeBackupUploads(w, r) {
 		rt.backups.DeleteAll(w, r)
 	}
 }

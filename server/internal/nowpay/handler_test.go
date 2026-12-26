@@ -538,6 +538,50 @@ func TestPurchaseReplacesAnExpiredEntry(t *testing.T) {
 	}
 }
 
+func TestPurchaseRetryAfterLostReceiptDoesNotReturnExpiredLink(t *testing.T) {
+	caller := &fakeCaller{
+		replies: map[string]string{
+			methodCharge:   purchaseCapability,
+			methodPurchase: `{"code":"10000","purchase_url":"alipays://expired","expire_time":"2001-01-01 00:00:00"}`,
+		},
+		failPurchase: 1,
+	}
+	purchases := &fakePurchases{}
+	handler := newTestHandler(newTestClient(t, caller), purchases)
+	buy := func() *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		handler.Purchase(response, request(http.MethodPost, "/v1/me/model-quota-purchases", `{"sku_id":"S1","client_request_no":"req-1"}`))
+		return response
+	}
+	if first := buy(); first.Code != http.StatusServiceUnavailable {
+		t.Fatalf("首次请求超时应返回 503，得到 %d", first.Code)
+	}
+	original := purchases.byKey["req-1"].OutRequestNo
+	expired := buy()
+	if expired.Code != http.StatusServiceUnavailable || strings.Contains(expired.Body.String(), "alipays://") ||
+		decode[api.Problem](t, expired).Code != api.ProblemCode(httpx.CodeUnavailable) {
+		t.Fatalf("原请求号对应的链接已过期，不能交给客户端打开：%d %s", expired.Code, expired.Body.String())
+	}
+	if row := purchases.byKey["req-1"]; row.State != PurchaseReady || row.OutRequestNo != original || row.ExpiresAt.After(time.Now()) {
+		t.Fatalf("应记录原请求号对应的已过期链接：%+v", row)
+	}
+	caller.replies[methodPurchase] = purchaseReply
+	fresh := buy()
+	link := decode[api.QuotaPurchaseLink](t, fresh)
+	if fresh.Code != http.StatusOK || link.OutRequestNo == original || link.OutRequestNo == "" || !link.ExpiresAt.After(time.Now()) {
+		t.Fatalf("确认过期后同键重试应得到新的有效链接：%d %+v", fresh.Code, link)
+	}
+	var sent []any
+	for i, method := range caller.calls() {
+		if method == methodPurchase {
+			sent = append(sent, caller.biz[i]["out_request_no"])
+		}
+	}
+	if len(sent) != 3 || sent[0] != original || sent[1] != original || sent[2] != link.OutRequestNo {
+		t.Fatalf("结果不明时应重用原请求号，确认失效后才换号，实际 %v", sent)
+	}
+}
+
 func TestPurchaseRequiresClientRequestNo(t *testing.T) {
 	caller := &fakeCaller{replies: map[string]string{
 		methodCharge:   purchaseCapability,

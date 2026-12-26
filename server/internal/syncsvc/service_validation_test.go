@@ -102,6 +102,7 @@ type touchCall struct {
 	UserID        string
 	DeviceID      string
 	Position      int64
+	Generation    int64
 	SchemaVersion int
 }
 
@@ -150,8 +151,8 @@ func (s *stubStore) Reset(_ context.Context, userID string) error {
 	return s.resetErr
 }
 
-func (s *stubStore) TouchDevice(_ context.Context, userID, deviceID string, position int64, schemaVersion int) error {
-	s.touches = append(s.touches, touchCall{userID, deviceID, position, schemaVersion})
+func (s *stubStore) TouchDevice(_ context.Context, userID, deviceID string, position, generation int64, schemaVersion int) error {
+	s.touches = append(s.touches, touchCall{userID, deviceID, position, generation, schemaVersion})
 	return s.touchErr
 }
 
@@ -531,8 +532,7 @@ func TestServiceDeleteExpiredRebaselineSessions(t *testing.T) {
 }
 
 // TestServiceTouchDeviceNormalizesArguments 核对设备名册的参数边界：设备标识
-// 不能为空或超过 64 字节，位置与结构版本的下限归零，上报版本超过服务端上限时
-// 按无效参数拒绝。
+// 不能为空或超过 64 字节，负位置归零，推进游标时须有世代，上报版本须与服务端一致。
 func TestServiceTouchDeviceNormalizesArguments(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -544,13 +544,14 @@ func TestServiceTouchDeviceNormalizesArguments(t *testing.T) {
 		{"设备标识为空白", "  ", 0, 43, ErrInvalid},
 		{"设备标识含 NUL", "phone\x001", 0, 43, ErrInvalid},
 		{"设备标识超长", strings.Repeat("d", maxDeviceIDBytes+1), 0, 43, ErrInvalid},
+		{"缺少游标所属世代", "device-1", 1, 43, ErrInvalid},
 		{"上报版本过低", "device-1", 0, 42, ErrInvalid},
 		{"上报版本超过服务端上限", "device-1", 0, 44, ErrInvalid},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &stubStore{}
-			if err := newStubService(st).TouchDevice(context.Background(), "u1", tc.device, tc.pos, tc.version); !errors.Is(err, tc.want) {
+			if err := newStubService(st).TouchDevice(context.Background(), "u1", tc.device, tc.pos, 0, tc.version); !errors.Is(err, tc.want) {
 				t.Fatalf("应返回 %v，得到 %v", tc.want, err)
 			}
 			if len(st.touches) != 0 {
@@ -561,7 +562,7 @@ func TestServiceTouchDeviceNormalizesArguments(t *testing.T) {
 
 	st := &stubStore{}
 	svc := newStubService(st)
-	if err := svc.TouchDevice(context.Background(), "u1", "  device-1  ", -5, 43); err != nil {
+	if err := svc.TouchDevice(context.Background(), "u1", "  device-1  ", -5, 0, 43); err != nil {
 		t.Fatalf("负的位置应归零：%v", err)
 	}
 	if len(st.touches) != 1 {

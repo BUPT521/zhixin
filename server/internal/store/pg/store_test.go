@@ -961,7 +961,7 @@ func TestPostgresSyncV2SequenceLWWRebaselineAndOrphans(t *testing.T) {
 	}
 
 	// 设备名册更新与改名。
-	if err := st.TouchDevice(ctx, "u1", "d2", 1, syncsvc.ClientSchemaVersion); err != nil {
+	if err := st.TouchDevice(ctx, "u1", "d2", 1, fullPull.Generation, syncsvc.ClientSchemaVersion); err != nil {
 		t.Fatalf("touch device: %v", err)
 	}
 	renamed, err := st.RenameDevice(ctx, "u1", "d1", "主力机")

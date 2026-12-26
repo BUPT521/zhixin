@@ -2,6 +2,7 @@ package llmproxy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
@@ -65,6 +68,101 @@ func TestStreamKeepsTerminalEvent(t *testing.T) {
 		if failed || end == responseInterrupted || strings.TrimSpace(rec.Body.String()) != strings.TrimSpace(input) {
 			t.Fatalf("unexpected stream: %q, end=%v", rec.Body.String(), end)
 		}
+	}
+}
+
+func TestStreamErrorDoesNotBecomeSuccessOrDuplicate(t *testing.T) {
+	for _, event := range []string{
+		sseEvent(`{"type":"error","message":"provider stopped"}`),
+		sseEvent(`{"type":"response.error","error":{"code":"provider_error"}}`),
+		sseEvent(`{"error":{"code":"provider_error"}}`),
+	} {
+		for _, suffix := range []string{"", sseEvent("[DONE]")} {
+			input := firstDelta + event + suffix
+			rec := httptest.NewRecorder()
+			result, end, _, failed := (&Proxy{}).copyStream(rec, strings.NewReader(input))
+			if failed || result.success || end != responseFailed || rec.Body.String() != input {
+				t.Errorf("上游错误应只交付一次并记为失败，实际状态 %v，正文 %q", end, rec.Body.String())
+			}
+		}
+	}
+}
+
+func TestStreamDisconnectAfterCompletion(t *testing.T) {
+	input := firstDelta + sseEvent(`{"type":"response.completed","response":{"usage":{"total_tokens":7}}}`)
+	rec := httptest.NewRecorder()
+	reader := io.MultiReader(strings.NewReader(input), iotest.ErrReader(io.ErrUnexpectedEOF))
+	result, end, _, failed := (&Proxy{}).copyStream(rec, reader)
+	if failed || !result.success || end != responseCompleted || result.usage.Total() != 7 || rec.Body.String() != input {
+		t.Fatalf("完整终止事件写回后断流，实际状态 %v，用量 %+v，正文 %q", end, result, rec.Body.String())
+	}
+}
+
+// 应用收到终止事件后立即关闭连接。首轮主来源没有正文，备用来源接手，
+// 第二轮用户读完首段后主动停止，第三轮仍能继续同一条讨论。
+func TestHTTPStreamCloseAfterTerminalAndResume(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	terminal := sseEvent(`{"type":"response.completed","response":{"usage":{"total_tokens":7}}}`)
+	primary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, sseEvent(`{"type":"response.created"}`))
+	})
+	var calls atomic.Int32
+	backup := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, firstDelta)
+		if calls.Add(1) != 2 {
+			fmt.Fprint(w, terminal)
+		}
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-ctx.Done():
+		}
+	})
+	env, hits, _ := newPreludeTestServer(t, 2*time.Second, primary, backup)
+	user := env.quota.seedAccount(t, "stream-resume")
+	session := "same-discussion"
+	finished := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authed := auth.WithPrincipal(r.Context(), auth.Principal{UserID: user})
+		env.proxy.Responses(w, r.WithContext(authed), RequestOptions{SessionID: &session})
+		finished <- struct{}{}
+	}))
+	defer srv.Close()
+	for i, want := range []string{firstDelta + terminal, firstDelta, firstDelta + terminal} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/llm/responses", bytes.NewReader(chatBody(true)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, len(want))
+		_, err = io.ReadFull(resp.Body, buf)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || string(buf) != want {
+			t.Fatalf("第 %d 轮收到 HTTP %d，正文 %q，错误 %v", i+1, resp.StatusCode, buf, err)
+		}
+		select {
+		case <-finished:
+		case <-ctx.Done():
+			t.Fatal("客户端关流后服务端没有结束尝试")
+		}
+	}
+	records := env.log.routeUsage(t)
+	if hits.Load() != 1 || calls.Load() != 3 || len(records) != 4 {
+		t.Fatalf("后两次追问应直接沿用备用来源，主备调用 %d、%d，日志 %+v", hits.Load(), calls.Load(), records)
+	}
+	for i, want := range []string{"failed", "success", "canceled", "success"} {
+		if usageString(t, records[i], "outcome") != want || usageInt(t, records[i], "cost_micro_yuan") != []int64{0, 7, 50, 7}[i] {
+			t.Fatalf("第 %d 次尝试结算错误：%+v", i+1, records[i])
+		}
+	}
+	if v := env.proxy.router.health.modelViews(mustModel(t, env))[1]; v.route.failures != 0 || v.source.failures != 0 {
+		t.Fatalf("正常结束和主动停止都不应导致上游冷却：%+v", v)
 	}
 }
 

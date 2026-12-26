@@ -59,8 +59,9 @@ let transfers = null;
 const requestLabels = { sync: '同步', upload: '中转上传', download: '中转下载', confirm: '完成确认' };
 const eventLabels = {
   direct_start: '直传签发', direct_upload: '直传完成', multipart_upload: '分片完成',
-  fallback_upload: '转为中转', direct_download: '下载签发', ticket_reuse: '复用票据',
-  dedup: '免传', resume_upload: '上传续传', range_download: '分段下载',
+  fallback_upload: '上传改用中转', dedup: '免传', resume_upload: '上传续传',
+  direct_download: '下载签发', fallback_download: '下载改用中转', ticket_reuse: '复用票据',
+  range_download: '分段下载',
 };
 const mib = n => (n / 1048576).toFixed(2);
 

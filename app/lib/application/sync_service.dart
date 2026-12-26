@@ -15,6 +15,7 @@ import '../data/repository/sync_repository.dart';
 import '../domain/models/sync_conflict.dart';
 import '../domain/models/server_models.dart';
 import '../domain/rules/schema_version.dart';
+import '../domain/rules/time_format.dart' show sameStoredInstant;
 import '../domain/rules/time_policy.dart';
 import 'account_service.dart';
 import 'failure_notice.dart';
@@ -857,6 +858,13 @@ class SyncService {
         });
   }
 
+  // 同步载荷只含 SQLite 标量，JSON 对象的字段顺序不参与比较。
+  static bool _samePayload(Map<String, Object?>? a, Map<String, Object?>? b) {
+    if (a == null || b == null) return a == b;
+    return a.length == b.length &&
+        a.entries.every((e) => b.containsKey(e.key) && b[e.key] == e.value);
+  }
+
   // 世代和行数相同也可能是另一台设备重建的，逐页核对提交时的快照。
   Future<ServerSyncRebaselineResult> _verifyRebaseline(
     ServerSyncState before,
@@ -893,18 +901,6 @@ class SyncService {
       );
     }
 
-    // 同步载荷只含 SQLite 标量，JSON 对象的字段顺序不参与比较。
-    bool samePayload(Map<String, Object?>? a, Map<String, Object?>? b) {
-      if (a == null || b == null) return a == b;
-      return a.length == b.length &&
-          a.entries.every((e) => b.containsKey(e.key) && b[e.key] == e.value);
-    }
-
-    bool sameTime(String? a, String? b) =>
-        a == b ||
-        (a != null &&
-            b != null &&
-            DateTime.parse(a).isAtSameMomentAs(DateTime.parse(b)));
     await waitForGeneration();
     await verifyState();
     var after = 0;
@@ -923,9 +919,9 @@ class SyncService {
           row.serverSeq == after &&
               row.tableName == input.tableName &&
               row.rowId == input.rowId &&
-              sameTime(row.updatedAt, input.updatedAt) &&
-              sameTime(row.deletedAt, input.deletedAt) &&
-              samePayload(row.payload, input.payload),
+              sameStoredInstant(row.updatedAt, input.updatedAt) &&
+              sameStoredInstant(row.deletedAt, input.deletedAt) &&
+              _samePayload(row.payload, input.payload),
         );
       }
       require(page.hasMore == (after < sent.length));
@@ -1085,8 +1081,8 @@ class SyncService {
   /// 首推标记在排队时就落盘，回执丢失之后重启仍要继续上传本机记录；可这个标记
   /// 无法区分“服务端已经有本机上一轮发出去的一部分行”和“云端已经有另一台设备
   /// 的整库”，两者都表现为 `head > 0`。这里按本机现行行逐行核对云端：主键必须在
-  /// 本机，时间戳不能比本机的新，删除事实一致。任一行不符就说明云端有本机没有
-  /// 推过的内容，应按“本机与云端都有数据”处理，而不是直接合并。
+  /// 本机，时间戳不能比本机的新，删除事实一致。时间相同时还要核对内容，避免
+  /// 两台设备在同一毫秒写入同一主键时误合并。
   ///
   /// 只读，不改游标、不落库；调用方据此决定继续首推还是先备份再接收云端。
   Future<bool> firstPushMatchesCloud(ServerSyncState state) async {
@@ -1097,6 +1093,7 @@ class SyncService {
       for (final row in await repo.snapshot(all: true))
         '${row.tableName}|${row.rowId}': row,
     };
+    check();
     // 本机一行只推一行，云端行数比本机多就不可能全来自这一次首推。
     if (state.head > local.length) return false;
     var after = 0;
@@ -1117,21 +1114,31 @@ class SyncService {
           SyncGenerationCause.generationMismatch,
         );
       }
-      // 服务端应保证页内序号严格递增；空页或不推进就不再请求，按云端不可信处理。
-      if (page.rows.isEmpty) return false;
+      if (page.head != state.head) {
+        throw _SyncStateError('核对期间云端记录已变化，请重新同步');
+      }
+      if (page.rows.isEmpty) throw const FormatException('同步分页不完整');
       for (final row in page.rows) {
-        final known = local['${row.tableName}|${row.rowId}'];
-        if (known == null) return false;
-        if (DateTime.parse(row.updatedAt)
-            .isAfter(DateTime.parse(known.updatedAt))) {
+        if (row.serverSeq <= after || row.serverSeq > state.head) {
+          throw const FormatException('无效的同步行');
+        }
+        after = row.serverSeq;
+        final known = local.remove('${row.tableName}|${row.rowId}');
+        if (known == null || row.isDeleted != (known.deletedAt != null)) {
           return false;
         }
-        if (row.isDeleted != (known.deletedAt != null)) return false;
+        final order = DateTime.parse(row.updatedAt)
+            .compareTo(DateTime.parse(known.updatedAt));
+        if (order > 0 ||
+            (order == 0 &&
+                (!sameStoredInstant(row.deletedAt, known.deletedAt) ||
+                    !_samePayload(row.payload, known.payload)))) {
+          return false;
+        }
       }
-      final next = page.rows.last.serverSeq;
-      if (next <= after) return false;
-      after = next;
-      if (!page.hasMore) break;
+      if (page.hasMore != (after < state.head)) {
+        throw const FormatException('同步分页不完整');
+      }
     }
     return true;
   }

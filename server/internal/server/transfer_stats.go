@@ -27,7 +27,8 @@ func newTransferStats() *transferStats {
 
 func (s *transferStats) recordEvent(event string, n int64) {
 	switch event {
-	case "direct_start", "direct_upload", "multipart_upload", "fallback_upload", "direct_download", "ticket_reuse", "dedup", "resume_upload", "range_download":
+	case "direct_start", "direct_upload", "multipart_upload", "fallback_upload", "dedup", "resume_upload",
+		"direct_download", "fallback_download", "ticket_reuse", "range_download":
 	default:
 		return
 	}
@@ -43,6 +44,10 @@ func (s *transferStats) recordEvent(event string, n int64) {
 }
 
 func (s *transferStats) recordRequest(r *http.Request, w *transferResponse, elapsed time.Duration) {
+	// HEAD 可以匹配 GET 路由，Content-Length 描述的是原件，不会发送正文。
+	if r.Method == http.MethodHead {
+		return
+	}
 	// 只按固定类别累计。原始 URL、账号和哈希均不进入统计。
 	var kind string
 	var n int64
@@ -55,7 +60,7 @@ func (s *transferStats) recordRequest(r *http.Request, w *transferResponse, elap
 			return
 		}
 		kind = "download"
-		if w.status == 206 && w.down != nil {
+		if w.status == http.StatusPartialContent && !w.rejected && w.down != nil {
 			s.recordEvent("range_download", w.down.transferred)
 		}
 	case r.Pattern == "PATCH /v1/blobs/uploads/{upload_id}" && r.ContentLength == 0:

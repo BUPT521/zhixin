@@ -367,7 +367,9 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		}
 	}
 	authSvc.SetAccountDataDeleter(func(ctx context.Context, userID string) error {
-		blobUploads.PurgeUser(userID)
+		if err := blobUploads.PurgeUser(userID); err != nil {
+			return err
+		}
 		blobHandler.PurgeTickets(userID)
 		if st.DeleteAccount == nil {
 			return nil
@@ -437,8 +439,12 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		serviceSettings: st.ServiceSettings,
 		settingsAdmin:   admin.NewSettingsAdmin(st.Settings, authSvc, cfg.MaxJSONBytes, log),
 		cloud: func(w http.ResponseWriter, r *http.Request) {
-			blobUploads.PurgeUser(auth.MustPrincipal(r.Context()).UserID)
-			blobHandler.PurgeTickets(auth.MustPrincipal(r.Context()).UserID)
+			userID := auth.MustPrincipal(r.Context()).UserID
+			if err := blobUploads.PurgeUser(userID); err != nil {
+				httpx.WriteInternal(w, r, log, err)
+				return
+			}
+			blobHandler.PurgeTickets(userID)
 			purgeHandler.Purge(w, r)
 		},
 		schemaVersion: ClientSchemaVersion,

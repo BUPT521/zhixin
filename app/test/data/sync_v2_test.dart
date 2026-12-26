@@ -609,6 +609,38 @@ void main() {
     expect(await repo.pendingCount(), 1);
     await expectLater(apply(0, [row(1)]), throwsStateError);
     expect((await repo.rowPayload(table, 'a'))!['name'], 'next');
+
+    // 服务端会省略时间末尾的零。只有本轮确认的原版本能跳过待推冲突。
+    final original = sent.single;
+    Future<int> pull(String updatedAt) => repo.applyPage(
+      ServerSyncPullResult(
+        head: 2,
+        generation: 1,
+        hasMore: false,
+        resetRequired: false,
+        rows: [
+          SyncRowData(
+            tableName: table,
+            rowId: 'a',
+            serverSeq: 1,
+            updatedAt: updatedAt,
+            payload: original.payload,
+          ),
+          row(2, id: 'b'),
+        ],
+      ),
+      after: 0,
+      generation: 1,
+      checkIdentity: check,
+      echoes: {
+        ack.rows.single.serverSeq: (table, 'a', original.updatedAt, null),
+      },
+    );
+    await expectLater(pull('2026-12-15T00:00:01Z'), throwsStateError);
+    expect((await repo.cursor()).lastSeq, 0);
+    expect(await pull('2026-12-15T00:00:00Z'), 2);
+    expect((await repo.rowPayload(table, 'b'))!['name'], 'remote');
+    expect((await repo.snapshot()).single.payload!['name'], 'next');
   });
   test('回执缺失保留待推送记录', () async {
     await insert();

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -16,6 +17,34 @@ import (
 
 //go:embed upgrade_attachment_ready.sql
 var upgradeAttachmentReady string
+
+func TestBlobDeleteUserRemovesOnlyOwnedStagingObjects(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	owned := objectstore.UploadStagingPrefix + "u1/"
+	other := objectstore.UploadStagingPrefix + "u10/"
+	for _, prefix := range []string{owned, other} {
+		for _, name := range []string{"session.part", "session.check"} {
+			if err := st.objects.Put(ctx, prefix+name, strings.NewReader("data"), objectstore.Info{Size: 4}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	bs := NewBlobStore(st)
+	for range 2 {
+		if err := bs.DeleteUser(ctx, "u1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"session.part", "session.check"} {
+		if _, err := st.objects.Stat(ctx, owned+name); !errors.Is(err, objectstore.ErrNotFound) {
+			t.Fatalf("owned %s remained: %v", name, err)
+		}
+		if _, err := st.objects.Stat(ctx, other+name); err != nil {
+			t.Fatalf("other %s removed: %v", name, err)
+		}
+	}
+}
 
 func TestAttachmentReadyBeforeAndAfterUpgrade(t *testing.T) {
 	st := newTestStore(t)
