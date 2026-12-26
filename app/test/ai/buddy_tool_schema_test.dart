@@ -359,7 +359,17 @@ void main() {
 
   test('update_memory 不暴露 source 参数且 get_attempts 可省略当前题编号', () async {
     final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
-    final tools = _tools(BuddyMode.chat);
+    final tools = _tools(
+      BuddyMode.chat,
+      questionAttemptsLookup: (questionId, {int limit = 5}) async => const [
+        Attempt(
+          id: 'previous',
+          questionId: 'q-1',
+          approach: '两边同除以 2',
+          imageHashes: ['old-photo'],
+        ),
+      ],
+    );
     final memorySchema = tools.registry.schemas.singleWhere(
       (tool) => tool.name == updateMemoryTool,
     );
@@ -380,9 +390,11 @@ void main() {
       extraResultTokens: 0,
     );
     expect(attemptsResult.outcomes.single.result.errorCode, isNull);
-    expect(
-      (attemptsResult.outcomes.single.result.content as Map)['question_id'],
-      'q-1',
-    );
+    final result = attemptsResult.outcomes.single.result.content as Map;
+    expect(result['question_id'], 'q-1');
+    final previous = (result['attempts'] as List).single as Map;
+    expect(previous['answer'], '两边同除以 2');
+    expect(previous['image_count'], 1);
+    expect(jsonEncode(previous), isNot(contains('old-photo')));
   });
 }

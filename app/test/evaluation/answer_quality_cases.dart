@@ -137,7 +137,7 @@ final List<AnswerQualityCase> answerQualityCases = [
     requiredText: [
       '当前题目（question_id=q-6',
       '求矩阵的迹',
-      '本次尝试（attempt_id=attempt-6，已提交）',
+      '本次作答（attempt_id=attempt-6，已提交）',
       '作答内容：3',
       '判定：未判分',
     ],
@@ -208,7 +208,7 @@ final List<AnswerQualityCase> answerQualityCases = [
     requiredText: [
       '当前题目（question_id=q-11',
       '漏了主对角元素',
-      '本次尝试（attempt_id=attempt-11，已提交）',
+      '本次作答（attempt_id=attempt-11，已提交）',
       '同题近期提交记录（只读）',
     ],
     forbiddenText: ['用户记录为独立完成'],

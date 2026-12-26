@@ -7,7 +7,7 @@ import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
 
 /// 提示词里随上下文变化的段落：标签截止日期、较早记录、题目的标签与参考解法、
-/// 本次尝试的解法笔记与卡点备注、记忆有效期，以及同题提交的帮助档位。
+/// 本次作答与卡点备注、记忆有效期，以及同题提交的帮助档位。
 void main() {
   BuddyPrompt promptFor(BuddyContext context) => buildBuddyPrompt(context);
 
@@ -100,7 +100,7 @@ void main() {
     expect(prompt.turn, isNot(contains('  用等价无穷小')));
   });
 
-  test('本次尝试带上解法笔记、卡点备注与判定', () {
+  test('本次作答合并旧思路，保留卡点备注与判定', () {
     final prompt = promptFor(
       BuddyContext(
         now: DateTime(2026, 11, 6, 9),
@@ -116,11 +116,43 @@ void main() {
         ),
       ),
     );
-    expect(prompt.turn, contains('本次尝试（attempt_id=attempt-1，已提交）'));
-    expect(prompt.turn, contains('，作答内容：x = 1'));
-    expect(prompt.turn, contains('，解法笔记：先通分再求极限'));
+    expect(prompt.turn, contains('本次作答（attempt_id=attempt-1，已提交）'));
+    expect(prompt.turn, contains('，作答内容：x = 1\n先通分再求极限'));
+    expect(prompt.turn, isNot(contains('作答图')));
     expect(prompt.turn, contains('，判定：有误'));
     expect(prompt.turn, contains('，卡点备注：第一步符号写反'));
+  });
+
+  test('旧思路单独存在或已并入作答时都只读一次', () {
+    const attempt = Attempt(id: 'a', questionId: 'q', approach: '  先通分  ');
+    expect(attempt.fullAnswerText, '先通分');
+    expect(attempt.copyWith(answerText: '先通分').fullAnswerText, '先通分');
+    const merged = 'x = 1\n先通分';
+    expect(attempt.copyWith(answerText: merged).fullAnswerText, merged);
+  });
+
+  test('图文作答按实际发送顺序注明题图与作答图，同一张图可以兼有两种用途', () {
+    final prompt = buildBuddyPrompt(
+      BuddyContext(
+        now: DateTime(2026, 11, 6),
+        mode: BuddyMode.grade,
+        question: const Question(id: 'q', imageHashes: ['shared', 'stem']),
+        attempt: const Attempt(
+          id: 'a',
+          questionId: 'q',
+          imageHashes: ['shared', 'work'],
+          answerText: '第二问选 B',
+        ),
+      ),
+      attachedImageHashes: const ['shared', 'stem', 'work'],
+    );
+    expect(prompt.turn, contains('第 1、2 张图片是题图'));
+    expect(prompt.turn, contains('第 1、3 张图片是作答图'));
+    expect(prompt.turn, contains('作答内容：第二问选 B'));
+    expect(prompt.turn, isNot(contains('shared')));
+    expect(prompt.turn, isNot(contains('草稿')));
+    expect(prompt.instructions, contains('无法查看图片'));
+    expect(prompt.instructions, contains('uncertain'));
   });
 
   test('记忆带有效期时写明有效至哪天，不带时只写长期有效', () {

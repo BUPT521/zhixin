@@ -571,6 +571,50 @@ void main() {
     expect(reply.citations.map((citation) => citation.quote), ['读原文', '检验公式']);
   });
 
+  test('纯图批改按请求中的图片次序识读作答，不按图片位置填写文字行号', () async {
+    final stem = LlmImage(bytes: Uint8List.fromList([1]));
+    final answer = LlmImage(bytes: Uint8List.fromList([2]));
+    final service = await serviceWith(
+      MockClient((request) async {
+        final body =
+            jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, Object?>;
+        final user = inputOf(body)
+            .singleWhere((item) => item['role'] == 'user');
+        final content = (user['content'] as List).cast<Map>();
+        expect(content, hasLength(3));
+        expect(content[1]['image_url'], endsWith(base64Encode(stem.bytes)));
+        expect(content[2]['image_url'], endsWith(base64Encode(answer.bytes)));
+        final text = content.first['text'] as String;
+        expect(text, contains('第 1 张图片是题图'));
+        expect(text, contains('第 2 张图片是作答图'));
+        expect(text, isNot(contains('作答内容：')));
+        expect(body['instructions'], contains('先按顺序识读图中的答案和过程'));
+        return _chatReply(
+          text: '作答图中分母的数字看不清，请补拍分母。',
+          calls: [
+            _callItem('grade', gradeAttemptTool, {
+              'model_result': 'uncertain',
+              'error_line': 2,
+            }),
+          ],
+        );
+      }),
+    );
+    final reply = await service.ask(
+      context: BuddyContext(
+        now: DateTime(2026, 11, 7),
+        mode: BuddyMode.grade,
+        question: Question(id: 'q', imageHashes: [stem.id]),
+        attempt: Attempt(id: 'a', questionId: 'q', imageHashes: [answer.id]),
+      ),
+      history: const [],
+      text: modePrompt(BuddyMode.grade),
+      images: [stem, stem, answer],
+    );
+    expect(reply.gradeResult?.modelResult, AttemptModelResult.uncertain);
+    expect(reply.gradeResult?.errorLine, isNull);
+  });
+
   test('批改工具参数错误时可修正后再成功提交', () async {
     var requests = 0;
     final service = await serviceWith(

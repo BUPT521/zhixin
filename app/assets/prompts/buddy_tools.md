@@ -16,7 +16,7 @@
 
 ## tool.get_attempts
 
-读取指定题目最近几次已提交的历史作答记录，以及当时是否借助过提示，用于定位持续性薄弱环节。
+读取指定题目最近几次已提交的历史作答记录，以及当时是否借助过提示，用于定位持续性薄弱环节。image_count 仅表示当时的作答图片数量，历史图片不随查询返回。
 
 ## tool.get_attempts.question_id
 
@@ -77,7 +77,7 @@ items 每项是一道完整大题。纯题干字符串和带 stem 的对象可�
 
 ## tool.grade_attempt.error_line
 
-若有错漏，指出作答文本中首个出错的行号（从 1 开始的整数）；无误或无法按行定位时填 null
+仅填写本次作答文字中首个出错的行号（从 1 开始的整数）。无误、无法定位或错误只在图片中时填 null，图片中的错误位置写入 first_error_point。
 
 ## tool.grade_attempt.first_error_point
 

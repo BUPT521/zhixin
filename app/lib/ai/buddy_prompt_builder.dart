@@ -10,7 +10,10 @@ import 'prompt_text.dart';
 import 'search_sources_tool.dart';
 
 /// 系统提示构造器：前段 `instructions` 保持可缓存稳定前缀，后段 `turn` 携带本轮上下文。
-BuddyPrompt buildBuddyPrompt(BuddyContext context) {
+BuddyPrompt buildBuddyPrompt(
+  BuddyContext context, {
+  List<String> attachedImageHashes = const [],
+}) {
   final text = PromptText.instance;
   final capabilities = BuddyCapabilities.of(context.mode);
   final currentGoal = context.goal;
@@ -196,7 +199,20 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
 
     if (context.attempt case final attempt?) {
       attemptIds.add(attempt.id);
-      final answerBody = attempt.answerText.trim();
+      // 编号对应去重后实际发出的图片。试卷和作答在同一张照片上时保留两种用途。
+      void describeImages(String key, List<String> hashes) {
+        final positions = [
+          for (final (index, hash) in attachedImageHashes.indexed)
+            if (hashes.contains(hash)) index + 1,
+        ];
+        if (positions.isNotEmpty) {
+          lines.add(text.format(key, {'positions': positions.join('、')}));
+        }
+      }
+
+      describeImages('system.question_images', question.imageHashes);
+      describeImages('system.attempt_images', attempt.imageHashes);
+      final answerBody = attempt.fullAnswerText;
       lines.add(
         text.format('system.attempt', {
           'id': attempt.id,
@@ -206,12 +222,6 @@ BuddyPrompt buildBuddyPrompt(BuddyContext context) {
           'answer': answerBody.isEmpty
               ? ''
               : text.format('system.attempt_answer', {'value': answerBody}),
-          'solution': attempt.approach.trim().isEmpty
-              ? ''
-              : text.format('system.attempt_solution', {
-                  'value': attempt.approach.trim(),
-                }),
-          'hint': '',
           'judgment': text.format('system.attempt_judgment', {
             'label': attempt.judgmentLabel,
           }),

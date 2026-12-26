@@ -328,9 +328,20 @@ class Attempt {
   /// 作答图片的内容哈希（01 `attempt.image_hashes_json`，清单 B6）。
   final List<String> imageHashes;
 
-  /// 作答思路（01 `attempt.approach`，清单 B18）。
+  /// 旧版单独保存的作答思路。
   final String approach;
   final bool? isCorrect;
+
+  /// 界面与模型共用同一份作答。已合并过的文字不再重复附上旧思路。
+  String get fullAnswerText {
+    final answer = answerText.trim();
+    final extra = approach.trim();
+    if (answer.isEmpty) return extra;
+    if (extra.isEmpty || answer == extra || answer.endsWith('\n$extra')) {
+      return answer;
+    }
+    return '$answer\n$extra';
+  }
 
   /// 本次作答是否借助过提示或讲解（01 `attempt.used_hint`）。
   final bool usedHint;

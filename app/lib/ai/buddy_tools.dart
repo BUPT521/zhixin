@@ -142,7 +142,8 @@ class BuddyTurnTools {
                   : formatDateTime(a.submittedAt!),
               'judgment': a.judgmentLabel,
               'used_hint': a.hintUsed,
-              if (a.answerText.trim().isNotEmpty) 'answer': a.answerText.trim(),
+              if (a.fullAnswerText.isNotEmpty) 'answer': a.fullAnswerText,
+              if (a.imageHashes.isNotEmpty) 'image_count': a.imageHashes.length,
               if (a.feedback.trim().isNotEmpty) 'feedback': a.feedback.trim(),
             },
         ],
@@ -230,8 +231,8 @@ class BuddyTurnTools {
     schema: _gradeAttemptSchema,
     execute: (args, _) {
       if (_gradeResult != null) return _alreadyStaged;
-      final attemptId = _context.attempt?.id ?? '';
-      if (attemptId.isEmpty) {
+      final attempt = _context.attempt;
+      if (attempt == null || attempt.id.isEmpty) {
         return const AgentToolResult.invalid('缺少可批改的作答编号');
       }
       final result = AttemptModelResult.fromValue(
@@ -252,11 +253,14 @@ class BuddyTurnTools {
             if (item is String && item.trim().isNotEmpty) item.trim(),
       ];
       _gradeResult = GradeAttemptDraft(
-        attemptId: attemptId,
+        attemptId: attempt.id,
         modelResult: result,
         modelBasis: _optionalText(args, 'model_basis') ?? '',
         firstErrorPoint: _optionalText(args, 'first_error_point'),
-        errorLine: args['error_line'] as int?,
+        errorLine:
+            attempt.imageHashes.isNotEmpty && attempt.fullAnswerText.isEmpty
+            ? null
+            : args['error_line'] as int?,
         suggestedMastery: mastery == QuestionMastery.unknown ? null : mastery,
         suggestedTags: tags,
       );

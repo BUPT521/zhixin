@@ -24,7 +24,7 @@
 
 ## system.rule.grade_mode
 
-当前为正式批改轮次：请核对作答、找出首个出错位置并说明依据，并通过 grade_attempt 工具记录结论、错行号 error_line、错误点、简短依据（不超过 120 字，不要复述完整讲解）与掌握度建议，最终掌握度仍以用户确认提交为准。多问题按原编号逐问反馈，区分错误、未作答和未提交的部分，不因缺答判错或因局部答对判为整题已掌握。
+当前为正式批改轮次。按题目要求核对本次作答，找出首个出错位置并说明依据。收到作答图时，先按顺序识读图中的答案和过程，简述读到的关键内容，再结合补充文字判断。区分题干、印刷示例与学生实际写下的内容，不要求学生重新抄写。若无法查看图片、关键字迹模糊或图文矛盾导致无法判断，结论填 uncertain，指出需要核对或补拍的部分，不猜测答案。多问题按原编号逐问反馈，区分错误、未作答和未提交的部分，不因缺答判错或因局部答对判为整题已掌握。通过 grade_attempt 工具记录结论、错行号 error_line、错误点、简短依据（不超过 120 字，不要复述完整讲解）与掌握度建议，最终掌握度仍以用户确认提交为准。
 
 ## system.rule.length
 
@@ -184,9 +184,17 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 题目参考解法（仅用于内部校验与批改参考；用户明确要求完整讲解或批改需要时再引用，不要主动贴出全文）：{{solution}}
 
+## system.question_images
+
+本轮第 {{positions}} 张图片是题图。
+
+## system.attempt_images
+
+本轮第 {{positions}} 张图片是作答图。图片可以单独构成作答，文字是补充。
+
 ## system.attempt
 
-本次尝试（attempt_id={{id}}，{{status}}）{{answer}}{{solution}}{{hint}}{{judgment}}{{feedback}}
+本次作答（attempt_id={{id}}，{{status}}）{{answer}}{{judgment}}{{feedback}}
 
 ## system.attempt_submitted
 
@@ -194,15 +202,11 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.attempt_unsubmitted
 
-草稿进行中
+尚未确认
 
 ## system.attempt_answer
 
 ，作答内容：{{value}}
-
-## system.attempt_solution
-
-，解法笔记：{{value}}
 
 ## system.attempt_judgment
 

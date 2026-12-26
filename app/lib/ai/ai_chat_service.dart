@@ -163,12 +163,19 @@ class AiChatService implements BuddyAi {
     // 稳定前缀进 instructions，本轮的时间、检索、记忆与题目随最后一条用户消息
     // 一起发：同一讨论的 history 与 instructions 因此能和上一轮逐字相同，上游
     // 按前缀复用时只需要重新处理这一轮新增的内容（ADR-0061）。
-    final prompt = buildBuddyPrompt(context);
+    final attachments = uniqueById(
+      images,
+      (image) => image.id,
+    ).toList(growable: false);
+    final prompt = buildBuddyPrompt(
+      context,
+      attachedImageHashes: [for (final image in attachments) image.id],
+    );
     final system = prompt.instructions;
     final messages = _messages(
       history,
       text,
-      images,
+      attachments,
       inputMessageId,
       prompt.turn,
     );
@@ -249,7 +256,7 @@ class AiChatService implements BuddyAi {
       id: inputMessageId ?? 'turn:user',
       role: 'user',
       content: _turnContent(turn, text),
-      images: uniqueById(images, (image) => image.id).toList(growable: false),
+      images: images,
     ),
   ];
 

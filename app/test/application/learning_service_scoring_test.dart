@@ -25,15 +25,16 @@ import 'package:zhixin/domain/rules/notices.dart';
 import '../support/service_runtime.dart';
 import '../support/test_db.dart';
 
-/// 固定回答的模型替身；配置读取为空，用来验证求助消息与收尾状态。
+/// 固定回答的模型替身；默认配置为空，测试图片时显式打开。
 class _FakeAi implements BuddyAi {
   _FakeAi({this.reply = const BuddyReply(text: '先看条件概率的定义。')});
 
   BuddyReply reply;
   int calls = 0;
+  LlmConfig? modelConfig;
 
   @override
-  Future<Result<LlmConfig?>> config() async => const Success(null);
+  Future<Result<LlmConfig?>> config() async => Success(modelConfig);
 
   @override
   Future<BuddyReply> ask({
@@ -73,7 +74,7 @@ Future<_Rig> _buildRig({
   BuddyReply reply = const BuddyReply(text: '先看条件概率的定义。'),
 }) async {
   final rig = await openTestRig();
-  final runtime = testRuntime();
+  final runtime = testRuntime(filesDir: () => rig.filesDir);
   final questions = QuestionRepository(rig.db);
   final attempts = AttemptRepository(rig.db);
   final conversations = ConversationRepository(rig.db);
@@ -368,6 +369,43 @@ void main() {
     expect(view.recentMessages, isEmpty);
     expect(view.attempts.single.grading, isNull);
   });
+
+  for (final enabled in [false, true]) {
+    test('作答图${enabled ? '缺失' : '上传关闭'}时不凭补充文字批改，不生成判定或回执', () async {
+      final rig = await _buildRig();
+      addTearDown(rig.close);
+      rig.ai.modelConfig = LlmConfig(allowImages: enabled);
+      final question = await rig.learning.capture(stem: '求 1 + 1');
+      final attempt = await rig.learning.openAttempt(question);
+      await rig.learning.saveDraft(
+        attemptId: attempt.id,
+        draftText: '第二行有修改',
+        imageHashes: const ['missing-answer'],
+      );
+
+      final result = await rig.learning.help(
+        questionId: question,
+        mode: BuddyMode.grade,
+      );
+      expect(rig.ai.calls, 0);
+      expect(result.gradeResult, isNull);
+      expect(result.outcome.notices, contains(Notice.imagesUnavailable));
+      expect(result.outcome.notices, contains(Notice.noSendableContent));
+      final view = await rig.learning.loadQuestion(question);
+      expect(view.attempts.single.grading, isNull);
+      expect(view.attempts.single.answerText, '第二行有修改');
+      expect(view.recentMessages, isEmpty);
+      expect(
+        await selectRows(
+          rig.db.db,
+          'action_receipt',
+          where: 'action_kind = ?',
+          whereArgs: ['grade_attempt'],
+        ),
+        isEmpty,
+      );
+    });
+  }
 
   test('讲解消息写进这次作答的专属线程并记为借助提示', () async {
     final rig = await _buildRig(reply: const BuddyReply(text: '第一步先写条件。'));
