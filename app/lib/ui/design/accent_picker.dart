@@ -133,21 +133,16 @@ class _AccentSwatch extends StatelessWidget {
     final duration = context.motionOf(theme.motion.fast);
     final curve = theme.motion.move;
     final decoration = BoxDecoration(
-      color: accent.light,
+      color: accent.primaryFor(
+        context.isLight ? Brightness.light : Brightness.dark,
+      ),
       shape: BoxShape.circle,
       border: Border.all(
         color: selected ? colors.onSurface : colors.outlineVariant,
         width: 2,
       ),
     );
-    // 对勾压在主色上：主色偏暗时用白，偏亮（深色的石墨）时用正文色。
-    final icon = Icon(
-      Icons.check,
-      size: 18,
-      color: accent.light.computeLuminance() > 0.4
-          ? colors.onSurface
-          : const Color(0xFFFFFFFF),
-    );
+    final icon = Icon(Icons.check, size: 18, color: colors.onPrimary);
     final check = duration == Duration.zero
         ? (selected ? icon : const SizedBox.shrink())
         : AnimatedOpacity(

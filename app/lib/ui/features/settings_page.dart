@@ -115,6 +115,7 @@ class _SettingsPageState extends State<SettingsPage>
   /// 重新订阅设置项：拍照方式写在 app_meta 里，保存不形成提交、没有表通知，
   /// 因此保存之后换一条新流重读（ADR-0014）。
   void _reloadSettings() {
+    _notices.clear(SettingsArea.learning);
     _notices.clearLoadFailure();
     setState(() {
       _stream = AppScope.of(context).settings.edit.watchSettings();
@@ -138,6 +139,7 @@ class _SettingsPageState extends State<SettingsPage>
     setState(() => _themeMode = value);
     try {
       await scope.themeMode.select(value, delay: delay);
+      if (mounted) _notices.clear(SettingsArea.appearance);
     } catch (error, stack) {
       if (!mounted || !context.mounted) return;
       setState(() => _themeMode = scope.themeMode.value);
@@ -165,6 +167,7 @@ class _SettingsPageState extends State<SettingsPage>
     setState(() => _themeAccent = accent);
     try {
       await scope.themeAccent.select(accent, delay: delay);
+      if (mounted) _notices.clear(SettingsArea.appearance);
     } catch (error, stack) {
       if (!mounted || !context.mounted) return;
       setState(() => _themeAccent = scope.themeAccent.value);
@@ -497,6 +500,7 @@ class _SettingsPageState extends State<SettingsPage>
                   try {
                     await AppScope.of(context).accountServices.activeReport
                         .setEnabled(value);
+                    if (mounted) _notices.clear(SettingsArea.diagnostics);
                   } catch (_) {
                     if (!context.mounted) return;
                     setState(() => _reporting = previous);

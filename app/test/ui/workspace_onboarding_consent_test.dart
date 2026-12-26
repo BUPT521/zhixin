@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/features/legal_document.dart';
+import 'package:zhixin/ui/features/legal_links.dart';
 import 'package:zhixin/ui/features/onboarding_consent.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
 
@@ -103,7 +104,17 @@ void main() {
     await pumpDialog(tester);
     await tapSwitch(tester, '本人已阅读并同意《用户须知》与《隐私政策》');
 
-    await tester.tap(find.text('《用户须知》'));
+    Rect linkRect(String label) =>
+        tester.getRect(find.widgetWithText(LegalTextLink, label));
+    final terms = linkRect('《用户须知》');
+    final privacy = linkRect('《隐私政策》');
+    for (final rect in [terms, privacy]) {
+      expect(rect.height, greaterThanOrEqualTo(44));
+      expect(rect.width, greaterThanOrEqualTo(44));
+    }
+    expect(terms.overlaps(privacy), isFalse);
+    // 点文字之外的上下留白也应打开对应文档。
+    await tester.tapAt(terms.topCenter + const Offset(0, 2));
     await tester.pumpAndSettle();
     expect(find.byType(LegalDocumentPage), findsOneWidget);
     // 正文从当前实例读，读不到时回退到随包内置的那一份，离线也能读到全文。
@@ -114,7 +125,7 @@ void main() {
     expect(find.text('用户须知与隐私政策'), findsOneWidget, reason: '回来之后对话框还在');
     expect(agreeButton(tester).onPress, isNotNull, reason: '看过文件回来，刚才的勾选不丢');
 
-    await tester.tap(find.text('《隐私政策》'));
+    await tester.tapAt(privacy.bottomCenter - const Offset(0, 2));
     await tester.pumpAndSettle();
     expect(find.byType(LegalDocumentPage), findsOneWidget);
     navigator.currentState!.pop();

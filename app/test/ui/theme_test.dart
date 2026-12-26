@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/ui/design/accent_picker.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
 
@@ -412,6 +413,45 @@ void main() {
       markdown.styleSheet.codeBlock?.backgroundColor?.computeLuminance(),
       lessThan(0.1),
     );
+  });
+
+  testWidgets('主题色预览随深浅外观变化，石墨色块与对勾保持对比', (tester) async {
+    const selected = ZhixinAccent.graphite;
+    for (final brightness in Brightness.values) {
+      final theme = foruiThemesFor(selected)[brightness]!;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: forui.FTheme(
+            data: theme,
+            child: AccentPicker(selected: selected, onSelected: (_) {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final accent in ZhixinAccent.values) {
+        final swatch = find.bySemanticsLabel('${accent.label}主题色');
+        final boxes = find.descendant(
+          of: swatch,
+          matching: find.byType(DecoratedBox),
+        );
+        final decoration = tester
+            .widgetList<DecoratedBox>(boxes)
+            .map((box) => box.decoration)
+            .whereType<BoxDecoration>()
+            .singleWhere((box) => box.shape == BoxShape.circle);
+        expect(decoration.color, accent.primaryFor(brightness));
+        if (accent != selected) continue;
+        final check = find.descendant(
+          of: swatch,
+          matching: find.byIcon(Icons.check),
+        );
+        final icon = tester.widget<Icon>(check);
+        expect(
+          _contrast(icon.color!, decoration.color!),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+    }
   });
 
   testWidgets('页面读到的字号与颜色来自 Forui 主题扩展', (tester) async {

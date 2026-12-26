@@ -342,6 +342,16 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('窄屏大字号时风格名称在入口标题下方左对齐', (tester) async {
+    await openMine(tester, size: const Size(320, 640), textScale: 1.6);
+    await waitFor(tester, find.text('温和讲题'), rounds: 300);
+    final title = tester.getRect(find.text('对话与学习风格'));
+    final value = tester.getRect(find.text('温和讲题'));
+    expect(value.top, greaterThanOrEqualTo(title.bottom));
+    expect(value.left, closeTo(title.left, 0.5));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('账号卡在窄屏大字号下不溢出', (tester) async {
     await openMine(
       tester,

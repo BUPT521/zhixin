@@ -59,7 +59,7 @@ class _FlakySettings extends SettingsService {
   }
 }
 
-/// 保存匿名统计开关必失败的统计服务：页面据此把开关退回原值。
+/// 第一次保存匿名统计时失败，重试只写本机偏好。
 class _FailingActiveReport extends ActiveReportService {
   _FailingActiveReport(ActiveReportService base)
     : super(
@@ -73,8 +73,13 @@ class _FailingActiveReport extends ActiveReportService {
         retryDelay: base.retryDelay,
       );
 
+  int _attempts = 0;
+
   @override
-  Future<void> setEnabled(bool value) async => throw StateError('模拟保存匿名统计开关失败');
+  Future<void> setEnabled(bool value) async {
+    if (_attempts++ == 0) throw StateError('模拟保存匿名统计开关失败');
+    await store.setEnabled(value);
+  }
 }
 
 void main() {
@@ -184,6 +189,11 @@ void main() {
       await tester.runAsync(() => scope!.settings.edit.useSystemCamera()),
       isTrue,
     );
+
+    flaky.failCamera = false;
+    await tester.tap(find.text('拍照使用系统相机'));
+    await waitForSwitch(tester, camera, value: false);
+    expect(find.textContaining('保存拍照方式没有完成'), findsNothing);
   });
 
   testWidgets('读设置项失败时页顶说明并给重试，恢复之后说明收起', (tester) async {
@@ -274,6 +284,9 @@ void main() {
       isFalse,
       reason: '失败时退回原值',
     );
+    await tester.tap(find.text('匿名使用统计与崩溃报告'));
+    await waitForGone(tester, find.textContaining('设置没有保存，可以再试一次'));
+    expect(tester.widget<ZhixinSwitch>(reporting).value, isTrue);
 
     // 用户须知入口按当前是否同意显示状态，点开是文档页；对话与学习风格只在“我的”保留。
     await scrollSettingsTo(tester, find.text('用户须知与隐私政策'));

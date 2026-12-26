@@ -220,6 +220,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           SizedBox(height: theme.space.sm),
         ],
         GroupCard(
+          dividerIndent: theme.space.lg,
           children: [
             ZhixinSheetOption(
               title: '默认语气',

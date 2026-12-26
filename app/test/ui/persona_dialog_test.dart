@@ -147,6 +147,16 @@ void main() {
     );
     await waitFor(tester, sheetCaptain);
 
+    final options = find.widgetWithText(GroupCard, '默认语气');
+    final divider = find
+        .descendant(of: options, matching: find.byType(HairlineDivider))
+        .first;
+    final title = find.descendant(of: options, matching: find.text('默认语气'));
+    expect(
+      tester.widget<HairlineDivider>(divider).indent,
+      closeTo(tester.getTopLeft(title).dx - tester.getTopLeft(options).dx, 0.5),
+      reason: '无图标的风格列表分隔线从标题起排',
+    );
     expect(sheetCaptain, findsOneWidget);
     expect(scope!.settings.personas.problem, isNull);
     expect(scope!.settings.personas.activeId, 'accept-captain');

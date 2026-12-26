@@ -69,15 +69,26 @@ class LegalTextLink extends StatelessWidget {
       button: true,
       link: true,
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onPressed,
-        // 文字链按下压暗一档，与正文里的按钮区分开，也不改版面。
-        child: PressFeedback.dim(
-          child: Text(
-            label,
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.primary,
-              decoration: TextDecoration.underline,
-              decorationColor: theme.colors.primary,
+        // 热区至少与按钮同高，宽度随文字收紧，为同一行的另一份文档留出位置。
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: ZhixinSpace.buttonHeight,
+            minHeight: ZhixinSpace.buttonHeight,
+          ),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: PressFeedback.dim(
+              child: Text(
+                label,
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.primary,
+                  decoration: TextDecoration.underline,
+                  decorationColor: theme.colors.primary,
+                ),
+              ),
             ),
           ),
         ),
