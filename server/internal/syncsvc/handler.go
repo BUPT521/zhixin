@@ -2,6 +2,7 @@ package syncsvc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -196,7 +197,11 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 		rows[i] = out
 	}
 	h.metrics.AddSyncRows("pull", len(page.Rows))
-	httpx.WriteJSON(w, http.StatusOK, api.SyncPullPage{
+	// 同步页只作为 JSON 传输。HTML 转义会放大公式和代码，导致本可下载的页面超出当天额度。
+	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(api.SyncPullPage{
 		Head:          page.Head,
 		Generation:    page.Generation,
 		ResetRequired: page.ResetRequired,
