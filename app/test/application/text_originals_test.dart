@@ -86,11 +86,43 @@ void main() {
     await service.correctPage(page: page, corrected: '校对后的定义。');
     expect(await findPage('递推公式'), isNull);
     expect(await findPage('校对后的定义'), 3);
+    expect(await findPage('第二节'), 3);
+    await service.correctPage(
+      page: (await service.page(id, 4))!,
+      corrected: '# 更新后的附录标题',
+    );
+    expect(await findPage('只列出标题的附录'), isNull);
+    expect(await findPage('更新后的附录标题'), 4);
     expect(
       await service.materials.sourceFileBytes(id),
       orderedEquals(document.bytes),
     );
     expect((await service.byId(id))!.sourceFileHash, document.hash);
+  });
+
+  test('跨页的连续标题只命中原句所在片段', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final document = await _read(
+      '目录.markdown',
+      '${'## 普通小节\n' * 1200}## 末页独有的标题',
+    );
+    expect(document.pages.length, greaterThan(1));
+    final id = await _service(rig)
+        .importTextFile(document: document, title: '讲义目录', expectedEpoch: 0);
+    final search = SearchService(
+      evidence: EvidenceService(repository: EvidenceRepository(rig.db)),
+    );
+    final result = await search.searchGroupPage(
+      '末页独有的标题',
+      kind: RecordSearchKind.material,
+      scope: EvidenceScope.userMaterial(id),
+    );
+    final hits = result.items.expand((entry) => entry.hits);
+    expect(hits.map((hit) => hit.location.pageNo), [
+      document.pages.last.pageNo,
+    ]);
+    expect(hits.single.text, contains('## 末页独有的标题'));
   });
 
   test('同名不同字节各存原件，相同字节共用附件，手工文字和旧记录没有原件', () async {

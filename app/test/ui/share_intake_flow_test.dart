@@ -485,7 +485,8 @@ void main() {
     expect(materials, isEmpty);
   });
 
-  testWidgets('Markdown 文件流拖拽先按纯文本预览并按章节保存为材料', (tester) async {
+  testWidgets('Markdown 拖拽预览和保存均沿用分享文件名，缓存副本可以用短后缀', (tester) async {
+    const sharedName = '高数讲义.MarkDown';
     final mdFile = File(
       '${directory.path}${Platform.pathSeparator}dropped-notes.md',
     );
@@ -503,7 +504,7 @@ void main() {
         'text': '不应当覆盖纯文本预览的额外文案',
         'file': {
           'path': mdFile.path,
-          'name': '高数讲义.md',
+          'name': sharedName,
           'mimeType': 'text/markdown',
         },
       }),
@@ -512,7 +513,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('拖入文本文件'), findsOneWidget);
     expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
-    expect(find.text('高数讲义.md'), findsOneWidget);
+    expect(find.text(sharedName), findsOneWidget);
     expect(find.text('2 个片段'), findsOneWidget);
     expect(find.textContaining('# 第一章\n微积分基本定理'), findsOneWidget);
     expect(mdFile.existsSync(), isFalse);
@@ -542,7 +543,7 @@ void main() {
     );
     expect(materials!.single.title, '高数讲义');
     expect(materials.single.sourceKind, MaterialSourceKind.markdown);
-    expect(materials.single.sourceFileName, '高数讲义.md');
+    expect(materials.single.sourceFileName, sharedName);
     expect(
       await tester.runAsync(
         () => scope!.testing.materials.sourceFileBytes(materials.single.id),

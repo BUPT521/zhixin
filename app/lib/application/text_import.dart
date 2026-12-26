@@ -13,7 +13,6 @@ import '../domain/models/user_format_exception.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/markdown_fence.dart';
-import '../domain/rules/text.dart';
 
 /// 单个片段的码位上限；与 Word 导入的分段尺寸取同一个值。
 const int textSectionLimit = 1800;
@@ -139,18 +138,19 @@ typedef _Section = ({String? label, String content});
 
 /// Markdown 按一到六级标题分片段，标题文字做片段标签。
 ///
-/// 短标题已完整保存在可查找的页标签中，阅读正文不重复。连续标题、超长标题
-/// 和末尾没有正文的标题仍保留在原文中，连续的标题也按片段上限切分。
+/// 只有从正文移除的单个短标题才做页标签。连续、超长或无正文的标题留在原文里，
+/// 否则跨页时每一页都能搜到最后一个标题，更正原文后也会留下旧标签。
 List<_Section> _markdownSections(String text) {
   final sections = <_Section>[];
-  String? label;
+  String? shortHeading;
   final buffer = StringBuffer();
   var hasBody = false;
-  var labelOnlyLength = 0;
+  var headingLength = 0;
   void flush() {
+    final label = hasBody ? shortHeading : null;
     final content = buffer
         .toString()
-        .substring(hasBody ? labelOnlyLength : 0)
+        .substring(label == null ? 0 : headingLength)
         .trim();
     buffer.clear();
     if (content.isNotEmpty) {
@@ -158,9 +158,9 @@ List<_Section> _markdownSections(String text) {
         sections.add((label: label, content: chunk));
       }
     }
-    label = null;
+    shortHeading = null;
     hasBody = false;
-    labelOnlyLength = 0;
+    headingLength = 0;
   }
 
   MarkdownFence? fence;
@@ -174,8 +174,10 @@ List<_Section> _markdownSections(String text) {
     final title = _headingPattern.firstMatch(line)?.group(1)?.trim();
     if (title != null && title.isNotEmpty) {
       if (hasBody) flush();
-      label = truncateCodePoints(title, _maxLabelLength);
-      labelOnlyLength = buffer.isEmpty && label == title ? line.length : 0;
+      shortHeading = buffer.isEmpty && title.runes.skip(_maxLabelLength).isEmpty
+          ? title
+          : null;
+      headingLength = line.length;
       buffer.writeln(line);
       continue;
     }

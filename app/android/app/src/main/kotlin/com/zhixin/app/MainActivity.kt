@@ -792,7 +792,7 @@ class MainActivity : FlutterFragmentActivity() {
             lower.endsWith(".markdown") ||
             lower.endsWith(".pdf")
         ) {
-            return if (lower.endsWith(".markdown")) "${trimmed.dropLast(9)}.md" else trimmed
+            return trimmed
         }
         return if (trimmed.isEmpty()) "分享的文档$preferredExtension" else "$trimmed$preferredExtension"
     }

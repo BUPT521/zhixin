@@ -101,15 +101,15 @@ void main() {
       '# 前言\r\n\r\n## 定义\r\n正文一\r\n# $longTitle\r\n正文二\r\n# 附录',
     );
     expect(document.pages, hasLength(3));
-    expect(document.pages.first.label, '定义');
+    expect(document.pages.map((page) => page.label), everyElement(isNull));
     expect(document.pages.first.content, '# 前言\n\n## 定义\n正文一');
-    expect(document.pages[1].label, isNot(contains('原文末尾')));
     expect(document.pages[1].content, '# $longTitle\n正文二');
     expect(document.pages.last.content, '# 附录');
     final titles = await readText('目录.markdown', '# 目录\n## 引言\n### 代数');
     expect(titles.pages.single.content, titles.plainText);
     final noText = await readText('标题.md', '# 只有一行');
     expect(noText.pages.single.content, '# 只有一行');
+    expect(noText.pages.single.label, isNull);
   });
 
   test('成串标题按片段上限分页，不为每个空标题创建一页', () async {
@@ -117,10 +117,20 @@ void main() {
     final document = await readText('目录.md', titles);
     expect(document.pages.length, inInclusiveRange(2, 12));
     expect(document.pages.map((p) => p.content).join('\n'), titles);
+    expect(document.pages.map((p) => p.label), everyElement(isNull));
     expect(
       document.pages.every((p) => p.content.runes.length <= textSectionLimit),
       isTrue,
     );
+  });
+
+  test('标题上限按 Unicode 码位判断，原文中的省略号仍算一个字', () async {
+    final title = '📘' * 40;
+    final document = await readText('标题.md', '# $title\n第一段\n# $title…\n第二段');
+    expect(document.pages.first.label, title);
+    expect(document.pages.first.content, '第一段');
+    expect(document.pages.last.label, isNull);
+    expect(document.pages.last.content, '# $title…\n第二段');
   });
 
   test('超过一个片段的长文本切开，每片不超过上限', () async {
