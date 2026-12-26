@@ -450,6 +450,18 @@ class SyncService {
   /// 下一次重试的等待时长；暂停取消的正是这个定时器，恢复时原样补排。
   Duration? _nextRetryDelay;
 
+  // 服务端指定的等待时间也约束编辑、重新联网和前台通知触发的自动同步。
+  ({int epoch, DateTime until, bool daily})? _serverWait;
+
+  Duration? _automaticDelay(Duration requested) {
+    final wait = _serverWait;
+    if (wait == null || wait.epoch != account.identityEpoch) return requested;
+    final remaining = wait.until.difference(clock());
+    if (remaining <= Duration.zero) return requested;
+    if (wait.daily) return null;
+    return remaining > requested ? remaining : requested;
+  }
+
   void _cancelSchedule() {
     _scheduleEpoch++;
     _timer?.cancel();
@@ -603,6 +615,12 @@ class SyncService {
     Duration delay = defaultScheduleDelay,
     bool keepBackoff = false,
   }) async {
+    final allowed = _automaticDelay(delay);
+    if (allowed == null) return;
+    if (allowed > delay) {
+      if (_nextRetryDelay != null && (_timer?.isActive ?? false)) return;
+      keepBackoff = true;
+    }
     _cancelSchedule();
     if (!keepBackoff) {
       _retryCount = 0;
@@ -645,6 +663,13 @@ class SyncService {
                   _last == null ||
                   _nextRetryDelay != null ||
                   _pullRequested)) {
+            // 等待上一轮或读取本机状态时，也可能刚收到限流响应。
+            final remaining = _automaticDelay(Duration.zero);
+            if (remaining == null) return;
+            if (remaining > Duration.zero) {
+              _timer = _timerFactory(remaining, attempt);
+              return;
+            }
             // 推送回执可能已经清空待推队列，后续拉取中断仍要按原计划重试。
             _nextRetryDelay = null;
             started = true;
@@ -674,11 +699,12 @@ class SyncService {
       }
     }
 
-    _timer = _timerFactory(delay, attempt);
+    _timer = _timerFactory(allowed, attempt);
   }
 
   Future<void> releaseSyncCursor() async {
     _cancelSchedule();
+    _serverWait = null;
     _retryCount = 0;
     _nextRetryDelay = null;
     _firstEdit = null;
@@ -1367,6 +1393,7 @@ class SyncService {
       final syncedAt = clock();
       await repo.markSynced(syncedAt);
       _last = syncedAt;
+      _serverWait = null;
       _error = null;
       _retryCount = 0;
       _nextRetryDelay = null;
@@ -1380,6 +1407,15 @@ class SyncService {
       // 整库已经替换：这一次的剩余写入全部放弃，也不覆盖新库上的状态说明。
       rethrow;
     } on ServerProblem catch (e) {
+      final retry = e.retryAfterSeconds ?? 0;
+      if (retry > 0 && (e.isDailyTransferLimit || _transientResponse(e))) {
+        check();
+        _serverWait = (
+          epoch: account.identityEpoch,
+          until: clock().add(Duration(seconds: retry)),
+          daily: e.isDailyTransferLimit,
+        );
+      }
       if (e.isConflict && e.extra['reason'] == 'baseline_changed') {
         _error = '确认后云端数据已变化，请重新核对';
         throw StateError(_error!);
