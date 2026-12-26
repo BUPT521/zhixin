@@ -316,7 +316,14 @@ func (h *Handler) Purchase(w http.ResponseWriter, r *http.Request) {
 		h.unavailable(w, r, "获取即刻收购买链接", err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, linkView(result.(Purchase)))
+	// 原请求号重试可能取回已过期的成功回执。保留 ready 行及真实有效期，
+	// 供下一次同键重试换号。并发等待者也要在返回链接前核对有效期。
+	purchase := result.(Purchase)
+	if !purchase.ExpiresAt.After(time.Now()) {
+		h.unavailable(w, r, "获取即刻收购买链接", errors.New("即刻收购买链接已过期"))
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, linkView(purchase))
 }
 
 var errPurchaseSKU = errors.New("purchase SKU conflict")
