@@ -261,8 +261,8 @@ void main() {
       (widget) => widget is SelectableText && widget.data == value,
       description: '调用地址 $value',
     );
-    final chatUrl = '$customAddress/v1/llm/responses';
-    final embeddingUrl = '$customAddress/v1/llm/embeddings';
+    final chatUrl = '$customAddress/v1/open/responses';
+    final embeddingUrl = '$customAddress/v1/open/embeddings';
 
     // 设置页的入口要先登录，这里直接推入页面，只核对页面写出的地址。
     tester
@@ -277,5 +277,6 @@ void main() {
     expect(urlText(chatUrl), findsOneWidget);
     expect(urlText(embeddingUrl), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '复制对话地址'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '复制嵌入地址'), findsOneWidget);
   });
 }

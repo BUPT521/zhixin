@@ -201,7 +201,7 @@ void main() {
     expect(button('重试'), findsOneWidget, reason: '失败说明旁边给一次重试');
   });
 
-  testWidgets('登录后没有密钥时给出空状态，调用地址可以复制', (tester) async {
+  testWidgets('空密钥列表说明仅扣购买积分，对话与嵌入均复制开放接口地址', (tester) async {
     await openKeys(tester, signIn: true);
 
     await waitFor(tester, find.text('还没有 API Key'), rounds: 200);
@@ -212,8 +212,9 @@ void main() {
     );
     expect(button('撤销全部'), findsNothing);
     expect(find.widgetWithText(SectionHeading, '调用地址'), findsOneWidget);
-    final chatUrl = 'https://zhixin.chensiyuan.work/v1/llm/responses';
-    final embeddingUrl = 'https://zhixin.chensiyuan.work/v1/llm/embeddings';
+    expect(find.textContaining('仅扣除购买积分，不使用每日免费额度'), findsOneWidget);
+    final chatUrl = 'https://zhixin.chensiyuan.work/v1/open/responses';
+    final embeddingUrl = 'https://zhixin.chensiyuan.work/v1/open/embeddings';
     expect(
       find.byWidgetPredicate(
         (widget) => widget is SelectableText && widget.data == chatUrl,
@@ -230,13 +231,17 @@ void main() {
     await tester.tap(button('复制对话地址'));
     await waitFor(tester, find.text('已复制对话地址'));
     expect(copied, [chatUrl]);
+    await clearToasts(tester);
+    await tester.tap(button('复制嵌入地址'));
+    await waitFor(tester, find.text('已复制嵌入地址'));
+    expect(copied, [chatUrl, embeddingUrl]);
 
     // 剪贴板不可用时改说明手动复制，不弹到别处。
     await clearToasts(tester);
     clipboardThrows = true;
     await tester.tap(button('复制对话地址'));
     await waitFor(tester, find.text('复制失败，可以长按地址手动复制'));
-    expect(copied, [chatUrl], reason: '失败时没有多记一次复制');
+    expect(copied, [chatUrl, embeddingUrl], reason: '失败时没有多记一次复制');
   });
 
   testWidgets('申请密钥先校验名称与密码，签发之后只显示一次完整密钥', (tester) async {

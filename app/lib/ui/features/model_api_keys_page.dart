@@ -4,7 +4,6 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
-import '../../application/account_service.dart';
 import '../../domain/models/model_api_key.dart';
 import '../shared/format.dart';
 import '../design/theme.dart';
@@ -188,7 +187,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
             children: [
               const SectionHeading(
                 title: '模型代理密钥',
-                subtitle: '供脚本和第三方工具调用，与账号共用额度，撤销前长期有效。',
+                subtitle: '供脚本和第三方工具调用，仅扣除购买积分，不使用每日免费额度。密钥在撤销前长期有效。',
                 first: true,
               ),
               if (firstLoad)
@@ -296,9 +295,8 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
 
   /// 脚本要填的两个接口地址，与当前实例的“知新服务地址”一致。
   Widget _endpointCard(ZhixinTheme theme) {
-    final chatUrl = AccountService.responsesEndpoint(_serverBaseUrl);
-    final embeddingUrl =
-        '${AccountService.embeddingsEndpoint(_serverBaseUrl)}/embeddings';
+    final chatUrl = '$_serverBaseUrl/v1/open/responses';
+    final embeddingUrl = '$_serverBaseUrl/v1/open/embeddings';
     final muted = theme.text.bodySmall.copyWith(
       color: theme.colors.onSurfaceVariant,
     );
@@ -316,14 +314,21 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
             SizedBox(height: theme.space.xs),
             SelectableText(embeddingUrl, style: muted),
             SizedBox(height: theme.space.gap),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: forui.FButton(
-                mainAxisSize: MainAxisSize.min,
-                variant: forui.FButtonVariant.secondary,
-                onPress: () => _copyAddress(chatUrl),
-                child: const Text('复制对话地址'),
-              ),
+            Wrap(
+              spacing: theme.space.sm,
+              runSpacing: theme.space.sm,
+              children: [
+                for (final (label, url) in [
+                  ('对话地址', chatUrl),
+                  ('嵌入地址', embeddingUrl),
+                ])
+                  forui.FButton(
+                    mainAxisSize: MainAxisSize.min,
+                    variant: forui.FButtonVariant.secondary,
+                    onPress: () => _copyAddress(url, label),
+                    child: Text('复制$label'),
+                  ),
+              ],
             ),
           ],
         ),
@@ -331,10 +336,10 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
     );
   }
 
-  Future<void> _copyAddress(String value) async {
+  Future<void> _copyAddress(String value, String label) async {
     try {
       await Clipboard.setData(ClipboardData(text: value));
-      if (mounted) showToast(context, '已复制对话地址');
+      if (mounted) showToast(context, '已复制$label');
     } catch (_) {
       if (mounted) showToast(context, '复制失败，可以长按地址手动复制');
     }
