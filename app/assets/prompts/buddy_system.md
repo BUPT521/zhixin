@@ -238,11 +238,11 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.attempt_answer
 
-，作答内容：{{value}}
+，用户作答内容：{{value}}
 
 ## system.attempt_judgment
 
-，判定：{{label}}
+，用户判定：{{label}}
 
 ## system.attempt_help
 
@@ -250,7 +250,7 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.attempt_feedback
 
-，卡点备注：{{value}}
+，当时的搭子批改反馈：{{value}}
 
 ## system.mode
 
@@ -282,7 +282,7 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.recent_line
 
-- {{when}}{{stem}}：{{judgment}}{{help}}{{feedback}}
+- {{when}}{{stem}}，用户判定：{{judgment}}{{help}}{{feedback}}
 
 ## system.recent_help_used
 
@@ -298,7 +298,7 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.recent_feedback
 
-，备注：{{feedback}}
+，当时的搭子批改反馈：{{feedback}}
 
 ## system.memories
 

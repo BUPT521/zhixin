@@ -760,11 +760,13 @@ class AccountService {
   /// null，让回答按未配置说明并给出登录入口；界面在设置页说明要先登录。
   Future<LlmConfig?> authorizeModelConfig(LlmConfig? stored) async {
     if (stored == null) return null;
+    final epoch = _epoch;
     final target = await _hostedModelEndpoint();
-    if (target == null) return null;
+    if (target == null || epoch != _epoch) return null;
     return stored.copyWith(
       endpoint: responsesEndpoint(target.base),
       apiKey: target.token,
+      identityEpoch: epoch,
     );
   }
 

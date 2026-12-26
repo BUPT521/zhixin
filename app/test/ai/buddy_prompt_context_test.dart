@@ -8,7 +8,7 @@ import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
 
 /// 提示词里随上下文变化的段落：标签截止日期、较早记录、题目的标签与参考解法、
-/// 本次作答与卡点备注、记忆有效期，以及同题提交的帮助档位。
+/// 本次作答与批改反馈、记忆有效期，以及同题提交的求助记录。
 void main() {
   BuddyPrompt promptFor(BuddyContext context) => buildBuddyPrompt(context);
 
@@ -101,7 +101,7 @@ void main() {
     expect(prompt.turn, isNot(contains('  用等价无穷小')));
   });
 
-  test('本次作答合并旧思路，保留卡点备注与判定', () {
+  test('本次作答合并旧思路，分开标明用户判定和搭子反馈', () {
     final prompt = promptFor(
       BuddyContext(
         now: DateTime(2026, 11, 6, 9),
@@ -118,10 +118,10 @@ void main() {
       ),
     );
     expect(prompt.turn, contains('本次作答（attempt_id=attempt-1，已提交）'));
-    expect(prompt.turn, contains('，作答内容：x = 1\n先通分再求极限'));
+    expect(prompt.turn, contains('，用户作答内容：x = 1\n先通分再求极限'));
     expect(prompt.turn, isNot(contains('作答图')));
-    expect(prompt.turn, contains('，判定：有误'));
-    expect(prompt.turn, contains('，卡点备注：第一步符号写反'));
+    expect(prompt.turn, contains('，用户判定：有误'));
+    expect(prompt.turn, contains('，当时的搭子批改反馈：第一步符号写反'));
   });
 
   test('已删除或属于其他题目的作答不能进入本题提示词和批改工具', () {
@@ -253,9 +253,9 @@ void main() {
     );
     expect(prompt.turn, contains('同题近期提交记录（只读）：'));
     expect(prompt.turn, contains('答对；应用内求助记录：提示 2 次、分步讲解 1 次'));
-    expect(prompt.turn, contains('，备注：符号'));
+    expect(prompt.turn, contains('，当时的搭子批改反馈：符号'));
     expect(prompt.turn, contains('；应用内有提示或讲解记录（类型未记录）'));
-    expect(prompt.turn, contains('判断收敛：答对；应用内无提示或讲解记录'));
+    expect(prompt.turn, contains('判断收敛，用户判定：答对；应用内无提示或讲解记录'));
     expect(prompt.turn, isNot(contains('独立做对')));
     expect(prompt.turn, isNot(contains('提示下做对')));
   });

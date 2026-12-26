@@ -12,6 +12,8 @@ import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/app_composition.dart';
+import 'package:zhixin/application/context_service.dart';
+import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
@@ -29,7 +31,7 @@ import 'answer_quality_cases.dart';
 /// 使用实际模型请求格式和固定响应，只核对发出的依据与回放后的状态。
 /// 回答本身是否符合意图需要另行评测，模拟响应不能代表模型质量。
 void main() {
-  final now = DateTime.utc(2026, 12, 3);
+  late DateTime now;
   late LlmImage picture;
 
   setUpAll(() {
@@ -49,11 +51,20 @@ void main() {
   });
 
   final sent = <Map<String, dynamic>>[];
+  final credentials = <String?>[];
+  int? identityEpoch;
+  var credential = '';
   var checkedRequests = 0;
   var allowImages = true;
   var configured = true;
+  Future<http.Response?> Function()? onRequest;
   setUp(() {
+    now = DateTime.utc(2026, 12, 3);
+    onRequest = null;
     sent.clear();
+    credentials.clear();
+    identityEpoch = null;
+    credential = '';
     checkedRequests = 0;
     allowImages = true;
     configured = true;
@@ -63,9 +74,11 @@ void main() {
     List<Map<String, Object?>> calls = const [],
   }) {
     final client = MockClient((request) async {
+      credentials.add(request.headers['Authorization']);
       sent.add(
         jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, dynamic>,
       );
+      if (await onRequest?.call() case final response?) return response;
       return http.Response(
         jsonEncode({
           'object': 'response',
@@ -90,6 +103,8 @@ void main() {
       configSource: () async => configured
           ? LlmConfig(
               endpoint: 'https://zhixin.test/v1/llm/responses',
+              identityEpoch: identityEpoch,
+              apiKey: credential,
               allowImages: allowImages,
             )
           : null,
@@ -191,6 +206,370 @@ void main() {
       expect(images.single, endsWith(base64Encode(expected.bytes)));
     }
   }
+
+  http.Response continueWithTool({
+    String name = searchMemoriesTool,
+    Map<String, Object> arguments = const {'query': '常用符号'},
+  }) => http.Response(
+    jsonEncode({
+      'object': 'response',
+      'status': 'completed',
+      'output': [
+        {
+          'type': 'function_call',
+          'call_id': 'read-${sent.length}',
+          'name': name,
+          'arguments': jsonEncode(arguments),
+        },
+      ],
+    }),
+    200,
+    headers: {'content-type': 'application/json; charset=utf-8'},
+  );
+
+  final stopped = throwsA(
+    isA<UserFailure>().having((e) => e.message, '原因', contains('未保存回答')),
+  );
+
+  for (final streaming in [true, false]) {
+    test('同一登录身份刷新后${streaming ? "流式" : "普通"}续问使用新凭证，凭证不进入正文', () async {
+      final app = await openApp();
+      identityEpoch = 1;
+      credential = 'test-before-refresh';
+      onRequest = () async {
+        if (sent.length > 1) return null;
+        credential = 'test-after-refresh';
+        return continueWithTool();
+      };
+      final result = await app.services.chat.discussion.reply(
+        text: '如何约分？',
+        onPartial: streaming ? (_) {} : null,
+      );
+      expect(result.assistantMessage.content, contains('等式仍然成立'));
+      expect(credentials, [
+        'Bearer test-before-refresh',
+        'Bearer test-after-refresh',
+      ]);
+      expect(sent.toString(), isNot(contains('test-before-refresh')));
+      expect(sent.toString(), isNot(contains('test-after-refresh')));
+      expect(sent.toString(), isNot(contains('identityEpoch')));
+    });
+  }
+
+  for (final action in ['切换登录身份', '匿名配置换凭证']) {
+    test('$action 后不能沿原地址重发旧问题', () async {
+      final app = await openApp();
+      if (action == '切换登录身份') identityEpoch = 1;
+      onRequest = () async {
+        if (identityEpoch != null) {
+          identityEpoch = 2;
+        } else {
+          credential = 'new-test-credential';
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        app.services.chat.discussion.reply(text: '怎么约分？'),
+        stopped,
+      );
+      expect(sent, hasLength(1));
+    });
+  }
+
+  test('首包发出前删除了已选的记忆，不能再发送旧提示', () async {
+    final app = await openApp();
+    final id = await app.memories.create(content: '使用简短回答', isPinned: true);
+    final context = await app.services.chat.context.load(
+      const ContextRequest(query: '约分'),
+    );
+    expect(context.promptMemories.single.id, id);
+    await app.memories.delete(id);
+    await expectLater(
+      playback('正文').ask(context: context, history: const [], text: '约分'),
+      throwsA(isA<BuddySourcesChanged>()),
+    );
+    expect(sent, isEmpty);
+  });
+
+  for (final action in ['过期', '删除', '编辑']) {
+    test('提示里用过的记忆在工具续问前$action，首包之后停止且只保留原问题', () async {
+      final app = await openApp();
+      final discussion = app.services.chat.discussion;
+      final memory = await app.memories.create(
+        content: '称呼我为小安',
+        isPinned: true,
+        validUntil: now.add(const Duration(minutes: 1)),
+      );
+      final id = await app.conversations.create(title: '模拟讨论');
+      onRequest = () async {
+        switch (action) {
+          case '过期':
+            now = now.add(const Duration(minutes: 1));
+          case '删除':
+            await app.memories.delete(memory);
+          case '编辑':
+            await app.memories.updateContent(memory, content: '称呼我为小文');
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        discussion.reply(conversationId: id, text: '这一步怎么做？'),
+        stopped,
+      );
+      expect(sent.single['input'].toString(), contains('称呼我为小安'));
+      final history = await discussion.history(id);
+      expect(history.single.content, '这一步怎么做？');
+      expect(history.single.isUser, isTrue);
+    });
+  }
+
+  test('工具补读到的记忆在第二次请求后撤回，不能出现在第三次请求', () async {
+    final app = await openApp();
+    final memory = await app.memories.create(content: '常用符号是圆圈');
+    onRequest = () async {
+      if (sent.length == 1) return continueWithTool();
+      await app.memories.delete(memory);
+      return continueWithTool(arguments: {'query': '复习日期'});
+    };
+    await expectLater(
+      app.services.chat.discussion.reply(text: '这里怎么约分？'),
+      stopped,
+    );
+    expect(sent, hasLength(2));
+    expect(sent.first['input'].toString(), isNot(contains('常用符号是圆圈')));
+    expect(sent.last['input'].toString(), contains('常用符号是圆圈'));
+  });
+
+  test('未引用的记忆和其他题目有变化时，纯文字请求可以正常续问', () async {
+    final app = await openApp();
+    final other = await app.memories.create(content: '预习外国文学');
+    onRequest = () async {
+      if (sent.length > 1) return null;
+      allowImages = false;
+      await app.memories.updateContent(other, content: '预习历史');
+      await app.questions.create(stem: '另一道题');
+      return continueWithTool();
+    };
+    final reply = await app.services.chat.discussion.reply(text: '这一步怎么约分？');
+    expect(reply.assistantMessage.content, contains('等式仍然成立'));
+    expect(sent, hasLength(2));
+    expect(sent.toString(), isNot(contains('预习')));
+  });
+
+  for (final action in ['换库', '关闭旧空间', '退出账号']) {
+    test('$action 后，旧讨论不能读取本机记录继续向模型请求', () async {
+      final app = await openApp();
+      onRequest = () async {
+        switch (action) {
+          case '换库':
+            await app.resetAllData();
+            await app.memories.create(content: '常用符号已改变');
+          case '关闭旧空间':
+            await app.close();
+          case '退出账号':
+            configured = false;
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        app.services.chat.discussion.reply(text: '怎么约分？'),
+        stopped,
+      );
+      expect(sent, hasLength(1));
+      expect(sent.toString(), isNot(contains('常用符号已改变')));
+    });
+  }
+
+  for (final streaming in [false, true]) {
+    for (final status in [503, 200]) {
+      final action = status == 503 ? '服务重试' : '模型协议回退';
+      test('${streaming ? "流式" : "普通"}请求在$action前关闭图片上传，不重发首包图片', () async {
+        final app = await openApp();
+        onRequest = () async {
+          allowImages = false;
+          return http.Response('invalid', status);
+        };
+        await expectLater(
+          app.services.chat.discussion.reply(
+            text: '请看图',
+            imagePaths: [await writeImage(app, picture)],
+            onPartial: streaming ? (_) {} : null,
+          ),
+          stopped,
+        );
+        expect(sent, hasLength(1));
+        expect(sent.single['stream'] == true, streaming);
+        expectAttachments(picture);
+      });
+    }
+  }
+
+  for (final action in ['删原图', '删消息']) {
+    test('相邻追问在首包送出后$action，不能继续重发旧图', () async {
+      final app = await openApp();
+      final discussion = app.services.chat.discussion;
+      final first = await discussion.reply(
+        imagePaths: [await writeImage(app, picture)],
+      );
+      onRequest = () async {
+        if (action == '删消息') {
+          await app.conversations.deleteMessage(first.userMessage.id);
+        } else {
+          await File(app.attachmentCache.pathFor(picture.id)).delete();
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        discussion.reply(
+          conversationId: first.userMessage.conversationId,
+          text: '为什么？',
+        ),
+        stopped,
+      );
+      expect(sent, hasLength(2));
+      expectAttachments(picture);
+    });
+  }
+
+  test('同一张图兼作题图和作答图时，撤下作答图后不沿用旧身份继续批改', () async {
+    final app = await openApp();
+    await app.services.chat.discussion.reply(
+      imagePaths: [await writeImage(app, picture)],
+    );
+    final question = await app.questions.create(
+      stem: '检查分式',
+      imageHashes: [picture.id],
+    );
+    final attempt = await app.attempts.ensureOpen(
+      question,
+      imageHashes: [picture.id],
+    );
+    onRequest = () async {
+      await app.attempts.saveDraft(attempt.id, draftText: '');
+      return continueWithTool();
+    };
+    await expectLater(
+      app.services.chat.learning.help(
+        questionId: question,
+        mode: BuddyMode.grade,
+      ),
+      stopped,
+    );
+    expect(sent, hasLength(2));
+    expectAttachments(picture);
+    final updated = (await app.attempts.byId(attempt.id))!;
+    expect(updated.grading, isNull);
+    expect(updated.imageHashes, isEmpty);
+    expect((await app.questions.load(question))!.imageHashes, [picture.id]);
+  });
+
+  test('补读材料后修改原页，即使后续工具再次读取也不能沿用旧摘录', () async {
+    final app = await openApp();
+    final file = await app.materials.create(title: '讲义');
+    final page = await app.materials.addPage(
+      materialId: file,
+      pageNo: 1,
+      content: '这段文字随后会更新',
+    );
+    onRequest = () async {
+      if (sent.length == 2) {
+        await app.materials.correctPage(pageId: page, content: '新正文');
+      }
+      return continueWithTool(
+        name: readMaterialPageTool,
+        arguments: {'material_id': file, 'page_no': 1},
+      );
+    };
+    await expectLater(
+      app.services.chat.discussion.reply(
+        text: '请解释第一页',
+        attachedMaterialIds: {file},
+      ),
+      stopped,
+    );
+    expect(sent, hasLength(2));
+    expect(sent.first['input'].toString(), isNot(contains('这段文字随后会更新')));
+    expect(sent.last['input'].toString(), contains('这段文字随后会更新'));
+  });
+
+  test('已补读作答随后删除，停止把旧答案发往模型', () async {
+    final app = await openApp();
+    final question = await app.questions.create(stem: '分式');
+    final attempt = await app.attempts.ensureOpen(question);
+    await app.attempts.submit(attempt.id, answerText: '先检查分母');
+    onRequest = () async {
+      if (sent.length == 1) {
+        return continueWithTool(
+          name: getAttemptsTool,
+          arguments: {'question_id': question},
+        );
+      }
+      await app.attempts.delete(attempt.id);
+      return continueWithTool();
+    };
+    await expectLater(
+      app.services.chat.discussion.reply(
+        text: '请读这道题',
+        broughtIdentities: {EvidenceId.question(question).value},
+      ),
+      stopped,
+    );
+    expect(sent, hasLength(2));
+    expect(sent.first['input'].toString(), isNot(contains('先检查分母')));
+    expect(sent.last['input'].toString(), contains('先检查分母'));
+  });
+
+  test('文件撤下后停止重发已读正文', () async {
+    final app = await openApp();
+    final file = await app.materials.create(title: '选定的讲义');
+    await app.materials.addPage(materialId: file, pageNo: 1, content: '约分的前提');
+    onRequest = () async {
+      await app.materials.delete(file);
+      return continueWithTool();
+    };
+    await expectLater(
+      app.services.chat.discussion.reply(
+        text: '约分',
+        attachedMaterialIds: {file},
+      ),
+      stopped,
+    );
+    expect(sent.single['input'].toString(), contains('约分的前提'));
+  });
+
+  test('题目模式区分草稿、用户判定、搭子反馈，返回前撤回依据不计入提示', () async {
+    final app = await openApp();
+    final memory = await app.memories.create(content: '使用简洁说明', isPinned: true);
+    final id = await app.questions.create(stem: '比较两个分数');
+    final earlier = await app.attempts.ensureOpen(id);
+    await app.attempts.setModelAssessment(
+      earlier.id,
+      result: AttemptModelResult.partial,
+      feedback: '当时给出的建议',
+    );
+    await app.attempts.submit(earlier.id, answerText: '旧答案', isCorrect: true);
+    final active = await app.attempts.ensureOpen(id);
+    onRequest = () async {
+      await app.memories.delete(memory);
+      return null;
+    };
+    await expectLater(
+      app.services.chat.learning.help(
+        questionId: id,
+        mode: BuddyMode.hint,
+        draftInput: '这一步我先通分',
+      ),
+      stopped,
+    );
+    final input = sent.single['input'].toString();
+    expect(input, contains('用户作答内容：这一步我先通分'));
+    expect(input, contains('用户判定：答对'));
+    expect(input, contains('当时的搭子批改反馈：当时给出的建议'));
+    final after = (await app.attempts.byId(active.id))!;
+    expect(after.usedHint, isFalse);
+    expect(after.grading, isNull);
+    expect(after.answerText, isEmpty);
+  });
 
   test('只在紧邻的文字追问和该追问的重答中沿用题图，新图优先', () async {
     final app = await openApp();

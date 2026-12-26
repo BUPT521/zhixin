@@ -64,6 +64,42 @@ class MaterialRepository {
   final Clock _clock;
   final AssetStore _assets;
 
+  /// 仅核对文件名与本轮使用过的页，未引用的页发生变化不打断回答。
+  Future<bool> currentForAnswer(
+    Iterable<Material> selected,
+    Iterable<MaterialHit> pages,
+  ) async {
+    final files = {for (final item in selected) item.id: item.title};
+    if (files.isNotEmpty) {
+      final rows = await _db.selectGenerated(
+        (db) => db.materialsForAnswer(jsonEncode(files.keys.toList())).get(),
+      );
+      if (rows.length != files.length ||
+          rows.any((row) => files[row.id] != row.title)) {
+        return false;
+      }
+    }
+    final expected = {
+      for (final hit in pages) materialPageId(hit.materialId, hit.pageNo): hit,
+    };
+    if (expected.isEmpty) return true;
+    final rows = await _db.selectGenerated(
+      (db) => db
+          .evidenceMaterialPagesCurrent(jsonEncode(expected.keys.toList()))
+          .get(),
+    );
+    if (rows.length != expected.length) return false;
+    for (final row in rows) {
+      final item = expected[row.id]!;
+      if (item.materialTitle != row.title ||
+          item.content != row.content ||
+          (item.label.isNotEmpty && item.label != row.label)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<List<NoteOriginsResult>> noteOrigins(String materialId) =>
       _db.selectGenerated((db) => db.noteOrigins(materialId).get());
 

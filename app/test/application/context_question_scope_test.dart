@@ -174,6 +174,53 @@ void main() {
     }
   });
 
+  test('旧上下文不能按编号或关键词读取换库后的记忆和作答', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    var epoch = 1;
+    final attempts = AttemptRepository(db);
+    final questions = QuestionRepository(db);
+    final memories = MemoryRepository(db);
+    final service = ContextService(
+      tasks: TaskRepository(db),
+      attempts: attempts,
+      questions: questions,
+      memories: memories,
+      conversations: ConversationRepository(db),
+      materials: MaterialRepository(db),
+      runtime: testRuntime(dataEpoch: () => epoch),
+    );
+    final id = await questions.create(stem: '解题条件');
+    final request = ContextRequest(question: await questions.load(id));
+    final old = await service.load(request);
+    epoch++;
+    final memory = await memories.create(content: '分式练习的偏好');
+    final attempt = await attempts.ensureOpen(id);
+    await attempts.submit(attempt.id, answerText: '分式练习的答案');
+    final current = await service.load(request);
+    for (final context in [old, current]) {
+      final tools = BuddyTurnTools(context);
+      final expected = identical(context, old)
+          ? isNot(contains('分式练习'))
+          : contains('分式练习');
+      expect(
+        await _read(tools, searchMemoriesTool, {'query': '分式练习'}),
+        expected,
+      );
+      expect(await _read(tools, searchMemoriesTool, {'id': memory}), expected);
+      expect(
+        await _read(tools, getAttemptsTool, {'question_id': id}),
+        expected,
+      );
+      expect(
+        await context.sourcesCurrent!(
+          tools.sources(history: const [], imageHashes: const []),
+        ),
+        identical(context, current),
+      );
+    }
+  });
+
   test('无标签时整份附件可检索和核对第三页，单页只允许原页与相邻页', () async {
     final db = await openTestDb();
     addTearDown(db.close);

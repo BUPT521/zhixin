@@ -255,8 +255,8 @@ void main() {
     expect(hit.literal, isFalse);
     expect(hit.score.value, greaterThan(0));
 
-    expect(hit.snippet, startsWith('10 月 1 日 09:20 提交；答对；答案：'));
-    expect(hit.snippet, contains('批改反馈：漏了 P(B) 不为零这个条件'));
+    expect(hit.snippet, startsWith('10 月 1 日 09:20 提交；用户判定：答对；用户作答：'));
+    expect(hit.snippet, contains('搭子批改反馈：漏了 P(B) 不为零这个条件'));
     expect(hit.snippet, endsWith('有提示或讲解记录'));
     expect(
       hit.matchedText,

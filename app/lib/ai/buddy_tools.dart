@@ -1,4 +1,5 @@
 import '../domain/models/buddy_protocol.dart';
+import '../domain/models/chat_message.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
 import '../domain/models/memory.dart';
@@ -42,7 +43,7 @@ class BuddyTurnTools {
     }
     final capabilities = BuddyCapabilities.of(context.mode);
     final budget = AgentReadBudget();
-    final pages = {
+    final pages = _pages = {
       for (final hit in context.additionalMaterialHits) hit.pageKey: hit,
     };
     if (context.material case final material?) {
@@ -65,6 +66,7 @@ class BuddyTurnTools {
         searchSourcesReader(
           context.sourceSearch!,
           budget: budget,
+          onRead: (hit) => _readHits.putIfAbsent(hit.identity, () => hit),
           providedSources: _providedSources,
           pages: pages,
           seedKeys: seedKeys,
@@ -99,6 +101,21 @@ class BuddyTurnTools {
   static const _questionLimit = 5;
   final _questionProposals = <String, QuestionProposalDraft>{};
   final _providedSources = <CitationSource>[];
+  late final Map<(String, int), MaterialHit> _pages;
+  final _readHits = <String, EvidenceHit>{};
+  final _providedAttempts = <Attempt>[];
+
+  BuddyRequestSources sources({
+    required List<ChatMessage> history,
+    required List<String> imageHashes,
+  }) => (
+    memories: _seenMemories.values,
+    pages: _pages.values,
+    hits: _readHits.values,
+    attempts: _providedAttempts,
+    history: history,
+    imageHashes: imageHashes,
+  );
   GradeAttemptDraft? _gradeResult;
 
   final _seenMemories = <String, Memory>{};
@@ -151,6 +168,7 @@ class BuddyTurnTools {
       if (fresh.isEmpty) {
         return const AgentToolResult.unchanged('这些作答本轮已经返回过，请使用已有记录');
       }
+      _providedAttempts.addAll(fresh);
       return AgentToolResult({
         'question_id': questionId,
         'attempts': [

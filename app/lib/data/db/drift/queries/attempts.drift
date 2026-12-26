@@ -5,6 +5,10 @@ import '../tables.dart';
 attemptById:
 SELECT * FROM attempt WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
+attemptsForAnswer:
+SELECT a.* FROM attempt a JOIN question q ON a.question_id = q.id
+WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.id IN (SELECT value FROM json_each(:ids));
+
 attemptsForQuestion:
 SELECT * FROM attempt
 WHERE question_id = :questionId AND deleted_at IS NULL

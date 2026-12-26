@@ -23,6 +23,7 @@ class LlmConfig {
     this.contextWindowTokens = defaultContextWindowTokens,
     this.apiKey = '',
     this.endpoint = '',
+    this.identityEpoch,
   });
 
   /// 默认模型名与服务端管理后台的对外模型名一致；后台改名时两边一起改。
@@ -49,6 +50,15 @@ class LlmConfig {
   final String apiKey;
   final String endpoint;
 
+  /// 仅在本机用于核对当前登录身份，正常刷新访问令牌不会改变它。
+  /// 未标明身份的配置不能根据地址相同就推断新令牌仍属于本次请求。
+  final int? identityEpoch;
+
+  bool sameAuthorizationAs(LlmConfig other) =>
+      endpoint == other.endpoint &&
+      identityEpoch == other.identityEpoch &&
+      (identityEpoch != null || apiKey == other.apiKey);
+
   /// 单步输出上限：上下文上限的四分之一，夹在服务端接受的 16 到 32768 之间。
   /// 上下文上限配得很小时取 16，而不是按四分之一算出个位数被服务端拒绝。
   int get outputTokenLimit => math.min(
@@ -65,6 +75,7 @@ class LlmConfig {
     int? contextWindowTokens,
     String? apiKey,
     String? endpoint,
+    int? identityEpoch,
   }) {
     return LlmConfig(
       model: model ?? this.model,
@@ -74,6 +85,7 @@ class LlmConfig {
       ),
       apiKey: apiKey ?? this.apiKey,
       endpoint: endpoint ?? this.endpoint,
+      identityEpoch: identityEpoch ?? this.identityEpoch,
     );
   }
 

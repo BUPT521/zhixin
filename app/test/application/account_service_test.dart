@@ -309,6 +309,8 @@ void main() {
     );
     expect(authorized, isNotNull);
     expect(authorized!.apiKey, startsWith('access-'));
+    expect(authorized.identityEpoch, account.identityEpoch);
+    expect(LlmConfig.fromJson(authorized.toJson()).identityEpoch, isNull);
     expect(authorized.endpoint, 'http://server.test/v1/llm/responses');
     expect(authorized.model, 'zhixin-chat');
   });
@@ -380,9 +382,13 @@ void main() {
       password: 'password123',
       code: '123456',
     );
+    final before = await account.prepareModelConfig(const LlmConfig());
     server.expireAccess = true;
     final quota = await account.quota();
     expect(quota.freePoints, 40);
+    final after = await account.prepareModelConfig(const LlmConfig());
+    expect(after.apiKey, isNot(before.apiKey));
+    expect(after.sameAuthorizationAs(before), isTrue);
     final snapshot = await account.snapshot();
     expect(snapshot.signedIn, isTrue);
   });

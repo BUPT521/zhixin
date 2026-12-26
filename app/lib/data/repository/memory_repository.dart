@@ -22,6 +22,25 @@ class MemoryRepository {
   final RawDatabase _db;
   final Clock _clock;
 
+  /// 只核对这一轮引用过的记忆，其他条目的增删不影响当前回答。
+  Future<bool> currentForAnswer(Iterable<Memory> selected) async {
+    final expected = {for (final item in selected) item.id: item};
+    if (expected.isEmpty) return true;
+    final rows = await _db.selectGenerated(
+      (db) => db.memoriesForAnswer(jsonEncode(expected.keys.toList())).get(),
+    );
+    if (rows.length != expected.length) return false;
+    for (final row in rows) {
+      final item = expected[row.id]!;
+      if (item.content != row.content ||
+          item.isPinned != row.isPinned ||
+          item.validUntil != optionalDateTime(row.validUntil)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// 一条记忆可能指向几次不同的讨论、作答和原文，列表按页一次读取。
   Future<List<MemoryOriginsResult>> origins(Iterable<String> memoryIds) =>
       _db.selectGenerated(

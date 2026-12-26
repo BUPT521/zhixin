@@ -1,6 +1,7 @@
 import '../data/repository/evidence_repository.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/evidence_id.dart';
+import '../domain/models/question.dart';
 import '../domain/models/time_values.dart';
 import '../domain/rules/score_weights.dart';
 import '../domain/rules/text.dart';
@@ -183,27 +184,36 @@ class CrossSessionService {
     return null;
   }
 
-  EvidenceHit _hitFor(ThreadAttempt entry, int index) {
-    final attempt = entry.attempt;
+  static String _when(Attempt attempt) {
     final at = attempt.submittedAt;
-    final when = at == null
+    return at == null
         ? '时间未记录'
         : '${at.month} 月 ${at.day} 日 ${ClockTime(at.hour, at.minute).format()}';
+  }
+
+  static String snippet(Attempt attempt) {
     final answer = attempt.answerText.replaceAll(RegExp(r'\s+'), ' ');
     final shortAnswer = truncateCodePoints(answer, 60);
     final parts = <String>[
-      '$when 提交',
-      attempt.judgmentLabel,
-      if (answer.isNotEmpty) '答案：$shortAnswer',
-      if (attempt.feedback.trim().isNotEmpty) '批改反馈：${attempt.feedback.trim()}',
+      '${_when(attempt)} 提交',
+      '用户判定：${attempt.judgmentLabel}',
+      if (answer.isNotEmpty) '用户作答：$shortAnswer',
+      if (attempt.feedback.trim().isNotEmpty)
+        '搭子批改反馈：${attempt.feedback.trim()}',
       if (attempt.hintUsed) '有提示或讲解记录',
     ];
+    return parts.join('；');
+  }
+
+  EvidenceHit _hitFor(ThreadAttempt entry, int index) {
+    final attempt = entry.attempt;
+    final text = snippet(attempt);
     return EvidenceHit(
       kind: EvidenceKind.answer,
       identity: EvidenceId.attempt(attempt.id).value,
-      title: '一次已提交作答 · $when',
-      snippet: parts.join('；'),
-      matchedText: answer,
+      title: '一次已提交作答 · ${_when(attempt)}',
+      snippet: text,
+      matchedText: attempt.answerText.replaceAll(RegExp(r'\s+'), ' '),
       literal: false,
       score: crossSessionScore(index),
       location: EvidenceLocation(
@@ -213,8 +223,8 @@ class CrossSessionService {
         materialId: entry.materialId,
         pageNo: entry.pageNo,
       ),
-      createdAt: at,
-      text: parts.join('；'),
+      createdAt: attempt.submittedAt,
+      text: text,
     );
   }
 }

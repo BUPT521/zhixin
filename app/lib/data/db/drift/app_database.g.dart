@@ -8137,6 +8137,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Selectable<MemoryRow> memoriesForAnswer(String ids) {
+    return customSelect(
+      'SELECT * FROM memory WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.memories},
+    ).asyncMap(this.memories.mapFromRow);
+  }
+
   Selectable<String?> materialFileHash(String materialId) {
     return customSelect(
       'SELECT source_file_hash FROM material WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
@@ -8251,6 +8259,19 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       variables: [Variable<String>(materialId), Variable<int>(pageNo)],
       readsFrom: {this.materials, this.materialPages},
     ).map((QueryRow row) => row.read<bool>('present'));
+  }
+
+  Selectable<MaterialsForAnswerResult> materialsForAnswer(String ids) {
+    return customSelect(
+      'SELECT id, title FROM material WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.materials},
+    ).map(
+      (QueryRow row) => MaterialsForAnswerResult(
+        id: row.read<String>('id'),
+        title: row.read<String>('title'),
+      ),
+    );
   }
 
   Selectable<MaterialPageRow> pagesOfMaterial(String materialId) {
@@ -9583,6 +9604,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.attempts.mapFromRow);
   }
 
+  Selectable<AttemptRow> attemptsForAnswer(String ids) {
+    return customSelect(
+      'SELECT a.* FROM attempt AS a JOIN question AS q ON a.question_id = q.id WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.attempts, this.questions},
+    ).asyncMap(this.attempts.mapFromRow);
+  }
+
   Selectable<AttemptRow> attemptsForQuestion(String questionId) {
     return customSelect(
       'SELECT * FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL ORDER BY COALESCE(submitted_at, created_at) DESC, id DESC',
@@ -10283,6 +10312,12 @@ class MaterialListResult {
     this.goalId,
     required this.pageCount,
   });
+}
+
+class MaterialsForAnswerResult {
+  final String id;
+  final String title;
+  MaterialsForAnswerResult({required this.id, required this.title});
 }
 
 class MaterialPageBoundsResult {

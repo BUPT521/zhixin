@@ -636,6 +636,7 @@ class LearningService {
       ContextRequest(
         question: loaded,
         attempt: activeAttempt,
+        storedAttempt: storedAttempt,
         mode: mode,
         goalId: loaded.goalId,
         materialId: loaded.materialId,
