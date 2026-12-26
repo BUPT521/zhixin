@@ -13,6 +13,7 @@ import '../../application/pptx_import.dart';
 import '../../application/text_import.dart';
 import '../../application/user_failure.dart';
 import '../../domain/rules/text.dart';
+import '../shared/copy.dart' show materialFileSyncNotice;
 import '../shared/failure_feedback.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_sheet.dart';
@@ -47,7 +48,7 @@ Future<AttachmentChoice?> chooseAttachment(BuildContext context) {
   return showZhixinSheet<AttachmentChoice>(
     context: context,
     title: '添加内容',
-    subtitle: '图片随这次提问一起发送；文件先存成材料，回答时按页读到。',
+    subtitle: '图片随提问发送。文件先存成材料，搭子按页读取正文。$materialFileSyncNotice',
     builder: (sheetContext) => ZhixinSheetList(
       children: [
         GroupCard(
@@ -180,11 +181,9 @@ Future<String> _importText({
   if (material.dataEpoch != epoch) {
     throw const UserFailure('当前资料库已切换或更新，请重新选择文件');
   }
-  return material.importMaterial(
+  return material.importTextFile(
+    document: document,
     title: title,
-    kind: document.sourceKind,
-    sourceRef: document.fileName,
-    pages: document.pages,
     expectedEpoch: epoch,
   );
 }

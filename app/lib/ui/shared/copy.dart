@@ -28,6 +28,9 @@ const recordsTabQuestions = '题目';
 const recordsTabMaterials = '材料';
 const recordsTabDiscussions = '讨论';
 
+/// 用户在选取或确认保存文件前就能看到原件的去向。
+const materialFileSyncNotice = '原件随材料保存在本机，同步账号数据时一并上传。';
+
 /// 实体与筛选口径的界面叫法：底层表名不动，只在字符串层统一。
 ///
 /// 目标改称标签、学习主题改称讨论（ADR-0154 决定 1）。

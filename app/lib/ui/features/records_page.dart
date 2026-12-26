@@ -1967,17 +1967,16 @@ class _RecordsPageState extends State<RecordsPage>
         goals: goals,
         initialGoalId: _goalId,
         title: '导入文本材料',
-        note: '${file.name}，共 ${document.pages.length} 页。',
+        note:
+            '${truncateCodePoints(document.fileName, 40)}，共 ${document.pages.length} 页。$materialFileSyncNotice',
       );
       if (choice == null || !mounted) return;
       // 选完文件、确认标签之后才写入，进度只覆盖写入这一段。
       setState(() => _importingDocument = true);
       final title = p.basenameWithoutExtension(document.fileName).trim();
-      final id = await service.importMaterial(
+      final id = await service.importTextFile(
+        document: document,
         title: title.isEmpty ? '文本材料' : title,
-        kind: document.sourceKind,
-        sourceRef: document.fileName,
-        pages: document.pages,
         goalId: choice.goalId,
         expectedEpoch: epoch,
       );

@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import '../domain/models/user_format_exception.dart';
 import '../domain/models/material.dart';
+import '../domain/rules/content_identity.dart';
 import '../domain/rules/markdown_fence.dart';
 import '../domain/rules/text.dart';
 
@@ -41,17 +42,21 @@ MaterialSourceKind? _textKind(String? name) {
 
 bool isTextFile(String? name) => _textKind(name) != null;
 
-/// 读好的文本文件：文件名、规范化后的纯文本正文与按页排好的片段。
+/// 文件原件和阅读正文分开保留。换行、编码与空白的处理只影响阅读正文。
 class TextImport {
   const TextImport._(
     this.fileName,
     this.sourceKind,
+    this.bytes,
+    this.hash,
     this.plainText,
     this.pages,
   );
 
   final String fileName;
   final MaterialSourceKind sourceKind;
+  final Uint8List bytes;
+  final String hash;
   final String plainText;
   final List<MaterialPageDraft> pages;
 
@@ -61,9 +66,8 @@ class TextImport {
     String fileName,
     Stream<Uint8List> source,
   ) async {
-    final name = fileName.trim();
-    final kind = _textKind(name);
-    if (kind == null || _unsafeName.hasMatch(name)) {
+    final kind = _textKind(fileName);
+    if (kind == null || _unsafeName.hasMatch(fileName)) {
       throw const UserFormatException('请选择扩展名为 .txt、.md 或 .markdown 的文本文件');
     }
     final buffer = BytesBuilder(copy: false);
@@ -74,7 +78,7 @@ class TextImport {
       buffer.add(chunk);
     }
     final bytes = buffer.takeBytes();
-    return Isolate.run(() => _parseText(name, kind, bytes));
+    return Isolate.run(() => _parseText(fileName, kind, bytes));
   }
 }
 
@@ -112,35 +116,51 @@ TextImport _parseText(
     throw const UserFormatException('这个文件里没有可读取的文字');
   }
   var pageNo = 0;
-  return TextImport._(fileName, kind, text, [
-    for (final section in sections)
-      (
-        pageNo: ++pageNo,
-        content: section.content,
-        label: section.label,
-        imageHash: null,
-        semanticBlocks: null,
-      ),
-  ]);
+  return TextImport._(
+    fileName,
+    kind,
+    bytes.asUnmodifiableView(),
+    contentHash(bytes),
+    text,
+    [
+      for (final section in sections)
+        (
+          pageNo: ++pageNo,
+          content: section.content,
+          label: section.label,
+          imageHash: null,
+          semanticBlocks: null,
+        ),
+    ],
+  );
 }
 
 typedef _Section = ({String? label, String content});
 
 /// Markdown 按一到六级标题分片段，标题文字做片段标签。
 ///
-/// 第一个标题之前的内容单独成片段，标签为空；过长的片段再按
-/// [textSectionLimit] 切开。
+/// 短标题已完整保存在可查找的页标签中，阅读正文不重复。连续标题、超长标题
+/// 和末尾没有正文的标题仍保留在原文中，连续的标题也按片段上限切分。
 List<_Section> _markdownSections(String text) {
   final sections = <_Section>[];
   String? label;
   final buffer = StringBuffer();
+  var hasBody = false;
+  var labelOnlyLength = 0;
   void flush() {
-    final content = buffer.toString().trim();
+    final content = buffer
+        .toString()
+        .substring(hasBody ? labelOnlyLength : 0)
+        .trim();
     buffer.clear();
-    if (content.isEmpty) return;
-    for (final chunk in _splitLong(content)) {
-      sections.add((label: label, content: chunk));
+    if (content.isNotEmpty) {
+      for (final chunk in _splitLong(content)) {
+        sections.add((label: label, content: chunk));
+      }
     }
+    label = null;
+    hasBody = false;
+    labelOnlyLength = 0;
   }
 
   MarkdownFence? fence;
@@ -151,12 +171,15 @@ List<_Section> _markdownSections(String text) {
       continue;
     }
     fence = openingFence(line);
-    final heading = _headingPattern.firstMatch(line);
-    if (heading != null) {
-      flush();
-      label = truncateCodePoints(heading.group(1)!.trim(), _maxLabelLength);
+    final title = _headingPattern.firstMatch(line)?.group(1)?.trim();
+    if (title != null && title.isNotEmpty) {
+      if (hasBody) flush();
+      label = truncateCodePoints(title, _maxLabelLength);
+      labelOnlyLength = buffer.isEmpty && label == title ? line.length : 0;
+      buffer.writeln(line);
       continue;
     }
+    if (line.trim().isNotEmpty) hasBody = true;
     buffer.writeln(line);
   }
   flush();

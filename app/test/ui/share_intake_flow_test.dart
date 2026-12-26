@@ -148,6 +148,7 @@ void main() {
     await tester.runAsync(() async {
       final list = await scope!.services.library.material.list();
       expect(list.single.sourceKind, MaterialSourceKind.text);
+      expect(list.single.sourceFileHash, isNull);
       titles = [for (final m in list) m.title];
     });
     expect(titles, contains('泰勒公式带佩亚诺余项展开条件'));
@@ -488,7 +489,10 @@ void main() {
     final mdFile = File(
       '${directory.path}${Platform.pathSeparator}dropped-notes.md',
     );
-    mdFile.writeAsBytesSync(utf8.encode('# 第一章\n微积分基本定理\n\n## 第二节\n牛顿-莱布尼茨公式'));
+    final original = utf8.encode(
+      '\uFEFF# 第一章\r\n微积分基本定理\r\n\r\n## 第二节\r\n牛顿-莱布尼茨公式\r\n',
+    );
+    mdFile.writeAsBytesSync(original);
     await pumpShell(tester);
     await waitFor(tester, find.byType(HomeShell));
 
@@ -507,6 +511,7 @@ void main() {
     await waitFor(tester, find.text('分享到知新'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('拖入文本文件'), findsOneWidget);
+    expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
     expect(find.text('高数讲义.md'), findsOneWidget);
     expect(find.text('2 个片段'), findsOneWidget);
     expect(find.textContaining('# 第一章\n微积分基本定理'), findsOneWidget);
@@ -537,6 +542,13 @@ void main() {
     );
     expect(materials!.single.title, '高数讲义');
     expect(materials.single.sourceKind, MaterialSourceKind.markdown);
+    expect(materials.single.sourceFileName, '高数讲义.md');
+    expect(
+      await tester.runAsync(
+        () => scope!.testing.materials.sourceFileBytes(materials.single.id),
+      ),
+      orderedEquals(original),
+    );
     expect(materials.single.pageCount, 2);
   });
 
