@@ -13,6 +13,7 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/app_composition.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/models/question.dart';
@@ -47,7 +48,13 @@ void main() {
   });
 
   final sent = <Map<String, dynamic>>[];
-  setUp(sent.clear);
+  var checkedRequests = 0;
+  var allowImages = true;
+  setUp(() {
+    sent.clear();
+    checkedRequests = 0;
+    allowImages = true;
+  });
   AiChatService playback(
     String response, {
     List<Map<String, Object?>> calls = const [],
@@ -77,8 +84,10 @@ void main() {
     });
     final service = AiChatService(
       store: LlmConfigStore(MemorySecretStore()),
-      configSource: () async =>
-          const LlmConfig(endpoint: 'https://zhixin.test/v1/llm/responses'),
+      configSource: () async => LlmConfig(
+        endpoint: 'https://zhixin.test/v1/llm/responses',
+        allowImages: allowImages,
+      ),
       httpClient: client,
     );
     addTearDown(service.dispose);
@@ -86,9 +95,9 @@ void main() {
     return service;
   }
 
-  test('从应用设置到实际发包，未设置、已自定义和主动停用的人格互不覆盖', () async {
+  Future<AppComposition> openApp() async {
     useFakeSecureStorage();
-    final dir = await Directory.systemTemp.createTemp('zhixin_persona_');
+    final dir = await Directory.systemTemp.createTemp('zhixin_tutoring_');
     addTearDown(() => dir.delete(recursive: true));
     await disableTelemetryForTests(dir.path);
     final spaces = AppSpaces(
@@ -106,6 +115,11 @@ void main() {
     );
     addTearDown(app.close);
     await app.initialize();
+    return app;
+  }
+
+  test('从应用设置到实际发包，未设置、已自定义和主动停用的人格互不覆盖', () async {
+    final app = await openApp();
     final personas = app.services.settings.personas;
     final discussion = app.services.chat.discussion;
     const request = '这一步为什么成立？';
@@ -148,6 +162,199 @@ void main() {
       personas.items.singleWhere((p) => p.id == custom.id).text,
       custom.text,
     );
+  });
+
+  Future<String> writeImage(AppComposition app, LlmImage image) async {
+    final file = File(p.join(app.paths.filesDir, '${image.id}.png'));
+    await file.writeAsBytes(image.bytes);
+    return file.path;
+  }
+
+  void expectAttachments([LlmImage? expected]) {
+    expect(sent.length, greaterThan(checkedRequests));
+    checkedRequests = sent.length;
+    final messages = (sent.last['input'] as List).cast<Map>();
+    final images = [
+      for (final message in messages)
+        if (message['content'] case final List blocks)
+          for (final block in blocks.cast<Map>())
+            if (block['type'] == 'input_image') block['image_url'],
+    ];
+    if (expected == null) {
+      expect(images, isEmpty);
+    } else {
+      expect(images.single, endsWith(base64Encode(expected.bytes)));
+    }
+  }
+
+  test('只在紧邻的文字追问和该追问的重答中沿用题图，新图优先', () async {
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final path = await writeImage(app, picture);
+    final first = await discussion.reply(text: '看一下这张图', imagePaths: [path]);
+    final id = first.userMessage.conversationId;
+    expectAttachments(picture);
+    final followup = await discussion.reply(conversationId: id, text: '这一步呢？');
+    expectAttachments(picture);
+    expect(followup.userMessage.imageHashes, isEmpty);
+    expect(
+      followup.assistantMessage.payload?.followupImageSourceId,
+      first.userMessage.id,
+    );
+    expect(sent.last['input'].toString(), contains('图片来自先前的消息'));
+    await discussion.reply(conversationId: id, repeatLast: true);
+    expectAttachments(picture);
+    await discussion.reply(conversationId: id, text: '还有一个问题');
+    expectAttachments();
+    await discussion.reply(conversationId: id, repeatLast: true);
+    expectAttachments();
+
+    final another = LlmImage(
+      bytes: img.encodePng(img.Image(width: 24, height: 24)),
+      mimeType: 'image/png',
+    );
+    final anotherPath = await writeImage(app, another);
+    await discussion.reply(conversationId: id, imagePaths: [path]);
+    await discussion.reply(conversationId: id, imagePaths: [anotherPath]);
+    expectAttachments(another);
+    await discussion.reply(conversationId: id, repeatLast: true);
+    expectAttachments(another);
+  });
+
+  test('删掉原消息不向前找其他图，旧回答没有来源时不补发图片', () async {
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final path = await writeImage(app, picture);
+    final first = await discussion.reply(imagePaths: [path]);
+    final id = first.userMessage.conversationId;
+    final removed = await discussion.reply(
+      conversationId: id,
+      text: '准备删除的题图',
+      imagePaths: [path],
+    );
+    await discussion.reply(conversationId: id, text: '再看一步');
+    expectAttachments(picture);
+    await app.conversations.deleteMessage(removed.userMessage.id);
+    expect(
+      await File(app.attachmentCache.pathFor(picture.id)).exists(),
+      isTrue,
+    );
+    await discussion.reply(conversationId: id, repeatLast: true);
+    expectAttachments();
+    expect(sent.last['input'].toString(), isNot(contains('准备删除的题图')));
+
+    await discussion.reply(conversationId: id, imagePaths: [path]);
+    await app.conversations.append(
+      id,
+      role: MessageRole.user,
+      content: '纯文字的旧问题',
+    );
+    await app.conversations.append(
+      id,
+      role: MessageRole.assistant,
+      content: '旧回答',
+    );
+    await discussion.reply(conversationId: id, repeatLast: true);
+    expectAttachments();
+  });
+
+  test('回答里的图片来源不能跨讨论或越过已删除的用户消息', () async {
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final original = await discussion.reply(
+      imagePaths: [await writeImage(app, picture)],
+    );
+    final id = original.userMessage.conversationId;
+    final gap = await app.conversations.append(
+      id,
+      role: MessageRole.user,
+      content: '已经换过问题',
+    );
+    await app.conversations.deleteMessage(gap.id);
+
+    for (final thread in [id, await app.conversations.create(title: '其他讨论')]) {
+      await app.conversations.append(
+        thread,
+        role: MessageRole.assistant,
+        content: '这一轮的回答',
+        payload: ChatMessagePayload(
+          followupImageSourceId: original.userMessage.id,
+        ),
+      );
+      await discussion.reply(conversationId: thread, text: '请讲原因');
+      expectAttachments();
+    }
+  });
+
+  test('一条消息的图片没有发全时，追问不补发遗漏的图片', () async {
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final first = await discussion.reply(
+      text: '请说明这几张图',
+      imagePaths: [
+        await writeImage(app, picture),
+        for (final width in [12, 24])
+          await writeImage(
+            app,
+            LlmImage(bytes: img.encodePng(img.Image(width: width, height: 12))),
+          ),
+      ],
+    );
+    expect(first.outcome.omittedImages, hasLength(1));
+    expect(first.assistantMessage.payload?.followupImageSourceId, isNull);
+    await discussion.reply(
+      conversationId: first.userMessage.conversationId,
+      text: '为什么？',
+    );
+    expectAttachments();
+  });
+
+  test('图片上传关闭或原图缺失时照常问文字，重答不能补发未发送的附件', () async {
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final path = await writeImage(app, picture);
+    final first = await discussion.reply(imagePaths: [path]);
+    final id = first.userMessage.conversationId;
+    allowImages = false;
+    final disabled = await discussion.reply(conversationId: id, text: '解释一下');
+    expectAttachments();
+    expect(disabled.assistantMessage.payload?.followupImageSourceId, isNull);
+    allowImages = true;
+    await discussion.reply(conversationId: id, repeatLast: true);
+    expectAttachments();
+    await discussion.reply(conversationId: id, imagePaths: [path]);
+    final cache = File(app.attachmentCache.pathFor(picture.id));
+    await cache.delete();
+    final missing = await discussion.reply(conversationId: id, text: '再看这里');
+    expectAttachments();
+    expect(missing.assistantMessage.payload?.followupImageSourceId, isNull);
+    await cache.writeAsBytes(picture.bytes);
+    await discussion.reply(conversationId: id, repeatLast: true);
+    expectAttachments();
+  });
+
+  test('显式带入记录、切换题目或材料后，追问与重答都不带上一次的图', () async {
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final path = await writeImage(app, picture);
+    final question = await app.questions.create(stem: '另一道题');
+    final material = await app.materials.create(title: '另一份材料');
+    for (final origin in ['record', 'question', 'material']) {
+      final first = await discussion.reply(imagePaths: [path]);
+      final id = first.userMessage.conversationId;
+      if (origin == 'material') {
+        await discussion.setMaterial(id, materialId: material);
+      }
+      await discussion.reply(
+        conversationId: id,
+        text: '这一步呢？',
+        questionId: origin == 'question' ? question : null,
+        broughtIdentities: {if (origin == 'record') 'question/$question'},
+      );
+      expectAttachments();
+      await discussion.reply(conversationId: id, repeatLast: true);
+      expectAttachments();
+    }
   });
 
   test('同一张带推导的题图只改变求助意图，保留用户原话并复用相同指令', () async {
@@ -257,6 +464,37 @@ void main() {
     expect(text, contains('附带 1 张图片'));
     expect(text, contains('有图片未能发送'));
     expect(result.questionProposals.single.imageHashes, [picture.id]);
+  });
+
+  test('重发的旧图能帮助理解追问，但不能作为本轮提题的附件', () async {
+    final result =
+        await playback(
+          '请核对文字题。',
+          calls: [
+            {
+              'type': 'function_call',
+              'call_id': 'followup',
+              'name': proposeQuestionsTool,
+              'arguments': jsonEncode({
+                'items': [
+                  {'stem': '文字题'},
+                  {
+                    'stem': '引用旧图的题',
+                    'image_indices': [0],
+                  },
+                ],
+              }),
+            },
+          ],
+        ).ask(
+          context: BuddyContext(now: now),
+          history: const [],
+          text: '请记下文字题。',
+          images: [picture],
+        );
+    expectAttachments(picture);
+    expect(result.questionProposals.single.stem, '文字题');
+    expect(result.questionProposals.single.imageHashes, isEmpty);
   });
 
   test('明确拒绝记忆时不擅自更改旧偏好，过期、删除的记忆和消息不参与本轮', () async {

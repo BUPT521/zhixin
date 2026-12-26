@@ -8801,6 +8801,22 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map((QueryRow row) => row.read<bool>('empty'));
   }
 
+  Selectable<String> followupImageHashes(
+    String conversationId,
+    String currentId,
+    String sourceId,
+  ) {
+    return customSelect(
+      'SELECT src.image_hashes_json FROM message AS src JOIN conversation AS c ON c.id = src.conversation_id JOIN message AS current_msg ON current_msg.conversation_id = c.id WHERE c.id = ?1 AND c.deleted_at IS NULL AND current_msg.id = ?2 AND current_msg.role = \'user\' AND current_msg.deleted_at IS NULL AND src.id = ?3 AND src.deleted_at IS NULL AND src.id = (SELECT prior.id FROM message AS prior WHERE prior.conversation_id = c.id AND prior.role = \'user\' AND (prior.created_at, prior.id) < (current_msg.created_at, current_msg.id) ORDER BY prior.created_at DESC, prior.id DESC LIMIT 1)',
+      variables: [
+        Variable<String>(conversationId),
+        Variable<String>(currentId),
+        Variable<String>(sourceId),
+      ],
+      readsFrom: {this.messages, this.conversations},
+    ).map((QueryRow row) => row.read<String>('image_hashes_json'));
+  }
+
   Selectable<TrashedTagsResult> trashedTags() {
     return customSelect(
       'SELECT id, name, deleted_at FROM tag WHERE deleted_at IS NOT NULL AND name != \'\'',

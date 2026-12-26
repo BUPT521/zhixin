@@ -422,9 +422,18 @@ class DiscussionService {
     void Function(String text)? onPartial,
     LlmCancelToken? cancelToken,
   }) {
+    // 只有普通讨论能够确认追问沿用的是同一上下文。切到题目、材料或带入
+    // 其他来源时，需要用户明确选择本轮要发送的图片。
+    final allowImageFollowup =
+        materialId == null &&
+        pageNo == null &&
+        questionId == null &&
+        attemptId == null &&
+        broughtIdentities.isEmpty;
     if (conversationId == null) {
       if (repeatLast) throw const UserFailure('新讨论没有可以重新回答的问题');
       return _openConversation(
+        allowImageFollowup: allowImageFollowup,
         text: text,
         imagePaths: imagePaths,
         materialId: materialId,
@@ -442,6 +451,7 @@ class DiscussionService {
     if (repeatLast) {
       return _repeatLast(
         conversationId: conversationId,
+        allowImageFollowup: allowImageFollowup,
         pageNo: pageNo,
         onPartial: onPartial,
         cancelToken: cancelToken,
@@ -449,6 +459,7 @@ class DiscussionService {
     }
     return _continueConversation(
       conversationId: conversationId,
+      allowImageFollowup: allowImageFollowup,
       text: text,
       imagePaths: imagePaths,
       pageNo: pageNo,
@@ -462,6 +473,7 @@ class DiscussionService {
   }
 
   Future<ChatResult> _openConversation({
+    required bool allowImageFollowup,
     required String text,
     required List<String> imagePaths,
     required String? materialId,
@@ -487,6 +499,7 @@ class DiscussionService {
     );
     return _continueConversation(
       conversationId: id,
+      allowImageFollowup: allowImageFollowup,
       text: trimmed,
       imagePaths: paths,
       pageNo: pageNo,
@@ -501,6 +514,7 @@ class DiscussionService {
 
   Future<ChatResult> _continueConversation({
     required String conversationId,
+    required bool allowImageFollowup,
     required String text,
     required List<String> imagePaths,
     int? pageNo,
@@ -546,6 +560,8 @@ class DiscussionService {
       conversationId: conversationId,
       record: record,
       text: trimmed,
+      allowImageFollowup: allowImageFollowup,
+      previousAnswer: _lastAnswer(before),
       imageRefs: ingested.refs,
       hasImages: paths.isNotEmpty,
       pageNo: pageNo,
@@ -562,6 +578,7 @@ class DiscussionService {
 
   Future<ChatResult> _repeatLast({
     required String conversationId,
+    required bool allowImageFollowup,
     int? pageNo,
     required void Function(String text)? onPartial,
     required LlmCancelToken? cancelToken,
@@ -585,16 +602,21 @@ class DiscussionService {
     final questionId = attemptId == null
         ? null
         : (await attempts?.byId(attemptId))?.questionId;
+    final latest = _lastAnswer(
+      await conversations.recent(conversationId, limit: 1),
+    );
     return _answer(
       conversationId: conversationId,
       record: record,
       text: userMessage.content,
+      allowImageFollowup: allowImageFollowup,
+      previousAnswer: latest,
       imageRefs: userMessage.imageHashes,
       hasImages: userMessage.hasImages,
       pageNo: pageNo,
       questionId: questionId,
       attemptId: attemptId,
-      reusedPageKeys: await _usedPagesOfLatestAnswer(conversationId),
+      reusedPageKeys: reusedPageKeysOf(latest?.usedPages ?? const []),
       history: await _promptHistory(
         conversationId,
         beforeMessageId: userMessage.id,
@@ -611,6 +633,8 @@ class DiscussionService {
     required String conversationId,
     required ConversationRecord record,
     required String text,
+    required bool allowImageFollowup,
+    required ChatMessagePayload? previousAnswer,
     required List<String> imageRefs,
     required bool hasImages,
     int? pageNo,
@@ -649,17 +673,20 @@ class DiscussionService {
         currentTurnImageHashes: imageRefs,
       ),
     );
-    final earlierImages = imageRefs.isNotEmpty
-        ? const <String>[]
-        : (history.reversed
-                  .where(
-                    (message) =>
-                        message.role == MessageRole.user && message.hasImages,
-                  )
-                  .firstOrNull
-                  ?.imageHashes ??
-              const <String>[]);
-    final sentImages = imageRefs.isNotEmpty ? imageRefs : earlierImages;
+    final plainDiscussion =
+        allowImageFollowup &&
+        record.attemptId == null &&
+        record.materialId == null;
+    final sourceId = plainDiscussion
+        ? previousAnswer?.followupImageSourceId
+        : null;
+    final sentImages = imageRefs.isNotEmpty || sourceId == null
+        ? imageRefs
+        : await conversations.followupImageHashes(
+            conversationId: conversationId,
+            currentId: userMessage.id,
+            sourceId: sourceId,
+          );
 
     final run = await runAnswer(
       ai: ai,
@@ -699,6 +726,12 @@ class DiscussionService {
       run.usable ? run.answer!.memories : const <MemoryDraft>[],
     );
     skipped.addAll(cards.skipped);
+    // 来源只记录整条消息。部分图片没发出去时不能据此在重答中补发。
+    final canReuseImages =
+        plainDiscussion &&
+        sentImages.isNotEmpty &&
+        run.outcome.fromModel &&
+        run.run.omittedImages.isEmpty;
     final assistantMessage = await transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       return conversations.append(
@@ -708,6 +741,9 @@ class DiscussionService {
         content: outcome.text,
         payload: ChatMessagePayload(
           fromModel: outcome.fromModel,
+          followupImageSourceId: canReuseImages
+              ? (imageRefs.isNotEmpty ? userMessage.id : sourceId)
+              : null,
           stopped: outcome.stopped,
           interrupted: outcome.interrupted,
           modelFailed: outcome.modelFailed,
@@ -1666,17 +1702,10 @@ class DiscussionService {
   static List<Citation> citationsOf(ChatMessage message) =>
       message.payload?.citations ?? const [];
 
-  Future<List<(String, int)>> _usedPagesOfLatestAnswer(
-    String conversationId,
-  ) async {
-    final latest = await conversations.recent(conversationId, limit: 1);
-    if (latest.isEmpty || latest.last.role != MessageRole.assistant) {
-      return const [];
-    }
-    return reusedPageKeysOf(
-      latest.last.payload?.usedPages ?? const <ChatUsedPage>[],
-    );
-  }
+  static ChatMessagePayload? _lastAnswer(List<ChatMessage> messages) =>
+      messages.lastOrNull?.role == MessageRole.assistant
+      ? messages.last.payload
+      : null;
 
   static List<String> _cleanPaths(List<String> paths) => {
     for (final path in paths)
