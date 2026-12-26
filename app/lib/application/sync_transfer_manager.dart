@@ -68,6 +68,10 @@ class SyncTransfers {
   AtomicJsonFile? _file;
   Future<void>? _loading;
 
+  // 整库接收使用临时目录和独立任务，但网络限制与当日用量属于当前账号。
+  SyncTransfers get _budget =>
+      _sync.pullOnly ? _sync.progressTarget?.transfers ?? this : this;
+
   bool get onDemand => _onDemand;
   bool get wifiOnly => _wifiOnly;
   bool get metered => _metered;
@@ -94,6 +98,7 @@ class SyncTransfers {
   }
 
   Future<void> _load(int identity) async {
+    if (_budget != this) await _budget._init();
     final account = _sync.account;
     final owner = await account.syncPreferences.lastIdentity();
     final key = sha256.convert(utf8.encode(owner)).toString();
@@ -141,20 +146,22 @@ class SyncTransfers {
   }
 
   String? get _networkBlock {
-    if (!_metered) return null;
-    if (_wifiOnly) return '等待 Wi-Fi 等非计费网络';
-    if (_limit > 0 && used >= _limit) return '已达到今日计费网络上限';
+    final budget = _budget;
+    if (!budget.metered) return null;
+    if (budget.wifiOnly) return '等待 Wi-Fi 等非计费网络';
+    if (budget.limit > 0 && budget.used >= budget.limit) return '已达到今日计费网络上限';
     return null;
   }
 
   Future<void> _updateNetwork() async {
-    final probe = _sync.isUnmetered;
+    final budget = _budget;
+    final probe = _sync.isUnmetered ?? budget._sync.isUnmetered;
     if (probe == null) return;
     try {
-      _metered = !await probe();
+      budget._metered = !await probe();
     } catch (_) {
       // 网络类型未知时仍遵守用户的流量限制。
-      _metered = true;
+      budget._metered = true;
     }
     _enforce();
   }
@@ -360,22 +367,28 @@ class SyncTransfers {
     task._sample(bytes);
     task.bytes = bytes;
     if (size > 0) task.size = size;
-    if (_metered && delta > 0) {
-      if (_day != _today) {
-        _day = _today;
-        _saved = _used = 0;
-      }
-      _used += delta;
-      if (_limit > 0 && _used >= _limit && bytes < size) _enforce();
-      if (_used - _saved >= 1 << 20) {
-        unawaited(
-          _persist().catchError((Object e, StackTrace st) {
-            _sync.recordFailure(e, st, kind: 'transfer_usage');
-          }),
-        );
-      }
+    final budget = _budget;
+    if (budget.metered && delta > 0) {
+      if (budget._identity != _identity) return;
+      budget._recordUsage(delta);
+      if (_networkBlock != null && bytes < size) _enforce();
     }
     _emit();
+  }
+
+  void _recordUsage(int delta) {
+    if (_day != _today) {
+      _day = _today;
+      _saved = _used = 0;
+    }
+    _used += delta;
+    if (_used - _saved >= 1 << 20) {
+      unawaited(
+        _persist().catchError((Object e, StackTrace st) {
+          _sync.recordFailure(e, st, kind: 'transfer_usage');
+        }),
+      );
+    }
   }
 
   Future<bool> _run(
@@ -391,6 +404,12 @@ class SyncTransfers {
     if (!_allowed(task)) return false;
     final token = _active[hash] = RequestCancelToken();
     final sub = parent.whenCancelled.asStream().listen((_) => token.cancel());
+    final budget = _budget;
+    final network = budget == this
+        ? null
+        : budget.changes.listen((_) {
+            if (_networkBlock != null) token.pause();
+          });
     task._elapsed
       ..reset()
       ..start();
@@ -425,10 +444,11 @@ class SyncTransfers {
       rethrow;
     } finally {
       task._elapsed.stop();
+      await network?.cancel();
       await sub.cancel();
       _active.remove(hash);
       if (_cancelled.contains(hash)) await _discard(hash);
-      if (_used != _saved) await _persist();
+      if (budget._used != budget._saved) await budget._persist();
       _emit();
     }
   }

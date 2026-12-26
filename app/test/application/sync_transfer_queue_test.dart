@@ -233,6 +233,46 @@ void main() {
     expect(sync.transfers.item(hash)?.state, AttachmentState.complete);
   });
 
+  test('整库接收在临时库遵守原账号的网络限制，用量计入原账号', () async {
+    await doc('restore', 42);
+    await sync.syncNow();
+    await sync.account.setAutoSync(false);
+    unmetered = false;
+    await sync.transfers.configure(wifiOnly: true, onDemand: true);
+    final staged = await openTestRig();
+    addTearDown(staged.close);
+    final receiver = SyncService(
+      account: sync.account,
+      database: staged.db,
+      assets: staged.assets,
+      cache: staged.cache,
+      clock: systemClock,
+      isUnmetered: () async => unmetered,
+      progressTarget: sync,
+      pullOnly: true,
+      recordFailure: (e, st, {required kind}) => fail('$kind $e $st'),
+    );
+    addTearDown(receiver.close);
+    await expectLater(
+      receiver.syncNow(),
+      throwsA(isA<StateError>().having((e) => e.message, '原因', contains('网络'))),
+    );
+    expect(server.blobDownloadAttempts, 0);
+    expect(await receiver.repo.pendingAssets(), hasLength(1));
+    unmetered = true;
+    server.onBlobDownload = (_) async {
+      unmetered = false;
+      await sync.networkChanged();
+    };
+    await expectLater(receiver.syncNow(), throwsStateError);
+    expect(await receiver.repo.pendingAssets(), hasLength(1));
+    server.onBlobDownload = null;
+    await sync.transfers.configure(wifiOnly: false, limit: 42);
+    expect((await receiver.syncNow()).downloadedAssets, 1);
+    expect(sync.transfers.used, 42);
+    expect(await receiver.repo.pendingAssets(), isEmpty);
+  });
+
   test('达到计费网络上限暂停活动任务，切换网络保留当日用量', () async {
     await sync.account.setAutoSync(false);
     unmetered = false;

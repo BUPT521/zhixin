@@ -1010,6 +1010,8 @@ class SyncService {
               );
             });
           })) {
+            // 按需下载、暂停或网络限制推迟的存量缺件也要能从传输管理恢复。
+            await repo.queueAsset(hash, check);
             continue;
           }
         } catch (error, stack) {

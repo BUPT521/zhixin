@@ -586,6 +586,15 @@ class SyncRepository {
           .where(AssetStore.isHash)
           .toSet();
 
+  Future<void> queueAsset(String hash, void Function() check) =>
+      _tx.run((txn) async {
+        await txn.executor.writeGenerated(
+          (db) => db.queueSyncAssets(txn.stamp, jsonEncode([hash])),
+        );
+        txn.touchTable('app_meta');
+        check();
+      });
+
   Future<void> finishAsset(String hash, void Function() check) =>
       _tx.run((txn) async {
         await txn.executor.writeGenerated(

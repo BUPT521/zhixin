@@ -189,6 +189,20 @@ void main() {
     }
   });
 
+  test('后台核对发现的缺件在按需模式下保留，刷新后仍可单独下载', () async {
+    await sync.account.setAutoSync(false);
+    await sync.transfers.configure(onDemand: true);
+    expect(await sync.verifyAssets(), 0);
+    expect(server.blobDownloadAttempts, 0);
+    await sync.transfers.refresh();
+    final hash = blobs.keys.first;
+    expect(sync.transfers.item(hash)?.state, AttachmentState.waiting);
+    await sync.transfers.resume(hash);
+    expect(server.blobDownloadAttempts, 1);
+    expect(await rig.assets.readBytes(rig.raw, hash), blobs[hash]);
+    expect(await sync.repo.pendingAssets(), blobs.keys.toSet()..remove(hash));
+  });
+
   test('并发下载先遇到缺件再遇到服务中断，仍按瞬时失败重试', () async {
     await rig.transactions.run((txn) async {
       for (final hash in blobs.keys) {
