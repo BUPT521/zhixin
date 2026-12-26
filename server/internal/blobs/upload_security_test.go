@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -103,6 +104,10 @@ func TestRetryUploadFinalCommit(t *testing.T) {
 	info = startSmall(t, m, "u", "data")
 	if info.Offset != info.Size || m.TempBudget().TryAcquire(1) {
 		t.Fatal("complete staged upload lost or budget released too early")
+	}
+	stalled := io.NopCloser(iotest.ErrReader(os.ErrDeadlineExceeded))
+	if _, _, err := m.Append(t.Context(), httptest.NewRecorder(), "u", info.ID, info.Offset, stalled, -1); !errors.Is(err, os.ErrDeadlineExceeded) || st.saveCalls != 1 {
+		t.Fatalf("confirmation timeout: saves=%d err=%v", st.saveCalls, err)
 	}
 	if _, done, err := sendPart(t, m, "u", info, "", 0); err != nil || !done {
 		t.Fatalf("retry without retransmit: %v %v", done, err)
@@ -318,5 +323,33 @@ func TestChunkHTTPErrorCodes(t *testing.T) {
 	st.usedFn = func(context.Context, string) (int64, error) { return 511, nil }
 	if got := start(shaA, 4); got.Code != 413 || !strings.Contains(got.Body.String(), "storage_full") {
 		t.Fatalf("quota: %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestChunkReadTimeoutResumesFromLastConfirmedOffset(t *testing.T) {
+	m, st := smallUploads(t, 4)
+	h := NewHandler(st, m.svc, slog.Default())
+	h.SetUploads(m)
+	info := startSmall(t, m, "u", "abcd")
+	info, _, err := sendPart(t, m, "u", info, "ab", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: "u"})
+	patch := func(body io.Reader) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, "PATCH", "/", body)
+		h.PatchUpload(w, req, info.ID, api.PatchV1BlobsUploadsUploadIdParams{UploadOffset: info.Offset})
+		return w
+	}
+	w := patch(io.MultiReader(strings.NewReader("c"), iotest.ErrReader(os.ErrDeadlineExceeded)))
+	if w.Code != http.StatusRequestTimeout || !strings.Contains(w.Body.String(), "unavailable") {
+		t.Fatalf("timeout: %d %s", w.Code, w.Body)
+	}
+	if got, err := m.Get("u", info.ID); err != nil || got.Offset != 2 || st.saveCalls != 0 {
+		t.Fatalf("interrupted upload: offset=%d saves=%d err=%v", got.Offset, st.saveCalls, err)
+	}
+	if w := patch(strings.NewReader("cd")); w.Code != http.StatusCreated || st.saveCalls != 1 {
+		t.Fatalf("retry: %d %s saves=%d", w.Code, w.Body, st.saveCalls)
 	}
 }

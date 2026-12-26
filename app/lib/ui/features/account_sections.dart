@@ -485,19 +485,7 @@ extension _AccountSections on _AccountPageState {
       ),
       if (AppScope.of(context).managesSpaces)
         ..._accountSwitcher(context, signedIn: true),
-      SectionHeading(
-        title: '同步',
-        action: StatusTag(
-          syncActive
-              ? '同步中'
-              : sync?.offline == true
-              ? '等待联网'
-              : sync != null && (sync.serverHead ?? 0) > sync.localHead
-              ? '云端有更新'
-              : (sync?.lastError == null ? '空闲' : '上次失败'),
-          tone: sync?.lastError != null ? TagTone.attention : TagTone.muted,
-        ),
-      ),
+      SectionHeading(title: '同步', action: _syncTag(sync)),
       forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
@@ -778,6 +766,22 @@ extension _AccountSections on _AccountPageState {
   /// 最近出现时间：读不出时写“时间未知”，与提交列表同一套短时间格式。
   String _deviceSeen(DateTime? lastSeen) =>
       lastSeen == null ? '最近出现时间未知' : '最近出现 ${shortTime(lastSeen)}';
+
+  Widget _syncTag(SyncStatus? sync) {
+    if (syncActive) return const StatusTag('同步中', tone: TagTone.muted);
+    if (sync == null) return const StatusTag('状态未知', tone: TagTone.muted);
+    if (sync.offline) return const StatusTag('等待联网', tone: TagTone.attention);
+    if (sync.lastError != null) {
+      return const StatusTag('上次失败', tone: TagTone.attention);
+    }
+    if (sync.conflictCount > 0) {
+      return const StatusTag('有冲突', tone: TagTone.attention);
+    }
+    if ((sync.serverHead ?? 0) > sync.localHead) {
+      return const StatusTag('云端有更新', tone: TagTone.muted);
+    }
+    return const StatusTag('空闲', tone: TagTone.muted);
+  }
 
   String _syncSummary(SyncStatus? sync) {
     if (sync == null) return '同步状态暂时无法读取';

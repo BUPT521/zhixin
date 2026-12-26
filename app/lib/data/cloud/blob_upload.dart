@@ -29,7 +29,12 @@ class _FileRetries {
   static const int maxTotal = 6;
   int used = 0;
   int totalUsed = 0;
-  bool get available => used < 2 && totalUsed < maxTotal;
+  // 等待时间过长时将原响应交回同步调度，避免长期占用文件传输名额。
+  bool canWait(ServerProblem error) =>
+      used < 2 &&
+      totalUsed < maxTotal &&
+      !error.isCancelled &&
+      !error.deferTransferRetry;
 
   /// 服务端确认偏移量前移后重置连续失败计数，仍受整文件总重试上限约束。
   void recordProgress() {
@@ -197,13 +202,12 @@ extension _ResumableUpload on ServerClient {
           }
           final retry =
               error.status == 0 ||
+              error.isTimeout ||
               error.status >= 500 ||
               (error.status == 404 && !obtaining) ||
               (error.status == 400 &&
                   error.detail == 'chunk checksum mismatch');
-          if (!retry ||
-              !budget.available ||
-              (error.retryAfterSeconds ?? 0) > 30) {
+          if (!retry || !budget.canWait(error)) {
             throw budget.mark(error);
           }
           _uploadTuning.slowDown();
@@ -393,12 +397,12 @@ extension _ResumableUpload on ServerClient {
         continue;
       }
       final problem = await _downloadProblem(response, cancel);
-      if (problem.isConflict && budget.available && size != 0) {
+      if (problem.isConflict && budget.canWait(problem) && size != 0) {
         final corrected =
             int.tryParse(response.headers['upload-offset'] ?? '') ??
             (problem.extra['offset'] as num?)?.toInt();
         if (corrected != null && corrected >= 0 && corrected <= fileSize) {
-          await budget.wait(cancel);
+          await budget.wait(cancel, retryAfter: problem.retryAfterSeconds);
           offset = corrected;
           continue;
         }
