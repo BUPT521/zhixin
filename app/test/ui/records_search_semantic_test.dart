@@ -136,7 +136,7 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
   }
 
-  testWidgets('普通查找带出语义命中并标“按意思”，按意思找仍保留两类结果', (tester) async {
+  testWidgets('普通查找只用本机索引，主动按意思找才使用远程向量并保留原文命中', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
       final local = await scope!.testing.materials.create(title: '概率论讲义');
@@ -168,12 +168,10 @@ void main() {
     await openSearch(tester, initialRange: SearchRange.materials);
     await search(tester, '矩阵');
     await pumpUntilInSearchPage(tester, find.textContaining('矩阵的秩怎么求'));
-    // 索引接入普通查找：字面命中的材料页先出现，语义命中的那一页带“按意思”。
-    await pumpUntilInSearchPage(tester, find.text('按意思'));
-    await pumpUntilInSearchPage(tester, find.textContaining('线性无关的行向量个数'));
-    expect(find.textContaining('矩阵的秩怎么求'), findsOneWidget);
-
     await settle(tester);
+    expect(find.text('按意思'), findsNothing);
+    expect(find.textContaining('线性无关的行向量个数'), findsNothing);
+    expect(find.textContaining('会将搜索词发给语义服务'), findsOneWidget);
     await tester.tap(find.text('按意思找'));
     await pumpUntilInSearchPage(tester, find.text('按意思'));
     await pumpUntilInSearchPage(tester, find.textContaining('线性无关的行向量个数'));
@@ -286,8 +284,11 @@ void main() {
 
     await openSearch(tester, initialRange: SearchRange.materials);
     await search(tester, '行列式');
-    // 索引接入普通查找之后，关键词没有字面命中的记录也会由语义一路返回，
-    // 页面不显示空态；“按意思”标签照常标出这条候选来自语义。
+    await pumpUntilInSearchPage(tester, find.text('按意思找'));
+    await settle(tester);
+    expect(find.textContaining('det(A) 的几何意义是面积缩放'), findsNothing);
+    await tester.tap(find.text('按意思找'));
+    // 用户主动选择后，只有语义命中的结果也能取代关键词查找的空态。
     await pumpUntilInSearchPage(
       tester,
       find.textContaining('det(A) 的几何意义是面积缩放'),

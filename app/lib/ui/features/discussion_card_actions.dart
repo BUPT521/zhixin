@@ -594,7 +594,7 @@ class DiscussionCardActions {
         messageId: messageId,
         itemId: item.itemId,
         editedContent: edited,
-        mergeTargetId: target.id,
+        mergeTarget: target,
       ),
       scope: 'discussion',
       showNotice: showNotice,

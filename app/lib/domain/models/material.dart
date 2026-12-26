@@ -117,6 +117,14 @@ class Material {
   );
 }
 
+/// 讨论指定的页在保存前已失效，不能改为关联整份材料。
+class MaterialPageUnavailable implements Exception {
+  const MaterialPageUnavailable();
+
+  @override
+  String toString() => '找不到所选的材料页，请重新选择';
+}
+
 /// 添加一页时页码已被占用；已有原文不覆盖，改动走更正入口。
 class PageNumberTaken implements Exception {
   const PageNumberTaken(this.pageNo);

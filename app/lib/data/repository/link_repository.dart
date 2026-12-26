@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../domain/models/material.dart' show MaterialPageUnavailable;
 import '../../domain/models/study.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../../domain/rules/uuid_v5.dart';
@@ -256,6 +257,9 @@ Future<void> setMaterial(
           (db) => db.activePageId(materialId, pageNo).get(),
         )).firstOrNull;
 
+  if (table == 'conversation' && pageNo != null && page == null) {
+    throw const MaterialPageUnavailable();
+  }
   await replaceLinks(txn, table, id, 'about', {
     if (page != null)
       ('material_page', page)

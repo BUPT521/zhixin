@@ -139,9 +139,14 @@ class _EdgeDiscussionService extends DiscussionService {
   Future<WriteResult> setMaterial(
     String conversationId, {
     required String? materialId,
+    int? pageNo,
   }) async {
     if (failSetMaterial) throw StateError('测试注入：改材料失败');
-    return super.setMaterial(conversationId, materialId: materialId);
+    return super.setMaterial(
+      conversationId,
+      materialId: materialId,
+      pageNo: pageNo,
+    );
   }
 
   @override
@@ -157,6 +162,7 @@ class _EdgeDiscussionService extends DiscussionService {
     String? questionId,
     String? attemptId,
     Set<String> broughtIdentities = const {},
+    Set<String> attachedMaterialIds = const {},
     void Function(ChatMessage message)? onUserMessage,
     void Function(String text)? onPartial,
     LlmCancelToken? cancelToken,
@@ -174,6 +180,7 @@ class _EdgeDiscussionService extends DiscussionService {
       questionId: questionId,
       attemptId: attemptId,
       broughtIdentities: broughtIdentities,
+      attachedMaterialIds: attachedMaterialIds,
       onUserMessage: onUserMessage,
       onPartial: onPartial,
       cancelToken: cancelToken,

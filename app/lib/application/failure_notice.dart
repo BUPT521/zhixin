@@ -73,7 +73,7 @@ String? _knownMessage(Object error) => switch (error) {
   // 可预期失败带着写给人看的说明，界面原样显示并补上保留状态与下一步。
   UserFailure(:final message) => message,
   BackupException(:final message) => message,
-  PageNumberTaken() => error.toString(),
+  PageNumberTaken() || MaterialPageUnavailable() => error.toString(),
   LlmException(:final shortText) => '回答失败（$shortText）',
   LlmConfigReadFailure() => '读取配置失败',
   ServerProblem(:final userMessage) => userMessage,

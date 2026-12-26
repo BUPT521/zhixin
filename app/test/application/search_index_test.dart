@@ -12,6 +12,7 @@ import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/application/evidence_service.dart';
 import 'package:zhixin/application/embedding_settings.dart';
 import 'package:zhixin/application/search_index_service.dart';
+import 'package:zhixin/application/search_service.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
 import 'package:zhixin/data/repository/evidence_repository.dart';
@@ -70,12 +71,14 @@ class _Corpus {
     required this.materialProbability,
     required this.materialLinear,
     required this.entropyPage,
+    required this.questionId,
   });
 
   final String goalProbability;
   final String goalLinear;
   final String materialProbability;
   final String materialLinear;
+  final String questionId;
 
   /// 熵那一页的行标识，用于直接改写内容模拟更正。
   final String entropyPage;
@@ -164,6 +167,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
     materialProbability: materialProbability,
     materialLinear: materialLinear,
     entropyPage: entropyPage,
+    questionId: qId,
   );
 }
 
@@ -298,6 +302,65 @@ void main() {
     expect(index.spec.indexKey, contains('test-embed'));
   });
 
+  for (final native in [false, true]) {
+    test('输入关键词、切换分组和翻页不请求嵌入，按意思找才发送查询（native=$native）', () async {
+      final client = _CountingClient(
+        FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      );
+      final rig = await _rig(clientFor: (_) => client, nativeHybrid: native);
+      addTearDown(rig.db.close);
+      addTearDown(rig.service.close);
+      await rig.service.refresh();
+      final before = client.calls;
+      final search = SearchService(
+        evidence: EvidenceService(
+          repository: rig.repository,
+          index: rig.service,
+        ),
+      );
+      const query = '系统混乱程度怎么衡量';
+      final keywords = await search.searchPage(query, pageSize: 1);
+      // 整句没有字面命中，仍可用本机的全文索引找到原文。
+      expect(keywords.items, isNotEmpty);
+      await search.searchPage(query, offset: 1);
+      for (final kind in RecordSearchKind.values) {
+        await search.searchGroupPage(query, kind: kind);
+      }
+      expect(client.calls, before);
+      final requested = await rig.service.search(
+        query,
+        scope: const EvidenceScope.userAll(),
+        limit: 5,
+      );
+      expect(requested.hits, isNotEmpty);
+      expect(client.calls, before + 1);
+      await search.searchGroupPage(
+        query,
+        kind: RecordSearchKind.material,
+        semanticHits: requested.hits,
+      );
+      expect(client.calls, before + 1);
+    });
+  }
+
+  test('纯本机向量仍能参与普通查找', () async {
+    final client = _CountingClient(
+      FixedEmbeddingClient(spec: _spec, vectors: _vectors()),
+      usesNetwork: false,
+    );
+    final rig = await _rig(clientFor: (_) => client);
+    addTearDown(rig.db.close);
+    addTearDown(rig.service.close);
+    await rig.service.refresh();
+    final before = client.calls;
+    final window = await EvidenceService(
+      repository: rig.repository,
+      index: rig.service,
+    ).userSearchWindow('系统混乱程度怎么衡量');
+    expect(window.hits, isNotEmpty);
+    expect(client.calls, before + 1);
+  });
+
   test('语义查询能找回同义改写的原文，并按需求合并后带回来源', () async {
     final rig = await _rig();
     addTearDown(rig.db.close);
@@ -341,6 +404,45 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  test('只有题号时索引能找回本题作答，命中的其他讨论和材料不进入本轮', () async {
+    for (final nativeHybrid in [false, true]) {
+      final rig = await _rig(nativeHybrid: nativeHybrid);
+      addTearDown(rig.db.close);
+      addTearDown(rig.index.close);
+      await rig.service.refresh();
+      final id = rig.corpus.questionId;
+      final result = await rig.service.search(
+        _answerProbability,
+        scope: EvidenceScope.answer(questionId: id),
+      );
+      expect(result.usable, isTrue);
+      expect(result.hits.map((hit) => hit.kind), contains(EvidenceKind.answer));
+      for (final hit in result.hits) {
+        expect(hit.location.questionId, id);
+      }
+    }
+  });
+
+  test('仅带入文件时两种索引都只查指定文件，不扩大到同标签的讨论', () async {
+    for (final nativeHybrid in [false, true]) {
+      final rig = await _rig(nativeHybrid: nativeHybrid);
+      addTearDown(rig.db.close);
+      addTearDown(rig.index.close);
+      await rig.service.refresh();
+      final id = rig.corpus.materialProbability;
+      final result = await rig.service.search(
+        '系统混乱程度怎么衡量',
+        scope: EvidenceScope.answer(attachedMaterialIds: {id}),
+      );
+      expect(result.usable, isTrue);
+      expect(result.hits.first.identity, _pageKey(id, 1));
+      for (final hit in result.hits) {
+        expect(hit.kind, EvidenceKind.materialPage);
+        expect(hit.location.materialId, id);
+      }
+    }
   });
 
   test('索引按来源版本增量更新，重复执行不重复写入', () async {
@@ -1932,8 +2034,10 @@ class _WriteGatedStore extends DirectVectorStore {
 }
 
 class _CountingClient extends EmbeddingClient {
-  _CountingClient(this.inner);
+  _CountingClient(this.inner, {this.usesNetwork = true});
 
+  @override
+  final bool usesNetwork;
   final EmbeddingClient inner;
   int calls = 0;
 

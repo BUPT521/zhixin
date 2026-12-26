@@ -414,15 +414,21 @@ class SearchIndexService {
   bool _queryCurrent(int generation, IndexCancelToken? token) =>
       !_closed && generation == _generation && token?.cancelled != true;
 
-  /// 在单一混合 collection 上执行全文与可选向量召回，融合后回库核对范围与版本。
+  /// 在同一索引内查全文和可用向量，再回库核对范围与版本。
+  /// 普通查找只使用本机计算。限制本次查询不更换索引，也不改变其他请求的设置。
   Future<IndexResult> search(
     String query, {
     required EvidenceScope scope,
     int limit = 6,
     Duration? timeout,
     IndexCancelToken? cancelToken,
+    bool localOnly = false,
   }) async {
-    if (nativeHybrid && client != null) {
+    final activeClient = client;
+    final embedding = localOnly && activeClient?.usesNetwork == true
+        ? null
+        : activeClient;
+    if (nativeHybrid && embedding != null) {
       return _searchNativeHybrid(
         query,
         scope: scope,
@@ -431,7 +437,6 @@ class SearchIndexService {
         cancelToken: cancelToken,
       );
     }
-    final embedding = client;
     final spec = _activeSpec;
     final generation = _generation;
     final effectiveTimeout = timeout ?? queryTimeout;
@@ -441,7 +446,9 @@ class SearchIndexService {
     }
     if (scope.isAnswerContext &&
         scope.goalId == null &&
+        scope.questionId == null &&
         scope.conversationId == null &&
+        scope.attachedMaterialIds.isEmpty &&
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();
     }
@@ -826,7 +833,9 @@ class SearchIndexService {
     }
     if (scope.isAnswerContext &&
         scope.goalId == null &&
+        scope.questionId == null &&
         scope.conversationId == null &&
+        scope.attachedMaterialIds.isEmpty &&
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();
     }

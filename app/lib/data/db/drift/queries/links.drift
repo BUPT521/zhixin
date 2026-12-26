@@ -33,6 +33,9 @@ ORDER BY l.created_at DESC, l.id;
 noteOrigins:
 SELECT l.target_table, l.target_id,
   msg.conversation_id AS message_conversation_id,
+  msg.role AS message_role,
+  CASE WHEN msg.deleted_at IS NULL AND c.id IS NOT NULL AND c.deleted_at IS NULL
+    THEN substr(msg.content, 1, 120) END AS message_excerpt,
   msg.deleted_at AS message_deleted_at,
   c.title AS message_conversation_title,
   c.deleted_at AS message_conversation_deleted_at,

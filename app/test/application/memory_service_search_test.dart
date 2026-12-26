@@ -8,8 +8,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/memory_service.dart';
 import 'package:zhixin/application/user_failure.dart';
+import 'package:zhixin/data/repository/attempt_repository.dart';
+import 'package:zhixin/data/repository/link_repository.dart' show putLink;
 import 'package:zhixin/data/repository/memory_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/trash_repository.dart';
+import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
@@ -24,6 +28,44 @@ MemoryService _service(TestRig rig) => MemoryService(
 );
 
 void main() {
+  test('记忆按关联核对作答，只打开已提交的那次，原题删除后不展示旧标题', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final service = _service(rig);
+    final questions = QuestionRepository(rig.db);
+    final attempts = AttemptRepository(rig.db);
+    final question = await questions.create(stem: '求伴随矩阵');
+    final first = await attempts.ensureOpen(question);
+    await attempts.submit(first.id, answerText: '从代数余子式开始。');
+    final draft = await attempts.ensureOpen(question, draftText: '未提交的内容');
+    final memory = await service.repository.create(
+      content: '复习余子式。',
+      link: ZhixinLink(kind: ZhixinLinkKind.attempt, id: first.id),
+    );
+    await rig.transactions.run(
+      (txn) => putLink(txn, 'origin', 'memory', memory, 'attempt', draft.id),
+    );
+
+    final origins = (await service.origins({memory}))[memory]!;
+    expect(origins, hasLength(2));
+    final submitted = origins.singleWhere((item) => item.target != null);
+    expect(submitted.attemptId, first.id);
+    expect(submitted.target?.id, question);
+    expect(submitted.label, contains('求伴随矩阵'));
+    final pending = origins.singleWhere((item) => item.target == null);
+    expect(pending.label, '这次作答尚未提交');
+    expect(pending.attemptId, isNull);
+
+    await questions.delete(question);
+    final removed = (await service.origins({memory}))[memory]!;
+    expect(removed, hasLength(2));
+    expect(
+      removed.every((item) => item.target == null && item.label == '来源已删除'),
+      isTrue,
+    );
+    expect((await service.list()).single.content, '复习余子式。');
+  });
+
   test('查找按正文关键词、仅置顶与仅已删除筛选，并给出总数与下一页起点', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

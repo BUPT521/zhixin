@@ -240,6 +240,8 @@ class AppScopeState extends State<AppScope> {
   @override
   void initState() {
     super.initState();
+    // 替换资料库后同一个编号可能对应另一条记录，查找页选中的来源随旧库失效。
+    dataVersion.addListener(broughtSources.clear);
     ready = _initTracked();
     unawaited(
       ready
@@ -250,6 +252,8 @@ class AppScopeState extends State<AppScope> {
 
   @override
   void dispose() {
+    dataVersion.removeListener(broughtSources.clear);
+    broughtSources.dispose();
     _composition.dispose();
     dataVersion.dispose();
     super.dispose();
@@ -382,15 +386,16 @@ final class AppScopeTesting {
 ///
 /// 来源按 01 §1“对象引用”的写法记录，形如 `attempt/<uuid>`、`message/<uuid>`、
 /// `material_page/<页主键>`（材料页标识用由材料编号与页码推出的页主键，其余
-/// 记录用 UUIDv7 文本主键，ADR-0018）。讨论页发送时读取这份标识并随本轮请求
-/// 交给检索，回答结束后清空，因此带入不会写进讨论、记录或下一轮上下文。
-class BroughtSources {
+/// 记录用 UUIDv7 文本主键，ADR-0018）。发送讨论或请求提示、讲解时取走本轮的选择。
+/// 选择本身不写入数据库，用户在回答期间另选的来源留给下一次求助。
+class BroughtSources extends ChangeNotifier {
   static final _identity = RegExp(
     r'^(material_page/[0-9a-z-]+|message/[0-9a-z-]+|question/[0-9a-z-]+'
     r'|attempt/[0-9a-z-]+)$',
   );
 
   final _identities = <String>{};
+  int _revision = 0;
 
   Set<String> get identities => Set.unmodifiable(_identities);
   bool get isEmpty => _identities.isEmpty;
@@ -400,10 +405,38 @@ class BroughtSources {
   bool add(String identity) {
     final value = identity.trim();
     if (!_identity.hasMatch(value)) return false;
-    return _identities.add(value);
+    if (!_identities.add(value)) return false;
+    _revision++;
+    notifyListeners();
+    return true;
   }
 
-  void remove(String identity) => _identities.remove(identity);
+  void remove(String identity) {
+    _revision++;
+    if (_identities.remove(identity)) notifyListeners();
+  }
 
-  void clear() => _identities.clear();
+  void clear() {
+    _revision++;
+    if (isEmpty) return;
+    _identities.clear();
+    notifyListeners();
+  }
+
+  /// 在第一次异步操作前领取，避免另一条并行提问重复使用同一份授权。
+  /// 消息或草稿未能保存时，仅在用户没有重新选择、清空或换库的情况下恢复。
+  ({Set<String> identities, void Function() restoreIfUnsent}) beginSend() {
+    final selected = identities;
+    clear();
+    final revision = _revision;
+    return (
+      identities: selected,
+      restoreIfUnsent: () {
+        if (_revision != revision || selected.isEmpty) return;
+        _revision++;
+        _identities.addAll(selected);
+        notifyListeners();
+      },
+    );
+  }
 }

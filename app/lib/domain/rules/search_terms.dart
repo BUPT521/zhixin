@@ -177,8 +177,7 @@ int literalMatchIndex(String text, String query) {
     final index = haystack.indexOf(needle, from);
     if (index < 0) return -1;
     final after = index + needle.length;
-    if (after >= haystack.length ||
-        !_isWordCodeUnit(haystack.codeUnitAt(after))) {
+    if (hasLiteralBoundary(haystack, after)) {
       return index;
     }
     from = index + 1;
@@ -188,9 +187,13 @@ int literalMatchIndex(String text, String query) {
 
 /// 一段正文里与查询逐字相同的全部位置，按先后排列，用于在材料内定位与高亮。
 ///
-/// 与 [literalMatchIndex] 不同，这里不排除近似写法，也不检查边界：用户在
-/// 材料详情里输入的是自己刚想找的词，所有出现过的地方都要能翻到。
-List<int> literalOccurrences(String text, String query) {
+/// 材料内查找可以翻到所有包含查询的地方。从全库查找进入时，[requireBoundary]
+/// 让高亮与 [literalMatchIndex] 一致，避免把“例 3-20”也标为“例 3-2”。
+List<int> literalOccurrences(
+  String text,
+  String query, {
+  bool requireBoundary = false,
+}) {
   final needle = query.trim().toLowerCase();
   if (needle.isEmpty) return const [];
   final haystack = text.toLowerCase();
@@ -199,13 +202,21 @@ List<int> literalOccurrences(String text, String query) {
   while (from <= haystack.length - needle.length) {
     final index = haystack.indexOf(needle, from);
     if (index < 0) break;
+    if (requireBoundary &&
+        !hasLiteralBoundary(haystack, index + needle.length)) {
+      from = index + 1;
+      continue;
+    }
     positions.add(index);
     from = index + needle.length;
   }
   return positions;
 }
 
-/// 数字、ASCII 字母与下划线：字面命中之后紧接这些字符时按近似写法处理。
+/// 数字、ASCII 字母与下划线紧跟在查询词后面时，仍是同一个题号或符号。
+bool hasLiteralBoundary(String text, int end) =>
+    end >= text.length || !_isWordCodeUnit(text.codeUnitAt(end));
+
 bool _isWordCodeUnit(int code) =>
     (code >= 0x30 && code <= 0x39) ||
     (code >= 0x41 && code <= 0x5a) ||

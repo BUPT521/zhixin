@@ -91,30 +91,42 @@ class ConversationRepository {
     String id, {
     WriteTransaction? transaction,
   }) async {
-    final executor = writeExecutor(transaction, _db);
-    final row = await executor.selectGenerated(
-      (db) => db.conversationById(id).getSingleOrNull(),
-    );
-    if (row == null) return null;
-    final record = ConversationRecord(
-      id: row.id,
-      goalId: row.goalId,
-      materialId: row.materialId,
-      attemptId: row.attemptId,
-      title: row.title,
-      createdAt: optionalDateTime(row.createdAt),
-      updatedAt: optionalDateTime(row.updatedAt),
-      deletedAt: optionalDateTime(row.deletedAt),
-      materialTitle: row.materialTitle,
-      messageCount: row.messageCount,
-      questionCount: row.questionCount,
-      preview: row.firstUserMessage,
-    );
-    final hydrated = await _withTags([record], transaction: transaction);
+    final records = await summariesByIds([id], transaction: transaction);
+    if (records.isEmpty) return null;
+    final hydrated = await _withTags(records, transaction: transaction);
     return hydrated.single;
   }
 
-  /// 给一批讨论补上全部标签（清单 B5）。
+  /// 查找页只读当前一页讨论的标题与关联题数，不加载最近讨论或逐条查标签。
+  Future<List<ConversationRecord>> summariesByIds(
+    Iterable<String> ids, {
+    WriteTransaction? transaction,
+  }) async {
+    if (ids.isEmpty) return const [];
+    final executor = writeExecutor(transaction, _db);
+    final rows = await executor.selectGenerated(
+      (db) => db.conversationsByIds(jsonEncode(ids.toList())).get(),
+    );
+    return [
+      for (final row in rows)
+        ConversationRecord(
+          id: row.id,
+          goalId: row.goalId,
+          materialId: row.materialId,
+          attemptId: row.attemptId,
+          title: row.title,
+          createdAt: optionalDateTime(row.createdAt),
+          updatedAt: optionalDateTime(row.updatedAt),
+          deletedAt: optionalDateTime(row.deletedAt),
+          materialTitle: row.materialTitle,
+          messageCount: row.messageCount,
+          questionCount: row.questionCount,
+          preview: row.firstUserMessage,
+        ),
+    ];
+  }
+
+  /// 一次读取讨论的标签与材料关联，只有明确关联到材料页时才恢复页码。
   Future<List<ConversationRecord>> _withTags(
     List<ConversationRecord> items, {
     WriteTransaction? transaction,
@@ -128,7 +140,13 @@ class ConversationRepository {
     );
     return [
       for (final item in items)
-        item.copyWith(tags: related[item.id]?.tagItems ?? const []),
+        item.copyWith(
+          tags: related[item.id]?.tagItems ?? const [],
+          pageNo: related[item.id]?.materials
+              .where((entry) => entry.$1 == item.materialId)
+              .firstOrNull
+              ?.$2,
+        ),
     ];
   }
 
@@ -234,6 +252,7 @@ class ConversationRepository {
     String? goalId,
     List<Tag> tags = const [],
     String? materialId,
+    int? pageNo,
     String? attemptId,
     WriteTransaction? transaction,
   }) async {
@@ -253,7 +272,7 @@ class ConversationRepository {
       if (tags.isNotEmpty) {
         await links.replaceTagLinks(txn, 'conversation', id, tags);
       }
-      await links.setMaterial(txn, 'conversation', id, materialId, null);
+      await links.setMaterial(txn, 'conversation', id, materialId, pageNo);
     });
     return id;
   }
@@ -313,9 +332,10 @@ class ConversationRepository {
   Future<void> setMaterial(
     String id, {
     required String? materialId,
+    int? pageNo,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    await links.setMaterial(txn, 'conversation', id, materialId, null);
+    await links.setMaterial(txn, 'conversation', id, materialId, pageNo);
     await txn.writeSynced(
       'conversation',
       id,
@@ -419,8 +439,16 @@ class ConversationRepository {
   Future<({List<ChatMessage> messages, bool hasOlder})> historyPage(
     String conversationId, {
     String? beforeMessageId,
+    String? throughMessageId,
     int limit = 50,
   }) async {
+    // 从命中的原话向前多读两条，既保留问题的来由，也能连续阅读后来补充的条件。
+    if (throughMessageId != null && beforeMessageId == null) {
+      final depth = await _db.selectGenerated(
+        (db) => db.messageDepth(conversationId, throughMessageId).getSingle(),
+      );
+      if (depth > 0 && depth + 2 > limit) limit = depth + 2;
+    }
     final rows = await _db.selectGenerated(
       (db) => db.messagesPage(conversationId, beforeMessageId, limit + 1).get(),
     );
@@ -567,8 +595,7 @@ class ConversationRepository {
       throw ArgumentError('消息不能为空');
     }
     final id = newUuidV7();
-    final now = _clock();
-    await _scope(transaction, (txn) async {
+    final createdAt = await _scope(transaction, (txn) async {
       await txn.writeSynced(
         'message',
         id,
@@ -588,6 +615,7 @@ class ConversationRepository {
         conversationId,
         (db) => db.touchConversation(txn.stamp, conversationId),
       );
+      return requiredDateTime(txn.stamp);
     });
     return ChatMessage(
       id: id,
@@ -598,7 +626,7 @@ class ConversationRepository {
       attemptId: attemptId,
       imageHashes: hashes,
       payload: stored.isEmpty ? null : stored,
-      createdAt: now,
+      createdAt: createdAt,
     );
   }
 
@@ -620,6 +648,20 @@ class ConversationRepository {
       );
       return current.copyWith(payload: next);
     });
+  }
+
+  /// 仅复核既有来源，不从同一讨论的其他历史消息补图。
+  Future<List<String>> followupImageHashes({
+    required String conversationId,
+    required String currentId,
+    required String sourceId,
+  }) async {
+    final hashes = await _db.selectGenerated(
+      (db) => db
+          .followupImageHashes(conversationId, currentId, sourceId)
+          .getSingleOrNull(),
+    );
+    return ChatMessage.decodeHashes(hashes);
   }
 
   Future<void> deleteMessage(

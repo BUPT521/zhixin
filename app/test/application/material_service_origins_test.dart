@@ -170,9 +170,30 @@ void main() {
     expect(origin.materialId, materialId);
   });
 
+  test('只有图片的题目没有文字题干，笔记仍能打开原题', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final service = _service(rig);
+    final id = await QuestionRepository(rig.db).create(imageHashes: ['a' * 64]);
+    final note = await service.writeNote(
+      title: '几何题',
+      content: '先找两个相似三角形。',
+      originTable: 'question',
+      originId: id,
+    );
+    final source = (await service.noteOrigins(note.materialId)).single;
+    expect(source.deleted, isFalse);
+    expect(source.id, id);
+    expect(source.title, isNotEmpty);
+  });
+
   test('题干来源标题折掉换行与多余空白，超过四十字截断', () async {
     expect(MaterialService.trimOriginTitle(' 甲\n乙\t丙 '), '甲 乙 丙');
     expect(MaterialService.trimOriginTitle('甲' * 40), '甲' * 40);
     expect(MaterialService.trimOriginTitle('甲' * 41), '${'甲' * 39}…');
+    expect(
+      MaterialService.trimOriginTitle('${'甲' * 38}𝑥乙丙'),
+      '${'甲' * 38}𝑥…',
+    );
   });
 }
