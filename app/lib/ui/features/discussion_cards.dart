@@ -891,14 +891,13 @@ class QuestionProposalCard extends StatefulWidget {
 }
 
 class _QuestionProposalCardState extends State<QuestionProposalCard> {
-  /// 勾选状态按提案身份记录：记录重读或列表重建时，已勾掉的那一题不会被悄悄
-  /// 重新勾上。
+  /// 按消息和提案编号记录勾选，编辑未勾选的题目时仍保留原选择。
   late Set<String> _selected;
   late Set<String> _known;
   bool _submitting = false;
 
   static String _keyOf(PendingQuestionProposal proposal) =>
-      '${proposal.messageId}:${proposal.proposalId}:${proposal.draft.contentId}';
+      '${proposal.messageId}:${proposal.proposalId}';
 
   @override
   void initState() {

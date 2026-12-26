@@ -129,11 +129,14 @@ void main() {
       BuddyProposalEntry(one).identity,
       'proposal:m1:$proposalId:${draft.contentId}',
     );
+    final second = proposal(proposalId: 'p2', stem: '求导');
+    final group = BuddyProposalGroupEntry([one, second]).identity;
+    expect(group, 'proposals:m1:$proposalId,m1:p2');
     expect(
-      BuddyProposalGroupEntry([one, proposal(proposalId: 'p2', stem: '求导')])
-          .identity,
-      startsWith('proposals:m1:$proposalId:${draft.contentId},p2:'),
+      BuddyProposalGroupEntry([proposal(stem: '改过的题干'), second]).identity,
+      group,
     );
+    expect(BuddyProposalGroupEntry([one]).identity, isNot(group));
     expect(
       BuddyUnsupportedProposalEntry(
         messageId: 'm1',

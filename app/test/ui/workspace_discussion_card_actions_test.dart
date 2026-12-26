@@ -44,6 +44,85 @@ void main() {
     }))!;
   }
 
+  testWidgets('取消第二题后改题干、移除题图，仍只收入第一题的最新内容', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    const imageHash =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    final seeded = await tester.runAsync(() async {
+      final id = await scope!.chat.discussion.createConversation(title: '整理题目');
+      final message = await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.assistant,
+        content: '这张照片里有两道题。',
+        payload: const ChatMessagePayload(
+          questionProposals: [
+            ChatQuestionProposal(
+              id: 'q1',
+              stem: '求导',
+              imageHashes: [imageHash],
+            ),
+            ChatQuestionProposal(
+              id: 'q2',
+              stem: '求极限',
+              imageHashes: [imageHash],
+            ),
+          ],
+        ),
+      );
+      return (id, message.id);
+    });
+    final (conversationId, messageId) = seeded!;
+    await openConversation(tester, conversationId);
+    await tester.tap(find.text('求极限'));
+    await tester.pump();
+    expect(find.text('已选 1 道'), findsOneWidget);
+
+    await tester.tap(proposalQuestionMenu().first);
+    await settle(tester);
+    await tester.tap(find.text('改题干').last);
+    await waitFor(tester, find.text('修改题干'));
+    await settle(tester);
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('proposal-stem-field')),
+        matching: find.byType(EditableText),
+      ),
+      '求一阶导数',
+    );
+    await tester.tap(find.text('保存'));
+    await waitFor(tester, find.text('求一阶导数'));
+    await settle(tester);
+    expect(find.text('已选 1 道'), findsOneWidget);
+
+    // 先改选中的题，再改未选中的题，两次都保留原勾选。
+    final remove = find.bySemanticsLabel('移除题图');
+    expect(remove, findsNWidgets(2));
+    for (final remaining in [1, 0]) {
+      await tester.tap(remove.first);
+      await settle(tester);
+      expect(remove, findsNWidgets(remaining));
+      expect(find.text('已选 1 道'), findsOneWidget);
+    }
+
+    await tester.tap(find.text('收进题库'));
+    await waitFor(tester, find.text('已收入 1 道，余 1 道待确认'));
+    await settle(tester);
+    final questions = await tester.runAsync(
+      () => scope!.testing.questions.ofConversation(conversationId),
+    );
+    expect(questions, hasLength(1));
+    expect(questions!.single.stem, '求一阶导数');
+    expect(questions.single.imageHashes, isEmpty);
+    final stored = await tester.runAsync(
+      () => scope!.testing.conversations.messageById(messageId),
+    );
+    final proposals = stored!.payload!.questionProposals;
+    expect(proposals.first.acceptedQuestionId, questions.single.id);
+    expect(proposals.last.acceptedQuestionId, isNull);
+    await clearToasts(tester);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('提案行菜单把这道题追加到已有题目，只新增作答不建新题', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final seeded = await tester.runAsync(() async {

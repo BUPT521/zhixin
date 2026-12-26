@@ -152,10 +152,10 @@ class BuddyProposalGroupEntry extends BuddyTimelineEntry {
   final List<PendingQuestionProposal> proposals;
   final List<AcceptedProposalAsset> acceptedRows;
 
+  // 改题干和移除题图只更新原卡，题组成员变更时才换卡。
   @override
   Object get identity =>
-      'proposals:${proposals.first.messageId}:'
-      '${proposals.map((proposal) => '${proposal.proposalId}:${proposal.draft.contentId}').join(',')}';
+      'proposals:${proposals.map((p) => '${p.messageId}:${p.proposalId}').join(',')}';
 }
 
 /// 一条曾收进题库但原题事后已被删除的记录行。
