@@ -192,6 +192,39 @@ func TestHandlerRebaselineStartMismatchAndChunkLimits(t *testing.T) {
 	}
 }
 
+func TestPushBodyLimitAndRetry(t *testing.T) {
+	c, h, _ := newStubSyncClient(t, OpenTestStore(t, "user-1"))
+	h.maxBytes = 256
+	const path = "/v2/sync/push"
+	const prefix = `{"generation":1,"rows":[{"table_name":"tag","row_id":"t","updated_at":"2026-12-20T00:00:00.000Z","payload":{"id":"t","name":"`
+	const suffix = `"}}]}`
+	large := prefix + strings.Repeat("a", 256) + suffix
+	var zipped bytes.Buffer
+	z := gzip.NewWriter(&zipped)
+	if _, err := z.Write([]byte(large)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for encoding, body := range map[string]string{"identity": large, "gzip": zipped.String()} {
+		resp := c.Do(http.MethodPost, path, "token", strings.NewReader(body), map[string]string{
+			"Content-Type": "application/json", "Content-Encoding": encoding,
+		})
+		p := testutil.ReadProblem(t, resp)
+		if p.Status != http.StatusRequestEntityTooLarge || p.Code != string(httpx.CodePayloadTooLarge) || p.Extra["resource"] != "sync" {
+			t.Errorf("%s: %+v", encoding, p)
+		}
+	}
+	// 用同一行和时间重新提交较小的正文，首次分配游标说明此前没有部分写入。
+	resp := c.Do(http.MethodPost, path, "token", strings.NewReader(prefix+"ok"+suffix), map[string]string{"Content-Type": "application/json"})
+	var ack api.SyncPushResult
+	if err := json.Unmarshal(testutil.ReadBody(t, resp), &ack); err != nil || resp.StatusCode != http.StatusOK ||
+		ack.Head != 1 || len(ack.Results) != 1 || !ack.Results[0].Applied {
+		t.Fatalf("缩小请求后重试：%d %+v %v", resp.StatusCode, ack, err)
+	}
+}
+
 func TestGzipSyncWrites(t *testing.T) {
 	c, svc, _ := newTestSyncServer(t)
 	tok := authtest.SignUp(t, svc, "sync-gzip@b.cn").AccessToken

@@ -45,12 +45,31 @@ func TestDecodeGzipJSON(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest("POST", "/", bytes.NewReader(tc.data))
+			r.Pattern = "POST /v2/sync/rebaseline/{session_id}/chunk"
 			r.Header.Set("Content-Encoding", tc.encoding)
 			w := httptest.NewRecorder()
 			var dst map[string]string
 			if ok := DecodeGzipJSON(w, r, 128, &dst); ok != (tc.status == 200) || w.Code != tc.status {
 				t.Fatalf("ok=%v status=%d %s", ok, w.Code, w.Body.String())
 			}
+			if tc.status == 413 {
+				p := decodeProblem(t, w)
+				if p.Code != CodePayloadTooLarge || p.Extra == nil || (*p.Extra)["resource"] != "sync" {
+					t.Fatalf("missing sync size error: %s", w.Body.String())
+				}
+			}
 		})
+	}
+}
+
+func TestOtherJSONLimitsDoNotReportSync(t *testing.T) {
+	for _, pattern := range []string{"POST /v1/blobs/uploads", "POST /v1/feedback"} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"value":"too long"}`))
+		r.Pattern = pattern
+		w := httptest.NewRecorder()
+		var dst map[string]string
+		if DecodeJSON(w, r, 8, &dst) || w.Code != 413 || decodeProblem(t, w).Extra != nil {
+			t.Fatalf("%s: %d %s", pattern, w.Code, w.Body.String())
+		}
 	}
 }
