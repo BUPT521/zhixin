@@ -40,7 +40,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Addr != ":8080" || cfg.AccessTTL != time.Hour || cfg.RefreshTTL != 720*time.Hour {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
-	if cfg.LLM.DailyFreePoints != 40 || cfg.LLM.DailyMicroYuan != 80000 || cfg.LLM.InstanceDailyMicroYuan != 6400000 || cfg.LLM.MaxAttempts != 3 {
+	if cfg.LLM.DailyFreePoints != 40 || cfg.LLM.DailyMicroYuan != 80000 || cfg.LLM.MaxAttempts != 3 {
 		t.Fatalf("unexpected llm defaults: %+v", cfg.LLM)
 	}
 	if len(cfg.RegisterEmailDomains) != 1 || cfg.RegisterEmailDomains[0] != "bupt.cn" {
@@ -273,8 +273,8 @@ func TestLoadDefaultsForHardening(t *testing.T) {
 	if !cfg.LLM.RequireVerifiedContact || cfg.LLM.ConcurrentPerUser != 4 {
 		t.Fatalf("llm gates = %+v", cfg.LLM)
 	}
-	if cfg.LLM.InstanceDailyMicroYuan <= cfg.LLM.DailyMicroYuan {
-		t.Fatalf("实例总预算应大于单账号预算：%+v", cfg.LLM)
+	if cfg.LLM.ProviderDailyMicroYuan <= 0 {
+		t.Fatalf("上游总成本上限应为正数：%+v", cfg.LLM)
 	}
 	if cfg.LLM.MaxResponseBytes != 32<<20 {
 		t.Fatalf("llm response bytes = %d", cfg.LLM.MaxResponseBytes)
@@ -645,27 +645,10 @@ func TestParseNowPay(t *testing.T) {
 	}
 }
 
-// 积分折算比例同时用于核销与前台展示，默认 2000 微元，写错时启动直接失败。
-func TestLoadMicroYuanPerPoint(t *testing.T) {
-	cfg, err := Load(env(nil))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.LLM.MicroYuanPerPoint != 2000 {
-		t.Fatalf("默认比例应为 2000，得到 %d", cfg.LLM.MicroYuanPerPoint)
-	}
-	cfg, err = Load(env(map[string]string{"ZHIXIN_MICRO_YUAN_PER_POINT": "500"}))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.LLM.MicroYuanPerPoint != 500 {
-		t.Fatalf("自定义比例应为 500，得到 %d", cfg.LLM.MicroYuanPerPoint)
-	}
-	for _, raw := range []string{"0", "一千", "1000000001"} {
-		if _, err := Load(env(map[string]string{"ZHIXIN_MICRO_YUAN_PER_POINT": raw})); err == nil ||
-			!strings.Contains(err.Error(), "MICRO_YUAN_PER_POINT") {
-			t.Fatalf("比例 %q 应当被拒绝，得到 %v", raw, err)
-		}
+func TestPointUnitsAreIndependentOfProcurement(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"ZHIXIN_MICRO_YUAN_PER_POINT": "500", "ZHIXIN_LLM_INSTANCE_DAILY_MICRO_YUAN": "1"}))
+	if err != nil || cfg.LLM.MicroYuanPerPoint != PointUnits || cfg.LLM.DailyMicroYuan != 40*PointUnits {
+		t.Fatalf("fixed unit: %+v %v", cfg.LLM, err)
 	}
 }
 

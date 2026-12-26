@@ -598,6 +598,16 @@ extension _AccountSections on _AccountPageState {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (_quota case final quota?
+                        when quota.freeRemaining != null)
+                      Text(
+                        [
+                          if (quota.freePoints > 0)
+                            '免费剩余 ${pointAmount(quota.freeRemaining!)} 分',
+                          '预留 ${pointAmount(quota.reservedPoints ?? 0)} 分',
+                        ].join(' · '),
+                        style: theme.text.bodyMedium,
+                      ),
                     if (_quota case final quota?)
                       Text(
                         modelUsageText(
@@ -625,6 +635,17 @@ extension _AccountSections on _AccountPageState {
                   color: theme.colors.onSurfaceVariant,
                 ),
               ),
+              if (networkAllowed && _snapshot?.contactVerified == true) ...[
+                SizedBox(height: theme.space.sm),
+                forui.FButton(
+                  variant: forui.FButtonVariant.secondary,
+                  onPress: () async {
+                    await openModelUsage(context);
+                    if (mounted) await _load(keepNotice: true);
+                  },
+                  child: const Text('积分明细与消费设置'),
+                ),
+              ],
             ],
           ),
         ),

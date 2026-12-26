@@ -12,7 +12,7 @@ import (
 func TestPostgresQuotaReserveSettle(t *testing.T) {
 	ctx := context.Background()
 	q := OpenTestStore(t, "u1", "u2", "u3")
-	// 实例预算为 0 表示不限制，先只验账号额度。
+	// 采购预算为 0 表示不限制，先只验账号额度。
 	q.SetQuotaLimits(100, 0, 1)
 	const day = "2026-11-18"
 
@@ -55,7 +55,7 @@ func TestPostgresQuotaReserveSettle(t *testing.T) {
 		t.Fatalf("覆盖额度应允许预留 300，得到 %d %v", got, err)
 	}
 	if used, _ := q.InstanceUsed(ctx, day); used != 400 {
-		t.Fatalf("实例用量应为两个账号合计 400，得到 %d", used)
+		t.Fatalf("采购用量应为两个账号合计 400，得到 %d", used)
 	}
 
 	// 自然日互不影响。
@@ -72,12 +72,13 @@ func TestPostgresQuotaReserveSettle(t *testing.T) {
 	}
 }
 
-// TestPostgresQuotaInstanceLedgerSurvivesDelete 核对实例账本与账号用量分开：删号
-// 清掉账号当天的用量，实例当天的预算不因此重新腾出来（ADR-0036）。
+// TestPostgresQuotaInstanceLedgerSurvivesDelete 核对采购账本与账号用量分开：删号
+// 清掉账号当天的用量，当日采购费用仍计入采购预算（ADR-0182）。
 func TestPostgresQuotaInstanceLedgerSurvivesDelete(t *testing.T) {
 	ctx := context.Background()
 	q := OpenTestStore(t, "u1", "u2")
-	q.SetQuotaLimits(1000, 300, 1)
+	q.SetQuotaLimits(1000, 0, 1)
+	q.SetProviderBudget(300)
 	const day = "2026-11-18"
 
 	if got, err := q.Reserve(ctx, "u1", day, KindChat, "", 300); err != nil || got != 300 {
@@ -90,44 +91,45 @@ func TestPostgresQuotaInstanceLedgerSurvivesDelete(t *testing.T) {
 		t.Fatalf("删号之后账号用量应为 0，得到 %d", used)
 	}
 	if used, _ := q.InstanceUsed(ctx, day); used != 300 {
-		t.Fatalf("删号不应减少实例用量，仍应为 300，得到 %d", used)
+		t.Fatalf("删号不应减少采购用量，仍应为 300，得到 %d", used)
 	}
 	if _, err := q.Reserve(ctx, "u2", day, KindChat, "", 1); !errors.Is(err, ErrQuotaExceeded) {
-		t.Fatalf("实例预算已被占满，应返回 ErrQuotaExceeded，得到 %v", err)
+		t.Fatalf("采购预算已被占满，应返回 ErrQuotaExceeded，得到 %v", err)
 	}
 }
 
-// TestPostgresQuotaInstanceBudget 核对实例预算：所有账号的合计达到上限之后，
+// TestPostgresQuotaInstanceBudget 核对采购预算：所有账号的合计达到上限之后，
 // 任何账号都预留不到，结算退回的部分重新变成可用预算。
 func TestPostgresQuotaInstanceBudget(t *testing.T) {
 	ctx := context.Background()
 	q := OpenTestStore(t, "u1", "u2")
-	q.SetQuotaLimits(1000, 250, 1)
+	q.SetQuotaLimits(1000, 0, 1)
+	q.SetProviderBudget(250)
 	const day = "2026-11-18"
 
 	if got, err := q.Reserve(ctx, "u1", day, KindChat, "", 200); err != nil || got != 200 {
 		t.Fatalf("第一次预留应为 200，得到 %d %v", got, err)
 	}
-	// 实例只剩 50：放不下整份 100，返回实例预算原因，也不写入预留。
+	// 采购预算只剩 50：放不下整份 100，返回采购预算原因，也不写入预留。
 	var quota *QuotaExceededError
-	if _, err := q.Reserve(ctx, "u2", day, KindEmbedding, "", 100); !errors.As(err, &quota) || quota.Reason != QuotaReasonInstance {
-		t.Fatalf("实例只剩 50 时应返回 instance，得到 %v", err)
+	if _, err := q.Reserve(ctx, "u2", day, KindEmbedding, "", 100); !errors.As(err, &quota) || quota.Reason != QuotaReasonProvider {
+		t.Fatalf("采购预算只剩 50 时应返回 provider，得到 %v", err)
 	}
 	if used, _ := q.InstanceUsed(ctx, day); used != 200 {
-		t.Fatalf("只有成功的那笔进实例账本，应为 200，得到 %d", used)
+		t.Fatalf("只有成功的那笔进采购账本，应为 200，得到 %d", used)
 	}
-	// 再占满剩下的 50，实例预算用完之后谁都预留不到。
+	// 再占满剩下的 50，采购预算用完之后谁都预留不到。
 	if got, err := q.Reserve(ctx, "u1", day, KindChat, "", 50); err != nil || got != 50 {
-		t.Fatalf("实例还剩 50 时应能预留 50，得到 %d %v", got, err)
+		t.Fatalf("采购预算还剩 50 时应能预留 50，得到 %d %v", got, err)
 	}
 	if _, err := q.Reserve(ctx, "u1", day, KindChat, "", 1); !errors.Is(err, ErrQuotaExceeded) {
-		t.Fatalf("实例预算用完应返回 ErrQuotaExceeded，得到 %v", err)
+		t.Fatalf("采购预算用完应返回 ErrQuotaExceeded，得到 %v", err)
 	}
 	if used, _ := q.InstanceUsed(ctx, day); used != 250 {
-		t.Fatalf("实例用量应为 250，得到 %d", used)
+		t.Fatalf("采购用量应为 250，得到 %d", used)
 	}
 
-	// 结算退回 30，实例预算重新有 30 可用。
+	// 结算退回 30，采购预算重新有 30 可用。
 	if err := q.Settle(ctx, "u1", day, KindChat, "", 200, 170, Usage{}, attemptOf(false)); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
@@ -135,7 +137,7 @@ func TestPostgresQuotaInstanceBudget(t *testing.T) {
 		t.Fatalf("settle: %v", err)
 	}
 	if used, _ := q.InstanceUsed(ctx, day); used != 220 {
-		t.Fatalf("退回之后实例用量应为 220，得到 %d", used)
+		t.Fatalf("退回之后采购用量应为 220，得到 %d", used)
 	}
 	if got, err := q.Reserve(ctx, "u2", day, KindEmbedding, "", 30); err != nil || got != 30 {
 		t.Fatalf("退回之后应能再预留 30，得到 %d %v", got, err)

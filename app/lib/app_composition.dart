@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import 'ai/ai_chat_service.dart';
 import 'domain/models/buddy_protocol.dart';
+import 'domain/models/model_usage.dart';
 import 'ai/llm_config.dart';
 import 'app_maintenance.dart';
 import 'app_services.dart';
@@ -85,6 +86,7 @@ class AppComposition {
     this.ai,
     this.updates,
     this.onAccountNotice,
+    this.confirmSpend,
     this.databaseOpener,
     this.syncFirstRoundImmediately = false,
     this.attachmentMaintenanceInterval =
@@ -104,6 +106,7 @@ class AppComposition {
   changeSpace;
   final CrashLog? crashLogOverride;
   final void Function(String notice)? onAccountNotice;
+  final ConfirmSpend? confirmSpend;
   final ServerClient Function(String baseUrl)? serverClientFactory;
   final BuddyAi? ai;
   final UpdateCheckService? updates;
@@ -247,6 +250,8 @@ class AppComposition {
         store: _embeddingStore,
         index: _searchIndex,
         serverEndpoint: () => account.embeddingEndpoint(),
+        confirmSpend: confirmSpend,
+        lookupTask: account.taskReceipt,
       );
 
   SearchIndexService? _searchIndexService;
@@ -366,6 +371,7 @@ class AppComposition {
     receipts: _receipts,
     account: account,
     assets: _assets,
+    confirmSpend: confirmSpend,
   );
 
   late final SearchService _search = SearchService(
@@ -596,6 +602,8 @@ class AppComposition {
       _configuredAi = AiChatService(
         store: _llmStore,
         configSource: _configuredModelConfig,
+        confirmSpend: confirmSpend,
+        lookupTask: account.taskReceipt,
       );
       _assets = AssetStore(filesDir: paths.filesDir, clock: clock);
       _attachmentCache = AttachmentCache(

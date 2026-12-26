@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
+import '../domain/models/model_usage.dart';
 import 'llm_config.dart';
 import 'llm_failure.dart';
 import 'llm_protocol.dart';
@@ -53,6 +54,8 @@ class HttpLlmClient implements LlmClient {
     required this.config,
     http.Client? httpClient,
     this.budget,
+    this.confirmSpend,
+    this.lookupTask,
     this.retryDelay = const Duration(milliseconds: 600),
     math.Random? random,
   }) : _http = httpClient ?? http.Client(),
@@ -60,6 +63,8 @@ class HttpLlmClient implements LlmClient {
        _random = random ?? math.Random();
 
   final LlmConfig config;
+  final ConfirmSpend? confirmSpend;
+  final LookupTask? lookupTask;
 
   /// 构造时给的期限模板；每次请求按它新建预算、从零计时。
   final LlmRequestBudget? budget;
@@ -100,6 +105,33 @@ class HttpLlmClient implements LlmClient {
     return template.restart(cancelToken: cancelToken ?? template.cancelToken);
   }
 
+  /// 连接中断时，HTTP 失败并不意味着服务端没有处理。查询不到状态就保留原任务，
+  /// 只有确认尚未受理或仍可续接，才沿用原编号重试。
+  Future<void> _checkReceiptBeforeRetry(
+    LlmRequestBudget lifecycle,
+    LlmException failure,
+  ) async {
+    final lookup = lookupTask;
+    if (lookup == null ||
+        (failure.failure != LlmFailure.offline &&
+            failure.failure != LlmFailure.timeout)) {
+      return;
+    }
+    TaskReceipt? receipt;
+    try {
+      receipt = await lifecycle.run(() => lookup(lifecycle.usage.id));
+    } on LlmException {
+      rethrow;
+    } catch (_) {
+      throw failure;
+    }
+    if (receipt != null &&
+        receipt.outcome != 'failed' &&
+        receipt.outcome != 'step') {
+      throw LlmException(LlmFailure.taskConflict, receipt.statusLabel);
+    }
+  }
+
   /// 普通请求、流式请求与短时繁忙的自动重试都从这里等待：基础等待先加上有界
   /// 随机抖动，再交给 [LlmRequestBudget.wait] 按整轮剩余预算截断。
   ///
@@ -135,6 +167,8 @@ class HttpLlmClient implements LlmClient {
       throw const LlmException(LlmFailure.notConfigured, '配置为空');
     }
     final lifecycle = budget ?? _budgetFor();
+    final step = lifecycle.nextStep();
+    var asked = false;
     for (var attempt = 0; ; attempt++) {
       try {
         final response = await lifecycle.run(
@@ -149,6 +183,7 @@ class HttpLlmClient implements LlmClient {
               abortTrigger: lifecycle.abortTrigger,
               roundBudget: lifecycle.remaining,
               roundSession: lifecycle.sessionId,
+              taskHeaders: lifecycle.usage.headers(step),
             ),
           ),
         );
@@ -159,6 +194,15 @@ class HttpLlmClient implements LlmClient {
           return decodeResponse(utf8.decode(bytes, allowMalformed: true));
         }
         final failure = await _readFailure(response, lifecycle);
+        if (!asked &&
+            failure.quotaReason == QuotaExhaustedReason.consent &&
+            await lifecycle.run(
+              () => lifecycle.usage.authorize(failure.estimate, confirmSpend),
+            )) {
+          asked = true;
+          attempt--;
+          continue;
+        }
         if (_plainRetry.shouldRetry(
               failure.failure,
               attempt: attempt,
@@ -175,6 +219,7 @@ class HttpLlmClient implements LlmClient {
         final failure = _failureOf(error);
         if (failure == null) rethrow;
         if (_plainRetry.shouldRetry(failure.failure, attempt: attempt)) {
+          await _checkReceiptBeforeRetry(lifecycle, failure);
           await _waitForRetry(lifecycle, retryDelay);
           continue;
         }
@@ -197,6 +242,8 @@ class HttpLlmClient implements LlmClient {
       throw const LlmException(LlmFailure.notConfigured, '配置为空');
     }
     final lifecycle = budget ?? _budgetFor(cancelToken: cancelToken);
+    final step = lifecycle.nextStep();
+    var asked = false;
     for (var index = 0; ; index++) {
       lifecycle.check();
       final attempt = _StreamAttempt(lifecycle: lifecycle);
@@ -215,6 +262,7 @@ class HttpLlmClient implements LlmClient {
               abortTrigger: attempt.abortTrigger,
               roundBudget: lifecycle.remaining,
               roundSession: lifecycle.sessionId,
+              taskHeaders: lifecycle.usage.headers(step),
             ),
           ),
         );
@@ -239,6 +287,16 @@ class HttpLlmClient implements LlmClient {
         };
         if (failure == null) rethrow;
         lifecycle.check();
+        if (!asked &&
+            !attempt.hasOutput &&
+            failure.quotaReason == QuotaExhaustedReason.consent &&
+            await lifecycle.run(
+              () => lifecycle.usage.authorize(failure.estimate, confirmSpend),
+            )) {
+          asked = true;
+          index--;
+          continue;
+        }
         if (!_streamRetry.shouldRetry(
               failure.failure,
               attempt: index,
@@ -252,6 +310,8 @@ class HttpLlmClient implements LlmClient {
             )) {
           throw failure;
         }
+        attempt.abort();
+        await _checkReceiptBeforeRetry(lifecycle, failure);
         waitFor = failure.retryAfter ?? retryDelay;
       } finally {
         attempt.abort();
@@ -299,6 +359,7 @@ class HttpLlmClient implements LlmClient {
     required bool allowToolCalls,
     required Future<void> abortTrigger,
     required Duration roundBudget,
+    required Map<String, String> taskHeaders,
     String? roundSession,
   }) {
     final request = http.AbortableRequest(
@@ -306,7 +367,9 @@ class HttpLlmClient implements LlmClient {
       Uri.parse(config.endpoint),
       abortTrigger: abortTrigger,
     );
+    request.followRedirects = false;
     request.headers.addAll({
+      ...taskHeaders,
       'Authorization': 'Bearer ${config.apiKey.trim()}',
       'Content-Type': 'application/json',
       'Accept': stream ? 'text/event-stream' : 'application/json',
@@ -441,13 +504,30 @@ class HttpLlmClient implements LlmClient {
           retryAfter: _retryAfterOf(response),
         );
       }
+      if (code == 'task_conflict') {
+        // 上次请求可能已结算，先查任务回执，不能换编号自动重发。
+        TaskReceipt? receipt;
+        try {
+          receipt = await lookupTask?.call(lifecycle.usage.id);
+        } catch (_) {
+          // 暂时读不到回执时同样停止重试。
+        }
+        return LlmException(
+          LlmFailure.taskConflict,
+          receipt == null ? '任务状态待核对' : receipt.statusLabel,
+        );
+      }
       if (code == 'quota_exceeded') {
         // 服务端在 extra.reason 里说明用完的是哪一种额度：账号免费额度与积分不足
-        // 引导去账号页购买积分，实例预算与余额副本同步只让稍后再试。
+        // 引导去账号页购买积分，消费限额与余额副本同步分别说明处理办法。
         return LlmException(
           LlmFailure.quotaExhausted,
           detail,
           quotaReason: QuotaExhaustedReason.fromName(problemReasonOf(body)),
+          estimate: switch (jsonDecode(body)) {
+            {'extra': {'estimated_points': final num n}} => n,
+            _ => null,
+          },
         );
       }
     } on LlmException catch (error) {

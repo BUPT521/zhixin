@@ -64,7 +64,6 @@ func (q failingQuotaProxy) Reserve(context.Context, string, string, Kind, string
 func (q failingQuotaProxy) Settle(context.Context, string, string, Kind, string, int64, int64, Usage, SettleAttempt) error {
 	return nil
 }
-func (q failingQuotaProxy) InstanceUsed(context.Context, string) (int64, error) { return 0, nil }
 func (q failingQuotaProxy) Points(context.Context, string, string) (PointsView, error) {
 	return q.points, q.pointsErr
 }
@@ -103,7 +102,7 @@ func TestProxyHelpersAndErrorFormatting(t *testing.T) {
 	}
 
 	// writeQuotaExceeded 与 writeUpstreamTimeout。
-	for _, reason := range []QuotaReason{QuotaReasonAccount, QuotaReasonPoints, QuotaReasonInstance, QuotaReasonSyncing} {
+	for _, reason := range []QuotaReason{QuotaReasonAccount, QuotaReasonPoints, QuotaReasonPolicy, QuotaReasonConsent, QuotaReasonSyncing} {
 		rec := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodPost, "/v1/llm/responses", nil)
 		p.quota = failingQuotaProxy{}
@@ -267,10 +266,6 @@ func TestAttemptsMeteringBillingQuotaAndRequestAdapters(t *testing.T) {
 	if s := (&QuotaExceededError{Reason: QuotaReasonPoints}).Error(); !strings.Contains(s, "points") {
 		t.Fatalf("QuotaExceededError.Error 不符: %q", s)
 	}
-	if got := InstancePortion(80, 10, false); got != 80 {
-		t.Fatalf("limited=false 期望 80，得到 %d", got)
-	}
-
 	// metering.go 边界。
 	if _, err := (attemptBudget(nil)).start(liveRoute{}, Usage{}, true); err != nil {
 		t.Fatalf("nil budget 应直接成功，得到 %v", err)

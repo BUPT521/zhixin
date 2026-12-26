@@ -41,15 +41,10 @@ type Store struct {
 	objects objectstore.Store
 	log     *slog.Logger
 
-	// dailyMicroYuan 与 instanceDailyMicroYuan 是配置里的默认每日额度与实例预算（微元），
-	// 由 llmproxy.NewHandler 装配时经 SetQuotaLimits 注入（见 quota.go），运行期间
-	// 不再修改，因此不加锁。
+	// 账号额度以积分子单位计，供应商预算以微元计。
 	dailyMicroYuan         int64
-	instanceDailyMicroYuan int64
 	providerDailyMicroYuan int64
-	// microYuanPerPoint 是积分面值，按账号调整的免费积分乘它折成微元；与核销用的
-	// 面值是同一个配置项，只是没有开通收款时也要用到。
-	microYuanPerPoint int64
+	microYuanPerPoint      int64
 	// nowpay 是即刻收的核销执行器；为空表示没有配置商品，结算之后不产生积分核销。
 	// 装配由 server.Build 在构造处理器时注入，见 SetNowPay。
 	nowpay nowpay.Recorder
@@ -340,8 +335,23 @@ func identityFromRow(row db.UserIdentity) auth.Identity {
 // DeleteUser 删除账号行；会话、提交序列、备份元数据与用量按外键级联删除。
 // 对象存储里的字节由 DeleteUserObjects 清理，两步分开，账号删除因此可以重试。
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
-	_, err := s.q.DeleteUser(ctx, userID)
-	return err
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// 与预留、结算共用账号锁，避免注销时仍有新任务写入可识别的编号。
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, quotaLockKey(userID)); err != nil {
+		return err
+	}
+	q := db.New(tx)
+	if err = q.AnonymizeAttempts(ctx, userID); err != nil {
+		return err
+	}
+	if _, err = q.DeleteUser(ctx, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // DeleteUserObjects 删除账号名下的备份字节。附件字节由 blobs 包按自己的前缀

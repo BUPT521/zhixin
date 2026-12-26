@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../domain/models/model_usage.dart';
 import '../domain/models/server_models.dart' show ServerProblem;
 import '../domain/rules/embedding.dart';
 
@@ -137,6 +138,8 @@ class RemoteEmbeddingClient extends EmbeddingClient {
   RemoteEmbeddingClient({
     required this.spec,
     required this.credentials,
+    this.confirmSpend,
+    this.lookupTask,
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 8),
     this.batchTimeout = const Duration(seconds: 30),
@@ -148,6 +151,8 @@ class RemoteEmbeddingClient extends EmbeddingClient {
   /// 每次请求前取地址与凭据；取不到时（例如还没有登录）应抛
   /// [EmbeddingSourceUnavailable]。
   final Future<EmbeddingEndpoint> Function() credentials;
+  final ConfirmSpend? confirmSpend;
+  final LookupTask? lookupTask;
   final Duration timeout;
 
   /// 一次多段请求的等待上限；批量请求的计算时间比单条长。
@@ -180,28 +185,56 @@ class RemoteEmbeddingClient extends EmbeddingClient {
     final source = credentials;
     final target = await source();
     final uri = endpointUri(target, '/embeddings');
-    final request = http.Request('POST', uri)
-      ..followRedirects = false
-      ..headers['Content-Type'] = 'application/json'
-      // 向量按 JSON 数字读回；接口的默认编码格式是 Base64，这里显式要浮点数。
-      ..body = jsonEncode({
-        'model': spec.id,
-        'input': texts,
-        'purpose': purpose.value,
-        'encoding_format': 'float',
-      });
-    if (target.apiKey.isNotEmpty) {
-      request.headers['Authorization'] = 'Bearer ${target.apiKey}';
+    final task = UsageTask(purpose.value);
+    final step = task.nextStep();
+    Future<http.Response> send() {
+      final request = http.Request('POST', uri)
+        ..headers.addAll(task.headers(step))
+        ..followRedirects = false
+        ..headers['Content-Type'] = 'application/json'
+        // 向量按 JSON 数字读回；接口的默认编码格式是 Base64，这里显式要浮点数。
+        ..body = jsonEncode({
+          'model': spec.id,
+          'input': texts,
+          'purpose': purpose.value,
+          'encoding_format': 'float',
+        });
+      if (target.apiKey.isNotEmpty) {
+        request.headers['Authorization'] = 'Bearer ${target.apiKey}';
+      }
+      // 索引刷新与补算可以等，标成后台批次；检索查询是用户正在等的，按前台处理。
+      // 服务端据此先压缩后台批次，前台请求不会被导入挤掉。
+      request.headers['X-Zhixin-Workload'] =
+          purpose == EmbeddingPurpose.document ? 'batch' : 'query';
+      return _http.send(request).then(http.Response.fromStream).timeout(wait);
     }
-    // 索引刷新与补算可以等，标成后台批次；检索查询是用户正在等的，按前台处理。
-    // 服务端据此先压缩后台批次，前台请求不会被导入挤掉。
-    request.headers['X-Zhixin-Workload'] = purpose == EmbeddingPurpose.document
-        ? 'batch'
-        : 'query';
-    final response = await _http
-        .send(request)
-        .then(http.Response.fromStream)
-        .timeout(wait);
+
+    var response = await send();
+    // 后台没有弹窗授权入口。用户发起的查询在本次同意后只重发一次。
+    if (response.statusCode == 429 &&
+        purpose == EmbeddingPurpose.query &&
+        confirmSpend != null) {
+      num? estimate;
+      try {
+        if (jsonDecode(utf8.decode(response.bodyBytes)) case {
+          'code': 'quota_exceeded',
+          'extra': {'reason': 'consent', 'estimated_points': final num n},
+        }) {
+          estimate = n;
+        }
+      } on FormatException {
+        // 其余错误由 _failure 统一呈现。
+      }
+      if (await task.authorize(estimate, confirmSpend)) response = await send();
+    }
+    if (response.statusCode == 409) {
+      try {
+        await lookupTask?.call(task.id);
+      } catch (_) {
+        // 状态待核时保留全文结果，不再拆批重试。
+      }
+      throw const EmbeddingSourceUnavailable('请在账号页核对本次请求的积分明细');
+    }
     if (response.statusCode != 200) {
       throw _failure(response);
     }

@@ -82,8 +82,12 @@ func TestSettlementFailureLog(t *testing.T) {
 				cancel()
 				finish(result)
 			})).ServeHTTP(httptest.NewRecorder(), r)
-			if strings.Contains(logs.String(), "private-") {
+			if strings.Contains(logs.String(), "private-") || strings.Contains(logs.String(), "key-id") || strings.Contains(logs.String(), `"user_id"`) {
 				t.Fatal("request or response leaked into logs")
+			}
+			wantUnits := int64(30)
+			if kind == KindChat {
+				wantUnits = 110
 			}
 			count := 0
 			for line := range bytes.Lines(logs.Bytes()) {
@@ -100,9 +104,9 @@ func TestSettlementFailureLog(t *testing.T) {
 					t.Fatalf("invalid reservation ID: %q", id)
 				}
 				for key, want := range map[string]any{
-					"level": "ERROR", "request_id": "request-test", "user_id": "user",
-					"day": day, "kind": string(kind), "api_key_id": "key-id",
-					"reserved_micro_yuan": float64(100), "cost_micro_yuan": float64(30),
+					"level": "ERROR", "request_id": "request-test",
+					"day": day, "kind": string(kind), "personal_api": true,
+					"reserved_units": float64(100), "billed_units": float64(wantUnits),
 					"error": "settlement timeout",
 				} {
 					if row[key] != want {
@@ -110,7 +114,7 @@ func TestSettlementFailureLog(t *testing.T) {
 					}
 				}
 			}
-			if count != 1 || quota.settled != 30 {
+			if count != 1 || quota.settled != wantUnits {
 				t.Fatalf("failure logs=%d settled=%d", count, quota.settled)
 			}
 		})

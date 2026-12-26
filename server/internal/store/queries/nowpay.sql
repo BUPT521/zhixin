@@ -113,7 +113,7 @@ WHERE id IN (
 -- name: ChargeStatusCounts :many
 SELECT status, count(*)::bigint AS count FROM nowpay_charge GROUP BY status ORDER BY status;
 
--- 每个账号的已结算成本微元与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
+-- 每个账号的已结算积分子单位与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
 -- 已结算成本按调用凭据拆成应用门与开放门两份：免费额度只冲抵应用门用量，开放门
 -- 用量整额由购买积分承担（ADR-0156 决定 4）。
 -- name: DailyChargeReconciliation :many

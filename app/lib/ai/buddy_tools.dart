@@ -93,6 +93,15 @@ class BuddyTurnTools {
   final _providedSources = <CitationSource>[];
   GradeAttemptDraft? _gradeResult;
 
+  String? gradeSummary() {
+    final result = _gradeResult;
+    if (result == null) return null;
+    return [
+      result.modelResult.label,
+      if (result.modelBasis.isNotEmpty) result.modelBasis,
+    ].join('。');
+  }
+
   final _seenMemories = <String, Memory>{};
   final _memoryCodes = <String, String>{};
   final _memoryReadBudget = AgentReadBudget(memoryReadBudgetChars);

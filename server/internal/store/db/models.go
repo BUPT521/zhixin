@@ -98,6 +98,48 @@ type InstallFeatureActive struct {
 	Feature     string
 }
 
+type LlmAttempt struct {
+	AttemptID           string
+	UserID              pgtype.Text
+	ApiKeyID            string
+	Day                 pgtype.Date
+	TaskID              string
+	StepID              string
+	RequestHash         string
+	Kind                string
+	Purpose             string
+	Model               string
+	ProviderID          string
+	Route               string
+	Priority            int32
+	AttemptNo           int32
+	IsBackup            bool
+	RouteWeight         int32
+	CacheSavedMicroYuan int64
+	Background          bool
+	PriceVersion        string
+	ProcurementVersion  string
+	Reason              string
+	FailureScope        string
+	FailureReason       string
+	Outcome             string
+	CostStatus          string
+	ReservedUnits       int64
+	ReservedFree        int64
+	BilledUnits         int64
+	FreeUnits           int64
+	ProviderReserved    int64
+	ProviderActual      int64
+	InputTokens         int64
+	CachedTokens        int64
+	OutputTokens        int64
+	CachedReported      bool
+	LatencyMs           int64
+	FirstTokenMs        int64
+	CreatedAt           pgtype.Timestamptz
+	SettledAt           pgtype.Timestamptz
+}
+
 type LlmChargePending struct {
 	UserID              string
 	Day                 pgtype.Date
@@ -110,6 +152,8 @@ type LlmHealth struct {
 	Failures      int32
 	CoolingUntil  pgtype.Timestamptz
 	ProbeUntil    pgtype.Timestamptz
+	RecoveredAt   pgtype.Timestamptz
+	Capacity      string
 	Generation    int64
 	LastError     string
 	LastErrorAt   pgtype.Timestamptz
@@ -118,29 +162,33 @@ type LlmHealth struct {
 
 type LlmInstanceUsage struct {
 	Day               pgtype.Date
-	CostMicroYuan     int64
 	ProviderMicroYuan int64
 }
 
 type LlmModel struct {
-	Name       string
-	Kind       string
-	Enabled    bool
-	Dimensions pgtype.Int4
-	Note       string
-	UpdatedAt  pgtype.Timestamptz
+	Name         string
+	ModelVersion string
+	Kind         string
+	Enabled      bool
+	Dimensions   pgtype.Int4
+	Note         string
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type LlmProvider struct {
-	ID           string
-	Name         string
-	BaseUrl      string
-	Protocol     string
-	ApiKeySealed string
-	KeyHint      string
-	Enabled      bool
-	Note         string
-	UpdatedAt    pgtype.Timestamptz
+	ID            string
+	Name          string
+	BaseUrl       string
+	Protocol      string
+	ApiKeySealed  string
+	KeyHint       string
+	LimitGroup    string
+	MaxConcurrent int32
+	Rpm           int32
+	Tpm           int64
+	Enabled       bool
+	Note          string
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type LlmQuotum struct {
@@ -151,19 +199,29 @@ type LlmQuotum struct {
 }
 
 type LlmRoute struct {
+	Model          string
+	ProviderID     string
+	UpstreamModel  string
+	Priority       int32
+	Weight         int32
+	MaxBatch       int32
+	Enabled        bool
+	SupportsTools  bool
+	SupportsImages bool
+	LimitGroup     string
+	MaxConcurrent  int32
+	Rpm            int32
+	Tpm            int64
+	ContextWindow  int32
+	Position       int32
+}
+
+type LlmRouteGroup struct {
 	Model            string
-	ProviderID       string
-	UpstreamModel    string
 	Priority         int32
-	Weight           int32
-	MaxBatch         int32
-	Enabled          bool
-	SupportsTools    bool
-	SupportsImages   bool
 	CachedInputPrice pgtype.Int8
 	InputPrice       pgtype.Int8
 	OutputPrice      pgtype.Int8
-	Position         int32
 }
 
 type LlmSettlementFailure struct {
@@ -174,8 +232,38 @@ type LlmSettlementFailure struct {
 	Kind              string
 	ApiKeyID          string
 	ReservedMicroYuan int64
+	ProviderActual    int64
 	CostMicroYuan     int64
 	CreatedAt         pgtype.Timestamptz
+}
+
+type LlmSpendingPolicy struct {
+	UserID            string
+	Mode              string
+	DailyPaidLimit    int64
+	BackgroundPaid    bool
+	ForegroundReserve int64
+	KeyLimits         []byte
+}
+
+type LlmTariff struct {
+	Version         string
+	InputPoints     int64
+	OutputPoints    int64
+	EmbeddingPoints int64
+	PdfPageUnits    int64
+	ActivatedAt     pgtype.Timestamptz
+}
+
+type LlmTask struct {
+	UserID       string
+	ApiKeyID     string
+	TaskID       string
+	Purpose      string
+	Model        string
+	Day          pgtype.Date
+	PriceVersion string
+	CreatedAt    pgtype.Timestamptz
 }
 
 type LlmUsage struct {

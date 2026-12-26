@@ -72,7 +72,7 @@ type SplitCost struct{ App, Key int64 }
 // Total 返回两份之和。
 func (s SplitCost) Total() int64 { return s.App + s.Key }
 
-// Chargeable 返回应当由购买积分承担的成本微元：先让免费额度冲抵应用门的用量，
+// Chargeable 返回应当由购买积分承担的最小单位数：先让免费额度冲抵应用门的用量，
 // 剩下的应用门用量与开放门用量相加。limited 为假表示这个实例没有配置免费额度，
 // 应用门用量不产生扣费，只剩开放门的用量。
 func (s SplitCost) Chargeable(limit int64, limited bool) int64 {
@@ -127,7 +127,7 @@ func costFromTerms(terms ...[2]int64) int64 {
 	return total.Int64()
 }
 
-// PointsToMicroYuan 把积分折成成本微元，perPoint 是积分面值；面值没有配置（测试与
+// PointsToMicroYuan 沿用旧库字段名称，返回最小积分单位数，perPoint 为每积分的单位数；面值没有配置（测试与
 // 内存联调）时按 1 计。调用方保证积分不超过 config.MaxDailyFreePoints 这一量级，
 // 乘积不会溢出。
 func PointsToMicroYuan(points, perPoint int64) int64 {

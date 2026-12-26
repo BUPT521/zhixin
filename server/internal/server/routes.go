@@ -338,3 +338,17 @@ func (rt routes) GetAdminV1SettingsService(w http.ResponseWriter, r *http.Reques
 func (rt routes) PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request) {
 	rt.serviceSettings.ServeHTTP(w, r)
 }
+
+func (rt routes) GetV1LlmUsage(w http.ResponseWriter, r *http.Request, params api.GetV1LlmUsageParams) {
+	rt.llm.AccountUsage(w, r, params)
+}
+func (rt routes) PutV1LlmPolicy(w http.ResponseWriter, r *http.Request) { rt.llm.UpdatePolicy(w, r) }
+func (rt routes) PostV1MaterialsPdfEstimate(w http.ResponseWriter, r *http.Request) {
+	rt.llm.EstimatePDF(w, r)
+}
+func (rt routes) GetAdminV1Statistics(w http.ResponseWriter, r *http.Request, params api.GetAdminV1StatisticsParams) {
+	rt.llmAdmin.Statistics(w, r, params)
+}
+func (rt routes) PutAdminV1Tariff(w http.ResponseWriter, r *http.Request) {
+	rt.llmAdmin.PublishTariff(w, r)
+}

@@ -276,14 +276,10 @@ type LLMConfig struct {
 	// DailyFreePoints 是每个账号每天的免费积分，聊天与嵌入共用，按自然日重置
 	// （docs/积分规则.md 第 2 条）。对外的额度一律按积分配置与展示。
 	DailyFreePoints int64
-	// DailyMicroYuan 由 DailyFreePoints 乘 MicroYuanPerPoint 得出，是额度判定在内部
-	// 使用的成本微元上限，不单独配置。
-	DailyMicroYuan int64
-	// MicroYuanPerPoint 是一个积分覆盖的成本微元（1 元 = 1000000 微元），即积分的
-	// 面值：额度判定与核销按它把成本折成积分（docs/积分规则.md 第 1 条）。
+	// DailyMicroYuan 和 MicroYuanPerPoint 延用旧存储字段名，值是积分子单位。
+	DailyMicroYuan    int64
 	MicroYuanPerPoint int64
-	// InstanceDailyMicroYuan 只约束免费部分，ProviderDailyMicroYuan 同时约束免费与付费成本。
-	InstanceDailyMicroYuan int64
+	// ProviderDailyMicroYuan 是按采购报价计算的独立上游成本上限。
 	ProviderDailyMicroYuan int64
 	// MaxRequestBytes caps a proxied request body (images are inlined as base64).
 	MaxRequestBytes int64
@@ -366,6 +362,9 @@ type LLMConfig struct {
 // MaxDailyFreePoints 是每日免费积分与按账号调整值的上限。上限让免费积分乘面值不会
 // 溢出 int64，也挡住把成本微元误填成积分的配置；管理后台按同一上限校验。
 const MaxDailyFreePoints = 1000000
+
+// PointUnits 是账本精度，不参与采购报价换算。
+const PointUnits int64 = 2000
 
 func Load(getenv func(string) string) (Config, error) {
 	return load(getenv, nil)
@@ -565,9 +564,8 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 		LLM: LLMConfig{
 			RestrictProviders:         get("ZHIXIN_DATABASE_URL", "") != "",
 			DailyFreePoints:           num("ZHIXIN_LLM_DAILY_FREE_POINTS", "40"),
-			MicroYuanPerPoint:         num("ZHIXIN_MICRO_YUAN_PER_POINT", "2000"),
+			MicroYuanPerPoint:         PointUnits,
 			ProviderDailyMicroYuan:    num("ZHIXIN_LLM_PROVIDER_DAILY_MICRO_YUAN", "64000000"),
-			InstanceDailyMicroYuan:    num("ZHIXIN_LLM_INSTANCE_DAILY_MICRO_YUAN", "6400000"),
 			MaxRequestBytes:           num("ZHIXIN_LLM_MAX_REQUEST_BYTES", "8388608"),
 			RequireVerifiedContact:    boolean("ZHIXIN_LLM_REQUIRE_VERIFIED_CONTACT", "1"),
 			ConcurrentPerUser:         int(num("ZHIXIN_LLM_CONCURRENT_PER_USER", "4")),
@@ -619,9 +617,6 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 	}
 	if cfg.AdminToken != "" && len(cfg.AdminToken) < 32 {
 		errs = append(errs, errors.New("ZHIXIN_ADMIN_TOKEN: use at least 32 characters, e.g. `openssl rand -base64 32`"))
-	}
-	if cfg.LLM.MicroYuanPerPoint > 1000000000 {
-		errs = append(errs, errors.New("ZHIXIN_MICRO_YUAN_PER_POINT 必须是 1 到 10 亿之间的整数"))
 	}
 	if cfg.LLM.DailyFreePoints > MaxDailyFreePoints {
 		errs = append(errs, fmt.Errorf("ZHIXIN_LLM_DAILY_FREE_POINTS 必须是 1 到 %d 之间的整数", MaxDailyFreePoints))

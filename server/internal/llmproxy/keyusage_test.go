@@ -26,7 +26,7 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 			fmt.Fprint(w, `{"error":{"message":"bad"}}`)
 			return
 		}
-		fmt.Fprint(w, `{"id":"r","object":"response","output":[],"usage":{"total_tokens":9}}`)
+		fmt.Fprint(w, `{"id":"r","object":"response","output":[{"type":"message","content":[{"type":"output_text","text":"好"}]}],"usage":{"total_tokens":9}}`)
 	}))
 	defer upstream.Close()
 
@@ -66,7 +66,7 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 		t.Fatalf("失败按 0 结算，成本与预留都不应增加：%+v", row)
 	}
 
-	// 额度不被失败扣掉：恢复之后一次成功调用记 9 微元（按 1M/1M 单价）、新增一次尝试而不增
+	// 额度不被失败扣掉：恢复之后一次成功调用记 34 个积分单位、新增一次尝试而不增
 	// 加失败，成功的那一次照常计费。
 	fail.Store(false)
 	if code := env.c.JSON(http.MethodPost, "/v1/open/responses", apiKey, body, nil); code != http.StatusOK {
@@ -79,8 +79,8 @@ func TestKeyUsageShowsFailedCalls(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("同一个账号、同一把密钥、同一天仍是一行，得到 %d 条：%+v", len(rows), rows)
 	}
-	if got := rows[0]; got.CostMicroYuan != 9 || got.Attempts != 4 || got.Failures != 3 || got.ReservedMicroYuan != 0 {
-		t.Fatalf("成功的那一次应计 9 微元且只加尝试，得到 %+v", got)
+	if got := rows[0]; got.CostMicroYuan != 34 || got.Attempts != 4 || got.Failures != 3 || got.ReservedMicroYuan != 0 {
+		t.Fatalf("成功的那一次应计 34 个积分单位且只加尝试，得到 %+v", got)
 	}
 }
 

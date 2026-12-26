@@ -518,7 +518,7 @@ func text(value string) pgtype.Text {
 	return pgtype.Text{String: value, Valid: value != ""}
 }
 
-// chargeNowPay 算出当天累计应当由即刻收积分承担的成本微元，交给核销执行器；
+// chargeNowPay 算出当天累计应当由即刻收积分承担的积分子单位，交给核销执行器；
 // 执行器再减去当天已申请的积分，只补差额（ADR-0067、ADR-0072）。
 //
 // 应用门先用当天免费额度，超出部分才折成积分；开放门的用量整额由购买积分承担，
@@ -541,7 +541,7 @@ func (s *Store) chargeNowPay(ctx context.Context, userID, day string, date pgtyp
 	}
 }
 
-// chargeableMicroYuan 返回应当由即刻收积分承担的成本微元：先扣应用门用量的当天
+// chargeableMicroYuan 返回应当由即刻收积分承担的积分子单位：先扣应用门用量的当天
 // 免费额度，再加上开放门的整额用量（ADR-0067、ADR-0072、ADR-0156 决定 4）。
 func chargeableMicroYuan(used llmproxy.SplitCost, limit int64, limited bool) int64 {
 	return used.Chargeable(limit, limited)

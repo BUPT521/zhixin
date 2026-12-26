@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../../domain/models/user_format_exception.dart';
 import '../../domain/models/model_api_key.dart';
+import '../../domain/models/model_usage.dart';
 import '../../domain/models/quota_purchase.dart';
 import '../../domain/models/server_models.dart';
 import '../../domain/rules/package_budget.dart';
@@ -1293,19 +1294,63 @@ class ServerClient {
   /// 避免大范围拆成多个分片时客户端提前断开而服务端继续完成并结算。
   static const Duration pdfParseTimeout = Duration(minutes: 12);
 
+  Future<ModelUsage> modelUsage(String token, {String? taskId}) async =>
+      ModelUsage.fromJson(
+        await _json(
+          'GET',
+          '/v1/llm/usage',
+          accessToken: token,
+          query: taskId == null ? null : {'task_id': taskId},
+        ),
+      );
+
+  Future<SpendingPolicy> saveSpendingPolicy(
+    String token,
+    SpendingPolicy policy,
+  ) async => SpendingPolicy.fromJson(
+    await _json(
+      'PUT',
+      '/v1/llm/policy',
+      accessToken: token,
+      body: policy.toJson(),
+    ),
+  );
+
+  Future<PdfEstimate> estimatePdf(
+    String accessToken, {
+    required String sha256,
+    required int pageFrom,
+    required int pageTo,
+    required Map<String, String> taskHeaders,
+    RequestCancelToken? cancelToken,
+  }) async => PdfEstimate.fromJson(
+    await _json(
+      'POST',
+      '/v1/materials/pdf/estimate',
+      accessToken: accessToken,
+      headers: {'X-Zhixin-PDF-Reuse': '1', ...taskHeaders},
+      body: {'sha256': sha256, 'page_from': pageFrom, 'page_to': pageTo},
+      cancelToken: cancelToken,
+    ),
+  );
+
   /// 云端精细解析已上传 PDF 的指定页范围并计入共享积分。
   Future<ServerPdfParseResult> parsePdf(
     String accessToken, {
     required String sha256,
     required int pageFrom,
     required int pageTo,
+    Map<String, String>? taskHeaders,
     RequestCancelToken? cancelToken,
   }) async {
     final json = await _json(
       'POST',
       '/v1/materials/pdf/parse',
       accessToken: accessToken,
-      headers: const {'X-Zhixin-PDF-Reuse': '1'},
+      headers: {
+        'X-Zhixin-PDF-Reuse': '1',
+        ...taskHeaders ?? UsageTask('pdf').headers('1'),
+      },
       body: {'sha256': sha256, 'page_from': pageFrom, 'page_to': pageTo},
       timeout: pdfParseTimeout,
       cancelToken: cancelToken,

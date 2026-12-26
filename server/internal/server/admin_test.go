@@ -188,10 +188,10 @@ func TestAdminModelRoutePricesAndUsageCost(t *testing.T) {
 	}, nil); code != http.StatusOK {
 		t.Fatalf("embeddings status = %d", code)
 	}
-	// fakeProvider 的 /embeddings 返回 prompt_tokens=4；4 * 500_000 / 1_000_000 = 2 微元。
+	// 上游支出为 2 微元，用户按 hello 计一个最小积分单位。
 	var keyReport api.AdminKeyUsageReport
 	admin("GET", "/admin/v1/key-usage?days=1", nil, &keyReport, http.StatusOK)
-	if len(keyReport.Keys) != 1 || keyReport.Keys[0].Embedding.CostMicroYuan != 2 {
+	if len(keyReport.Keys) != 1 || keyReport.Keys[0].Embedding.CostMicroYuan != 1 {
 		t.Fatalf("key usage embedding cost = %+v", keyReport.Keys)
 	}
 }
@@ -270,7 +270,7 @@ func TestAdminProbesAndKeyUsage(t *testing.T) {
 				"input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000,
 			},
 			{
-				"provider_id": "backup", "upstream_model": backupModel, "priority": 1,
+				"provider_id": "backup", "upstream_model": backupModel, "verified_version": "first", "priority": 1,
 				"input_price": 1000000, "cached_input_price": 1000000, "output_price": 1000000,
 			},
 		},
@@ -357,7 +357,7 @@ func TestAdminProbesAndKeyUsage(t *testing.T) {
 	}
 	keyRow := keyReport.Keys[0]
 	if keyRow.KeyId != "" || keyRow.UserId == "" || keyRow.Name != "" ||
-		keyRow.Chat.CostMicroYuan != 8 || keyRow.Embedding.CostMicroYuan != 7 ||
+		keyRow.Chat.CostMicroYuan != 34 || keyRow.Embedding.CostMicroYuan != 1 ||
 		keyRow.Chat.ReservedMicroYuan != 0 ||
 		len(keyRow.Daily) != 1 {
 		t.Fatalf("key usage row: %+v", keyRow)
@@ -423,7 +423,7 @@ func TestAdminConfiguresRoutesEndToEnd(t *testing.T) {
 	provider, lastRequest := fakeProvider(t)
 	// 面值设为 1 微元一分，额度接口按积分报的用量与结算的成本微元相同，便于逐微元核对。
 	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken,
-		"ZHIXIN_MICRO_YUAN_PER_POINT": "1", "ZHIXIN_LLM_DAILY_FREE_POINTS": "80000"})
+		"ZHIXIN_LLM_DAILY_FREE_POINTS": "80000"})
 	admin := func(method, path string, in, out any) int {
 		t.Helper()
 		return h.json(method, path, testAdminToken, in, out)
@@ -576,8 +576,8 @@ func TestAdminConfiguresRoutesEndToEnd(t *testing.T) {
 		EmbUsed int64 `json:"embedding_used_points"`
 	}
 	h.json("GET", "/v1/llm/quota", user, nil, &quota)
-	if quota.Used != 13 || quota.EmbUsed != 10 {
-		t.Fatalf("共享用量包含按路由单价结算后的嵌入：%+v", quota)
+	if quota.Used != 1 || quota.EmbUsed != 0 {
+		t.Fatalf("合计向上取整，分项保留一位小数：%+v", quota)
 	}
 
 	// 测试模型：嵌入模型报告维度。

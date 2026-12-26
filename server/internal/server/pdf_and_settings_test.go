@@ -168,7 +168,6 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 		"ZHIXIN_ADMIN_TOKEN":                testAdminToken,
 		"ZHIXIN_LLM_DAILY_FREE_POINTS":      "6",
 		"ZHIXIN_PDF_PARSER_PROFILE":         "off",
-		"ZHIXIN_MICRO_YUAN_PER_POINT":       "2000",
 		"ZHIXIN_PDF_PARSER_URL":             upstream.URL,
 		"ZHIXIN_PDF_PARSER_KEY":             "pdf-secret",
 		"ZHIXIN_PDF_PARSER_PAGE_MICRO_YUAN": "2000",
@@ -195,6 +194,14 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 
 	if resp := h.do(http.MethodPut, "/v1/blobs/"+pdfSHA, tok, bytes.NewReader(pdfBytes), nil); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("upload pdf blob: %d", resp.StatusCode)
+	}
+	var preview struct {
+		New    int     `json:"new_pages"`
+		Reused int     `json:"reused_pages"`
+		Points float64 `json:"max_points"`
+	}
+	if code := h.json("POST", "/v1/materials/pdf/estimate", tok, map[string]any{"sha256": pdfSHA, "page_from": 2, "page_to": 3}, &preview); code != 200 || preview.New != 2 || preview.Reused != 0 || preview.Points != 2 || stub.callCount() != 0 || quotaOf().UsedPoints != 0 {
+		t.Fatalf("preview should only verify the original and count misses: %d %+v", code, preview)
 	}
 
 	// 上游失败返回 502，释放预留并按失败结算 0。

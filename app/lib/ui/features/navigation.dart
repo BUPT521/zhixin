@@ -34,6 +34,7 @@ import 'materials_page.dart';
 import 'memory_page.dart';
 import '../shared/search_page_frame.dart';
 import 'model_api_keys_page.dart';
+import 'model_usage_page.dart';
 import 'search_page.dart';
 import 'question_crop_page.dart';
 import 'settings_page.dart';
@@ -293,6 +294,9 @@ Future<void> openSettings(BuildContext context) =>
 /// 打开开发者模式；入口在“关于”页连点版本号七次解锁之后才出现在设置页。
 Future<void> openDeveloperSettings(BuildContext context) =>
     _push<void>(context, (_) => const DeveloperPage());
+
+Future<void> openModelUsage(BuildContext context) =>
+    _push<void>(context, (_) => const ModelUsagePage());
 
 Future<void> openModelApiKeys(BuildContext context) =>
     _push<void>(context, (_) => const ModelApiKeysPage());

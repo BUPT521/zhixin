@@ -35,6 +35,58 @@ RemoteEmbeddingClient _client(
 );
 
 void main() {
+  test('语义检索可确认本次付费，后台索引绝不弹出付费提示', () async {
+    final sent = <http.Request>[];
+    final prompts = <String>[];
+    final client = RemoteEmbeddingClient(
+      spec: const EmbeddingModelSpec(id: 'embed-test', dim: 2),
+      credentials: () async =>
+          (endpoint: 'https://embed.test/v1', apiKey: 'token'),
+      confirmSpend: (request) async {
+        prompts.add(request.purpose);
+        return true;
+      },
+      httpClient: MockClient((request) async {
+        sent.add(request);
+        if (request.headers['X-Zhixin-Allow-Paid'] == '1') {
+          return _json(200, {
+            'data': [
+              {
+                'index': 0,
+                'embedding': [1.0, 0.0],
+              },
+            ],
+          });
+        }
+        return _json(429, {
+          'code': 'quota_exceeded',
+          'extra': {'reason': 'consent', 'estimated_points': 0.5},
+        });
+      }),
+    );
+    addTearDown(client.dispose);
+    await expectLater(
+      client.embed('学习资料', purpose: EmbeddingPurpose.document),
+      throwsA(isA<EmbeddingSourceUnavailable>()),
+    );
+    expect(prompts, isEmpty);
+    await client.embed('查询', purpose: EmbeddingPurpose.query);
+    expect(prompts, ['query']);
+    expect(sent, hasLength(3));
+    expect(sent.first.headers['X-Zhixin-Purpose'], 'document');
+    expect(sent.last.headers['X-Zhixin-Purpose'], 'query');
+    expect(sent.last.headers['X-Zhixin-Max-Points'], '1');
+    expect(
+      sent.last.headers['X-Zhixin-Task-Id'],
+      sent[1].headers['X-Zhixin-Task-Id'],
+    );
+    expect(
+      sent.last.headers['X-Zhixin-Step-Id'],
+      sent[1].headers['X-Zhixin-Step-Id'],
+    );
+    expect(sent.last.body, sent[1].body);
+  });
+
   test('凭据被拒与限流说明整条来源暂时用不了，不是这一批的问题', () async {
     for (final (status, text) in [
       (401, '拒绝了凭据（401）'),
@@ -60,7 +112,7 @@ void main() {
       ('points', '购买积分余额不足', true),
       ('account', '今日免费额度已经用完', true),
       ('provider', '全站今日模型和文档解析预算已用完', false),
-      ('instance', '全站今日免费预算已经用完', false),
+      ('policy', '超出消费授权或限额', false),
       ('syncing', '积分余额正在同步，请稍后重试', false),
     ]) {
       final quota = _client(

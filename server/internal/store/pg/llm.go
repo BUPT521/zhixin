@@ -16,7 +16,8 @@ var _ llmproxy.Catalog = (*Store)(nil)
 
 func providerFromRow(r db.LlmProvider) llmproxy.ProviderRecord {
 	return llmproxy.ProviderRecord{
-		ID: r.ID, Name: r.Name, BaseURL: r.BaseUrl,
+		Limits: llmproxy.Limits{LimitGroup: r.LimitGroup, MaxConcurrent: int(r.MaxConcurrent), RPM: int(r.Rpm), TPM: r.Tpm},
+		ID:     r.ID, Name: r.Name, BaseURL: r.BaseUrl,
 		Protocol:     llmproxy.ProviderProtocol(r.Protocol),
 		APIKeySealed: r.ApiKeySealed, KeyHint: r.KeyHint,
 		Enabled: r.Enabled, Note: r.Note, UpdatedAt: r.UpdatedAt.Time,
@@ -55,6 +56,7 @@ func (s *Store) PutProvider(ctx context.Context, p llmproxy.ProviderRecord) erro
 		return err
 	}
 	return s.q.UpsertLLMProvider(ctx, db.UpsertLLMProviderParams{
+		LimitGroup: p.LimitGroup, MaxConcurrent: int32(p.MaxConcurrent), Rpm: int32(p.RPM), Tpm: p.TPM,
 		ID: p.ID, Name: p.Name, BaseUrl: p.BaseURL,
 		Protocol:     string(normalizeProviderProtocol(p.Protocol)),
 		ApiKeySealed: p.APIKeySealed, KeyHint: p.KeyHint,
@@ -112,7 +114,9 @@ func (s *Store) Models(ctx context.Context) ([]llmproxy.ModelRecord, error) {
 	byModel := map[string][]llmproxy.Route{}
 	for _, r := range routes {
 		byModel[r.Model] = append(byModel[r.Model], llmproxy.Route{
-			ProviderID: r.ProviderID, UpstreamModel: r.UpstreamModel,
+			Limits:        llmproxy.Limits{LimitGroup: r.LimitGroup, MaxConcurrent: int(r.MaxConcurrent), RPM: int(r.Rpm), TPM: r.Tpm},
+			ContextWindow: int(r.ContextWindow),
+			ProviderID:    r.ProviderID, UpstreamModel: r.UpstreamModel,
 			Priority: int(r.Priority), Weight: int(r.Weight), MaxBatch: int(r.MaxBatch),
 			Enabled: r.Enabled, SupportsTools: r.SupportsTools, SupportsImages: r.SupportsImages,
 			CachedInputPrice: int8Ptr(r.CachedInputPrice),
@@ -123,7 +127,8 @@ func (s *Store) Models(ctx context.Context) ([]llmproxy.ModelRecord, error) {
 	out := make([]llmproxy.ModelRecord, 0, len(models))
 	for _, m := range models {
 		out = append(out, llmproxy.ModelRecord{
-			Name: m.Name, Kind: llmproxy.Kind(m.Kind), Enabled: m.Enabled,
+			ModelVersion: m.ModelVersion,
+			Name:         m.Name, Kind: llmproxy.Kind(m.Kind), Enabled: m.Enabled,
 			Dimensions: int(m.Dimensions.Int32), Note: m.Note, UpdatedAt: m.UpdatedAt.Time,
 			Routes: byModel[m.Name],
 		})
@@ -150,7 +155,8 @@ func (s *Store) PutModel(ctx context.Context, m llmproxy.ModelRecord) error {
 		dims = pgtype.Int4{Int32: int32(m.Dimensions), Valid: true}
 	}
 	if err := q.UpsertLLMModel(ctx, db.UpsertLLMModelParams{
-		Name: m.Name, Kind: string(m.Kind), Enabled: m.Enabled,
+		ModelVersion: m.ModelVersion,
+		Name:         m.Name, Kind: string(m.Kind), Enabled: m.Enabled,
 		Dimensions: dims, Note: m.Note, UpdatedAt: at,
 	}); err != nil {
 		return err
@@ -158,15 +164,25 @@ func (s *Store) PutModel(ctx context.Context, m llmproxy.ModelRecord) error {
 	if err := q.DeleteLLMRoutesForModel(ctx, m.Name); err != nil {
 		return err
 	}
+	groups := make(map[int]llmproxy.Route)
 	for i, r := range m.Routes {
+		if first, ok := groups[r.Priority]; !ok {
+			groups[r.Priority] = r
+			if err := q.InsertLLMRouteGroup(ctx, db.InsertLLMRouteGroupParams{
+				Model: m.Name, Priority: int32(r.Priority),
+				CachedInputPrice: pgInt8(r.CachedInputPrice), InputPrice: pgInt8(r.InputPrice), OutputPrice: pgInt8(r.OutputPrice),
+			}); err != nil {
+				return err
+			}
+		} else if !first.SameProcurementPrice(r) {
+			return errors.New("pg: 同一优先级的路由采购报价必须相同")
+		}
 		err := q.InsertLLMRoute(ctx, db.InsertLLMRouteParams{
+			LimitGroup: r.LimitGroup, MaxConcurrent: int32(r.MaxConcurrent), Rpm: int32(r.RPM), Tpm: r.TPM, ContextWindow: int32(r.ContextWindow),
 			Model: m.Name, ProviderID: r.ProviderID, UpstreamModel: r.UpstreamModel,
 			Priority: int32(r.Priority), Weight: int32(r.Weight), MaxBatch: int32(r.MaxBatch),
 			Enabled: r.Enabled, SupportsTools: r.SupportsTools, SupportsImages: r.SupportsImages,
-			CachedInputPrice: pgInt8(r.CachedInputPrice),
-			InputPrice:       pgInt8(r.InputPrice),
-			OutputPrice:      pgInt8(r.OutputPrice),
-			Position:         int32(i),
+			Position: int32(i),
 		})
 		if isForeignKeyViolation(err) {
 			return llmproxy.ErrUnknownProvider

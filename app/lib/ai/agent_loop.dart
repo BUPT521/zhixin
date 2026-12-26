@@ -34,6 +34,7 @@ class AgentLoop {
     required AgentToolSet tools,
     required LlmRequestBudget budget,
     required LlmContextBudget contextBudget,
+    ({String name, String? Function() summary})? requiredResult,
     void Function(String text)? onText,
   }) async {
     final transcript = _AgentTranscript(messages);
@@ -55,6 +56,14 @@ class AgentLoop {
       remaining -= contextBudget.messageTokens(message);
     }
     var closingForContext = false;
+    String? correction;
+    void requestCorrection() {
+      text.discardPending();
+      if (correction != null || closingForContext) {
+        throw const LlmException(LlmFailure.badResponse, '没有取得有效的工具判定');
+      }
+      correction = requiredResult!.name;
+    }
 
     try {
       while (true) {
@@ -66,6 +75,7 @@ class AgentLoop {
         final reply = await model.read(
           List<LlmMessage>.unmodifiable(transcript.messages),
           allowToolCalls: allowTools,
+          forceTool: correction,
         );
         budget.check();
         if (reply.truncated) {
@@ -74,6 +84,10 @@ class AgentLoop {
         }
 
         if (!allowTools || reply.toolCalls.isEmpty) {
+          if (requiredResult != null) {
+            requestCorrection();
+            continue;
+          }
           text.commit(reply.text);
           if (reply.text.trim().isNotEmpty) {
             return AgentTurn.completed(text.committed);
@@ -99,12 +113,26 @@ class AgentLoop {
           continue;
         }
 
-        if (!canFinishWithText) text.commit(reply.text);
+        if (!canFinishWithText && requiredResult == null) {
+          text.commit(reply.text);
+        }
         final batch = await tools.execute(
           calls,
           budget,
           extraResultTokens: extra,
         );
+        if (requiredResult != null) {
+          if (requiredResult.summary() case final summary?) {
+            text.commit(reply.text.trim().isEmpty ? summary : reply.text);
+            return AgentTurn.completed(text.committed);
+          }
+          // 正式批改的草稿不能作为判定。查询后可续接，缺失或无效只纠正一次。
+          if (!batch.continuesTurn || correction != null) {
+            requestCorrection();
+          } else {
+            text.discardPending();
+          }
+        }
         // 已经暂存的批改等结果可随正文交付，其他提案失败不应让它们依赖下一次请求。
         final retryDraft =
             canFinishWithText &&
@@ -112,7 +140,7 @@ class AgentLoop {
             !batch.madeProgress &&
             batch.hasRecoverableError &&
             extra >= 0;
-        if (canFinishWithText && !retryDraft) {
+        if (requiredResult == null && canFinishWithText && !retryDraft) {
           text.commit(reply.text);
           if (!batch.continuesTurn) return AgentTurn.completed(text.committed);
         }
@@ -122,7 +150,7 @@ class AgentLoop {
           nextRemaining -= contextBudget.messageTokens(result);
         }
         if (nextRemaining < 0) {
-          if (!canFinishWithText) throw _contextLimit;
+          if (!canFinishWithText || requiredResult != null) throw _contextLimit;
           if (retryDraft) text.commit(reply.text);
           return AgentTurn.completed(text.committed);
         }

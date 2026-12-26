@@ -105,6 +105,10 @@
         <span class="tab-icon" data-icon="accounts" aria-hidden="true"></span>
         <span class="tab-label">账号管理</span>
       </button>
+      <button type="button" role="tab" id="nav-statistics" data-tab="statistics" aria-selected="false" aria-controls="tab-statistics" tabindex="-1">
+        <span class="tab-icon" data-icon="retention" aria-hidden="true"></span>
+        <span class="tab-label">模型统计</span>
+      </button>
       <button type="button" role="tab" id="nav-key-usage" data-tab="key-usage" aria-selected="false" aria-controls="tab-key-usage" tabindex="-1">
         <span class="tab-icon" data-icon="keys" aria-hidden="true"></span>
         <span class="tab-label">密钥用量</span>
@@ -243,11 +247,39 @@
       </div>
     </section>
 
+    <section id="tab-statistics" class="panel" role="tabpanel" aria-labelledby="nav-statistics" hidden>
+      <div class="panel-head">
+        <div class="panel-intro"><h1 class="panel-title">模型统计</h1><p id="stats-period" class="hint">按任务与上游调用分别核对用量</p></div>
+      </div>
+      <form id="stats-filter" class="toolbar">
+        <label class="inline-field">时间<select name="days"><option value="1">今天</option><option value="7" selected>近 7 天</option><option value="30">近 30 天</option><option value="90">近 90 天</option></select></label>
+        <label class="inline-field">用途<select name="purpose"><option value="">全部用途</option><option value="chat">问答</option><option value="hint">提示</option><option value="explain">讲解</option><option value="grade">批改</option><option value="document">索引</option><option value="query">检索</option><option value="pdf">解析</option></select></label>
+        <label class="inline-field">入口<select name="gate"><option value="">全部入口</option><option value="app">应用内</option><option value="key">个人 API</option></select></label>
+        <label class="inline-field">任务<select name="workload"><option value="">全部任务</option><option value="foreground">前台</option><option value="background">后台</option></select></label>
+        <button type="submit" class="ghost">刷新统计</button>
+      </form>
+      <p id="stats-status" role="status" class="status-banner inline-notice" hidden></p>
+      <div class="report-stack" id="stats-report" hidden>
+        <div id="stats-content" class="report-stack"></div>
+        <details class="surface-card">
+          <summary>用户积分价目 · <span id="tariff-version"></span></summary>
+          <p class="hint">输入、输出和嵌入均按每百万计量单位标价。价格对所有优先级生效，已受理任务沿用原价。每张图片按 2,048 个输入单位计算。</p>
+          <form id="tariff-editor" class="toolbar">
+            <label class="inline-field">输入积分<input name="input_points" type="number" min="1" max="1000000" required></label>
+            <label class="inline-field">输出积分<input name="output_points" type="number" min="1" max="1000000" required></label>
+            <label class="inline-field">嵌入积分<input name="embedding_points" type="number" min="1" max="1000000" required></label>
+            <label class="inline-field">解析每页积分<input name="pdf_page_points" type="number" min="0.0005" max="1000" step="0.0005" required></label>
+            <button type="submit" class="primary">发布新价目</button>
+          </form>
+        </details>
+      </div>
+    </section>
+
     <section id="tab-key-usage" class="panel" role="tabpanel" aria-labelledby="nav-key-usage" hidden>
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">密钥用量</h1>
-          <p id="key-usage-period" class="hint">按接入密钥对账已结算成本微元、在途预留与折算积分。</p>
+          <p id="key-usage-period" class="hint">按接入密钥核对已结算积分与在途预留。</p>
         </div>
         <div class="panel-actions">
           <div class="inline-field">
@@ -269,8 +301,8 @@
       <p id="key-usage-status" class="status-banner inline-notice" role="status" hidden></p>
       <div id="key-usage-report" class="report-stack" hidden>
         <dl class="kpi-grid kpi-3">
-          <div class="kpi-card"><dt>聊天成本（微元）</dt><dd id="key-usage-chat" class="kpi-value"></dd><dd id="key-usage-ratio" class="kpi-sub"></dd></div>
-          <div class="kpi-card"><dt>嵌入成本（微元）</dt><dd id="key-usage-embedding" class="kpi-value"></dd><dd id="key-usage-reserved" class="kpi-sub"></dd></div>
+          <div class="kpi-card"><dt>聊天积分</dt><dd id="key-usage-chat" class="kpi-value"></dd><dd id="key-usage-ratio" class="kpi-sub"></dd></div>
+          <div class="kpi-card"><dt>嵌入积分</dt><dd id="key-usage-embedding" class="kpi-value"></dd><dd id="key-usage-reserved" class="kpi-sub"></dd></div>
           <div class="kpi-card"><dt>尝试次数</dt><dd id="key-usage-attempts" class="kpi-value"></dd><dd id="key-usage-failures" class="kpi-sub"></dd></div>
         </dl>
         <section class="surface-card" aria-labelledby="key-usage-title">
@@ -284,12 +316,12 @@
                 <tr>
                   <th scope="col">密钥</th>
                   <th scope="col">账号</th>
-                  <th scope="col"><button type="button" class="sort-btn" data-key-sort="chat">聊天（微元）</button></th>
-                  <th scope="col">约合积分</th>
-                  <th scope="col"><button type="button" class="sort-btn" data-key-sort="embedding">嵌入（微元）</button></th>
+                  <th scope="col"><button type="button" class="sort-btn" data-key-sort="chat">聊天积分</button></th>
+                  <th scope="col">合计积分</th>
+                  <th scope="col"><button type="button" class="sort-btn" data-key-sort="embedding">嵌入积分</button></th>
                   <th scope="col"><button type="button" class="sort-btn" data-key-sort="attempts">尝试</button></th>
                   <th scope="col"><button type="button" class="sort-btn" data-key-sort="failures">未成功</button></th>
-                  <th scope="col">在途（微元）</th>
+                  <th scope="col">在途积分</th>
                   <th scope="col">每日趋势</th>
                   <th scope="col">最近使用</th>
                   <th scope="col">状态</th>
@@ -298,7 +330,7 @@
               <tbody id="key-usage-rows"></tbody>
             </table>
           </div>
-          <p class="hint card-footnote">约合积分按聊天与嵌入合计的成本微元折算，未扣除每日免费额度。实际核销请查看账号详情。发起上游尝试前取消的请求不计入尝试。</p>
+          <p class="hint card-footnote">合计积分按聊天与嵌入用量累加，未扣除每日免费额度。实际核销请查看账号详情。发起上游尝试前取消的请求不计入尝试。</p>
         </section>
       </div>
     </section>
@@ -623,6 +655,16 @@
           清除已保存的密钥
         </label>
       </section>
+      <section class="form-section">
+        <h3>来源限额</h3>
+        <p class="field-hint">同一账户的来源填写相同的限额组，留空则单独计算。各项上限填 0 表示不限，同组按非零上限中的最小值执行。</p>
+        <div class="field-grid-2">
+          <label>来源限额组<input name="limit_group" maxlength="32" pattern="[a-z0-9][a-z0-9_\-]{0,31}" placeholder="例如 account-1" autocomplete="off"></label>
+          <label>最大并发<input name="max_concurrent" type="number" min="0" max="10000" step="1" value="0"></label>
+          <label>每分钟请求数（RPM）<input name="rpm" type="number" min="0" max="10000000" step="1" value="0"></label>
+          <label>每分钟 Token 数（TPM）<input name="tpm" type="number" min="0" max="1000000000000" step="1" value="0"></label>
+        </div>
+      </section>
       <p class="form-error inline-notice is-error" id="provider-error" role="alert" hidden></p>
     </div>
     <footer class="dialog-actions">
@@ -659,6 +701,10 @@
             <select name="kind" aria-labelledby="model-dialog-kind-label" data-segmented="full"><option value="chat">聊天</option><option value="embedding">嵌入</option></select>
             <span class="field-hint">聊天与嵌入分开计量</span>
           </div>
+          <label class="span-2">统一模型版本
+            <input name="model_version" maxlength="128" placeholder="留空采用第一条来源的模型名" autocomplete="off" spellcheck="false">
+            <span class="field-hint">所有优先级组提供同一版本。来源使用别名时，请逐条核实。</span>
+          </label>
           <label class="emb-only">向量维度
             <input name="dimensions" type="number" min="1" max="8192" inputmode="numeric" placeholder="例如 1024">
             <span class="field-hint">留空按来源返回值</span>
@@ -683,8 +729,9 @@
         <div class="section-head">
           <div>
             <h3>路由编排</h3>
-            <p class="field-hint">同组多条路由按会话权重分流，最多配置 16 条路由；单价按微元每百万 token 填写（1 元 = 1,000,000 微元）。</p>
-            <p class="field-hint emb-only" id="embedding-note">嵌入模型的各条路由必须产出同一个向量空间，服务端只核对维度。</p>
+            <p class="field-hint">每组填写一份采购价，单位为微元每百万 Token。采购报价不影响用户积分单价。最多配置 16 条路由。</p>
+            <p class="field-hint">来源与路由分别检查限额。共用配额的路由填写同一组名，留空单独计算。上限 0 表示不限，同组取非零最小值。</p>
+            <p class="field-hint emb-only" id="embedding-note">请核对各路由使用相同的向量空间、维度与输入角色。</p>
           </div>
           <button type="button" id="add-route" class="ghost sm">添加路由</button>
         </div>
@@ -695,7 +742,7 @@
         <div class="route-preview-head">
           <div>
             <h3 id="route-preview-title">首选路由模拟预览</h3>
-            <p class="field-hint">按当前表单与最近健康状态估算首选概率；只作备用的路由请放到下一优先组。</p>
+            <p class="field-hint">草稿按配置权重和最近健康状态估算分配比例。保存后可在“调度预览”查看实时容量与排除原因。</p>
           </div>
           <label class="inline-field">模拟状态
             <select id="route-scenario">
@@ -765,7 +812,7 @@
           </dl>
           <div class="scroll table-frame" role="region" aria-labelledby="quota-points-title" tabindex="0">
             <table class="grid points-table">
-              <thead><tr><th scope="col">时间</th><th scope="col">积分</th><th scope="col">成本微元</th><th scope="col">状态</th></tr></thead>
+              <thead><tr><th scope="col">时间</th><th scope="col">积分</th><th scope="col">用量（分）</th><th scope="col">状态</th></tr></thead>
               <tbody id="quota-points-charges"></tbody>
             </table>
           </div>
