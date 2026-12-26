@@ -417,21 +417,8 @@ void main() {
     expect(find.text('题目作答草稿'), findsOneWidget);
   });
 
-  testWidgets('原文页的本页题目菜单可打开该页题目并保留左右双栏', (tester) async {
-    await openApp(tester, size: const Size(1200, 900));
-    final id = await seedMaterial(tester);
-    await tester.runAsync(
-      () =>
-          scope!.chat.learning.capture(stem: '计算余项', materialId: id, pageNo: 2),
-    );
-    tester
-        .state<NavigatorState>(find.byType(Navigator).first)
-        .push(
-          MaterialPageRoute<void>(
-            builder: (_) => MaterialDetailPage(materialId: id, pageFrom: 2),
-          ),
-        );
-    await settle(tester);
+  Future<void> openPageQuestions(WidgetTester tester, String id) async {
+    await pushMaterial(tester, id, pageFrom: 2);
     await pumpUntil(tester, find.text('2 / 3 页'));
     await tester.tap(
       find.byWidgetPredicate(
@@ -441,11 +428,46 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('本页题目'));
     await settle(tester);
+  }
+
+  testWidgets('本页只有一道题时直接打开，保留左右双栏', (tester) async {
+    await openApp(tester, size: const Size(1200, 900));
+    final id = await seedMaterial(tester);
+    final question = await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      await learning.capture(stem: '求导数', materialId: id, pageNo: 1);
+      return learning.capture(stem: '计算余项', materialId: id, pageNo: 2);
+    });
+    await openPageQuestions(tester, id);
+    await pumpUntil(tester, find.byType(LearningPage));
+    expect(find.text('第 2 页的题目'), findsNothing);
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).questionId,
+      question,
+    );
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    expect(find.text('第二页正文：泰勒公式把函数展开为多项式与余项之和。'), findsOneWidget);
+  });
+
+  testWidgets('本页有多道题时仍可从列表选择', (tester) async {
+    await openApp(tester);
+    final id = await seedMaterial(tester);
+    final question = await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      await learning.capture(stem: '写出泰勒公式', materialId: id, pageNo: 2);
+      return learning.capture(stem: '计算余项', materialId: id, pageNo: 2);
+    });
+    await openPageQuestions(tester, id);
+    await pumpUntil(tester, find.text('第 2 页的题目'));
+    expect(find.byType(LearningPage), findsNothing);
+    expect(find.text('写出泰勒公式'), findsOneWidget);
     await tester.tap(find.text('计算余项'));
     await settle(tester);
-    await pumpUntil(tester, find.text('2 / 3 页'));
-    expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.text('第二页正文：泰勒公式把函数展开为多项式与余项之和。'), findsOneWidget);
+    await pumpUntil(tester, find.byType(LearningPage));
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).questionId,
+      question,
+    );
   });
 
   testWidgets('材料页单页阅读：页首大号页码、17sp/1.75 正文、底部滑条与提问入口', (tester) async {

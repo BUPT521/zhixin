@@ -5,9 +5,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../domain/models/evidence.dart';
+import '../../domain/models/study.dart' show Tag;
 import '../design/theme.dart';
 import '../design/zhixin_chip.dart';
 import '../shared/format.dart';
+import '../shared/goal_picker.dart' show goalTagLabel;
 import '../shared/search_page_frame.dart';
 import '../shared/search_result_widgets.dart';
 import '../shared/workspace_widgets.dart';
@@ -24,12 +26,14 @@ class SearchPage extends StatefulWidget {
   const SearchPage({
     super.key,
     required this.initialRange,
+    this.initialGoal,
     required this.onOpenLearning,
     required this.onOpenDiscussion,
     required this.onOpenFreshAttempt,
   });
 
   final SearchRange initialRange;
+  final Tag? initialGoal;
   final Future<void> Function(String) onOpenLearning;
   final Future<void> Function(String) onOpenDiscussion;
   final Future<void> Function(String) onOpenFreshAttempt;
@@ -64,6 +68,10 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialGoal case final goal?) {
+      _recordScope.value = EvidenceScope.userGoal(goal.id);
+      _recordScopeLabel = goalTagLabel([goal], goal.id);
+    }
     for (final status in _previewStatus.values) {
       status.addListener(_onPreviewChanged);
     }
@@ -214,6 +222,7 @@ class _SearchPageState extends State<SearchPage> {
         input: input,
         preview: preview,
         scope: _recordScope,
+        initialGoal: widget.initialGoal,
         onScopeLabelChanged: (label) => _recordScopeLabel = label,
         onOpenLearning: widget.onOpenLearning,
         onOpenDiscussion: widget.onOpenDiscussion,

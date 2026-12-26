@@ -180,7 +180,7 @@ void main() {
   });
 
   group('学习库到期面板', () {
-    testWidgets('到期面板列出四个档位与全部到期，选一档交回', (tester) async {
+    testWidgets('到期面板默认不限日期，可单独筛选未安排复习的题目', (tester) async {
       RecordsDueFilter? picked;
       await pumpHost(tester, '到期', (context) async {
         await showRecordsDueSheet(
@@ -192,8 +192,8 @@ void main() {
 
       await tester.tap(find.text('到期'));
       await tester.pumpAndSettle();
-      expect(find.text('全部到期'), findsOneWidget);
-      for (final label in const ['已到期', '今天', '三天内', '不设日期']) {
+      expect(find.text('不限日期'), findsOneWidget);
+      for (final label in const ['已到期', '今天', '三天内', '未安排复习']) {
         expect(find.text(label), findsOneWidget, reason: label);
       }
       expect(
@@ -208,7 +208,7 @@ void main() {
       expect(picked, RecordsDueFilter.unscheduled);
     });
 
-    testWidgets('到期面板选“全部到期”交出空值', (tester) async {
+    testWidgets('到期面板选“不限日期”清除日期条件', (tester) async {
       RecordsDueFilter? picked = RecordsDueFilter.today;
       await pumpHost(tester, '到期', (context) async {
         await showRecordsDueSheet(

@@ -107,6 +107,56 @@ void main() {
 
   final fixedNow = DateTime(2026, 12, 17, 10);
 
+  testWidgets('查找沿用学习库常用标签，清除后保留关键词，不影响学习库和全局查找', (tester) async {
+    await openApp(tester, clock: () => fixedNow);
+    final goal = await tester.runAsync(() async {
+      final math = await createGoal('高等数学');
+      final algebra = await createGoal('线性代数');
+      await createQuestion('例题求极限', goalId: math);
+      await createQuestion('例题求秩', goalId: algebra);
+      return math;
+    });
+    await openLibrary(tester);
+    await selectTab(tester, recordsTabQuestions);
+    final chip = find.byKey(ValueKey('records-goal-chip-$goal'));
+    await pumpUntil(tester, chip);
+    await tester.tap(chip);
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
+    await settle(tester);
+    expect(find.text('标签：高等数学'), findsOneWidget);
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('questions-search-field')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(field, '例题');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await pumpUntil(tester, find.text('例题求极限'));
+    expect(find.text('例题求秩'), findsNothing);
+
+    final clear = find.byKey(const ValueKey('search-filter-clear'));
+    await tester.ensureVisible(clear);
+    await tester.tap(clear);
+    await pumpUntil(tester, find.text('例题求秩'));
+    expect(find.text('例题求极限'), findsOneWidget);
+    expect(tester.widget<EditableText>(field).controller.text, '例题');
+    expect(clear, findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('search-cancel')));
+    await settle(tester);
+    expect(find.text('例题求极限'), findsOneWidget);
+    expect(find.text('例题求秩'), findsNothing);
+    await tester.tap(find.text(tabDialogue).last);
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('all-search-field')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('all-search-clear-records')),
+      findsNothing,
+    );
+  });
+
   testWidgets('学习库默认讨论页签，页签顺序为讨论、材料、题目，切换保留标签筛选与滚动位置', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     final seeded = await tester.runAsync(() async {
@@ -580,9 +630,28 @@ void main() {
     expect(find.text('以后才复习的一道'), findsNothing);
     expect(find.text('已到期的一道'), findsNothing);
 
-    // 到期筛选不影响讨论：切到讨论页签仍按标签筛选而不是到期。
+    // 未安排复习只保留下次复习日期为空的题，不限日期则恢复全部。
+    await tester.tap(find.byKey(const ValueKey('records-filter-due')));
+    await settle(tester);
+    await tester.tap(find.text('未安排复习'));
+    await settle(tester);
+    await pumpUntil(tester, find.text('已经掌握的一道'));
+    expect(find.text('今天到期的一道'), findsNothing);
+    expect(find.text('已到期的一道'), findsNothing);
+
+    // 到期筛选不影响讨论：切回题目后仍可撤掉原来的日期条件。
     await selectTab(tester, recordsTabDiscussions);
     expect(find.byType(RecordsPage), findsOneWidget);
+    await selectTab(tester, recordsTabQuestions);
+    expect(find.text('未安排复习'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('records-filter-due')));
+    await settle(tester);
+    await tester.tap(find.text('不限日期'));
+    await settle(tester);
+    await pumpUntil(tester, find.text('以后才复习的一道'));
+    expect(find.text('已到期的一道'), findsOneWidget);
+    expect(find.text('已经掌握的一道'), findsOneWidget);
+
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });

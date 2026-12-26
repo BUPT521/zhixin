@@ -667,24 +667,28 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         return;
       }
       final theme = context.zhixin;
-      final selected = await showTaskPage<String>(
-        context: context,
-        title: '第 $page 页的题目',
-        builder: (sheet) => SingleChildScrollView(
-          padding: EdgeInsets.only(bottom: theme.space.xs),
-          child: GroupCard(
-            children: [
-              for (final q in matches)
-                GroupRow(
-                  icon: FLucideIcons.circleDot,
-                  title: q.displayTitle,
-                  subtitle: q.mastery.value.isEmpty ? null : q.mastery.label,
-                  onPress: () => Navigator.pop(sheet, q.id),
+      final selected = matches.length == 1
+          ? matches.single.id
+          : await showTaskPage<String>(
+              context: context,
+              title: '第 $page 页的题目',
+              builder: (sheet) => SingleChildScrollView(
+                padding: EdgeInsets.only(bottom: theme.space.xs),
+                child: GroupCard(
+                  children: [
+                    for (final q in matches)
+                      GroupRow(
+                        icon: FLucideIcons.circleDot,
+                        title: q.displayTitle,
+                        subtitle: q.mastery.value.isEmpty
+                            ? null
+                            : q.mastery.label,
+                        onPress: () => Navigator.pop(sheet, q.id),
+                      ),
+                  ],
                 ),
-            ],
-          ),
-        ),
-      );
+              ),
+            );
       if (mounted && selected != null) {
         await openLearning(
           Navigator.of(context, rootNavigator: true).context,

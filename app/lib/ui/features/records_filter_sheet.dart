@@ -86,7 +86,7 @@ Future<void> showRecordsTagSheet(
   if (picked != null) onSelected(picked.value);
 }
 
-/// 到期筛选面板：已到期、今天、三天内与不设日期。
+/// 到期筛选面板：不限日期、已到期、今天、三天内与未安排复习。
 Future<void> showRecordsDueSheet(
   BuildContext context, {
   required RecordsDueFilter? selected,
@@ -102,7 +102,7 @@ Future<void> showRecordsDueSheet(
           children: [
             ZhixinSheetOption(
               key: const ValueKey('records-filter-due-all'),
-              title: '全部到期',
+              title: '不限日期',
               selected: selected == null,
               onPress: () => Navigator.of(sheet).pop((value: null)),
             ),

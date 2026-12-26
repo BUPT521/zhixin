@@ -415,7 +415,7 @@ enum RecordsDueFilter {
   overdue('已到期'),
   today('今天'),
   threeDays('三天内'),
-  unscheduled('不设日期');
+  unscheduled('未安排复习');
 
   const RecordsDueFilter(this.label);
 

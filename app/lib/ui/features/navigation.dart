@@ -15,6 +15,7 @@ library;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../domain/models/study.dart' show Tag;
 import '../design/zhixin_header.dart';
 import '../shared/workspace_widgets.dart' show DetailScaffold;
 import 'about_page.dart';
@@ -358,10 +359,11 @@ Future<void> openEmbeddingSettings(BuildContext context) =>
 Future<void> openFeedback(BuildContext context) =>
     _push<void>(context, (_) => const FeedbackPage());
 
-/// 各入口只指定初始范围和已有的页面操作。
+/// 学习库可带入当前常用标签，其他入口默认查找本机全部记录。
 Future<void> openSearchPage(
   BuildContext context, {
   SearchRange range = SearchRange.all,
+  Tag? initialGoal,
   Future<void> Function(String)? onOpenLearning,
   Future<void> Function(String)? onOpenDiscussion,
   Future<void> Function(String)? onOpenFreshAttempt,
@@ -369,6 +371,7 @@ Future<void> openSearchPage(
   context,
   (route) => SearchPage(
     initialRange: range,
+    initialGoal: initialGoal,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
     onOpenFreshAttempt:

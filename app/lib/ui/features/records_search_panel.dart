@@ -65,6 +65,7 @@ class RecordsSearchPanel extends StatefulWidget {
     this.onOpenFreshAttempt,
     this.search,
     this.scope,
+    this.initialGoal,
     this.onScopeLabelChanged,
   });
 
@@ -85,6 +86,9 @@ class RecordsSearchPanel extends StatefulWidget {
   /// 上提到 [SearchPage] 之后，切到“全部”或别的范围再回来，筛选条件仍在，
   /// 并作用于“全部”里的题目、材料与讨论三组。
   final ValueNotifier<EvidenceScope>? scope;
+
+  /// 读取筛选选项前就能显示学习库已选标签的名称。
+  final Tag? initialGoal;
 
   /// 把已选标签或材料的名称交给“全部”页，避免为显示筛选条件再读一遍列表。
   final ValueChanged<String>? onScopeLabelChanged;
@@ -145,7 +149,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   bool _semanticEmptyIndex = false;
   bool _semanticAttempted = false;
 
-  List<Tag> _goals = const [];
+  late List<Tag> _goals = [?widget.initialGoal];
   List<Material> _materials = const [];
 
   /// 题目行要带掌握度与下次复习日期，只读一次题目与标签，再按编号取用。
