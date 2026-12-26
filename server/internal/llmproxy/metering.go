@@ -32,6 +32,8 @@ type attemptResult struct {
 	notSent        bool
 	outputLimited  bool
 	clientCanceled bool
+	// 只在有效输出与终止事件都成功写回后设置，随后的关流不再计作主动停止。
+	terminalDelivered bool
 }
 
 type finishAttempt func(attemptResult)
@@ -89,7 +91,7 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 			if result.notSent {
 				return
 			}
-			canceled := result.clientCanceled || r.Context().Err() != nil
+			canceled := result.clientCanceled || (!result.terminalDelivered && r.Context().Err() != nil)
 			p.logRouteUsage(r.Context(), routeUsageEvent{
 				day: day, kind: model.Kind, model: model.Name,
 				providerID: route.ProviderID, upstreamModel: route.UpstreamModel,

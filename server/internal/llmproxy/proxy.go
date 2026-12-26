@@ -618,10 +618,13 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		body = &streamLimit{body: body, left: p.cfg.MaxResponseBytes}
 	}
 	result, end, streamErr, clientWriteFailed := p.forwardStream(reqCtx, w, body, reply.stream, deadline, &reply.stats, adapter, !standard)
-	p.logStream(plan.model.Name, reply.route, &reply.stats, streamResult(reqCtx, end, streamErr, clientWriteFailed))
 	outcome := end.outcome()
 	outcome.sourceReached = true
 	switch {
+	case result.terminalDelivered:
+		// 客户端收到终止事件就可以关流。此后的断开不改变已交付的结果，
+		// 也不影响备用来源接手同一条讨论的后续请求。
+		streamErr, clientWriteFailed = nil, false
 	case r.Context().Err() != nil || clientWriteFailed:
 		outcome = healthOutcome{reason: "客户端已取消请求"}
 		result.clientCanceled = true
@@ -642,6 +645,7 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 			slog.String("upstream_model", reply.route.UpstreamModel),
 			slog.Int64("limit_bytes", p.cfg.MaxResponseBytes))
 	}
+	p.logStream(plan.model.Name, reply.route, &reply.stats, streamResult(reqCtx, end, streamErr, clientWriteFailed))
 	result.outputLimited = end == responseOutputLimit
 	p.finishAttempt(&plan, reply.attempt, result, reply.status, outcome)
 }
@@ -1990,22 +1994,16 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 		// 读端可能已经收到正文，写端却只交付了开场事件或部分工具参数。
 		// 没有实际用量时，只有首个有效输出写回成功后才按估算结算。
 		result.unbilled = !deliveredOutput && result.usage.Total() <= 0
-		if clientWriteFailed {
-			return
-		}
-		shutdown := errors.Is(context.Cause(ctx), errStreamShutdown)
 		if end != responseInterrupted {
-			if end == responseCompleted && !errors.Is(streamErr, io.EOF) && !shutdown {
-				end = responseInterrupted
-			}
-			result.success = end == responseCompleted
+			result.terminalDelivered = deliveredOutput
+			result.success = deliveredOutput && end == responseCompleted
 			return
 		}
-		if errors.Is(streamErr, errResponseTooLarge) {
+		if clientWriteFailed || errors.Is(streamErr, errResponseTooLarge) {
 			return
 		}
 		switch {
-		case shutdown:
+		case errors.Is(context.Cause(ctx), errStreamShutdown):
 			_ = writeLines(delivered.failure("server_shutdown", "Server shutting down before response completed"))
 		case ctx.Err() == nil && streamErr != nil:
 			_ = writeLines(delivered.failure("upstream_disconnected", "Upstream disconnected before response completed"))
@@ -2118,7 +2116,8 @@ func parseStreamData(data []byte, progress *streamProgress) (responseCompletion,
 	var event struct {
 		Sequence int64 `json:"sequence_number"`
 		usageEnvelope
-		Type     string `json:"type"`
+		Error    json.RawMessage `json:"error"`
+		Type     string          `json:"type"`
 		Response struct {
 			ID string `json:"id"`
 			usageEnvelope
@@ -2138,12 +2137,15 @@ func parseStreamData(data []byte, progress *streamProgress) (responseCompletion,
 	if amount.Total() <= 0 {
 		amount = event.usage(KindChat)
 	}
+	if len(event.Error) > 0 && !bytes.Equal(event.Error, []byte("null")) {
+		return responseFailed, amount
+	}
 	switch event.Type {
 	case "response.completed":
 		return responseCompleted, amount
 	case "response.incomplete":
 		return responseEnd("incomplete", event.Response.IncompleteDetails), amount
-	case "response.failed":
+	case "response.failed", "response.error", "error":
 		return responseFailed, amount
 	}
 	return responseInterrupted, amount

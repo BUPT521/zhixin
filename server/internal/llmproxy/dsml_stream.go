@@ -55,7 +55,8 @@ func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]b
 	done := bytes.Equal(data, []byte("[DONE]"))
 	obj, _ := decodeDSMLJSON(string(data)).(dsmlObject)
 	kind, _ := obj["type"].(string)
-	if !done && kind == "" {
+	failed := kind == "response.failed" || kind == "error" || kind == "response.error" || obj["error"] != nil
+	if !done && kind == "" && !failed {
 		return [][]byte{block}, runes, nil
 	}
 	key := [2]int{dsmlIndex(obj["output_index"]), dsmlIndex(obj["content_index"])}
@@ -94,7 +95,7 @@ func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]b
 			runes += utf8.RuneCountInString(tail)
 		}
 	}
-	terminal := done || kind == "response.completed" || kind == "response.failed" || kind == "response.incomplete"
+	terminal := done || kind == "response.completed" || failed || kind == "response.incomplete"
 	if terminal || kind == "response.output_item.done" {
 		var keys [][2]int
 		for k := range a.parts {
@@ -163,7 +164,7 @@ func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]b
 	if terminal {
 		a.finished = true
 		response, _ := obj["response"].(dsmlObject)
-		completed := done || kind == "response.completed"
+		completed := !failed && (done || kind == "response.completed")
 		changed = a.cleanResponse(response, completed)
 		if completed && !a.native {
 			for i, call := range a.calls {
