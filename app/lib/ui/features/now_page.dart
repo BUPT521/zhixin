@@ -635,7 +635,7 @@ class _NowPageState extends State<NowPage>
           key: const ValueKey('now-start-photo'),
           icon: FLucideIcons.camera,
           title: '拍一道题',
-          subtitle: '框出题目，收入题库',
+          subtitle: '拍照提问，可直接发图',
           onPressed: _opening
               ? null
               : () =>

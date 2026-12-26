@@ -52,7 +52,7 @@ void main() {
     useFakeSecureStorage();
   });
 
-  testWidgets('发送成功后立即退出讨论，取图临时副本仍会被删除', (tester) async {
+  testWidgets('图片无需补字即可发送，发送成功后立即退出讨论仍删除取图临时副本', (tester) async {
     final ai = _BlockingAi();
     await openApp(tester, ai: ai, size: const Size(390, 1000));
 
@@ -80,8 +80,8 @@ void main() {
     await waitFor(tester, find.bySemanticsLabel('发送'));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(EditableText).first, '看图');
-    await tester.pumpAndSettle();
+    expect(find.text('可直接发图，也可补充说明'), findsOneWidget);
+    expect(ai.entered.isCompleted, isFalse);
     await tester.tap(find.bySemanticsLabel('发送'));
     await tester.pump();
 
@@ -96,6 +96,12 @@ void main() {
     }
     expect(ai.entered.isCompleted, isTrue, reason: '问题应当先写进记录再请求回答');
     expect(await tester.runAsync(tempFile.exists), isTrue);
+    final message = await tester.runAsync(() async {
+      final record = (await scope!.chat.discussion.records()).single;
+      return (await scope!.testing.conversations.messages(record.id)).single;
+    });
+    expect(message!.content, isEmpty);
+    expect(message.imageHashes, hasLength(1));
 
     // 发送成功之后马上退出页面，清理不能依赖页面是否还挂着。
     navigator.pop();

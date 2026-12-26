@@ -39,15 +39,16 @@ Future<XFile?> pickCaptureImage(ImageSource source) {
   );
 }
 
-/// 取图之后先框一道题，再交给保存流程；取消框选等于放弃这张图。
+/// 题图默认框出一道题，作答默认保留整页。取消框选等于放弃这张图。
 ///
 /// 取图尺寸放到 2048 是因为框选之后只留一小块，留出余量才不至于把小题目
 /// 裁成模糊的图；真正写进记录的图片仍压到长边 1600 以内。
 /// 相机拍糊了可以在框选页直接重拍，回到预览再按一次快门，换下来的旧图删掉。
 Future<XFile?> pickQuestionImage(
   BuildContext context,
-  ImageSource source,
-) async {
+  ImageSource source, {
+  bool forAnswer = false,
+}) async {
   // 相机可能走应用内预览，也可能交给系统相机；设置只影响相机，相册不变。
   final systemCamera =
       source == ImageSource.camera && await _usesSystemCamera(context);
@@ -68,6 +69,7 @@ Future<XFile?> pickQuestionImage(
         sourcePath: picked.path,
         outputDir: tempDir.path,
         allowRetake: source == ImageSource.camera,
+        forAnswer: forAnswer,
       );
       if (result == null) return null;
       if (!result.retake) return XFile(result.path!);
@@ -98,13 +100,14 @@ Future<XFile?> pickCaptureWithinLimit(
   ImageSource source, {
   required int current,
   int limit = kCaptureLimit,
+  bool forAnswer = false,
 }) async {
   if (current >= limit) {
     showToast(context, '最多添加 $limit 张图片，请先移除一张');
     return null;
   }
   try {
-    return await pickQuestionImage(context, source);
+    return await pickQuestionImage(context, source, forAnswer: forAnswer);
   } catch (error) {
     if (context.mounted) showToast(context, captureErrorText(error));
     return null;

@@ -21,7 +21,7 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_toast.dart';
 
-/// 取图之后让用户框住一道题，只保存框内的区域。
+/// 题图默认框出一道题，作答照片可以直接保留整页。
 ///
 /// 系统图片选择器只提供预览，不能往里加框选；这一步放在取图之后、存图之前，
 /// 首页提问、讨论页与「贴一道题」共用同一个页面。框选交互使用
@@ -33,6 +33,7 @@ class QuestionCropPage extends StatefulWidget {
     required this.sourcePath,
     required this.outputDir,
     this.allowRetake = false,
+    this.forAnswer = false,
   });
 
   /// 系统选择器返回的原图路径。
@@ -43,6 +44,9 @@ class QuestionCropPage extends StatefulWidget {
 
   /// 是否给出重拍入口；从相册选的图片没有可重拍的相机，传 false。
   final bool allowRetake;
+
+  /// 作答过程可能写满纸面，默认保留四边，调整后才裁剪。
+  final bool forAnswer;
 
   @override
   State<QuestionCropPage> createState() => _QuestionCropPageState();
@@ -130,6 +134,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   /// 初始框选范围保留原图自然比例并内缩一小圈，避免像包默认那样强行切成
   /// 1:1 正方形或让四角拖拽柄紧贴画布边缘。
   Rect _initialCropRect(Rect viewportRect, Rect imageRect) {
+    if (widget.forAnswer) return imageRect;
     final dx = (imageRect.width * 0.06).clamp(
       0.0,
       math.min(20.0, imageRect.width * 0.15),
@@ -188,9 +193,14 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   }
 
   Future<void> _confirm() async {
-    if (_bytes == null || _saving) return;
+    final bytes = _bytes;
+    if (bytes == null || _saving) return;
     ZhixinHaptics.light();
     setState(() => _saving = true);
+    if (widget.forAnswer && !_hasAdjusted) {
+      await _saveImage(bytes);
+      return;
+    }
     _controller.crop();
   }
 
@@ -206,30 +216,37 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
     if (!_canFinishCrop()) return;
     switch (result) {
       case CropSuccess(:final croppedImage):
-        try {
-          final bytes = await _finalize(croppedImage);
-          if (bytes.isEmpty) throw const FormatException('裁剪结果为空');
-          if (!_canFinishCrop()) return;
-          await saveQuestionCrop(
-            widget.outputDir,
-            bytes,
-            deliver: (path) {
-              if (!_canFinishCrop()) return false;
-              Navigator.of(context).pop(QuestionCropResult.confirmed(path));
-              return true;
-            },
-          );
-        } catch (error) {
-          if (!mounted || !_canFinishCrop()) return;
-          setState(() => _saving = false);
-          debugPrint('题目图片裁剪失败：$error');
-          showToast(context, '裁剪失败，可以再试一次或者取消');
-        }
+        await _saveImage(croppedImage);
       case CropFailure(:final cause):
         if (!mounted) return;
         setState(() => _saving = false);
         debugPrint('题目图片裁剪失败：$cause');
         showToast(context, '裁剪失败，可以再试一次或者取消');
+    }
+  }
+
+  Future<void> _saveImage(Uint8List source) async {
+    try {
+      final bytes = await _finalize(source);
+      if (bytes.isEmpty) throw const FormatException('图片处理结果为空');
+      if (!_canFinishCrop()) return;
+      await saveQuestionCrop(
+        widget.outputDir,
+        bytes,
+        deliver: (path) {
+          if (!_canFinishCrop()) return false;
+          Navigator.of(context).pop(QuestionCropResult.confirmed(path));
+          return true;
+        },
+      );
+    } catch (error) {
+      if (!mounted || !_canFinishCrop()) return;
+      setState(() => _saving = false);
+      debugPrint('图片保存失败：$error');
+      showToast(
+        context,
+        widget.forAnswer ? '图片保存失败，可以再试一次或者取消' : '裁剪失败，可以再试一次或者取消',
+      );
     }
   }
 
@@ -252,7 +269,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
     return DetailScaffold(
       safeBottom: false,
       header: ZhixinHeader(
-        title: const Text('框选题目'),
+        title: Text(widget.forAnswer ? '框选作答' : '框选题目'),
         prefixes: [
           ZhixinHeaderAction(
             key: const ValueKey('question-crop-cancel'),
@@ -301,7 +318,9 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   }
 
   Widget _hintStrip(ZhixinTheme theme) {
-    final label = widget.allowRetake
+    final label = widget.forAnswer
+        ? '默认保留整页，拖动四角可只保留作答部分。'
+        : widget.allowRetake
         ? '拖动四角框住一道题，拍糊了可点重拍。'
         : '拖动四角框住一道题，也可拖动框内移动。';
     return Padding(

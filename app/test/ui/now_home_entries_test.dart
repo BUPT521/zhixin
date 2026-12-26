@@ -74,6 +74,7 @@ void main() {
     await openApp(tester, size: const Size(390, 1200));
 
     expect(find.text('先做一件事'), findsOneWidget);
+    expect(find.text('拍照提问，可直接发图'), findsOneWidget);
     await openCameraThenBack(tester);
     expect(tester.takeException(), isNull);
   });

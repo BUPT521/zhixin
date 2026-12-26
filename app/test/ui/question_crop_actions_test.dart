@@ -61,6 +61,7 @@ void main() {
     WidgetTester tester, {
     required String sourcePath,
     bool allowRetake = false,
+    bool forAnswer = false,
     String? outputDir,
   }) async {
     scope = await pumpAppScope(
@@ -79,6 +80,7 @@ void main() {
                           sourcePath: sourcePath,
                           outputDir: outputDir ?? workDir.path,
                           allowRetake: allowRetake,
+                          forAnswer: forAnswer,
                         ),
                       ),
                     );
@@ -94,7 +96,7 @@ void main() {
     await tester.tap(find.text('打开框选'));
     await tester.pump();
     // 页面读原图与解析要等真实异步，逐轮放行一小段。
-    await waitFor(tester, find.text('框选题目'));
+    await waitFor(tester, find.text(forAnswer ? '框选作答' : '框选题目'));
     // 原图读完之前底栏按钮是空的，先等读图落定（读失败时这里换成说明）。
     await waitForGone(tester, find.byType(PageLoading));
     // 转场走完再点按；Crop 的解析指示一直在转，不能等全局 settle。
@@ -116,7 +118,10 @@ void main() {
   }
 
   /// 走题图入口从相册取一张：取到之后自动进框选，结果交回 [pickedImage]。
-  Future<void> openGalleryPick(WidgetTester tester) async {
+  Future<void> openGalleryPick(
+    WidgetTester tester, {
+    bool forAnswer = false,
+  }) async {
     scope = await pumpAppScope(
       tester,
       size: const Size(390, 844),
@@ -125,9 +130,11 @@ void main() {
           body: Center(
             child: TextButton(
               onPressed: () async {
-                pickedImage = await pickQuestionImage(
+                pickedImage = await pickCaptureWithinLimit(
                   context,
                   ImageSource.gallery,
+                  current: 0,
+                  forAnswer: forAnswer,
                 );
                 popped = true;
               },
@@ -139,7 +146,7 @@ void main() {
     );
     await tester.tap(find.text('从相册取图'));
     await tester.pump();
-    await waitFor(tester, find.text('框选题目'));
+    await waitFor(tester, find.text(forAnswer ? '框选作答' : '框选题目'));
     await waitForGone(tester, find.byType(PageLoading));
     await tester.pump(const Duration(milliseconds: 500));
   }
@@ -170,15 +177,71 @@ void main() {
     expect(shrunk.height, 20);
   });
 
-  testWidgets('从相机进来时点重拍要求再拍一张，不带裁剪结果', (tester) async {
-    await openCrop(tester, sourcePath: writeSource(), allowRetake: true);
+  for (final forAnswer in [false, true]) {
+    testWidgets('拍摄${forAnswer ? '作答' : '题目'}时点重拍要求再拍一张，不带裁剪结果', (
+      tester,
+    ) async {
+      await openCrop(
+        tester,
+        sourcePath: writeSource(),
+        allowRetake: true,
+        forAnswer: forAnswer,
+      );
 
-    await tester.tap(find.byKey(const ValueKey('question-crop-retake')));
+      await tester.tap(find.byKey(const ValueKey('question-crop-retake')));
+      await waitPopped(tester);
+
+      expect(cropResult, isNotNull);
+      expect(cropResult!.retake, isTrue);
+      expect(cropResult!.path, isNull);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('作答从相册取图默认保留整页，和题图用相同上限也不会缩进四边', (tester) async {
+    final source = File(p.join(directory.path, 'answer.jpg'))
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 96, height: 128)));
+    messenger().setMockMethodCallHandler(
+      imagePickerChannel,
+      (call) async => source.path,
+    );
+    await openGalleryPick(tester, forAnswer: true);
+    await waitForGone(tester, find.byType(forui.FCircularProgress));
+    expect(find.textContaining('默认保留整页'), findsOneWidget);
+    expect(find.textContaining('框住一道题'), findsNothing);
+    expect(find.byKey(const ValueKey('question-crop-retake')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('question-crop-confirm')));
     await waitPopped(tester);
+    final output = img.decodeJpg(File(pickedImage!.path).readAsBytesSync())!;
+    expect((output.width, output.height), (96, 128));
+    expect(source.existsSync(), isFalse);
+    expect(tester.takeException(), isNull);
+  });
 
-    expect(cropResult, isNotNull);
-    expect(cropResult!.retake, isTrue);
-    expect(cropResult!.path, isNull);
+  testWidgets('拍作答时主动拖动四角后只保存框内内容', (tester) async {
+    await openCrop(
+      tester,
+      sourcePath: writeSource(),
+      allowRetake: true,
+      forAnswer: true,
+    );
+    await waitForGone(tester, find.byType(forui.FCircularProgress));
+    final image = tester.getRect(
+      find.descendant(
+        of: find.byKey(const ValueKey('question-crop-stage')),
+        matching: find.byType(Image),
+      ),
+    );
+    await tester.dragFrom(
+      image.topLeft + const Offset(4, 4),
+      const Offset(72, 54),
+    );
+    await tester.pump(const Duration(milliseconds: 180));
+    await tester.tap(find.byKey(const ValueKey('question-crop-confirm')));
+    await waitPopped(tester);
+    final output = img.decodeJpg(File(cropResult!.path!).readAsBytesSync())!;
+    expect(output.width, lessThan(64));
+    expect(output.height, lessThan(48));
     expect(tester.takeException(), isNull);
   });
 
