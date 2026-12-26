@@ -384,10 +384,8 @@ class DiscussionController extends ChangeNotifier {
     _notify();
   }
 
-  Set<String> sources(AppScopeState scope) => {
-    ...scope.broughtSources.identities,
-    ...attachments.documents.identities,
-  };
+  int sourceCount(AppScopeState scope) =>
+      scope.broughtSources.length + attachments.documents.length;
 
   /// 清空“已带入来源”并刷新输入区。
   void clearBroughtSources(BuildContext context) {
@@ -631,7 +629,8 @@ class DiscussionController extends ChangeNotifier {
     if (text.isEmpty && picks.isEmpty) return;
     final scope = AppScope.of(context);
     final version = scope.dataVersion.value;
-    final brought = sources(scope);
+    final brought = scope.broughtSources.identities;
+    final documents = Set<String>.unmodifiable(attachments.documents);
     ZhixinHaptics.light();
     final submittedRevision = _draft.beginSend();
     final cancel = _beginReply(retrying: false);
@@ -673,6 +672,7 @@ class DiscussionController extends ChangeNotifier {
         pageNo: _pageNo,
         tags: _conversationId == null ? _pendingTags : const [],
         broughtIdentities: brought,
+        attachedMaterialIds: documents,
         onUserMessage: handleUserMessage,
         onPartial: reply.showPartial,
         cancelToken: cancel,

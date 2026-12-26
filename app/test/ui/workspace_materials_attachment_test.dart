@@ -192,7 +192,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(importedId, isNotNull);
-    expect(toastText('已存为材料《课堂笔记》，发送后会读到它'), findsOneWidget);
+    expect(toastText('已存为材料《课堂笔记》，本次提问可查找相关页'), findsOneWidget);
     final textMaterial = await tester.runAsync(
       () => scope!.library.material.byId(importedId!),
     );

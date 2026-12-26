@@ -50,10 +50,12 @@ void main() {
   final sent = <Map<String, dynamic>>[];
   var checkedRequests = 0;
   var allowImages = true;
+  var configured = true;
   setUp(() {
     sent.clear();
     checkedRequests = 0;
     allowImages = true;
+    configured = true;
   });
   AiChatService playback(
     String response, {
@@ -84,10 +86,12 @@ void main() {
     });
     final service = AiChatService(
       store: LlmConfigStore(MemorySecretStore()),
-      configSource: () async => LlmConfig(
-        endpoint: 'https://zhixin.test/v1/llm/responses',
-        allowImages: allowImages,
-      ),
+      configSource: () async => configured
+          ? LlmConfig(
+              endpoint: 'https://zhixin.test/v1/llm/responses',
+              allowImages: allowImages,
+            )
+          : null,
       httpClient: client,
     );
     addTearDown(service.dispose);
@@ -333,13 +337,104 @@ void main() {
     expectAttachments();
   });
 
+  test('本地空间只发送本轮附件命中的第三页，追问、未发送的重试均不恢复整份文件授权', () async {
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final id = await app.materials.create(title: '选中的讲义');
+    final other = await app.materials.create(title: '未选的讲义');
+    for (final (i, text) in ['扉页原文', '目录原文', '条件概率附录原文'].indexed) {
+      await app.materials.addPage(materialId: id, pageNo: i + 1, content: text);
+    }
+    await app.materials.addPage(
+      materialId: other,
+      pageNo: 1,
+      content: '条件概率其他原文',
+    );
+    final first = await discussion.reply(
+      text: '条件概率',
+      attachedMaterialIds: {id},
+    );
+    expect(sent, hasLength(1));
+    expect(
+      jsonEncode(sent.single),
+      allOf(
+        contains('选中的讲义'),
+        contains('附录原文'),
+        isNot(contains('扉页原文')),
+        isNot(contains('目录原文')),
+        isNot(contains('其他原文')),
+      ),
+    );
+    await discussion.reply(
+      conversationId: first.userMessage.conversationId,
+      text: '条件概率',
+    );
+    expect(sent, hasLength(2));
+    expect(jsonEncode(sent.last), isNot(contains('附录原文')));
+
+    configured = false;
+    final failed = await discussion.reply(
+      text: '条件概率',
+      attachedMaterialIds: {id},
+    );
+    expect(failed.outcome.modelFailed, isTrue);
+    expect(sent, hasLength(2));
+    configured = true;
+    await discussion.reply(
+      conversationId: failed.userMessage.conversationId,
+      repeatLast: true,
+      attachedMaterialIds: {other},
+    );
+    expect(sent, hasLength(3));
+    expect(
+      jsonEncode(sent.last),
+      allOf(
+        isNot(contains('附录原文')),
+        isNot(contains('其他原文')),
+        isNot(contains('选中的讲义')),
+      ),
+    );
+  });
+
+  test('重答可以核对当时用过的页，不能恢复整份文件，删除后也不再发送旧页', () async {
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final id = await app.materials.create(title: '待核对的讲义');
+    await app.materials.addPage(materialId: id, pageNo: 1, content: '无关页原文');
+    await app.materials.addPage(
+      materialId: id,
+      pageNo: 3,
+      content: '条件概率待核对原文',
+    );
+    final first = await discussion.reply(
+      text: '条件概率',
+      attachedMaterialIds: {id},
+    );
+    final thread = first.userMessage.conversationId;
+    expect(jsonEncode(sent.single), contains('本轮附入的文件'));
+    expect(first.assistantMessage.payload?.usedPages.single.pageNo, 3);
+    await discussion.reply(conversationId: thread, repeatLast: true);
+    expect(
+      jsonEncode(sent.last),
+      allOf(
+        contains('待核对原文'),
+        isNot(contains('本轮附入的文件')),
+        isNot(contains('无关页原文')),
+      ),
+    );
+    await app.materials.delete(id);
+    await discussion.reply(conversationId: thread, repeatLast: true);
+    expect(sent, hasLength(3));
+    expect(jsonEncode(sent.last), isNot(contains('待核对原文')));
+  });
+
   test('显式带入记录、切换题目或材料后，追问与重答都不带上一次的图', () async {
     final app = await openApp();
     final discussion = app.services.chat.discussion;
     final path = await writeImage(app, picture);
     final question = await app.questions.create(stem: '另一道题');
     final material = await app.materials.create(title: '另一份材料');
-    for (final origin in ['record', 'question', 'material']) {
+    for (final origin in ['record', 'question', 'material', 'document']) {
       final first = await discussion.reply(imagePaths: [path]);
       final id = first.userMessage.conversationId;
       if (origin == 'material') {
@@ -350,6 +445,7 @@ void main() {
         text: '这一步呢？',
         questionId: origin == 'question' ? question : null,
         broughtIdentities: {if (origin == 'record') 'question/$question'},
+        attachedMaterialIds: {if (origin == 'document') material},
       );
       expectAttachments();
       await discussion.reply(conversationId: id, repeatLast: true);

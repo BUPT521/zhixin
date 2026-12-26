@@ -65,6 +65,7 @@ class BuddyContext {
     this.mode = BuddyMode.chat,
     this.material,
     this.materialPage,
+    this.attachedMaterials = const [],
     this.materialHits = const [],
     this.relatedRecords = const [],
     this.evidence = const [],
@@ -117,6 +118,9 @@ class BuddyContext {
   final BuddyMode mode;
   final Material? material;
   final MaterialPage? materialPage;
+
+  /// 本轮显式附入的文件。附上一页或命中某页不会获得同等读取范围。
+  final List<Material> attachedMaterials;
   final List<MaterialHit> materialHits;
   final List<RelatedRecord> relatedRecords;
   final List<EvidenceHit> evidence;
@@ -124,7 +128,7 @@ class BuddyContext {
   final MemorySearch? memorySearch;
   final MemoryLookup? memoryLookup;
 
-  /// 按材料与页码读取本轮已授权材料的邻页；调用方负责校验软删与标签范围。
+  /// 按页读取本轮显式附入的文件，或补读命中页的邻页；调用方复核权限与软删。
   final MaterialPageLookup? materialPageLookup;
   final MemoryRead? onMemoryRead;
   final QuestionAttemptsLookup? questionAttemptsLookup;

@@ -61,6 +61,7 @@ class ContextService {
   final Future<BuddyPersona?> Function()? personaSource;
 
   Future<BuddyContext> load(ContextRequest request) async {
+    final epoch = runtime.dataEpoch;
     final question = request.question;
     final attempt = request.attempt;
     final mode = request.mode;
@@ -128,6 +129,15 @@ class ContextService {
       if (pageNo != null) page = await materials.page(materialId, pageNo);
     }
 
+    // 文件仍保存在学习库，只有本轮主动选择的文件允许跨页检索。
+    final attachments = <Material>[];
+    if (discussion) {
+      for (final id in request.attachedMaterialIds) {
+        final file = await materials.byId(id);
+        if (file != null && !file.deleted) attachments.add(file);
+      }
+    }
+
     final trimmedQuery = query.trim();
     var materialHits = const <MaterialHit>[];
     var related = const <RelatedRecord>[];
@@ -140,6 +150,7 @@ class ContextService {
       pageNo: pageNo,
       conversationId: conversationId,
       broughtIdentities: broughtIdentities,
+      attachedMaterialIds: {for (final file in attachments) file.id},
     );
     final excludePage = materialId != null && pageNo != null
         ? (materialId, pageNo)
@@ -266,6 +277,7 @@ class ContextService {
       mode: mode,
       material: material,
       materialPage: page,
+      attachedMaterials: attachments,
       materialHits: materialHits,
       relatedRecords: related,
       evidence: evidenceHits,
@@ -274,6 +286,7 @@ class ContextService {
       sourceSearch: evidenceService == null
           ? null
           : (query, limit) async {
+              if (runtime.dataEpoch != epoch) return const [];
               final bundle = await evidenceService.forAnswer(
                 query: query,
                 scope: answerScope,
@@ -284,7 +297,7 @@ class ContextService {
                 stem: question?.storedStem,
                 excludeAttemptId: attempt?.id,
               );
-              return bundle.hits;
+              return runtime.dataEpoch == epoch ? bundle.hits : const [];
             },
       memorySearch: (query, limit) => recallService.search(
         now: runtime.policy.now,
@@ -299,16 +312,21 @@ class ContextService {
         return memory;
       },
       materialPageLookup: (lookupMaterialId, lookupPageNo) async {
-        if (lookupPageNo < 1) return null;
+        if (lookupPageNo < 1 || runtime.dataEpoch != epoch) return null;
         final targetMaterial = await materials.byId(lookupMaterialId);
-        if (targetMaterial == null) return null;
+        if (targetMaterial == null || targetMaterial.deleted) return null;
         if (lookupMaterialId != materialId &&
+            !answerScope.attachedMaterialIds.contains(lookupMaterialId) &&
             targetMaterial.goalId != null &&
             targetMaterial.goalId != goalId) {
           return null;
         }
         final targetPage = await materials.page(lookupMaterialId, lookupPageNo);
-        if (targetPage == null) return null;
+        if (targetPage == null ||
+            targetPage.deletedAt != null ||
+            runtime.dataEpoch != epoch) {
+          return null;
+        }
         return MaterialHit(
           materialId: targetMaterial.id,
           materialTitle: targetMaterial.title,
@@ -450,6 +468,7 @@ class ContextRequest {
     this.routingSessionId,
     this.query = '',
     this.broughtIdentities = const {},
+    this.attachedMaterialIds = const {},
     this.reusedPageKeys = const [],
     this.includeEarlier = true,
     this.currentTurnImageHashes = const [],
@@ -465,6 +484,7 @@ class ContextRequest {
   final String? routingSessionId;
   final String query;
   final Set<String> broughtIdentities;
+  final Set<String> attachedMaterialIds;
   final List<(String, int)> reusedPageKeys;
   final bool includeEarlier;
   final List<String> currentTurnImageHashes;

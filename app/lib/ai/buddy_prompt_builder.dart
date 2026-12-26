@@ -117,7 +117,7 @@ BuddyPrompt buildBuddyPrompt(
       )
       ..add(text['system.material_content'])
       ..add(page.content);
-  } else {
+  } else if (context.attachedMaterials.isEmpty) {
     lines.add(text['system.material_none']);
   }
 
@@ -143,6 +143,15 @@ BuddyPrompt buildBuddyPrompt(
     }
   }
 
+  for (final file in context.attachedMaterials) {
+    lines.add(
+      text.format('system.attached_material', {
+        'id': file.id,
+        'title': truncateCodePoints(file.title, 60, ellipsis: '…'),
+        'count': '${file.effectiveTotalPages}',
+      }),
+    );
+  }
   if (materialHits.isNotEmpty) {
     lines.add(text['system.material_hits']);
     for (final hit in materialHits) {

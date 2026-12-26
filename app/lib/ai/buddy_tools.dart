@@ -76,6 +76,9 @@ class BuddyTurnTools {
           readBudget: budget,
           providedSources: _providedSources,
           pageLookup: context.materialPageLookup,
+          attachedMaterialIds: {
+            for (final file in context.attachedMaterials) file.id,
+          },
           seedKeys: seedKeys,
         ),
       if (capabilities.getAttempts && context.questionAttemptsLookup != null)

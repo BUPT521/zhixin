@@ -443,6 +443,7 @@ class SearchIndexService {
         scope.goalId == null &&
         scope.questionId == null &&
         scope.conversationId == null &&
+        scope.attachedMaterialIds.isEmpty &&
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();
     }
@@ -829,6 +830,7 @@ class SearchIndexService {
         scope.goalId == null &&
         scope.questionId == null &&
         scope.conversationId == null &&
+        scope.attachedMaterialIds.isEmpty &&
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();
     }

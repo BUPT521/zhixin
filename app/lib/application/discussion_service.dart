@@ -418,18 +418,21 @@ class DiscussionService {
     String? questionId,
     String? attemptId,
     Set<String> broughtIdentities = const {},
+    Set<String> attachedMaterialIds = const {},
     void Function(ChatMessage message)? onUserMessage,
     void Function(String text)? onPartial,
     LlmCancelToken? cancelToken,
   }) {
     // 只有普通讨论能够确认追问沿用的是同一上下文。切到题目、材料或带入
     // 其他来源时，需要用户明确选择本轮要发送的图片。
+    final documents = Set<String>.unmodifiable(attachedMaterialIds);
     final allowImageFollowup =
         materialId == null &&
         pageNo == null &&
         questionId == null &&
         attemptId == null &&
-        broughtIdentities.isEmpty;
+        broughtIdentities.isEmpty &&
+        documents.isEmpty;
     if (conversationId == null) {
       if (repeatLast) throw const UserFailure('新讨论没有可以重新回答的问题');
       return _openConversation(
@@ -443,6 +446,7 @@ class DiscussionService {
         questionId: questionId,
         attemptId: attemptId,
         broughtIdentities: broughtIdentities,
+        attachedMaterialIds: documents,
         onUserMessage: onUserMessage,
         onPartial: onPartial,
         cancelToken: cancelToken,
@@ -466,6 +470,7 @@ class DiscussionService {
       questionId: questionId,
       attemptId: attemptId,
       broughtIdentities: broughtIdentities,
+      attachedMaterialIds: documents,
       onUserMessage: onUserMessage,
       onPartial: onPartial,
       cancelToken: cancelToken,
@@ -483,6 +488,7 @@ class DiscussionService {
     required String? questionId,
     required String? attemptId,
     required Set<String> broughtIdentities,
+    required Set<String> attachedMaterialIds,
     required void Function(ChatMessage message)? onUserMessage,
     required void Function(String text)? onPartial,
     required LlmCancelToken? cancelToken,
@@ -506,6 +512,7 @@ class DiscussionService {
       questionId: questionId,
       attemptId: attemptId,
       broughtIdentities: broughtIdentities,
+      attachedMaterialIds: attachedMaterialIds,
       onUserMessage: onUserMessage,
       onPartial: onPartial,
       cancelToken: cancelToken,
@@ -521,6 +528,7 @@ class DiscussionService {
     String? questionId,
     String? attemptId,
     required Set<String> broughtIdentities,
+    required Set<String> attachedMaterialIds,
     required void Function(ChatMessage message)? onUserMessage,
     required void Function(String text)? onPartial,
     required LlmCancelToken? cancelToken,
@@ -571,6 +579,7 @@ class DiscussionService {
       requestEpoch: requestEpoch,
       userMessage: userMessage,
       broughtIdentities: broughtIdentities,
+      attachedMaterialIds: attachedMaterialIds,
       onPartial: onPartial,
       cancelToken: cancelToken,
     );
@@ -644,6 +653,7 @@ class DiscussionService {
     required int requestEpoch,
     required ChatMessage userMessage,
     Set<String> broughtIdentities = const {},
+    Set<String> attachedMaterialIds = const {},
     List<(String, int)> reusedPageKeys = const [],
     LlmConfig? config,
     void Function(String text)? onPartial,
@@ -669,6 +679,7 @@ class DiscussionService {
         conversationId: conversationId,
         query: text,
         broughtIdentities: broughtIdentities,
+        attachedMaterialIds: attachedMaterialIds,
         reusedPageKeys: reusedPageKeys,
         currentTurnImageHashes: imageRefs,
       ),

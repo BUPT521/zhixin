@@ -150,6 +150,86 @@ void main() {
     expect(sources, isNot(contains('讨论中的解释')));
     expect(sources, isNot(contains('另一题')));
   });
+
+  test('无标签时整份附件可检索和核对第三页，单页只允许原页与相邻页', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    var epoch = 1;
+    final materials = MaterialRepository(db);
+    final service = ContextService(
+      tasks: TaskRepository(db),
+      attempts: AttemptRepository(db),
+      memories: MemoryRepository(db),
+      conversations: ConversationRepository(db),
+      materials: materials,
+      runtime: testRuntime(dataEpoch: () => epoch),
+      evidence: EvidenceService(repository: EvidenceRepository(db)),
+    );
+    Future<String> file(String title, String detail) async {
+      final id = await materials.create(title: title);
+      for (final (i, text) in ['绪论原文', '邻页原文', '条件概率$detail'].indexed) {
+        await materials.addPage(materialId: id, pageNo: i + 1, content: text);
+      }
+      return id;
+    }
+
+    final id = await file('选中的讲义', '附录原文');
+    final other = await file('未选的讲义', '其他文件原文');
+    final request = ContextRequest(query: '条件概率', attachedMaterialIds: {id});
+    final context = await service.load(request);
+    expect(context.materialHits.single.pageNo, 3);
+    expect(
+      buildBuddySystemPrompt(context),
+      allOf(
+        contains('附录原文'),
+        isNot(contains('绪论原文')),
+        isNot(contains('其他文件原文')),
+      ),
+    );
+
+    Future<String> search(BuddyTurnTools tools) =>
+        _read(tools, searchSourcesTool, {'query': '条件概率'});
+    Future<String> page(BuddyTurnTools tools, String fileId, int pageNo) =>
+        _read(tools, readMaterialPageTool, {
+          'material_id': fileId,
+          'page_no': pageNo,
+        });
+    final general = await service.load(
+      ContextRequest(query: '解释文末的概念', attachedMaterialIds: {id}),
+    );
+    expect(general.materialHits, isEmpty);
+    final tools = BuddyTurnTools(general);
+    expect(
+      await search(tools),
+      allOf(contains('附录原文'), isNot(contains('其他文件原文'))),
+    );
+    expect(await page(tools, id, 3), contains('附录原文'));
+    expect(await page(tools, other, 3), isNot(contains('其他文件原文')));
+
+    final single = await service.load(
+      ContextRequest(
+        query: '条件概率',
+        broughtIdentities: {EvidenceId.materialPage(id, 1).value},
+      ),
+    );
+    expect(single.attachedMaterials, isEmpty);
+    expect(single.materialHits.single.pageNo, 1);
+    final limited = BuddyTurnTools(single);
+    expect(await page(limited, id, 2), contains('邻页原文'));
+    expect(await page(limited, id, 3), isNot(contains('附录原文')));
+    expect(await search(limited), isNot(contains('附录原文')));
+
+    epoch++;
+    expect(await search(tools), isNot(contains('附录原文')));
+    expect(await page(tools, id, 3), isNot(contains('附录原文')));
+    final beforeRemoval = BuddyTurnTools(await service.load(request));
+    await materials.delete(id);
+    expect(await page(beforeRemoval, id, 3), isNot(contains('附录原文')));
+    expect(await search(beforeRemoval), isNot(contains('附录原文')));
+    final afterRemoval = await service.load(request);
+    expect(afterRemoval.attachedMaterials, isEmpty);
+    expect(afterRemoval.materialHits, isEmpty);
+  });
 }
 
 Future<String> _read(

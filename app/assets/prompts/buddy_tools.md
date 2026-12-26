@@ -12,7 +12,7 @@
 
 ## tool.read_material_page
 
-当材料摘录不足时，按 material_id 与 page_no 分段读取本轮命中的材料页正文；也可补读同一份已授权材料的相邻页（上一页或下一页）。offset 按 Unicode 字符计数。
+当材料摘录不足时，按 material_id 与 page_no 分段读取原文。用户本轮附入的整份文件可按需读取指定页，其他材料限于当前页、检索命中页及其相邻页。offset 按 Unicode 字符计数。
 
 ## tool.get_attempts
 

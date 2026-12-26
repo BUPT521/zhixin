@@ -16,6 +16,8 @@ const readMaterialPageTool = 'read_material_page';
 /// 也登记读取工具，模型看到补搜结果后可以继续分段读取原文。
 bool canReadMaterial(BuddyContext context) =>
     context.additionalMaterialHits.isNotEmpty ||
+    (context.attachedMaterials.isNotEmpty &&
+        context.materialPageLookup != null) ||
     (context.material != null &&
         context.materialPage != null &&
         context.materialPageLookup != null) ||
@@ -26,6 +28,7 @@ AgentTool materialPageReader(
   AgentReadBudget? readBudget,
   List<CitationSource>? providedSources,
   MaterialPageLookup? pageLookup,
+  Set<String> attachedMaterialIds = const {},
   Set<(String, int)>? seedKeys,
 }) {
   final reader = _MaterialReader(
@@ -33,6 +36,7 @@ AgentTool materialPageReader(
     readBudget ?? AgentReadBudget(),
     providedSources: providedSources,
     pageLookup: pageLookup,
+    attachedMaterialIds: attachedMaterialIds,
     seedKeys: seedKeys ?? pages.keys.toSet(),
   );
   return QueryTool(
@@ -71,6 +75,7 @@ class _MaterialReader {
     this.budget, {
     this.providedSources,
     this.pageLookup,
+    required this.attachedMaterialIds,
     required this._seedKeys,
   }) : _pages = pages;
 
@@ -79,6 +84,7 @@ class _MaterialReader {
 
   /// 本轮初始授权或经补搜命中的页；邻页补读只围绕这些页展开，避免链式翻遍整本书。
   final Set<(String, int)> _seedKeys;
+  final Set<String> attachedMaterialIds;
   final AgentReadBudget budget;
   final List<CitationSource>? providedSources;
   final MaterialPageLookup? pageLookup;
@@ -110,11 +116,12 @@ class _MaterialReader {
   ) async {
     final key = (materialId, pageNo);
     var hit = _pages[key];
-    if (hit == null &&
-        pageLookup != null &&
-        pageNo >= 1 &&
-        _isAdjacentAuthorized(materialId, pageNo)) {
-      hit = await pageLookup!(materialId, pageNo);
+    // 整份文件只在本轮显式带入时按页开放。每次重新读取，不能在用户删除
+    // 文件或切换空间后继续返回首轮或补搜时留下的旧正文。
+    if (attachedMaterialIds.contains(materialId) ||
+        (hit == null && _isAdjacentAuthorized(materialId, pageNo))) {
+      hit = pageNo < 1 ? null : await pageLookup?.call(materialId, pageNo);
+      if (hit != null && hit.pageKey != key) hit = null;
       if (hit != null) {
         _pages[key] = hit;
       }

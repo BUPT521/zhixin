@@ -168,6 +168,10 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 本次材料：（没有带入）
 
+## system.attached_material
+
+本轮附入的文件《{{title}}》（material_id={{id}}，共 {{count}} 页）可按需检索和按页读取。文件名不能作为正文依据。
+
 ## system.material_hits
 
 检索到的其他材料页（引用时 material_id 用这里的编号）：

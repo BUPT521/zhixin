@@ -61,6 +61,7 @@ class EvidenceScope {
     this.pageNo,
     this.conversationId,
     this.broughtIdentities = const {},
+    this.attachedMaterialIds = const {},
   });
 
   /// 用户在记录页主动查找：默认本机全部记录。
@@ -72,6 +73,7 @@ class EvidenceScope {
       materialId = null,
       pageNo = null,
       conversationId = null,
+      attachedMaterialIds = const {},
       broughtIdentities = const {};
 
   /// 用户主动查找时选定一个标签。
@@ -83,6 +85,7 @@ class EvidenceScope {
       materialId = null,
       pageNo = null,
       conversationId = null,
+      attachedMaterialIds = const {},
       broughtIdentities = const {};
 
   /// 用户主动查找时选定一份材料。
@@ -94,6 +97,7 @@ class EvidenceScope {
       materialId = id,
       pageNo = null,
       conversationId = null,
+      attachedMaterialIds = const {},
       broughtIdentities = const {};
 
   /// 回答前检索：按当前题目、材料与标签限制候选。
@@ -108,6 +112,7 @@ class EvidenceScope {
     this.pageNo,
     this.conversationId,
     this.broughtIdentities = const {},
+    this.attachedMaterialIds = const {},
   }) : origin = EvidenceOrigin.answer,
        kind = EvidenceScopeKind.all;
 
@@ -128,6 +133,9 @@ class EvidenceScope {
   /// 本轮由用户从查找结果带入的来源标识，例如 `attempt/<主键>`；没有带入时为空。
   /// 它只对这一次回答有效，由调用方逐轮传入，不写进讨论或记录。
   final Set<String> broughtIdentities;
+
+  /// 仅本次在讨论输入区附入的整份文件。单独选中的材料页不能授予整份文件的范围。
+  final Set<String> attachedMaterialIds;
 
   bool get isUserSearch => origin == EvidenceOrigin.user;
   bool get isAnswerContext => origin == EvidenceOrigin.answer;

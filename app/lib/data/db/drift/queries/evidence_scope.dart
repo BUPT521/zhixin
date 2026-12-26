@@ -92,6 +92,9 @@ class EvidenceScopeRule {
         return filter == null ? active : active & filter;
       case EvidenceOrigin.answer:
         final clauses = <Expression<bool>>[];
+        if (scope.attachedMaterialIds.isNotEmpty) {
+          clauses.add(m.id.isIn(scope.attachedMaterialIds));
+        }
         for (final identity in scope.broughtIdentities) {
           // 43 起带入的材料页标识是 `material_page/<页主键>`，直接按页主键比较。
           final pageId = EvidenceId.tryParse(identity)?.pageId;
