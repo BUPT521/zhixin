@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -144,6 +145,15 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, params api.PostV2
 	})
 }
 
+// 客户端按时间文本匹配本轮回显，整秒和末尾零也要保留三位毫秒（01 D7）。
+// 已有更细精度的时间只换算到 UTC，不丢弃用于 LWW 比较的有效位。
+func syncRowTime(t time.Time) string {
+	if t.Nanosecond()%int(time.Millisecond) != 0 {
+		return t.UTC().Format(time.RFC3339Nano)
+	}
+	return t.UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
 func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2SyncPullParams) {
 	p := auth.MustPrincipal(r.Context())
 	version := params.XSchemaVersion
@@ -177,31 +187,42 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 		}
 		h.recordDevice(r.Context(), p.UserID, deviceID, recordSeq, page.Generation, version)
 	}
-	rows := make([]api.SyncRow, len(page.Rows))
+	// 只覆盖生成类型中 time.Time 的默认编码，保留整页一次性写入和传输计量。
+	type pullRow struct {
+		api.SyncRow
+		UpdatedAt string `json:"updated_at"`
+		DeletedAt string `json:"deleted_at,omitempty"`
+	}
+	rows := make([]pullRow, len(page.Rows))
 	for i, row := range page.Rows {
-		out := api.SyncRow{
-			TableName: row.TableName,
-			RowId:     row.RowID,
-			ServerSeq: row.ServerSeq,
-			UpdatedAt: row.UpdatedAt,
+		out := pullRow{
+			SyncRow: api.SyncRow{
+				TableName: row.TableName,
+				RowId:     row.RowID,
+				ServerSeq: row.ServerSeq,
+			},
+			UpdatedAt: syncRowTime(row.UpdatedAt),
 		}
 		if row.DeletedAt != nil {
-			d := *row.DeletedAt
-			out.DeletedAt = &d
+			out.DeletedAt = syncRowTime(*row.DeletedAt)
 		}
 		if row.Payload != nil {
-			payload := row.Payload
-			out.Payload = &payload
+			out.Payload = &page.Rows[i].Payload
 		}
 		rows[i] = out
 	}
 	h.metrics.AddSyncRows("pull", len(page.Rows))
-	httpx.WriteJSON(w, http.StatusOK, api.SyncPullPage{
-		Head:          page.Head,
-		Generation:    page.Generation,
-		ResetRequired: page.ResetRequired,
-		HasMore:       page.HasMore,
-		Rows:          rows,
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		api.SyncPullPage
+		Rows []pullRow `json:"rows"`
+	}{
+		SyncPullPage: api.SyncPullPage{
+			Head:          page.Head,
+			Generation:    page.Generation,
+			ResetRequired: page.ResetRequired,
+			HasMore:       page.HasMore,
+		},
+		Rows: rows,
 	})
 }
 
