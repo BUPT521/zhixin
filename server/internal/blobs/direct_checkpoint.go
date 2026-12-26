@@ -37,10 +37,14 @@ func (m *UploadManager) saveDirect(s *uploadSession) error {
 	return writeCheckpoint(filepath.Join(m.dir, "direct-"+s.id+".json"), directCheckpoint{s.id, s.userID, s.sha256, s.multipartID, s.size, s.partSize, s.offset, s.expiresAt, s.deadline})
 }
 
-func (m *UploadManager) forgetDirect(s *uploadSession) {
+func (m *UploadManager) forgetDirect(s *uploadSession) error {
 	if m.dir != "" {
-		_ = os.Remove(filepath.Join(m.dir, "direct-"+s.id+".json"))
+		if err := m.removeFile(filepath.Join(m.dir, "direct-"+s.id+".json")); err != nil && !os.IsNotExist(err) {
+			m.log.Warn("could not remove direct upload checkpoint; will retry")
+			return ErrUploadBusy
+		}
 	}
+	return nil
 }
 
 func (m *UploadManager) restoreDirect(entries []os.DirEntry) error {

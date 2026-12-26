@@ -144,15 +144,18 @@ func (m *UploadManager) fallback(s *uploadSession) error {
 	if s.charged {
 		s.prepaid = s.size
 	}
-	if err = m.save(s); err != nil {
+	if err = m.save(s); err == nil {
+		err = m.removeDirect(s)
+	}
+	if err != nil {
 		s.offset = oldOffset
 		s.file = nil
 		s.prepaid = 0
 		_ = f.Close()
 		_ = os.Remove(f.Name())
+		_ = os.Remove(f.Name() + ".json")
 		return err
 	}
-	m.removeDirect(s)
 	s.direct = false
 	s.partSize = 0
 	s.multipartID = ""

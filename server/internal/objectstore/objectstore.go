@@ -96,6 +96,9 @@ func AttachmentPrefix(userID string) string {
 	return AttachmentObjectPrefix + userID + "/"
 }
 
+// UserUploadStagingPrefix 是一个账号的直传暂存目录，与正式附件目录分开清理。
+func UserUploadStagingPrefix(userID string) string { return UploadStagingPrefix + userID + "/" }
+
 // QuarantineKey 返回遗留对象移入隔离区之后的对象键：quarantine/<日期>/<原键>。
 func QuarantineKey(date, key string) string {
 	return QuarantinePrefix + date + "/" + strings.TrimPrefix(key, "/")

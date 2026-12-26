@@ -224,11 +224,10 @@ func (m *UploadManager) start(ctx context.Context, userID, sha string, size int6
 			}
 			return false, info, nil
 		}
-		m.removeSessionLocked(session)
-		stuck := session.file != nil
+		err = m.removeSessionLocked(session)
 		session.mu.Unlock()
-		if stuck {
-			return false, UploadInfo{}, ErrUploadBusy
+		if err != nil {
+			return false, UploadInfo{}, err
 		}
 	}
 	return false, UploadInfo{}, ErrUploadBusy
@@ -514,25 +513,33 @@ func (m *UploadManager) Delete(userID, id string) error {
 	if s.closed {
 		return ErrUploadNotFound
 	}
-	m.removeSessionLocked(s)
-	return nil
+	return m.removeSessionLocked(s)
 }
 
 // PurgeUser removes every staged upload owned by userID.
-func (m *UploadManager) PurgeUser(userID string) {
+func (m *UploadManager) PurgeUser(userID string) error {
+	return m.purgeUser(userID, false)
+}
+
+// 清空备份只撤销有结构版本的会话。附件的直传、中转和降级续传均不带版本。
+func (m *UploadManager) purgeUser(userID string, backupsOnly bool) error {
 	m.mu.Lock()
 	var targets []*uploadSession
 	for _, s := range m.sessions {
-		if s.userID == userID {
+		if s.userID == userID && (!backupsOnly || s.schema != 0) {
 			targets = append(targets, s)
 		}
 	}
 	m.mu.Unlock()
+	var err error
 	for _, s := range targets {
 		s.mu.Lock()
-		m.removeSessionLocked(s)
+		if removeErr := m.removeSessionLocked(s); removeErr != nil {
+			err = removeErr
+		}
 		s.mu.Unlock()
 	}
+	return err
 }
 
 // CloseAll removes every active staged file on shutdown.
@@ -570,40 +577,48 @@ func (m *UploadManager) SweepLoop(ctx context.Context) {
 	}
 }
 
-func (m *UploadManager) removeSessionLocked(s *uploadSession) {
+func (m *UploadManager) removeSessionLocked(s *uploadSession) error {
 	if s.direct {
 		if s.closed {
-			return
+			return nil
+		}
+		if s.charged || s.multipartID != "" {
+			if err := m.removeDirect(s); err != nil {
+				// 保留过期会话供下一轮清理重试，客户端不能继续上传。
+				s.expiresAt = time.Time{}
+				return err
+			}
 		}
 		s.closed = true
 		m.mu.Lock()
 		delete(m.sessions, s.id)
 		m.mu.Unlock()
-		if s.charged || s.multipartID != "" {
-			m.removeDirect(s)
-		}
-		return
+		return nil
 	}
 	if s.file == nil {
-		return
+		return nil
 	}
 	if !s.closed {
 		s.closed = true
 		_ = s.file.Close()
 	}
+	// 先撤销恢复记录。即使暂存文件正被占用，服务重启也不能恢复已取消的会话。
+	if m.dir != "" {
+		if err := os.Remove(s.file.Name() + ".json"); err != nil && !errors.Is(err, os.ErrNotExist) {
+			m.log.Warn("could not remove upload checkpoint")
+		}
+	}
 	if err := m.removeFile(s.file.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		// Keep the slot and the byte reservation until cleanup succeeds.
 		m.log.Warn("could not remove staged upload; will retry")
-		return
-	}
-	if m.dir != "" {
-		_ = os.Remove(s.file.Name() + ".json")
+		return ErrUploadBusy
 	}
 	s.file = nil
 	m.mu.Lock()
 	delete(m.sessions, s.id)
 	m.mu.Unlock()
 	m.tempBudget.Release(s.offset)
+	return nil
 }
 
 func (m *UploadManager) sweep() {
