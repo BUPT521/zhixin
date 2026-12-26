@@ -20,12 +20,11 @@ class ReleaseVersion implements Comparable<ReleaseVersion> {
   static ReleaseVersion? tryParse(String name, int build) {
     final match = _namePattern.firstMatch(name.trim());
     if (match == null) return null;
-    return ReleaseVersion(
-      int.parse(match.group(1)!),
-      int.parse(match.group(2)!),
-      int.parse(match.group(3)!),
-      build,
-    );
+    final major = int.tryParse(match.group(1)!);
+    final minor = int.tryParse(match.group(2)!);
+    final patch = int.tryParse(match.group(3)!);
+    if (major == null || minor == null || patch == null) return null;
+    return ReleaseVersion(major, minor, patch, build);
   }
 
   /// 解析应用自身的版本串，例如 `0.1.1-dev+2`：`+` 之后是构建号。

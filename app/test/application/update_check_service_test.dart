@@ -236,6 +236,22 @@ void main() {
     expect(result.release?.version, '0.3.0');
   });
 
+  test('版本号数字超出整数范围时仍检查有效记录，最低版本异常只写诊断', () async {
+    final huge = '9' * 30;
+    final diagnostics = <String>[];
+    final result = await service(
+      releases: () => [
+        release(version: '$huge.0.0'),
+        release(version: '0.3.0', minVersion: '0.$huge.0'),
+      ],
+      diagnostics: diagnostics,
+    ).check();
+    expect(result.status, UpdateCheckStatus.updateAvailable);
+    expect(result.release?.version, '0.3.0');
+    expect(result.belowMinimum, isFalse);
+    expect(diagnostics, ['update_check']);
+  });
+
   test('未同意用户须知时返回 consentRequired，不读清单也不写诊断', () async {
     var fetches = 0;
     final diagnostics = <String>[];
