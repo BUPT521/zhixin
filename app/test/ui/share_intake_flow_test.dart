@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -29,6 +30,7 @@ import 'workspace_support.dart';
 void main() {
   registerWorkspaceTests();
   Map<String, Object?>? initialShare;
+  late Future<bool> Function() canPresentDrag;
 
   setUpAll(() async {
     // 分享确认后由 PdfImport 在端侧调用 PDFium 逐页读取文字层；普通启动入口的
@@ -39,11 +41,13 @@ void main() {
 
   setUp(() async {
     initialShare = null;
+    canPresentDrag = () async => false;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       const MethodChannel(ShareIntakeChannel.channelName),
       (call) async {
+        if (call.method == 'canPresentDrag') return canPresentDrag();
         if (call.method == 'takeInitialShare') {
           final current = initialShare;
           initialShare = null;
@@ -564,6 +568,95 @@ void main() {
     );
   });
 
+  testWidgets('可见分屏失焦时依次确认拖拽，普通分享等到恢复焦点', (tester) async {
+    await pumpShell(tester);
+    await setLifecycle(tester, [AppLifecycleState.inactive]);
+    canPresentDrag = () async => true;
+
+    Future<void> send(String source, String text) async {
+      await tester.runAsync(
+        () => emitChannelCall('onShare', {
+          'deliveryId': text,
+          'source': source,
+          'text': text,
+        }),
+      );
+    }
+
+    await send('share', '待恢复的分享');
+    await send('drag', '第一段拖拽');
+    await send('drag', '第二段拖拽');
+    await send('drag', '第一段拖拽');
+    for (final text in ['第一段拖拽', '第二段拖拽']) {
+      await tester.pumpAndSettle();
+      expect(find.text(text).hitTestable(), findsWidgets);
+      expect(find.text('分享到知新'), findsOneWidget);
+      expect(find.text('待恢复的分享'), findsNothing);
+      await tester.binding.handlePopRoute();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('分享到知新'), findsNothing);
+    await setLifecycle(tester, [AppLifecycleState.resumed]);
+    await waitFor(tester, find.text('待恢复的分享'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('分享到知新'), findsNothing);
+    expect(
+      await tester.runAsync(() => scope!.library.material.list()),
+      isEmpty,
+    );
+  });
+
+  testWidgets('锁屏或窗口不可见时拖拽仍需等待前台', (tester) async {
+    await pumpShell(tester);
+    await setLifecycle(tester, [AppLifecycleState.inactive]);
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'locked',
+        'source': 'drag',
+        'text': '等待解锁',
+      }),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('分享到知新'), findsNothing);
+    await setLifecycle(tester, [AppLifecycleState.resumed]);
+    await waitFor(tester, find.text('等待解锁'));
+  });
+
+  testWidgets('分屏可见性查询期间进入后台，过期的查询结果不能打开确认页', (tester) async {
+    await pumpShell(tester);
+    await setLifecycle(tester, [AppLifecycleState.inactive]);
+    final visibility = Completer<bool>();
+    var checking = false;
+    canPresentDrag = () {
+      checking = true;
+      return visibility.future;
+    };
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'deliveryId': 'background',
+        'source': 'drag',
+        'text': '后台拖拽',
+      }),
+    );
+    await tester.pump();
+    expect(checking, isTrue);
+    await setLifecycle(tester, [
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
+    visibility.complete(true);
+    await tester.pump();
+    final shell = tester.element(find.byType(HomeShell, skipOffstage: false));
+    expect(ModalRoute.of(shell)?.isCurrent, isTrue);
+    await setLifecycle(tester, [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
+    await waitFor(tester, find.text('后台拖拽'));
+  });
+
   testWidgets('确认面板打开时连续分享，取消后仍能依次确认其余内容', (tester) async {
     await pumpShell(tester);
     await waitFor(tester, find.byType(HomeShell));
@@ -716,10 +809,12 @@ void main() {
     expect(pdfFile.existsSync(), isFalse);
   });
 
-  testWidgets('取消 PDF 导入不写材料并清理分享缓存', (tester) async {
+  testWidgets('分屏失焦时取消 PDF 拖拽导入不写材料并清理分享缓存', (tester) async {
     final pdfFile = copyPdfFixture('dropped-cancel.pdf');
     await pumpShell(tester);
     await waitFor(tester, find.byType(HomeShell));
+    canPresentDrag = () async => true;
+    await setLifecycle(tester, [AppLifecycleState.inactive]);
 
     await tester.runAsync(
       () => emitChannelCall('onShare', {
@@ -735,12 +830,48 @@ void main() {
     await waitFor(tester, find.text('导入 PDF 材料'));
     await tester.tap(find.text('取消'));
     await settle(tester);
+    await setLifecycle(tester, [AppLifecycleState.resumed]);
 
     expect(pdfFile.existsSync(), isFalse);
     final materials = await tester.runAsync(
       () => scope!.library.material.list(),
     );
     expect(materials, isEmpty);
+  });
+
+  testWidgets('分屏读取 PDF 期间锁屏，解锁回到前台后才确认', (tester) async {
+    final pdfFile = copyPdfFixture('dropped-lock.pdf');
+    await pumpShell(tester);
+    await setLifecycle(tester, [AppLifecycleState.inactive]);
+    var visible = true;
+    var checkedAfterRead = false;
+    canPresentDrag = () async {
+      if (visible) {
+        visible = false;
+        return true;
+      }
+      checkedAfterRead = true;
+      return false;
+    };
+    await tester.runAsync(
+      () => emitChannelCall('onShare', {
+        'source': 'drag',
+        'deliveryId': 'pdf-lock',
+        'file': {'path': pdfFile.path, 'name': '待确认.pdf'},
+      }),
+    );
+    await settle(tester);
+    expect(find.text('导入 PDF 材料'), findsNothing);
+    expect(checkedAfterRead, isTrue);
+    await setLifecycle(tester, [AppLifecycleState.resumed]);
+    await waitFor(tester, find.text('导入 PDF 材料'));
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    expect(pdfFile.existsSync(), isFalse);
+    expect(
+      await tester.runAsync(() => scope!.library.material.list()),
+      isEmpty,
+    );
   });
 
   testWidgets('重复投递同一份 PDF 只导入一次', (tester) async {

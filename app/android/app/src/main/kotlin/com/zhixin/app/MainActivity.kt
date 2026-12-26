@@ -1,5 +1,6 @@
 package com.zhixin.app
 
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -303,6 +305,10 @@ class MainActivity : FlutterFragmentActivity() {
         shareChannel =
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL).apply {
                 setMethodCallHandler { call, result ->
+                    if (call.method == "canPresentDrag") {
+                        result.success(canPresentDrag())
+                        return@setMethodCallHandler
+                    }
                     if (call.method != "takeInitialShare") {
                         result.notImplemented()
                         return@setMethodCallHandler
@@ -320,6 +326,15 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
             }
+    }
+
+    // 拖拽来源窗口仍持有焦点。文件复制完成时，接收窗口可能已经隐藏或锁屏。
+    private fun canPresentDrag(): Boolean {
+        val target = dragListenerTarget ?: return false
+        return isInMultiWindowMode && !isFinishing && !isDestroyed &&
+            target.isShown && target.windowVisibility == View.VISIBLE &&
+            getSystemService(PowerManager::class.java)?.isInteractive == true &&
+            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
     }
 
     private fun attachDragListenerIfNeeded() {

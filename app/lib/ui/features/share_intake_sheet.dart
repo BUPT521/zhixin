@@ -68,8 +68,9 @@ Future<void> _deleteTempFile(String path) async {
 /// 与分享正文。返回值为是否真正发起了讨论带入或材料导入，供调用方防止重复投递。
 Future<bool> handleIncomingShare(
   BuildContext context,
-  SharePayload payload,
-) async {
+  SharePayload payload, {
+  Future<void> Function()? beforeFileReview,
+}) async {
   if (payload.isEmpty || !context.mounted) return false;
   final scope = AppScope.of(context);
 
@@ -82,15 +83,23 @@ Future<bool> handleIncomingShare(
   }
 
   if (payload.file case final doc?) {
-    if (isPptxFile(doc.name)) return _handlePptxShare(context, scope, doc);
+    if (isPptxFile(doc.name)) {
+      return _handlePptxShare(context, scope, doc, beforeFileReview);
+    }
     if (isDocxFile(doc.name)) {
-      return _handleDocxShare(context, scope, doc);
+      return _handleDocxShare(context, scope, doc, beforeFileReview);
     }
     if (_isPdfDocument(doc)) {
-      return _handlePdfShare(context, scope, doc);
+      return _handlePdfShare(context, scope, doc, beforeFileReview);
     }
     if (isTextFile(doc.name)) {
-      return _handleTextFileShare(context, scope, payload, doc);
+      return _handleTextFileShare(
+        context,
+        scope,
+        payload,
+        doc,
+        beforeFileReview,
+      );
     }
     await cleanupSharePayloadFiles(payload);
     if (context.mounted) {
@@ -140,6 +149,7 @@ Future<bool> _handlePptxShare(
   BuildContext context,
   AppScopeState scope,
   ShareDocument doc,
+  Future<void> Function()? beforeReview,
 ) async {
   final service = scope.library.material;
   final epoch = service.dataEpoch;
@@ -150,6 +160,7 @@ Future<bool> _handlePptxShare(
     );
     if (!context.mounted) return false;
     final goals = await scope.study.plan.goals();
+    await beforeReview?.call();
     if (!context.mounted) return false;
     final choice = await showGoalChoice(
       context,
@@ -193,6 +204,7 @@ Future<bool> _handleDocxShare(
   BuildContext context,
   AppScopeState scope,
   ShareDocument doc,
+  Future<void> Function()? beforeReview,
 ) async {
   final materialService = scope.library.material;
   final expectedEpoch = materialService.dataEpoch;
@@ -208,6 +220,7 @@ Future<bool> _handleDocxShare(
     await _deleteTempFile(doc.path);
     if (!context.mounted) return false;
     final goals = await loadMaterialGoalChoices(context);
+    await beforeReview?.call();
     if (goals == null || !context.mounted) return false;
     final selection = await showDocxReview(
       context,
@@ -247,6 +260,7 @@ Future<bool> _handleTextFileShare(
   AppScopeState scope,
   SharePayload payload,
   ShareDocument doc,
+  Future<void> Function()? beforeReview,
 ) async {
   final expectedEpoch = scope.library.material.dataEpoch;
   final TextImport textDocument;
@@ -279,6 +293,7 @@ Future<bool> _handleTextFileShare(
   }
   if (!context.mounted) return false;
   final goals = await loadMaterialGoalChoices(context);
+  await beforeReview?.call();
   if (goals == null || !context.mounted) return false;
   final outcome = await showTaskPage<_ShareIntakeOutcome>(
     context: context,
@@ -329,6 +344,7 @@ Future<bool> _handlePdfShare(
   BuildContext context,
   AppScopeState scope,
   ShareDocument doc,
+  Future<void> Function()? beforeReview,
 ) async {
   final materialService = scope.library.material;
   final expectedEpoch = materialService.dataEpoch;
@@ -362,6 +378,7 @@ Future<bool> _handlePdfShare(
 
     if (!context.mounted) return false;
     final goals = await loadMaterialGoalChoices(context);
+    await beforeReview?.call();
     if (goals == null || !context.mounted) return false;
     final selection = await showZhixinDialog<({String title, String? goalId})>(
       context: context,

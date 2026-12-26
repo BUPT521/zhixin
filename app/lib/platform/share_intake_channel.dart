@@ -171,6 +171,17 @@ class ShareIntakeChannel {
     }
   }
 
+  /// 失焦时仅允许可见、未锁屏的多窗口接收拖拽。无法确认时等待恢复前台。
+  Future<bool> canPresentDrag() async {
+    try {
+      return await _channel.invokeMethod<bool>('canPresentDrag') == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   void dispose() {
     if (_listening) {
       _channel.setMethodCallHandler(null);

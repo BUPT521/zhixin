@@ -88,10 +88,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   /// 系统分享与分屏拖拽通道：读取冷启动分享并在运行期接收新分享与拖拽，弹窗不重叠。
   late final _shareChannel = ShareIntakeChannel(onShare: _enqueueShare);
-  // 确认中的内容仍占队首，重复投递不会覆盖它或后续待确认的分享。
+  // 确认中的内容仍留在队列内去重；失焦时，拖拽可先于排队的普通分享确认。
   final _shares = <String, SharePayload>{};
   StudySurface? _surface;
-  bool _handlingShare = false;
+  String? _activeShare;
+  bool _checkingDrag = false;
+  Completer<void>? _fileReviewResume;
   String? _lastAcceptedFingerprint;
   DateTime? _lastAcceptedAt;
   OverlayEntry? _dragOverlay;
@@ -222,10 +224,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _network.setMethodCallHandler(null);
     _cloudTimer?.cancel();
     // 当前面板负责清理自己的临时文件，其余内容不能随空间切换带给下一个账号。
-    for (final payload in _shares.values.skip(_handlingShare ? 1 : 0)) {
-      unawaited(cleanupSharePayloadFiles(payload));
+    for (final entry in _shares.entries) {
+      if (entry.key != _activeShare) {
+        unawaited(cleanupSharePayloadFiles(entry.value));
+      }
     }
     _shares.clear();
+    _fileReviewResume?.complete();
     _shareChannel.dragActive.removeListener(_onDragActiveChanged);
     _removeDragOverlay();
     _surface?.dispose();
@@ -251,8 +256,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
     _watchCloud();
     _refreshCloud();
-    // 分享面板只在回到前台之后创建：在后台创建的面板不会可靠地显示在当前页
-    // 上方，看起来就像没有收到分享；返回首页时又会被发现。
+    _fileReviewResume?.complete();
+    _fileReviewResume = null;
+    // 普通分享和失焦期间未能确认窗口可见的拖拽，回到前台再处理。
     _scheduleShare();
   }
 
@@ -328,7 +334,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   void _scheduleShare() {
-    if (_handlingShare || _shares.isEmpty) return;
+    if (_activeShare != null || _shares.isEmpty) return;
     final binding = WidgetsBinding.instance;
     binding.addPostFrameCallback((_) {
       if (mounted) unawaited(_consumePendingShare());
@@ -338,12 +344,32 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _consumePendingShare() async {
-    if (_handlingShare || _shares.isEmpty) return;
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
-    final fingerprint = _shares.keys.first;
-    final payload = _shares[fingerprint]!;
-    _handlingShare = true;
+    if (_activeShare != null || _shares.isEmpty) return;
+    final binding = WidgetsBinding.instance;
+    final lifecycle = binding.lifecycleState;
+    final MapEntry<String, SharePayload> entry;
+    if (lifecycle == AppLifecycleState.inactive) {
+      // 分屏拖拽不会转移窗口焦点。等宿主核实可见性期间，前台回调可能已消费队列。
+      final drag = _shares.entries.where((e) => e.value.isDrag).firstOrNull;
+      if (drag == null || _checkingDrag) return;
+      _checkingDrag = true;
+      final visible = await _shareChannel.canPresentDrag();
+      _checkingDrag = false;
+      if (!mounted ||
+          !visible ||
+          binding.lifecycleState != AppLifecycleState.inactive ||
+          _activeShare != null ||
+          _shares[drag.key] != drag.value) {
+        return;
+      }
+      entry = drag;
+    } else {
+      if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+      entry = _shares.entries.first;
+    }
+    final fingerprint = entry.key;
+    final payload = entry.value;
+    _activeShare = fingerprint;
     try {
       final lastAt = _lastAcceptedAt;
       if (!payload.hasError &&
@@ -353,14 +379,33 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         await cleanupSharePayloadFiles(payload);
         return;
       }
-      if (await handleIncomingShare(context, payload)) {
+      if (await handleIncomingShare(
+        context,
+        payload,
+        beforeFileReview: () => _waitForFileReview(payload),
+      )) {
         _lastAcceptedFingerprint = fingerprint;
         _lastAcceptedAt = DateTime.now();
       }
     } finally {
       _shares.remove(fingerprint);
-      _handlingShare = false;
+      _activeShare = null;
       if (mounted) _scheduleShare();
+    }
+  }
+
+  // 读取文档期间可能锁屏或退到后台。保留已读取的内容，恢复前台后再确认。
+  Future<void> _waitForFileReview(SharePayload payload) async {
+    final binding = WidgetsBinding.instance;
+    while (mounted) {
+      final state = binding.lifecycleState;
+      if (state == null || state == AppLifecycleState.resumed) return;
+      if (state == AppLifecycleState.inactive && payload.isDrag) {
+        final visible = await _shareChannel.canPresentDrag();
+        if (binding.lifecycleState != state) continue;
+        if (!mounted || visible) return;
+      }
+      await (_fileReviewResume ??= Completer<void>()).future;
     }
   }
 
