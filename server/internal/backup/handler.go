@@ -140,6 +140,8 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request, id string) {
 				var valid bool
 				rng, partial, valid = httpx.ParseByteRange(header, meta.Size)
 				if partial && !valid {
+					w.Header().Set("Accept-Ranges", "bytes")
+					w.Header().Set("ETag", `"`+meta.SHA256+`"`)
 					w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", meta.Size))
 					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 					return

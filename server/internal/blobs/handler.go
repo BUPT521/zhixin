@@ -190,6 +190,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, sha string, direct
 				}
 				rng, present, valid := httpx.ParseByteRange(rangeHeader, total)
 				if present && !valid {
+					w.Header().Set("Accept-Ranges", "bytes")
+					w.Header().Set("ETag", etag)
 					w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", total))
 					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 					return

@@ -160,8 +160,26 @@ func (s *Store) Open(ctx context.Context, userID, id string) (backup.Meta, io.Re
 	if err != nil {
 		return backup.Meta{}, nil, err
 	}
-	rc, _, err := s.objects.Open(ctx, objectstore.BackupKey(userID, id))
+	rc, info, err := s.objects.Open(ctx, objectstore.BackupKey(userID, id))
+	rc, err = checkedBackupReader(meta.Size, rc, info, err)
 	return meta, rc, err
+}
+
+// 整包和区间读取都返回原件总长。先与快照记录核对，再允许处理器发出成功响应头。
+func checkedBackupReader(size int64, rc io.ReadCloser, info objectstore.Info, err error) (io.ReadCloser, error) {
+	if err == nil && info.Size == size {
+		return rc, nil
+	}
+	if rc != nil {
+		_ = rc.Close()
+	}
+	if errors.Is(err, objectstore.ErrNotFound) {
+		return nil, backup.ErrNotFound
+	}
+	if err == nil {
+		err = errors.New("pg: 备份对象大小与记录不符")
+	}
+	return nil, err
 }
 
 // Meta returns snapshot metadata without opening the object bytes.
@@ -195,16 +213,14 @@ func (s *Store) PrepareRange(ctx context.Context, userID, id string) (backup.Met
 	key := objectstore.BackupKey(userID, meta.ID)
 	open := func(start, end int64) (io.ReadCloser, error) {
 		var rc io.ReadCloser
+		var info objectstore.Info
 		var err error
 		if start == 0 && end < 0 {
-			rc, _, err = s.objects.Open(ctx, key)
+			rc, info, err = s.objects.Open(ctx, key)
 		} else {
-			rc, _, err = rr.OpenRange(ctx, key, start, end)
+			rc, info, err = rr.OpenRange(ctx, key, start, end)
 		}
-		if errors.Is(err, objectstore.ErrNotFound) {
-			return nil, backup.ErrNotFound
-		}
-		return rc, err
+		return checkedBackupReader(meta.Size, rc, info, err)
 	}
 	return meta, open, nil
 }
