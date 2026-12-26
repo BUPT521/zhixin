@@ -30,6 +30,33 @@ http.StreamedResponse _response(int status, [Map<String, Object?>? body]) =>
     );
 
 void main() {
+  test('用户取消分片备份后不再查询备份列表推断成功', () async {
+    final cancel = RequestCancelToken();
+    final paths = <String>[];
+    final client = ServerClient(
+      baseUrl: 'https://api.test',
+      httpClient: MockClient.streaming((request, _) async {
+        paths.add(request.url.path);
+        cancel.cancel();
+        throw http.RequestAbortedException(request.url);
+      }),
+    );
+    await expectLater(
+      client.backupUpload(
+        'tok',
+        file: await _largeFile(),
+        sha256: _hash,
+        schemaVersion: 43,
+        deviceName: '测试设备',
+        cancelToken: cancel,
+      ),
+      throwsA(
+        isA<ServerProblem>().having((e) => e.isCancelled, 'cancelled', true),
+      ),
+    );
+    expect(paths, ['/v1/blobs/uploads']);
+  });
+
   test('取消在途的游标查询、行收发和附件查重时都中止 HTTP 请求', () async {
     final paths = <String>[];
     late RequestCancelToken cancel;

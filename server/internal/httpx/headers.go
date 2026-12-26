@@ -93,8 +93,7 @@ func (g *cacheGuard) Flush() { _ = g.FlushError() }
 
 func (g *cacheGuard) FlushError() error {
 	if !g.wrote {
-		g.start(http.StatusOK)
-		g.ResponseWriter.WriteHeader(http.StatusOK)
+		g.WriteHeader(http.StatusOK)
 	}
 	return http.NewResponseController(g.ResponseWriter).Flush()
 }

@@ -109,7 +109,11 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 
 func (s *statusRecorder) Flush() { _ = s.FlushError() }
 
+// ResponseController 优先调用 FlushError，逐层返回缓冲区写入网络时的错误。
 func (s *statusRecorder) FlushError() error {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
 	return http.NewResponseController(s.ResponseWriter).Flush()
 }
 
