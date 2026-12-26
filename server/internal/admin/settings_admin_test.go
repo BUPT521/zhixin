@@ -6,11 +6,28 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 )
+
+// 在发出响应头时检查锁，避免用网络延迟或超时判断请求是否相互阻塞。
+type settingsWriter struct {
+	*httptest.ResponseRecorder
+	mu *sync.Mutex
+	t  *testing.T
+}
+
+func (w settingsWriter) WriteHeader(status int) {
+	if !w.mu.TryLock() {
+		w.t.Errorf("发送 %d 响应时仍占用设置锁", status)
+	} else {
+		w.mu.Unlock()
+	}
+	w.ResponseRecorder.WriteHeader(status)
+}
 
 // TestSettingsAdminGetPrefersStoredValue 覆盖读取设置：库里有可解析的行时以库为
 // 准，没有或解析不了时退回运行时生效的清单，空清单回空数组。
@@ -35,7 +52,7 @@ func TestSettingsAdminGetPrefersStoredValue(t *testing.T) {
 	for _, tc := range cases {
 		admin := NewSettingsAdmin(tc.store, &stubDomains{domains: tc.domains}, 1024, discardLog())
 		rec := httptest.NewRecorder()
-		admin.Get(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/settings", nil))
+		admin.Get(settingsWriter{rec, &admin.mu, t}, httptest.NewRequest(http.MethodGet, "/admin/v1/settings", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s：应回 200，得到 %d %s", tc.name, rec.Code, rec.Body.String())
 		}
@@ -56,7 +73,7 @@ func TestSettingsAdminGetReportsStoreFailure(t *testing.T) {
 	admin := NewSettingsAdmin(&stubSettingStore{getErr: errors.New("pg: boom")},
 		&stubDomains{domains: []string{"a.example.test"}}, 1024, discardLog())
 	rec := httptest.NewRecorder()
-	admin.Get(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/settings", nil))
+	admin.Get(settingsWriter{rec, &admin.mu, t}, httptest.NewRequest(http.MethodGet, "/admin/v1/settings", nil))
 	if rec.Code != http.StatusInternalServerError || problemCodeOf(t, rec) != "internal" {
 		t.Fatalf("应回 500 internal，得到 %d %s", rec.Code, rec.Body.String())
 	}
@@ -113,7 +130,7 @@ func TestSettingsAdminPutSavesAndApplies(t *testing.T) {
 		domains := &stubDomains{}
 		admin := NewSettingsAdmin(store, domains, 1<<20, discardLog())
 		rec := httptest.NewRecorder()
-		admin.Put(rec, httptest.NewRequest(http.MethodPut, "/admin/v1/settings", strings.NewReader(tc.body)))
+		admin.Put(settingsWriter{rec, &admin.mu, t}, httptest.NewRequest(http.MethodPut, "/admin/v1/settings", strings.NewReader(tc.body)))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s：应回 200，得到 %d %s", tc.name, rec.Code, rec.Body.String())
 		}
@@ -154,7 +171,7 @@ func TestSettingsAdminPutReportsStoreFailure(t *testing.T) {
 	domains := &stubDomains{}
 	admin := NewSettingsAdmin(&stubSettingStore{setErr: errors.New("pg: boom")}, domains, 1<<20, discardLog())
 	rec := httptest.NewRecorder()
-	admin.Put(rec, httptest.NewRequest(http.MethodPut, "/admin/v1/settings",
+	admin.Put(settingsWriter{rec, &admin.mu, t}, httptest.NewRequest(http.MethodPut, "/admin/v1/settings",
 		strings.NewReader(`{"register_email_domains":["a.example.test"]}`)))
 	if rec.Code != http.StatusInternalServerError || problemCodeOf(t, rec) != "internal" {
 		t.Fatalf("应回 500 internal，得到 %d %s", rec.Code, rec.Body.String())

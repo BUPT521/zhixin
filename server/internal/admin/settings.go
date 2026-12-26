@@ -40,13 +40,21 @@ func NewSettingsAdmin(store SettingStore, domains EmailDomainApplier, maxJSON in
 }
 
 func (s *SettingsAdmin) Get(w http.ResponseWriter, r *http.Request) {
+	domains, err := s.readDomains(r.Context())
+	if err != nil {
+		httpx.WriteInternal(w, r, s.log, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, api.AdminSettings{RegisterEmailDomains: domains})
+}
+
+func (s *SettingsAdmin) readDomains(ctx context.Context) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	domains := s.domains.RegisterEmailDomains()
 	if s.store != nil {
-		if raw, ok, err := s.store.GetSetting(r.Context(), SettingRegisterEmailDomains); err != nil {
-			httpx.WriteInternal(w, r, s.log, err)
-			return
+		if raw, ok, err := s.store.GetSetting(ctx, SettingRegisterEmailDomains); err != nil {
+			return nil, err
 		} else if ok {
 			if parsed, parseErr := config.ParseRegisterEmailDomains(raw); parseErr == nil {
 				domains = parsed
@@ -56,7 +64,7 @@ func (s *SettingsAdmin) Get(w http.ResponseWriter, r *http.Request) {
 	if domains == nil {
 		domains = []string{}
 	}
-	httpx.WriteJSON(w, http.StatusOK, api.AdminSettings{RegisterEmailDomains: domains})
+	return domains, nil
 }
 
 func (s *SettingsAdmin) Put(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +82,14 @@ func (s *SettingsAdmin) Put(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
+	if err := s.saveDomains(r.Context(), cleaned); err != nil {
+		httpx.WriteInternal(w, r, s.log, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, api.AdminSettings{RegisterEmailDomains: cleaned})
+}
+
+func (s *SettingsAdmin) saveDomains(ctx context.Context, cleaned []string) error {
 	encoded := "*"
 	if len(cleaned) > 0 {
 		encoded = strings.Join(cleaned, ",")
@@ -82,16 +98,15 @@ func (s *SettingsAdmin) Put(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.store != nil {
-		if err := s.store.SetSetting(r.Context(), SettingRegisterEmailDomains, encoded); err != nil {
-			httpx.WriteInternal(w, r, s.log, err)
-			return
+		if err := s.store.SetSetting(ctx, SettingRegisterEmailDomains, encoded); err != nil {
+			return err
 		}
 	}
 	s.domains.SetRegisterEmailDomains(cleaned)
 	s.log.Info("admin audit",
 		slog.String("action", "settings.update"),
-		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("request_id", httpx.RequestIDFrom(ctx)),
 		slog.String("key", SettingRegisterEmailDomains),
 		slog.String("value", encoded))
-	httpx.WriteJSON(w, http.StatusOK, api.AdminSettings{RegisterEmailDomains: cleaned})
+	return nil
 }

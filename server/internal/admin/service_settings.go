@@ -211,38 +211,49 @@ func (s *ServiceSettings) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		httpx.WriteJSON(w, 200, s.fields)
+		// 每次保存都会替换整份字段清单，已经发布的快照不会再被修改。
+		fields := s.fields
+		s.mu.Unlock()
+		httpx.WriteJSON(w, http.StatusOK, fields)
 		return
 	}
 	var in api.ServiceChanges
 	if !httpx.DecodeJSON(w, r, s.maxJSON, &in) {
 		return
 	}
+	fields, status, err := s.save(r.Context(), in)
+	if err != nil {
+		if status == http.StatusBadRequest {
+			httpx.WriteProblem(w, r, status, httpx.CodeInvalidRequest, err.Error())
+		} else {
+			httpx.WriteInternal(w, r, s.log, err)
+		}
+		return
+	}
+	httpx.WriteJSON(w, status, fields)
+}
+
+func (s *ServiceSettings) save(ctx context.Context, in api.ServiceChanges) ([]api.ServiceField, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next, err := s.changes(in)
 	if err != nil {
-		httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, err.Error())
-		return
+		return nil, http.StatusBadRequest, err
 	}
 	cfg, fields, err := s.preview(next)
 	if err != nil {
-		httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, err.Error())
-		return
+		return nil, http.StatusBadRequest, err
 	}
 	data, err := json.Marshal(next)
 	if err != nil {
-		httpx.WriteInternal(w, r, s.log, err)
-		return
+		return nil, http.StatusInternalServerError, err
 	}
 	sealed, err := s.box.Seal(string(data), SettingServiceOverrides)
 	if err == nil {
-		err = s.store.SetSetting(r.Context(), SettingServiceOverrides, sealed)
+		err = s.store.SetSetting(ctx, SettingServiceOverrides, sealed)
 	}
 	if err != nil {
-		httpx.WriteInternal(w, r, s.log, err)
-		return
+		return nil, http.StatusInternalServerError, err
 	}
 	var keys []string
 	for i, f := range fields {
@@ -255,6 +266,6 @@ func (s *ServiceSettings) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.ApplyPDF(cfg.LLM)
 	s.fields, s.overrides = fields, next
-	s.log.Info("admin audit", "action", "settings.service", "request_id", httpx.RequestIDFrom(r.Context()), "keys", keys, "reset", in.Reset)
-	httpx.WriteJSON(w, 200, fields)
+	s.log.Info("admin audit", "action", "settings.service", "request_id", httpx.RequestIDFrom(ctx), "keys", keys, "reset", in.Reset)
+	return fields, http.StatusOK, nil
 }
