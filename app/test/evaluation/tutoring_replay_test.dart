@@ -20,6 +20,7 @@ import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/builtin_personas.dart';
 import 'package:zhixin/platform/app_paths.dart';
 
@@ -275,6 +276,320 @@ void main() {
       expect(sent, hasLength(1));
     });
   }
+
+  test('普通题目不读待办，明确问安排时只发送请求范围内的标题和开始时间', () async {
+    now = DateTime(2026, 12, 3, 0, 15);
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final personalId = await app.tasks.createItem(
+      title: '给家人取包裹',
+      startAt: DateTime(2026, 12, 3, 19),
+    );
+    for (final (title, start) in [
+      ('复习英语听力', DateTime(2026, 12, 3, 20)),
+      ('复习数学错题', DateTime(2026, 12, 3, 21)),
+      ('复习英语写作', DateTime(2026, 12, 4, 8)),
+      ('复习英语语法', DateTime(2026, 12, 3, 8)),
+      ('复习英语阅读', DateTime(2026, 12, 3, 17, 30)),
+    ]) {
+      await app.tasks.createItem(title: title, startAt: start);
+    }
+    await app.tasks.createItem(title: '取眼镜');
+    await app.tasks.createItem(title: '旧事项', status: PlanItemStatus.done);
+
+    Future<String> ask(String question) async {
+      await discussion.reply(text: question);
+      final body = sent.last.toString();
+      expect(body, isNot(contains(personalId)));
+      expect(body, isNot(contains('旧事项')));
+      return body;
+    }
+
+    for (final text in ['请用5分钟解释运算顺序', '不要查看待办，帮我安排这周的复习', '计划']) {
+      final body = await ask(text);
+      expect(body, contains('当前时间：${now.toUtc().toIso8601String()}'));
+      expect(body, isNot(contains('设备本地时间')));
+      expect(body, isNot(contains('当前未完成的待办事项')));
+      expect(body, isNot(contains('取包裹')));
+      expect(body, isNot(contains('英语听力')));
+    }
+    final tonight = await ask('今晚还有哪些事情没做？');
+    expect(tonight, contains('当前时间：2026-12-03 00:15（设备本地时间）'));
+    expect(tonight, contains('设备本地时间 2026-12-03 18:00 至 2026-12-04 00:00'));
+    expect(tonight, contains('用户另有时间约定时以其说明为准'));
+    expect(tonight, contains('复习英语听力；开始时间：2026-12-03 20:00'));
+    expect(tonight, contains('给家人取包裹'));
+    expect(tonight, contains('复习英语听力'));
+    expect(tonight, isNot(contains('取眼镜')));
+    expect(tonight, isNot(contains('复习英语写作')));
+    expect(tonight, isNot(contains('复习英语语法')));
+    expect(tonight, isNot(contains('复习英语阅读')));
+    final earlier = await ask('今晚17:00到20:00有哪些待办？');
+    expect(earlier, contains('设备本地时间 2026-12-03 17:00 至 2026-12-03 20:00'));
+    expect(earlier, contains('复习英语阅读'));
+    expect(earlier, isNot(contains('复习英语听力')));
+    expect(earlier, isNot(contains('复习英语写作')));
+    expect(earlier, isNot(contains('复习英语语法')));
+    final tomorrow = await ask('明天的安排');
+    expect(tomorrow, contains('当前时间：2026-12-03 00:15（设备本地时间）'));
+    expect(tomorrow, contains('设备本地时间 2026-12-04 00:00 至 2026-12-05 00:00'));
+    expect(tomorrow, contains('复习英语写作；开始时间：2026-12-04 08:00'));
+    expect(tomorrow, isNot(contains('复习英语语法')));
+    expect(tomorrow, isNot(contains('给家人取包裹')));
+    final study = await ask('今晚只有二十分钟，先复习什么');
+    expect(study, contains('复习数学错题'));
+    expect(study, contains('复习英语听力'));
+    expect(study, isNot(contains('给家人取包裹')));
+    expect(study, isNot(contains('复习英语写作')));
+    final scoped = await ask('帮我安排今晚的英语复习');
+    expect(scoped, contains('复习英语听力'));
+    expect(scoped, isNot(contains('复习英语写作')));
+    expect(scoped, isNot(contains('复习数学错题')));
+    expect(scoped, isNot(contains('给家人取包裹')));
+    expect(await ask('目前哪项最急'), contains('取眼镜'));
+    final empty = await ask('我的物理待办有哪些？');
+    expect(empty, contains('本轮未选到匹配的待办'));
+    expect(empty, isNot(contains('给家人取包裹')));
+  });
+
+  for (final change in ['删除', '完成', '改名', '改期']) {
+    test('已列出的待办$change后，不再重发原安排', () async {
+      final app = await openApp();
+      final id = await app.tasks.createItem(title: '整理实验报告');
+      onRequest = () async {
+        switch (change) {
+          case '删除':
+            await app.tasks.deleteItem(id);
+          case '完成':
+            await app.tasks.setItemStatus(id, PlanItemStatus.done);
+          case '改名':
+            await app.tasks.updateItem(id, title: '交实验报告');
+          case '改期':
+            await app.tasks.updateItem(id, title: '整理实验报告', startAt: now);
+        }
+        return change == '删除'
+            ? http.Response('retry', 503)
+            : continueWithTool();
+      };
+      await expectLater(
+        app.services.chat.discussion.reply(text: '我的待办有哪些？'),
+        stopped,
+      );
+      expect(sent.single['input'].toString(), contains('整理实验报告'));
+    });
+  }
+
+  test('跨过设备本地零点后，不再按今晚的名义续发上一天的安排', () async {
+    now = DateTime(2026, 12, 31, 23, 55);
+    final app = await openApp();
+    await app.tasks.createItem(title: '完成作业', startAt: now);
+    onRequest = () async {
+      now = DateTime(2027, 1, 1, 0, 1);
+      return continueWithTool();
+    };
+    await expectLater(
+      app.services.chat.discussion.reply(text: '今晚有哪些待办？'),
+      stopped,
+    );
+    expect(sent.single['input'].toString(), contains('完成作业'));
+  });
+
+  test('先筛选再取八项，无关事项的变动不打断受限请求', () async {
+    final app = await openApp();
+    final unrelated = await app.tasks.createItem(title: '外出取件');
+    for (var i = 0; i < 9; i++) {
+      await app.tasks.createItem(title: '整理数学错题第$i页', startAt: now);
+    }
+    await app.tasks.createItem(title: '背英语单词');
+    onRequest = () async {
+      if (sent.length > 1) return null;
+      await app.tasks.deleteItem(unrelated);
+      return continueWithTool();
+    };
+    await app.services.chat.discussion.reply(text: '请查看我的英语待办');
+    expect(sent, hasLength(2));
+    for (final request in sent) {
+      expect(request.toString(), contains('背英语单词'));
+      expect(request.toString(), isNot(contains('数学错题')));
+      expect(request.toString(), isNot(contains('外出取件')));
+    }
+  });
+
+  Persona style({
+    String id = 'local-persona',
+    String name = '实验课风格',
+    String text = '请用文字列出所依据的实验条件。',
+    String description = '本地模拟',
+  }) => Persona(
+    id: id,
+    name: name,
+    text: text,
+    description: description,
+    author: '测试',
+  );
+
+  for (final change in ['停用', '改名', '修改正文', '删除']) {
+    test('发出请求后$change当前人格，不向模型继续提交旧内容', () async {
+      final app = await openApp();
+      final personas = app.services.settings.personas;
+      final active = style();
+      await personas.save(active);
+      await personas.setActive(active.id);
+      onRequest = () async {
+        switch (change) {
+          case '停用':
+            await personas.setActive(null);
+          case '改名':
+            await personas.save(style(name: '修改后的名称'));
+          case '修改正文':
+            await personas.save(style(text: '先列已知条件。'));
+          case '删除':
+            await personas.delete(active.id);
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        app.services.chat.discussion.reply(text: '请解释这一步。'),
+        stopped,
+      );
+      expect(sent.single['instructions'], contains(active.name));
+      expect(sent.single['instructions'], contains(active.text));
+    });
+  }
+
+  for (final change in ['改名', '修改截止日期', '删除']) {
+    test('用户$change时不重发已失效的标签和日期', () async {
+      final app = await openApp();
+      final pinned = change == '修改截止日期';
+      final id = await app.tasks.createGoal(
+        title: '期末复习组',
+        pinned: pinned,
+        targetDate: '2027-01-19',
+      );
+      onRequest = () async {
+        switch (change) {
+          case '改名':
+            await app.tasks.updateGoal(id, title: '新的名称');
+          case '修改截止日期':
+            await app.tasks.updateGoal(
+              id,
+              title: '期末复习组',
+              targetDate: '2027-01-21',
+            );
+          case '删除':
+            await app.tasks.deleteGoal(id);
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        app.services.chat.discussion.reply(text: '请解释这一步。'),
+        stopped,
+      );
+      expect(sent.single['instructions'], contains('期末复习组'));
+      expect(
+        sent.single['instructions'],
+        pinned ? contains('2027-01-19') : isNot(contains('2027-01-19')),
+      );
+    });
+  }
+
+  for (final source in ['标签', '材料']) {
+    test('讨论解除与$source的关联后，记录本身仍在也不能重发旧依据', () async {
+      final app = await openApp();
+      final discussion = app.services.chat.discussion;
+      final tag = source == '标签';
+      final goal = await app.tasks.createGoal(title: '期末小组', pinned: true);
+      final file = await app.materials.create(title: '条件概率讲义');
+      await app.materials.addPage(
+        materialId: file,
+        pageNo: 1,
+        content: '第一节原文',
+      );
+      final id = await app.conversations.create(
+        goalId: tag ? goal : null,
+        materialId: tag ? null : file,
+      );
+      onRequest = () async {
+        if (tag) {
+          await discussion.setGoal(id, null);
+        } else {
+          await discussion.setMaterial(id, materialId: null);
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        discussion.reply(
+          conversationId: id,
+          text: '解释一下',
+          pageNo: tag ? null : 1,
+        ),
+        stopped,
+      );
+      expect(sent.single.toString(), contains(tag ? '本次标签：期末小组' : '第一节原文'));
+      expect(await app.tasks.goalById(goal), isNotNull);
+      expect((await app.materials.byId(file))!.deleted, isFalse);
+    });
+  }
+
+  test('题目解除与普通标签的关联，不再沿用原关联', () async {
+    final app = await openApp();
+    final id = await app.questions.create(stem: '三分之一加二分之一', tags: ['通分练习']);
+    onRequest = () async {
+      await app.questions.setTags(id, const []);
+      return continueWithTool();
+    };
+    await expectLater(
+      app.services.chat.learning.help(questionId: id, mode: BuddyMode.explain),
+      stopped,
+    );
+    expect(sent.single['input'].toString(), contains('通分练习'));
+  });
+
+  test('未发出的普通标签日期、人格说明、其他人格和讨论新增普通标签均不干扰续问', () async {
+    final app = await openApp();
+    final id = await app.tasks.createGoal(
+      title: '计算练习',
+      pinned: false,
+      targetDate: '2027-01-16',
+    );
+    final focus = await app.tasks.createGoal(title: '代数自习', pinned: true);
+    final conversationId = await app.conversations.create(goalId: focus);
+    final personas = app.services.settings.personas;
+    final active = style();
+    await personas.save(active);
+    await personas.setActive(active.id);
+    onRequest = () async {
+      if (sent.length > 1) return null;
+      await personas.save(style(description: '未发送的说明'));
+      await personas.save(style(id: 'other-style', text: '未启用的风格'));
+      await app.tasks.updateGoal(id, title: '计算练习', targetDate: '2027-01-17');
+      final added = await app.tasks.createGoal(title: '刚刚新建的标签', pinned: false);
+      await app.services.chat.discussion.addTag(
+        conversationId,
+        (await app.tasks.goalById(added))!,
+      );
+      return continueWithTool();
+    };
+    await app.services.chat.discussion.reply(
+      conversationId: conversationId,
+      text: '请解释这一步。',
+    );
+    expect(sent, hasLength(2));
+    for (final request in sent) {
+      expect(request['instructions'], contains('本次标签：代数自习'));
+      expect(request['instructions'], contains('计算练习'));
+      expect(request['instructions'], contains(active.text));
+      for (final text in [
+        '未启用的风格',
+        '未发送的说明',
+        '2027-01-16',
+        '2027-01-17',
+        '刚刚新建的标签',
+      ]) {
+        expect(request.toString(), isNot(contains(text)));
+      }
+    }
+  });
 
   test('首包发出前删除了已选的记忆，不能再发送旧提示', () async {
     final app = await openApp();
@@ -549,6 +864,7 @@ void main() {
     );
     await app.attempts.submit(earlier.id, answerText: '旧答案', isCorrect: true);
     final active = await app.attempts.ensureOpen(id);
+    await app.attempts.saveDraft(active.id, draftText: '这一步我先通分');
     onRequest = () async {
       await app.memories.delete(memory);
       return null;
@@ -568,7 +884,7 @@ void main() {
     final after = (await app.attempts.byId(active.id))!;
     expect(after.usedHint, isFalse);
     expect(after.grading, isNull);
-    expect(after.answerText, isEmpty);
+    expect(after.answerText, '这一步我先通分');
   });
 
   test('只在紧邻的文字追问和该追问的重答中沿用题图，新图优先', () async {

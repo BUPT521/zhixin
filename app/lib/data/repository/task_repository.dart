@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
@@ -112,6 +114,35 @@ class TaskRepository {
     return rows.map(goalFromRow).toList(growable: false);
   }
 
+  /// 普通标签只提供名称。当前标签和常用标签还提供截止日期，复核时不扩大到其他标签。
+  Future<bool> tagsCurrentForAnswer({
+    required Tag? goal,
+    required List<Tag> goals,
+    required List<Tag> recent,
+  }) async {
+    final ids = {
+      if (goal != null) goal.id,
+      for (final tag in [...goals, ...recent]) tag.id,
+    };
+    if (ids.isEmpty) return true;
+    final rows = await _db.selectGenerated(
+      (db) => db.tagsForAnswer(jsonEncode(ids.toList())).get(),
+    );
+    if (rows.length != ids.length) return false;
+    final current = {for (final row in rows) row.id: row};
+    for (final tag in [?goal, ...goals]) {
+      final row = current[tag.id]!;
+      if (row.name != tag.title ||
+          row.targetDate != tag.targetDate ||
+          (tag.isPinned && !row.isPinned)) {
+        return false;
+      }
+    }
+    return recent.every(
+      (tag) => current[tag.id]!.name.trim() == tag.title.trim(),
+    );
+  }
+
   Future<Tag?> goalById(String id, {WriteTransaction? transaction}) async {
     final executor = writeExecutor(transaction, _db);
     final row = await executor.selectGenerated(
@@ -221,6 +252,26 @@ class TaskRepository {
     // 不一定等于真实先后（例如本地零点落在前一个 UTC 日期），这里按读回的
     // 时间重排一遍，日期按当天开始处理（清单 B10）。
     return items..sort(_byItemOrder);
+  }
+
+  /// 只复核本轮实际列出的待办，不因清单中的其他事项变化而中断回答。
+  Future<bool> currentForAnswer(
+    Iterable<PlanItem> selected, {
+    required bool Function(PlanItem) includes,
+  }) async {
+    final expected = {for (final item in selected) item.id: item};
+    if (expected.isEmpty) return true;
+    final rows = await _db.selectGenerated(
+      (db) => db.openItemsForAnswer(jsonEncode(expected.keys.toList())).get(),
+    );
+    if (rows.length != expected.length) return false;
+    final current = await _withRelations(rows.map(itemFromRow).toList());
+    return current.every((item) {
+      final original = expected[item.id]!;
+      return item.title == original.title &&
+          item.startAt == original.startAt &&
+          includes(item);
+    });
   }
 
   Future<PlanItem?> byId(String id, {WriteTransaction? transaction}) async {

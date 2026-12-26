@@ -84,17 +84,21 @@ class ContextService {
 
     final goals = discussion ? await tasks.activeGoals() : const <Tag>[];
     final goal = goalId == null ? null : await tasks.goalById(goalId);
-    final availableTags = discussion
-        ? await _availableTags()
-        : const <String>[];
+    final recentTags = discussion
+        ? (await tasks.recentTags(limit: maxContextTagNames))
+              .where((tag) => tag.title.trim().isNotEmpty)
+              .toList(growable: false)
+        : const <Tag>[];
 
     // 待办只服务“先做什么、什么时候做”这类问题：普通提问不读，避免每轮多
     // 一次查询，也避免整份待办占掉提示词预算。没读时 `openItems` 为 null，
     // 提示词据此不写这一段。
-    final planRequested =
-        BuddyCapabilities.of(mode).planContext && wantsPlanContext(query);
-    final openItems = planRequested
-        ? (await tasks.items(includeDone: false))
+    final plan = BuddyCapabilities.of(mode).planContext
+        ? planIntent(query)
+        : null;
+    final openItems = plan != null
+        ? (await tasks.items(status: PlanItemStatus.todo))
+              .where((item) => plan.includes(item, current, now))
               .take(maxContextPlanItems)
               .toList(growable: false)
         : null;
@@ -282,13 +286,15 @@ class ContextService {
             hit.location.pageNo,
           )),
     );
+    final persona = await personaSource?.call();
     return BuddyContext(
       now: now,
-      persona: await personaSource?.call(),
+      persona: persona,
       goal: goal,
       goals: goals,
-      availableTags: availableTags,
+      availableTags: [for (final tag in recentTags) tag.title.trim()],
       openItems: openItems,
+      planWindow: plan?.window(current, now),
       recentAttempts: recentAttempts,
       memories: recalled.all,
       question: question,
@@ -302,15 +308,42 @@ class ContextService {
       evidence: evidenceHits,
       conversationId: conversationId ?? request.routingSessionId,
       currentTurnImageHashes: request.currentTurnImageHashes,
-      sourcesCurrent: (sources) => _sourcesCurrent(
-        epoch: epoch,
-        request: request,
-        scope: answerScope,
-        files: attachments,
-        recent: recentAttempts,
-        initialHits: initialHits,
-        sources: sources,
-      ),
+      sourcesCurrent: (sources) async {
+        if (runtime.dataEpoch != epoch) return false;
+        if (persona != null) {
+          final active = await personaSource?.call();
+          if (active?.name != persona.name ||
+              active?.promptText != persona.promptText) {
+            return false;
+          }
+        }
+        if (!await tasks.tagsCurrentForAnswer(
+          goal: goal,
+          goals: goals,
+          recent: recentTags,
+        )) {
+          return false;
+        }
+        if (plan != null && openItems != null && openItems.isNotEmpty) {
+          final policy = runtime.policy;
+          final at = policy.now;
+          if (!await tasks.currentForAnswer(
+            openItems,
+            includes: (item) => plan.includes(item, policy, at),
+          )) {
+            return false;
+          }
+        }
+        return _sourcesCurrent(
+          epoch: epoch,
+          request: request,
+          scope: answerScope,
+          files: attachments,
+          recent: recentAttempts,
+          initialHits: initialHits,
+          sources: sources,
+        );
+      },
       sourceSearch: evidenceService == null
           ? null
           : (query, limit) async {
@@ -406,10 +439,12 @@ class ContextService {
   }) async {
     if (runtime.dataEpoch != epoch) return false;
     final user = request.userMessage;
-    if (!await conversations.messagesCurrentForAnswer([
-          ...sources.history,
-          ?user,
-        ]) ||
+    if (!await conversations.messagesCurrentForAnswer(
+          [...sources.history, ?user],
+          userMessageId: user?.id,
+          goalId: request.goalId,
+          materialId: request.materialId,
+        ) ||
         !await materials.currentForAnswer(files, sources.pages)) {
       return false;
     }
@@ -429,8 +464,12 @@ class ContextService {
     final current = question == null
         ? null
         : await questions?.byId(question.id);
+    final currentTags = {
+      for (final tag in current?.tags ?? const <Tag>[]) tag.id: tag.title,
+    };
     if (question != null &&
         (current == null ||
+            question.tags.any((tag) => currentTags[tag.id] != tag.title) ||
             current.displayStem != question.displayStem ||
             current.referenceSolution != question.referenceSolution ||
             current.mastery != question.mastery ||
@@ -586,17 +625,6 @@ class ContextService {
       return target.goalId == null || target.goalId == goalId;
     }
     return conversationId != null && target.conversationId == conversationId;
-  }
-
-  /// 最近使用的标签名称，供模型在提案与批改时沿用已有写法。
-  ///
-  /// 只取最近约 20 个（清单 B5），不把题库里的全部细标签送进提示词。
-  Future<List<String>> _availableTags() async {
-    final tags = await tasks.recentTags(limit: maxContextTagNames);
-    return [
-      for (final tag in tags)
-        if (tag.title.trim().isNotEmpty) tag.title.trim(),
-    ];
   }
 
   /// 给对话首屏提供未完成的待办与到期复习题目。

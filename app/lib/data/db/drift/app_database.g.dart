@@ -7677,6 +7677,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.planItems.mapFromRow);
   }
 
+  Selectable<PlanItemRow> openItemsForAnswer(String ids) {
+    return customSelect(
+      'SELECT * FROM plan_item WHERE deleted_at IS NULL AND status = \'todo\' AND id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
+      readsFrom: {this.planItems},
+    ).asyncMap(this.planItems.mapFromRow);
+  }
+
   Selectable<PlanItemRow> items(
     String? statusFilter,
     int includeDone,
@@ -8522,6 +8530,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     return customSelect(
       'SELECT * FROM tag WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
       variables: [Variable<String>(id)],
+      readsFrom: {this.tags},
+    ).asyncMap(this.tags.mapFromRow);
+  }
+
+  Selectable<TagRow> tagsForAnswer(String ids) {
+    return customSelect(
+      'SELECT * FROM tag WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?1))',
+      variables: [Variable<String>(ids)],
       readsFrom: {this.tags},
     ).asyncMap(this.tags.mapFromRow);
   }

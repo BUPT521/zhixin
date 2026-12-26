@@ -350,12 +350,10 @@ class AppComposition {
     runtime: _runtime,
     evidence: _evidence,
     personaSource: () async {
-      final text = await _personas.loadActiveText();
-      if (text == null) return null;
-      final active = _personas.active;
+      final active = await _personas.readActive();
       return active == null
           ? null
-          : BuddyPersona(name: active.name, text: text);
+          : BuddyPersona(name: active.name, text: active.text);
     },
   );
 

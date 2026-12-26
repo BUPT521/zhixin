@@ -12,7 +12,6 @@ import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/domain/rules/time_format.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
@@ -470,7 +469,7 @@ void main() {
     await tasks.createItem(title: '上周的旧任务', status: PlanItemStatus.done);
 
     final context = await service.load(
-      ContextRequest(mode: BuddyMode.chat, query: '今晚只有二十分钟，先复习什么'),
+      ContextRequest(mode: BuddyMode.chat, query: '我的待办有哪些'),
     );
 
     expect(context.openItems!.map((item) => item.title), [
@@ -481,10 +480,8 @@ void main() {
     final prompt = buildBuddySystemPrompt(context);
     expect(prompt, contains('当前未完成的待办事项'));
     expect(prompt, contains('重做第 8 题'));
-    expect(
-      prompt,
-      contains('开始时间：${formatDateTime(DateTime(2026, 11, 8, 9))}'),
-    );
+    expect(prompt, contains('重做第 8 题；开始时间：2026-11-08 09:00'));
+    expect(prompt, contains('写总结；开始时间：2026-11-07 23:00'));
     expect(prompt, isNot(contains('上周的旧任务')));
   });
 
