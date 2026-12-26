@@ -188,42 +188,55 @@ class DataPackageService {
         );
         final manifestBytes = utf8.encode(jsonEncode(manifest.toJson()));
         final partial = File(p.join(stagingPath, _partialName));
-        final encoder = ZipFileEncoder();
-        encoder.create(partial.path);
-        try {
-          encoder.addArchiveFile(
-            ArchiveFile.bytes(manifestEntryName, manifestBytes),
-          );
-          encoder.addFileSync(File(copy), dbEntryName);
-          for (final asset in assets) {
-            encoder.addFileSync(asset.file, asset.name);
+        Future<int> encode({int? level}) async {
+          final encoder = ZipFileEncoder();
+          encoder.create(partial.path, level: level);
+          try {
+            encoder.addArchiveFile(
+              ArchiveFile.bytes(manifestEntryName, manifestBytes),
+            );
+            encoder.addFileSync(File(copy), dbEntryName);
+            for (final asset in assets) {
+              encoder.addFileSync(asset.file, asset.name);
+            }
+          } finally {
+            await encoder.close();
           }
-        } finally {
-          await encoder.close();
+          return partial.length();
         }
+
         // 预算按实际写出的字节与已知条目大小核对：导出就不再解码一遍整包，
         // 解压在恢复入口做一次即可。
-        final problem = limits.problem(
-          packageBytes: await partial.length(),
-          entries: [
+        final entries = [
+          PackageBudgetEntry(
+            name: manifestEntryName,
+            uncompressedBytes: manifestBytes.length,
+            isDirectory: false,
+          ),
+          PackageBudgetEntry(
+            name: dbEntryName,
+            uncompressedBytes: await File(copy).length(),
+            isDirectory: false,
+          ),
+          for (final asset in assets)
             PackageBudgetEntry(
-              name: manifestEntryName,
-              uncompressedBytes: manifestBytes.length,
+              name: asset.name,
+              uncompressedBytes: asset.size,
               isDirectory: false,
             ),
-            PackageBudgetEntry(
-              name: dbEntryName,
-              uncompressedBytes: await File(copy).length(),
-              isDirectory: false,
-            ),
-            for (final asset in assets)
-              PackageBudgetEntry(
-                name: asset.name,
-                uncompressedBytes: asset.size,
-                isDirectory: false,
-              ),
-          ],
+        ];
+        var size = await encode();
+        final rawSize = entries.fold<int>(
+          0,
+          (sum, item) => sum + item.uncompressedBytes,
         );
+        // 重复内容可能让本机生成的包超过恢复压缩比。仅在原样存储也符合预算时
+        // 用同一份快照重写暂存包，再按含 ZIP 头的实际大小执行完整预检。
+        if (rawSize > size * limits.maxCompressionRatio &&
+            limits.problem(packageBytes: rawSize, entries: entries) == null) {
+          size = await encode(level: ZipFileEncoder.store);
+        }
+        final problem = limits.problem(packageBytes: size, entries: entries);
         if (problem != null) throw BackupException(problem);
         await partial.rename(target);
       } finally {

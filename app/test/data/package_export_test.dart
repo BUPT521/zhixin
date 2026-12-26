@@ -160,6 +160,28 @@ void main() {
     expect(await db.rawQuery(query), original);
   });
 
+  test('重复内容压缩比过高时仍能导出并通过原有预检，预算不足时保留旧包', () async {
+    final bytes = Uint8List(2 * 1024 * 1024);
+    final hash = await seedAsset(bytes);
+    final target = File(p.join(dir.path, 'saved.zhixin.zip'));
+    await service().exportPackageTo(target.path);
+    final inspection = await service().inspectPackageFile(target.path);
+    addTearDown(inspection.dispose);
+    final asset = inspection.assets[assetZipPath(hash)]!;
+    expect(
+      AssetStore.hashBytes(await File(asset.stagedPath).readAsBytes()),
+      hash,
+    );
+
+    final saved = AssetStore.hashBytes(await target.readAsBytes());
+    await expectLater(
+      service(budget: const PackageBudget(maxPackageBytes: 1024 * 1024))
+          .exportPackageTo(target.path),
+      throwsA(isA<BackupException>()),
+    );
+    expect(AssetStore.hashBytes(await target.readAsBytes()), saved);
+  });
+
   test('按路径导出只留下最终包，预检读回同一份附件与整库', () async {
     final hash = await seedAsset(Uint8List.fromList([1, 2, 3, 4, 5]));
     await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
