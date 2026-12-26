@@ -302,6 +302,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     _semanticFailed = false;
     _semanticKeywordOnly = false;
     _semanticVectorFailure = IndexFailure.none;
+    _semanticTextFailure = IndexFailure.none;
     _semanticEmptyIndex = false;
     _semanticAttempted = false;
   }
@@ -500,7 +501,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
 
   /// 先取语义命中，再以同一份命中重查第一页；本地结果在等待期间保持不动。
   ///
-  /// 查询向量取不到时索引照常给出关键词候选，状态行说明这次只按关键词。
+  /// 语义检索失败时保留当前结果和翻页条件。索引退回的少量关键词候选
+  /// 不能替换本地已经排好的原话，也不为恢复这些原话再发一次查询。
   Future<void> _searchByMeaning() async {
     final query = _query.text.trim();
     if (query.isEmpty || _semanticLoading) return;
@@ -536,18 +538,11 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       setState(() => _semanticLoading = false);
       return;
     }
-    if (!result.usable) {
-      setState(() {
-        _semanticLoading = false;
-        _semanticFailed = true;
-        _semanticHits = const [];
-        _semanticAttempted = true;
-      });
-      return;
-    }
+    final keepResults = !result.usable || result.keywordOnly;
     setState(() {
       _semanticLoading = false;
-      _semanticHits = result.hits;
+      _semanticFailed = !result.usable;
+      if (!keepResults) _semanticHits = result.hits;
       _semanticEmptyIndex =
           result.entries == 0 && result.textFailure == IndexFailure.none;
       _semanticKeywordOnly = result.keywordOnly;
@@ -555,7 +550,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       _semanticTextFailure = result.textFailure;
       _semanticAttempted = true;
     });
-    if (result.hits.isNotEmpty) await _reloadFused(query);
+    if (!keepResults && result.hits.isNotEmpty) await _reloadFused(query);
   }
 
   /// 用已经取回的语义命中重查第一页，整表按融合顺序刷新。
@@ -568,7 +563,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       fetch: (offset) => _fetchPage(
         query,
         offset,
-        action: _semanticKeywordOnly ? '合并关键词结果' : '合并语义结果',
+        action: '合并语义结果',
         kind: 'search_fusion',
         next: '可重试“按意思找”',
       ),
@@ -597,11 +592,13 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             record.updatedAt == title.updatedAt) {
           return;
         }
-      } else if (await scope.library.search.isCurrent(
-        entry.hits.first,
-        scope: _scope,
-      )) {
-        return;
+      } else {
+        final search = scope.library.search;
+        final other = entry.otherSpeaker;
+        if (await search.isCurrent(entry.hits.first, scope: _scope) &&
+            (other == null || await search.isCurrent(other, scope: _scope))) {
+          return;
+        }
       }
     } catch (_) {
       // 单条核对失败时沿用查找页的重读和错误提示。
@@ -657,6 +654,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// 一条状态行，说明语义这一步正在做什么、为什么没有补充结果。
   String? get _semanticStatus {
     if (_semanticLoading) return '正在按意思查找…';
+    if (_semanticHits.isNotEmpty && (_semanticFailed || _semanticKeywordOnly)) {
+      return '这次语义查找未完成，保留上次结果';
+    }
     if (_semanticFailed) return '语义查找未完成，当前显示文字匹配结果';
     if (_semanticTextFailure != IndexFailure.none) {
       return '文字匹配未完成，当前仅显示语义结果';
@@ -988,17 +988,14 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         ? null
         : _conversations[conversationId];
     final title = _entryTitle(entry);
-    final at = message?.createdAt ?? entry.titleMatch?.updatedAt;
+    final other = entry.otherSpeaker;
     final now = AppScope.of(context).timePolicy.now;
-    final speaker = switch (message?.messageRole) {
-      MessageRole.user => MessageRole.user.label,
-      MessageRole.assistant => MessageRole.assistant.label,
-      _ => null,
-    };
     final excerpt = message?.snippet.trim() ?? '';
     final discussionTitle = (record?.title ?? message?.conversationTitle ?? '')
         .trim();
-    final query = shapeQuery(_appliedQuery).text;
+    final shape = shapeQuery(_appliedQuery);
+    final query = shape.text;
+    late final keywords = shape.libraryKeywords;
     final headline = entry.titleMatch != null
         ? searchSnippet(
             entry.titleMatch!.title,
@@ -1013,30 +1010,90 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         message != null &&
         discussionTitle.isNotEmpty &&
         !headline.contains(discussionTitle);
-    final meta = [
-      if (entry.titleMatch != null) '按标题找到',
-      ?speaker,
-      if (at != null) sourceTime(at, now: now),
-      if (record != null && record.questionCount > 0)
-        '${record.questionCount} 道题',
-    ].join(' · ');
-    Future<void> open() async {
+    String byline(EvidenceHit? hit) {
+      final at = hit?.createdAt ?? entry.titleMatch?.updatedAt;
+      final role = hit?.messageRole;
+      return [
+        if (entry.titleMatch != null) '按标题找到',
+        if (role != null && role != MessageRole.unknown) role.label,
+        if (at != null) sourceTime(at, now: now),
+        if (identical(hit, message) &&
+            record != null &&
+            record.questionCount > 0)
+          '${record.questionCount} 道题',
+      ].join(' · ');
+    }
+
+    final meta = byline(message);
+    Future<void> open([EvidenceHit? selected]) async {
       if (conversationId == null) return;
-      final messageId = message?.location.messageId;
+      final target = selected ?? message;
+      final messageId = target?.location.messageId;
       final openMessage = widget.onOpenMessage;
-      if (messageId != null && openMessage != null) {
-        // 只有同一讨论里确实有多条逐字命中时才展开查找。标题和近义片段仍可直接阅读。
+      if (target != null && messageId != null && openMessage != null) {
+        // 只从逐字命中的原文展开翻阅。另一人的关键词摘录直接定位到所点消息。
         final multiple =
-            entry.hits
-                .where((hit) => hit.literal && hit.kind == EvidenceKind.message)
-                .length >
-            1;
+            target.literal &&
+            entry.hits.any(
+              (hit) =>
+                  hit.literal &&
+                  hit.kind == EvidenceKind.message &&
+                  hit.location.messageId != messageId,
+            );
         await openMessage(conversationId, messageId, multiple ? query : null);
       } else {
         await widget.onOpenDiscussion(conversationId);
       }
       await _checkOpenedEntry(entry);
     }
+
+    Widget result(
+      EvidenceHit? hit,
+      String excerptText,
+      String origin, {
+      bool first = false,
+      bool last = false,
+    }) => SearchResultRow(
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (entry.semanticOnly)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: _semanticTag(theme),
+            ),
+          if (origin.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                origin,
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          SearchHighlightText(
+            excerptText,
+            query: (hit?.literal ?? entry.hasLiteral) ? query : keywords,
+            literal: hit?.literal ?? entry.hasLiteral,
+            maxLines: 3,
+          ),
+        ],
+      ),
+      subtitle: last && showTitle
+          ? SearchHighlightText(
+              discussionTitle,
+              query: entry.hasLiteral ? query : keywords,
+              literal: entry.hasLiteral,
+              maxLines: 1,
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            )
+          : null,
+      trailing: first ? ZhixinRowMenuButton(label: '讨论更多操作，$title') : null,
+      onTap: conversationId == null ? null : () => open(hit),
+    );
 
     return ZhixinInteractiveRow(
       rowKey: ValueKey('records-search-row-${entry.key}'),
@@ -1057,11 +1114,15 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             onSelected: open,
           ),
         if (conversationId != null) _tagAction(() => _changeGoal(entry)),
-        if (message != null)
+        for (final hit in [?message, ?other])
           ZhixinContextAction(
-            label: '加入本次回答',
+            label: other == null
+                ? '加入本次回答'
+                : hit.messageRole == MessageRole.user
+                ? '带入我的原话'
+                : '带入搭子的回答',
             icon: FLucideIcons.listPlus,
-            onSelected: () => _bring(message),
+            onSelected: () => _bring(hit),
           ),
         if (conversationId != null)
           ZhixinContextAction(
@@ -1071,47 +1132,15 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             onSelected: () => _clearEntry(entry),
           ),
       ],
-      child: SearchResultRow(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (entry.semanticOnly)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: _semanticTag(theme),
-              ),
-            if (meta.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  meta,
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            SearchHighlightText(
-              headline,
-              query: query,
-              literal: entry.hasLiteral,
-              maxLines: 3,
+      child: other == null
+          ? result(message, headline, meta, first: true, last: true)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                result(message, headline, meta, first: true),
+                result(other, other.snippet.trim(), byline(other), last: true),
+              ],
             ),
-          ],
-        ),
-        subtitle: showTitle
-            ? SearchHighlightText(
-                discussionTitle,
-                query: query,
-                literal: entry.hasLiteral,
-                maxLines: 1,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              )
-            : null,
-        trailing: ZhixinRowMenuButton(label: '讨论更多操作，$title'),
-        onTap: conversationId == null ? null : open,
-      ),
     );
   }
 

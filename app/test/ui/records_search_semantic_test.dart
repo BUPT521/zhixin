@@ -13,6 +13,7 @@ import 'package:zhixin/domain/rules/embedding.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
 import 'package:zhixin/ui/features/search_page.dart';
 import 'package:zhixin/ui/shared/search_page_frame.dart';
+import 'package:zhixin/ui/shared/search_result_widgets.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -29,6 +30,8 @@ final _skipWithoutZvec =
     : '未设置 ZVEC_LIBRARY_PATH，跳过真实 zvec 的界面用例';
 
 class _FailingClient extends EmbeddingClient {
+  int queryCount = 0;
+
   @override
   EmbeddingModelSpec get spec => _spec;
 
@@ -37,6 +40,7 @@ class _FailingClient extends EmbeddingClient {
     String text, {
     required EmbeddingPurpose purpose,
   }) async {
+    if (purpose == EmbeddingPurpose.query) queryCount++;
     throw const EmbeddingUnavailable('测试里的嵌入服务不可用');
   }
 
@@ -107,6 +111,7 @@ void main() {
   Future<void> openSearch(
     WidgetTester tester, {
     SearchRange initialRange = SearchRange.discussions,
+    Future<void> Function(String, String, String?)? onOpenMessage,
   }) async {
     // 语义“按意思找”只出现在打开开发者模式后的单范围查找里；讨论范围承载
     // 消息命中的语义结果。
@@ -118,6 +123,7 @@ void main() {
               initialRange: initialRange,
               onOpenLearning: (_) async {},
               onOpenDiscussion: (_) async {},
+              onOpenMessage: onOpenMessage,
               onOpenFreshAttempt: (_) async {},
             ),
           ),
@@ -178,6 +184,130 @@ void main() {
     await pumpUntilInSearchPage(tester, find.text('按意思'));
     await pumpUntilInSearchPage(tester, find.textContaining('线性无关的行向量个数'));
     expect(find.textContaining('矩阵的秩怎么求'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  }, skip: _skipWithoutZvec != null);
+
+  testWidgets('问句与关键词分别高亮，翻阅只从多次逐字命中的原话打开', (tester) async {
+    await openApp(tester);
+    const query = '互斥和独立有什么区别';
+    const question = '我想问，$query？';
+    const again = '再问一次，$query。';
+    const answer = '两个正概率事件若互斥，就不可能相互独立。';
+    final messages = (await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final id = await repo.create();
+      final first = await repo.append(
+        id,
+        role: MessageRole.user,
+        content: question,
+      );
+      final second = await repo.append(
+        id,
+        role: MessageRole.user,
+        content: again,
+      );
+      final reply = await repo.append(
+        id,
+        role: MessageRole.assistant,
+        content: answer,
+      );
+      expect((await scope!.library.searchIndex.refresh()).failed, 0);
+      return (first, second, reply);
+    }))!;
+    final opened = <(String, String, String?)>[];
+    await openSearch(
+      tester,
+      onOpenMessage: (id, message, text) async {
+        opened.add((id, message, text));
+      },
+    );
+    Finder excerpt(String text) => find.descendant(
+      of: find.byType(SearchHighlightText),
+      matching: find.text(text),
+    );
+    List<String?> highlighted(String text) {
+      final span = tester.widget<Text>(excerpt(text)).textSpan! as TextSpan;
+      return span.children!
+          .whereType<TextSpan>()
+          .where((child) => child.style != null)
+          .map((child) => child.text)
+          .toList();
+    }
+
+    await search(tester, '$query？');
+    await pumpUntil(tester, excerpt(question));
+    expect(highlighted(question), ['$query？']);
+    expect(excerpt(answer), findsOneWidget);
+    expect(highlighted(answer), ['互斥', '独立']);
+    await tester.tap(excerpt(question));
+    await settle(tester);
+    await tester.tap(excerpt(answer));
+    await settle(tester);
+    final (first, second, reply) = messages;
+    expect(opened, [
+      (first.conversationId, first.id, null),
+      (reply.conversationId, reply.id, null),
+    ]);
+
+    // 去掉问号后，同一人的两条原话都逐字命中。搭子的摘录仍只定位这一条。
+    await search(tester, query);
+    await pumpUntil(
+      tester,
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SearchHighlightText &&
+            widget.literal &&
+            widget.query == query,
+      ),
+    );
+    final anchor = excerpt(again).evaluate().isNotEmpty ? second : first;
+    await tester.tap(excerpt(anchor.content));
+    await settle(tester);
+    expect(opened.last, (anchor.conversationId, anchor.id, query));
+    await tester.tap(excerpt(answer));
+    await settle(tester);
+    expect(opened.last, (reply.conversationId, reply.id, null));
+    expect(scope!.broughtSources.identities, isEmpty);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  }, skip: _skipWithoutZvec != null);
+
+  testWidgets('按意思找退回关键词时保留本地两人的原话，不发起第二次查询', (tester) async {
+    await openApp(tester);
+    const mine = '独立是条件变化后概率不变，互斥是两个事件不能同时发生。';
+    const answer = '两个正概率事件若互斥，就不可能相互独立。';
+    final unavailable = _FailingClient();
+    await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final id = await repo.create();
+      await repo.append(id, role: MessageRole.user, content: mine);
+      await repo.append(id, role: MessageRole.assistant, content: answer);
+      scope!.library.searchIndex.configure(
+        client: FixedEmbeddingClient(
+          spec: _spec,
+          vectors: {
+            mine: [1, 0, 0, 0],
+            answer: [0.2, 0.9, 0, 0],
+          },
+        ),
+      );
+      expect((await scope!.library.searchIndex.refresh()).failed, 0);
+      scope!.library.searchIndex.configure(client: unavailable);
+    });
+    await openSearch(tester);
+    await search(tester, '独立 互斥');
+    await pumpUntilInSearchPage(tester, find.text(mine));
+    await settle(tester);
+    expect(find.text(answer), findsOneWidget);
+    final before = unavailable.queryCount;
+    await tester.tap(find.text('按意思找'));
+    await pumpUntil(tester, find.text('语义服务暂不可用，当前仅按关键词查找'));
+    await settle(tester);
+    expect(unavailable.queryCount, before + 1);
+    expect(find.text(mine), findsOneWidget);
+    expect(find.text(answer), findsOneWidget);
+    expect(find.text('按意思'), findsNothing);
     expect(tester.takeException(), isNull);
     await drain(tester);
   }, skip: _skipWithoutZvec != null);

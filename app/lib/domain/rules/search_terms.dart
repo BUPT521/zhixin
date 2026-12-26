@@ -118,6 +118,11 @@ String ftsQuery(String query) {
   return terms.isEmpty ? query.trim() : terms.join(' ');
 }
 
+/// 范围内的每个词都须出现在同一摘录，公式和题号仍核对词尾边界。
+bool containsSearchTerms(String excerpt, List<String> terms) =>
+    terms.isNotEmpty &&
+    terms.every((term) => literalMatchIndex(excerpt, term) >= 0);
+
 /// 字面查找的摘要遵循与筛选相同的词尾边界，关键词检索仍按词项定位。
 String searchSnippet(
   String content,

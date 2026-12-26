@@ -216,6 +216,49 @@ void main() {
     );
   });
 
+  test('完整问句排在另一人的关键词原话前面，引号和只含部分关键词的消息不补配', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = ConversationRepository(db);
+    final repository = EvidenceRepository(db);
+    final index = _textIndex(repository);
+    addTearDown(index.close);
+    final search = SearchService(
+      evidence: EvidenceService(repository: repository, index: index),
+    );
+    const query = '互斥和独立有什么区别？';
+    final id = await repo.create();
+    final mine = await repo.append(
+      id,
+      role: MessageRole.user,
+      content: '我知道独立的定义，互斥是什么意思？',
+    );
+    final exact = await repo.append(
+      id,
+      role: MessageRole.assistant,
+      content: '先想一想，$query',
+    );
+    for (final text in ['先看互斥的例子。', '这里满足独立的定义。']) {
+      await repo.append(id, role: MessageRole.user, content: text);
+    }
+    expect((await index.refresh()).failure, IndexFailure.none);
+    Future<SearchEntry> find(String text) async =>
+        (await search.searchGroupPage(
+          text,
+          kind: RecordSearchKind.discussion,
+        )).items.single;
+    final result = await find(query);
+    expect(result.hits.first.location.messageId, exact.id);
+    expect(result.hits.first.literal, isTrue);
+    expect(result.otherSpeaker?.location.messageId, mine.id);
+    expect(result.otherSpeaker?.literal, isFalse);
+    expect((await find('“$query”')).hits.single.location.messageId, exact.id);
+
+    // 旧索引可能仍命中这句话。两条分别提到一个词的消息不能拼成另一人的原话。
+    await repo.deleteMessage(mine.id);
+    expect((await find(query)).hits.single.location.messageId, exact.id);
+  });
+
   test('讨论标题只在用户查找范围内命中，标题和正文同时命中仍定位消息', () async {
     final db = await openTestDb();
     addTearDown(db.close);

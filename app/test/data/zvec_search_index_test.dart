@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/application/embedding_client.dart';
+import 'package:zhixin/application/evidence_service.dart';
+import 'package:zhixin/application/search_service.dart';
 import 'package:zhixin/application/search_index_service.dart';
 import 'package:zhixin/data/db/raw_executor.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
@@ -101,6 +103,63 @@ Future<VectorStore> Function(EmbeddingModelSpec spec) _opener(String root) =>
 
 void main() {
   final reason = _skipReason();
+
+  test('完整问句优先找到同时讨论两项内容的原话，保留不同作者各自的出处', () async {
+    if (reason != null) {
+      markTestSkipped(reason);
+      return;
+    }
+    final root = await Directory.systemTemp.createTemp('zhixin-lookup-');
+    addTearDown(() async {
+      await root.delete(recursive: true);
+    });
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = ConversationRepository(db);
+    final relevant = await repo.create();
+    final mine = await repo.append(
+      relevant,
+      role: MessageRole.user,
+      content: '独立是条件变化后概率不变，互斥是两个事件不能同时发生。',
+    );
+    final theirs = await repo.append(
+      relevant,
+      role: MessageRole.assistant,
+      content: '两个正概率事件若互斥，就不可能相互独立。',
+    );
+    for (final other in ['这两件事有什么区别？', '主键和外键到底有什么区别？', '独立变量和因变量有什么区别？']) {
+      final id = await repo.create();
+      await repo.append(id, role: MessageRole.user, content: other);
+    }
+    final repository = EvidenceRepository(db);
+    final index = SearchIndexService(
+      repository: repository,
+      indexPath: root.path,
+      storeOpener: _opener(root.path),
+      queryTimeout: const Duration(seconds: 20),
+    );
+    addTearDown(index.close);
+    expect((await index.refresh()).failure, IndexFailure.none);
+    final search = SearchService(
+      evidence: EvidenceService(repository: repository, index: index),
+    );
+    for (final query in ['互斥和独立到底有什么区别', '独立 互斥']) {
+      final result = await search.searchGroupPage(
+        query,
+        kind: RecordSearchKind.discussion,
+        pageSize: 1,
+      );
+      final first = result.items.single;
+      expect(first.hits.first.location.messageId, mine.id);
+      expect(first.otherSpeaker?.location.messageId, theirs.id);
+      expect(first.hits.every((hit) => !hit.semantic && !hit.literal), isTrue);
+    }
+    final literal = await search.searchGroupPage(
+      '“互斥和独立到底有什么区别”',
+      kind: RecordSearchKind.discussion,
+    );
+    expect(literal.items, isEmpty);
+  });
 
   test('服务层在真实 zvec 上补建索引，关键词与语义两路都能命中', () async {
     if (reason != null) {

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart' show MaterialSourceKind;
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/material_markdown_highlight.dart';
@@ -140,15 +141,17 @@ void main() {
           [original, reply].contains(w.data ?? w.textSpan?.toPlainText()),
     );
     await waitFor(tester, excerpt);
-    expect(excerpt, findsOneWidget);
-    final firstShown = find.text(original).evaluate().isNotEmpty;
-    final anchor = firstShown ? pair.first : pair.last;
-    final other = firstShown ? pair.last : pair.first;
+    expect(excerpt, findsNWidgets(2));
+    expect(find.textContaining('你 ·'), findsOneWidget);
+    expect(find.textContaining('搭子 ·'), findsOneWidget);
+    await preview(tester, 'recall-both');
+    final anchor = pair.first;
+    final other = pair.last;
     Finder highlighted(ChatMessage message) => find.byWidgetPredicate(
       (w) =>
           w is DiscussionMessage && w.highlighted && w.message.id == message.id,
     );
-    await tester.tap(excerpt);
+    await tester.tap(find.text(original));
     await waitFor(tester, highlighted(anchor));
     await settle(tester);
     expect(find.textContaining('共 2 处'), findsOneWidget);
@@ -204,7 +207,8 @@ void main() {
           ].contains(w.data ?? w.textSpan?.toPlainText()),
     );
     await waitFor(tester, quote);
-    await tester.tap(quote);
+    expect(quote, findsNWidgets(2));
+    await tester.tap(find.text('分母取符合条件的总数。'));
     await waitFor(tester, find.byType(DiscussionPage));
     await waitFor(tester, find.textContaining('共 2 处'));
     await tester.runAsync(
@@ -282,6 +286,41 @@ void main() {
     expect(tester.getCenter(target).dy, inInclusiveRange(60, 730));
   });
 
+  testWidgets('同一讨论并列两人的原话时，只带入用户选定的一条', (tester) async {
+    await openApp(tester, size: const Size(360, 850));
+    final mine = (await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final id = await repo.create(title: '上次讨论的实验条件');
+      final message = await repo.append(
+        id,
+        role: MessageRole.user,
+        content: '我那时没有注意到实验条件已经变了。',
+      );
+      await repo.append(
+        id,
+        role: MessageRole.assistant,
+        content: '先对照两种实验条件和原始数据。',
+      );
+      return message;
+    }))!;
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    await submit(tester, 'all', '实验条件');
+    await waitFor(tester, find.text('我那时没有注意到实验条件已经变了。'));
+    final menu = find.byWidgetPredicate(
+      (widget) =>
+          widget is ZhixinRowMenuButton && widget.label.startsWith('讨论更多操作'),
+    );
+    await tester.tap(menu);
+    await settle(tester);
+    expect(find.text('带入我的原话'), findsOneWidget);
+    expect(find.text('带入搭子的回答'), findsOneWidget);
+    await tester.tap(find.text('带入我的原话'));
+    await settle(tester);
+    expect(scope!.broughtSources.identities, {'message/${mine.id}'});
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('点开前同步删去另一条命中，仅定位仍在的原话并收起查找', (tester) async {
     await openApp(tester);
     const first = '对称性是从哪里来的？';
@@ -306,13 +345,13 @@ void main() {
           [first, second].contains(w.data ?? w.textSpan?.toPlainText()),
     );
     await waitFor(tester, quote);
-    final aShown = find.text(first).evaluate().isNotEmpty;
-    final kept = aShown ? pair.a : pair.b;
-    final gone = aShown ? pair.b : pair.a;
+    expect(quote, findsNWidgets(2));
+    final kept = pair.b;
+    final gone = pair.a;
     await tester.runAsync(
       () => scope!.testing.conversations.deleteMessage(gone.id),
     );
-    await tester.tap(quote);
+    await tester.tap(find.text(second));
     await waitFor(tester, find.byType(DiscussionPage));
     await settle(tester);
     expect(find.byKey(const ValueKey('discussion-search-bar')), findsNothing);
@@ -323,10 +362,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(
-      find.textContaining(aShown ? second : first, findRichText: true),
-      findsNothing,
-    );
+    expect(find.textContaining(first, findRichText: true), findsNothing);
     expect(tester.testTextInput.isVisible, isFalse);
     expect(tester.takeException(), isNull);
   });

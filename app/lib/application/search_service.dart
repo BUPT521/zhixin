@@ -1,5 +1,6 @@
 import '../application/evidence_service.dart';
 import '../data/repository/material_repository.dart';
+import '../domain/models/chat_message.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/evidence_id.dart';
@@ -141,9 +142,13 @@ class SearchService {
     if (trimmed.isEmpty || pageSize <= 0) {
       return const PagedResult<SearchEntry>();
     }
+    final shape = shapeQuery(trimmed);
+    final terms = shape.literal
+        ? const <String>[]
+        : searchTerms(shape.libraryKeywords, maxTerms: 16);
     final titles = kind == RecordSearchKind.discussion
         ? await evidence.repository.discussionTitles(
-            shapeQuery(trimmed).text,
+            shape.text,
             scope: scope,
             limit: semanticHits.isEmpty ? _largestWindow : fusionWindow,
           )
@@ -157,7 +162,7 @@ class SearchService {
           : values;
       final entries = _entries(
         selected(hits),
-        detectRepeatedMessage: kind == RecordSearchKind.discussion,
+        discussionTerms: kind == RecordSearchKind.discussion ? terms : null,
       );
       final fused = semanticHits.isEmpty
           ? entries
@@ -267,7 +272,7 @@ class SearchService {
   /// 按学习记录去重：同一条记录的题目、消息与作答只占一个位置。
   static List<SearchEntry> _entries(
     Iterable<EvidenceHit> hits, {
-    bool detectRepeatedMessage = false,
+    List<String>? discussionTerms,
   }) {
     final index = <String, SearchEntry>{};
     final order = <String>[];
@@ -285,19 +290,51 @@ class SearchService {
       }
       if (hit.kind == EvidenceKind.message &&
           entry.hits.any((item) => item.kind == EvidenceKind.message)) {
-        // 讨论仍只占一行。第二条逐字命中只用来判断是否有必要显示上一处和下一处。
-        if (detectRepeatedMessage &&
-            entry.hits.length == 1 &&
-            hit.literal &&
-            entry.hits.first.literal &&
-            hit.location.messageId != entry.hits.first.location.messageId) {
-          entry.hits.add(hit);
+        if (discussionTerms != null) {
+          _keepDiscussionMatch(entry.hits, hit, discussionTerms);
         }
         continue;
       }
       entry.hits.add(hit);
     }
     return [for (final key in order) index[key]!];
+  }
+
+  /// 一条讨论只占一个位置。两人分别说过相关的话时，各保留一段原文，
+  /// 不把同一讨论中未命中的相邻消息当成解释或总结。
+  static void _keepDiscussionMatch(
+    List<EvidenceHit> hits,
+    EvidenceHit candidate,
+    List<String> terms,
+  ) {
+    final first = hits.first;
+    if (first.location.messageId == candidate.location.messageId) return;
+    final repeated = candidate.literal && first.literal;
+    if (!SearchEntry.differentSpeakers(first, candidate)) {
+      // 同一人多次命中时只显示第一处，保留第二处以便打开讨论后继续翻阅。
+      if (repeated && hits.length == 1) hits.add(candidate);
+      return;
+    }
+    if (hits.length > 1 && SearchEntry.differentSpeakers(first, hits.last)) {
+      return;
+    }
+    if (!repeated &&
+        (first.semantic ||
+            candidate.semantic ||
+            terms.length < 2 ||
+            !containsSearchTerms(candidate.snippet, terms) ||
+            (!first.literal && !containsSearchTerms(first.snippet, terms)))) {
+      return;
+    }
+    // 另一人的原话也逐字命中时可以替换第二个位置。只命中关键词时仍需
+    // 保留这个位置，才能从原问句翻到同一人另一次逐字命中的原话。
+    if (repeated && hits.length == 2) hits.removeLast();
+    // 逐字命中优先。两人都只命中关键词时，先读自己的原话。
+    if (!first.literal && candidate.messageRole == MessageRole.user) {
+      hits.insert(0, candidate);
+    } else {
+      hits.add(candidate);
+    }
   }
 
   /// 把融合后的记录列表按来源拆开；一组里各条仍保持融合后的先后。

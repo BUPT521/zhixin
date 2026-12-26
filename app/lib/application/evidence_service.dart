@@ -1,6 +1,7 @@
 import '../data/repository/evidence_repository.dart';
 import '../domain/models/evidence.dart';
 import '../domain/rules/query_shape.dart';
+import '../domain/rules/search_terms.dart';
 import 'cross_session_service.dart';
 import 'search_index_service.dart';
 
@@ -60,12 +61,39 @@ class EvidenceService {
       batchSize: batchSize,
       includeIndex: includeIndex,
     );
+    final merged = EvidenceBundle.merge(shape.text, scope, loaded.hits).hits;
+    final keywords = shape.libraryKeywords;
+    final terms = shape.literal
+        ? const <String>[]
+        : searchTerms(keywords, maxTerms: 16);
     return SearchWindow(
       query: shape.text,
       scope: scope,
-      hits: EvidenceBundle.merge(shape.text, scope, loaded.hits).hits,
+      hits: _prioritizeSharedTerms(merged, terms),
       more: loaded.more,
     );
+  }
+
+  /// 保留逐字命中和各组内部原有的排序。多词查找优先列出能在一段摘录里
+  /// 核对全部词的结果，不改变模型检索的打分或读取范围。
+  static List<EvidenceHit> _prioritizeSharedTerms(
+    List<EvidenceHit> hits,
+    List<String> terms,
+  ) {
+    if (terms.length < 2) return hits;
+    final exact = <EvidenceHit>[];
+    final shared = <EvidenceHit>[];
+    final others = <EvidenceHit>[];
+    for (final hit in hits) {
+      if (hit.literal) {
+        exact.add(hit);
+      } else if (!hit.semantic && containsSearchTerms(hit.snippet, terms)) {
+        shared.add(hit);
+      } else {
+        others.add(hit);
+      }
+    }
+    return [...exact, ...shared, ...others];
   }
 
   /// 回答前检索：候选限制在本次范围里，并排除当前材料页。
@@ -249,7 +277,7 @@ class EvidenceService {
         service != null &&
         (!shape.literal || (hits.isEmpty && !shape.quoted))) {
       final result = await service.search(
-        shape.text,
+        shape.libraryKeywords,
         scope: scope,
         limit: maxHits,
       );
