@@ -55,6 +55,16 @@ func TestHandlerRebaselineChunkedFlow(t *testing.T) {
 	}
 	sessionID := started.SessionId.String()
 
+	// 首个分块尚未到达时不能清空原基线，同一会话随后仍可继续上传。
+	if code := c.JSON(http.MethodPost, rebaselineCommitPath(sessionID), tok, nil, nil); code != http.StatusBadRequest {
+		t.Fatalf("空会话提交应返回 400，得到 %d", code)
+	}
+	var page api.SyncPullPage
+	if code := c.JSON(http.MethodGet, "/v2/sync/pull", tok, nil, &page); code != http.StatusOK ||
+		page.Generation != 1 || page.Head != 1 || len(page.Rows) != 1 || page.Rows[0].RowId != "old" {
+		t.Fatalf("空会话提交后应保留原基线：%d %+v", code, page)
+	}
+
 	var chunk1 api.SyncRebaselineChunkResult
 	if code := c.JSON(http.MethodPost, rebaselineChunkPath(sessionID), tok, map[string]any{
 		"rows": []map[string]any{
@@ -146,6 +156,17 @@ func TestHandlerRebaselineStartMismatchAndChunkLimits(t *testing.T) {
 	problem = testutil.ReadProblem(t, resp)
 	if problem.Status != http.StatusRequestEntityTooLarge || problem.Code != string(httpx.CodePayloadTooLarge) {
 		t.Fatalf("单块超过 16 MiB 应 413：%+v", problem)
+	}
+
+	// 原文正好 2 MiB，转成 JSONB 文本后冒号后多一个空格，整个分块都应回滚。
+	expanded := strings.Repeat("x", MaxRowBytes-len(`{"content":""}`))
+	if code := c.JSON(http.MethodPost, rebaselineChunkPath(started.SessionId.String()), tok, map[string]any{
+		"rows": []map[string]any{
+			{"table_name": "memory", "row_id": "first", "updated_at": updated, "payload": map[string]any{}},
+			{"table_name": "memory", "row_id": "large", "updated_at": updated, "payload": map[string]any{"content": expanded}},
+		},
+	}, nil); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("JSONB 单行超过 2 MiB 应返回 413，得到 %d", code)
 	}
 
 	var chunk api.SyncRebaselineChunkResult

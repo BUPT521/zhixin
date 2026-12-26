@@ -503,12 +503,15 @@ func (s *Store) RebaselineChunk(ctx context.Context, userID, sessionID string, r
 	if !session.ExpiresAt.Time.After(now) {
 		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineSessionExpired
 	}
-	stats, err := q.RebaselineStagingStats(ctx, db.RebaselineStagingStatsParams{
+	lastPosition, err := q.RebaselineLastPosition(ctx, db.RebaselineLastPositionParams{
 		UserID:    userID,
 		SessionID: id,
 	})
 	if err != nil {
 		return syncsvc.RebaselineChunk{}, err
+	}
+	if lastPosition+int64(len(rows)) > syncsvc.MaxRebaselineRows {
+		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineTooLarge
 	}
 	writes := make([]db.InsertRebaselineStagingRowsParams, len(rows))
 	for i, in := range rows {
@@ -519,7 +522,7 @@ func (s *Store) RebaselineChunk(ctx context.Context, userID, sessionID string, r
 		write := db.InsertRebaselineStagingRowsParams{
 			UserID:    userID,
 			SessionID: id,
-			Position:  stats.MaxPosition + int64(i) + 1,
+			Position:  lastPosition + int64(i) + 1,
 			TableName: string(in.TableName),
 			RowID:     in.RowID,
 			UpdatedAt: updated,
@@ -537,7 +540,7 @@ func (s *Store) RebaselineChunk(ctx context.Context, userID, sessionID string, r
 	if err := q.InsertRebaselineStagingRows(ctx, writes).Close(); err != nil {
 		return syncsvc.RebaselineChunk{}, err
 	}
-	stats, err = q.RebaselineStagingStats(ctx, db.RebaselineStagingStatsParams{
+	stats, err := q.RebaselineStagingStats(ctx, db.RebaselineStagingStatsParams{
 		UserID:    userID,
 		SessionID: id,
 	})
@@ -546,6 +549,9 @@ func (s *Store) RebaselineChunk(ctx context.Context, userID, sessionID string, r
 	}
 	if stats.RowCount > syncsvc.MaxRebaselineRows || stats.Bytes > syncsvc.MaxRebaselineBytes {
 		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineTooLarge
+	}
+	if stats.MaxPayloadBytes > syncsvc.MaxRowBytes {
+		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineChunkTooLarge
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return syncsvc.RebaselineChunk{}, err
@@ -597,7 +603,11 @@ func (s *Store) RebaselineCommit(ctx context.Context, userID, sessionID, deviceI
 	if err != nil {
 		return syncsvc.RebaselineResult{}, err
 	}
-	if stats.RowCount > syncsvc.MaxRebaselineRows || stats.Bytes > syncsvc.MaxRebaselineBytes {
+	// 空库重建须通过单步接口明确提交 rows=[]，不能用尚未收到分块的会话覆盖原库。
+	if stats.RowCount == 0 {
+		return syncsvc.RebaselineResult{}, syncsvc.ErrInvalid
+	}
+	if stats.RowCount > syncsvc.MaxRebaselineRows || stats.Bytes > syncsvc.MaxRebaselineBytes || stats.MaxPayloadBytes > syncsvc.MaxRowBytes {
 		return syncsvc.RebaselineResult{}, syncsvc.ErrRebaselineTooLarge
 	}
 	staged, err := q.ListRebaselineStagingRows(ctx, db.ListRebaselineStagingRowsParams{

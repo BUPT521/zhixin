@@ -326,21 +326,37 @@ func (q *Queries) PruneInactiveSyncDevices(ctx context.Context) error {
 	return err
 }
 
-const rebaselineStagingStats = `-- name: RebaselineStagingStats :one
-SELECT
-  count(*)::bigint AS row_count,
-  COALESCE(max(position), 0)::bigint AS max_position,
-  COALESCE(
-    sum(
-      COALESCE(octet_length(payload::text), 0)::bigint
-      + octet_length(table_name)::bigint
-      + octet_length(row_id)::bigint
-      + 128
-    ),
-    0
-  )::bigint AS bytes
+const rebaselineLastPosition = `-- name: RebaselineLastPosition :one
+SELECT COALESCE(max(position), 0)::bigint
 FROM sync_rebaseline_staging
 WHERE user_id = $1 AND session_id = $2
+`
+
+type RebaselineLastPositionParams struct {
+	UserID    string
+	SessionID pgtype.UUID
+}
+
+// 追加前只查主键索引中的最后位置，无需再次读取所有暂存载荷。
+func (q *Queries) RebaselineLastPosition(ctx context.Context, arg RebaselineLastPositionParams) (int64, error) {
+	row := q.db.QueryRow(ctx, rebaselineLastPosition, arg.UserID, arg.SessionID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const rebaselineStagingStats = `-- name: RebaselineStagingStats :one
+WITH sizes AS MATERIALIZED (
+  SELECT COALESCE(octet_length(payload::text), 0) AS payload_bytes,
+         octet_length(table_name) + octet_length(row_id) + 128 AS metadata_bytes
+  FROM sync_rebaseline_staging
+  WHERE user_id = $1 AND session_id = $2
+)
+SELECT
+  count(*)::bigint AS row_count,
+  COALESCE(max(payload_bytes), 0)::bigint AS max_payload_bytes,
+  COALESCE(sum(payload_bytes + metadata_bytes), 0)::bigint AS bytes
+FROM sizes
 `
 
 type RebaselineStagingStatsParams struct {
@@ -349,17 +365,16 @@ type RebaselineStagingStatsParams struct {
 }
 
 type RebaselineStagingStatsRow struct {
-	RowCount    int64
-	MaxPosition int64
-	Bytes       int64
+	RowCount        int64
+	MaxPayloadBytes int64
+	Bytes           int64
 }
 
-// 暂存累计行数、下一位置与字节数。字节按载荷文本长度加表名、主键与固定开销计量，
-// 与单步重建的序列化上限口径接近，但按数据库中的实际内容累计。
+// 追加后按 JSONB 文本字节数同时核对单行与会话上限，每条载荷只转换一次。
 func (q *Queries) RebaselineStagingStats(ctx context.Context, arg RebaselineStagingStatsParams) (RebaselineStagingStatsRow, error) {
 	row := q.db.QueryRow(ctx, rebaselineStagingStats, arg.UserID, arg.SessionID)
 	var i RebaselineStagingStatsRow
-	err := row.Scan(&i.RowCount, &i.MaxPosition, &i.Bytes)
+	err := row.Scan(&i.RowCount, &i.MaxPayloadBytes, &i.Bytes)
 	return i, err
 }
 
