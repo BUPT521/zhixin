@@ -243,14 +243,12 @@ func (m *UploadManager) findOrCreate(ctx context.Context, userID, sha string, si
 	}
 	defer unlock()
 	if schema != 0 {
-		items, err := m.backups.List(ctx, userID)
+		exists, err := m.backups.HasSnapshot(ctx, userID, sha, size, schema)
 		if err != nil {
 			return nil, 0, err
 		}
-		for _, b := range items {
-			if b.SHA256 == sha && b.Size == size && b.SchemaVersion == schema {
-				return nil, size, nil
-			}
+		if exists {
+			return nil, size, nil
 		}
 	} else {
 		existingSize, err := m.store.Stat(ctx, userID, sha)
@@ -470,14 +468,21 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 	}
 	var err error
 	if s.schema != 0 {
-		_, err = m.backups.Upload(ctx, userID, s.sha256, s.schema, s.device, s.size, s.file)
+		// 空 PATCH 可能是提交回执丢失或进程重启后的重试，避免重复写入和裁剪旧备份。
+		var exists bool
+		if remaining == 0 {
+			exists, err = m.backups.HasSnapshot(ctx, userID, s.sha256, s.size, s.schema)
+		}
+		if err == nil && !exists {
+			_, err = m.backups.Upload(ctx, userID, s.sha256, s.schema, s.device, s.size, s.file)
+		}
 	} else {
 		err = m.svc.Put(ctx, userID, s.sha256, s.size, s.file)
 	}
 	if err != nil {
-		// 暂存已完整，临时故障后从文件头重新提交即可。配额不足时释放占用，
-		// 其余错误沿用原到期时间，空请求不能续期。
-		if s.schema != 0 || errors.Is(err, ErrStorageFull) {
+		// 暂存已完整，临时故障后从文件头重新提交即可。配额不足或保留数无效时
+		// 释放占用，其余错误沿用原到期时间，空请求不能续期。
+		if errors.Is(err, ErrStorageFull) || errors.Is(err, backup.ErrKeep) {
 			m.removeSessionLocked(s)
 		}
 		return s.info(), false, err
