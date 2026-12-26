@@ -118,6 +118,49 @@ func TestGzipRecoveryDiscardsPendingSuccess(t *testing.T) {
 	}
 }
 
+// 网络写入先进入缓冲区，只有刷新时才能知道连接已经断开。
+type flushFailure struct{ *httptest.ResponseRecorder }
+
+func (w flushFailure) FlushError() error { return io.ErrClosedPipe }
+
+func TestStreamFlushReportsDisconnect(t *testing.T) {
+	for _, encoding := range []string{"identity", "gzip"} {
+		t.Run(encoding, func(t *testing.T) {
+			w := flushFailure{httptest.NewRecorder()}
+			r := httptest.NewRequest(http.MethodGet, "/v2/sync/events", nil)
+			r.Header.Set("Accept-Encoding", encoding)
+			h := Chain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				if _, err := io.WriteString(w, ": keep-alive\n\n"); err != nil {
+					t.Fatal(err)
+				}
+				if err := http.NewResponseController(w).Flush(); err != io.ErrClosedPipe {
+					t.Fatalf("flush error = %v, want closed pipe", err)
+				}
+			}), AccessLog(slog.New(slog.DiscardHandler)), SecurityHeaders, Gzip)
+			h.ServeHTTP(w, r)
+		})
+	}
+}
+
+func TestGzipFlushReturnsBufferedWriteFailure(t *testing.T) {
+	for _, size := range []int{32, gzipMinBytes} {
+		w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Accept-Encoding", "gzip")
+		Gzip(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+			out.Header().Set("Content-Type", "application/json")
+			if _, err := io.WriteString(out, strings.Repeat("x", size)); err != nil {
+				t.Fatal(err)
+			}
+			w.stall = true
+			if err := http.NewResponseController(out).Flush(); err != io.ErrClosedPipe {
+				t.Fatalf("flush %d bytes: %v", size, err)
+			}
+		})).ServeHTTP(w, r)
+	}
+}
+
 type deadlineWriter struct {
 	*httptest.ResponseRecorder
 	renewals int
@@ -137,7 +180,7 @@ func (w *deadlineWriter) Write(b []byte) (int, error) {
 	return w.ResponseRecorder.Write(b)
 }
 func TestTransferWriteDeadline(t *testing.T) {
-	for _, pattern := range []string{"GET /v1/backups/{id}", "GET /v1/blobs/{sha256}", "GET /v2/sync/pull"} {
+	for _, pattern := range []string{"GET /v1/backups/{id}", "GET /v1/blobs/{sha256}", "GET /v2/sync/pull", "POST /v2/sync/push"} {
 		w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
 		rec := &statusRecorder{ResponseWriter: w}
 		rec.SetPattern(pattern)

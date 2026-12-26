@@ -89,14 +89,13 @@ func (g *cacheGuard) SetPattern(pattern string) {
 }
 
 // Flush 让流式响应继续可用，并把默认响应头在第一次刷新之前写好。
-func (g *cacheGuard) Flush() {
+func (g *cacheGuard) Flush() { _ = g.FlushError() }
+
+func (g *cacheGuard) FlushError() error {
 	if !g.wrote {
-		g.start(http.StatusOK)
-		g.ResponseWriter.WriteHeader(http.StatusOK)
+		g.WriteHeader(http.StatusOK)
 	}
-	if f, ok := g.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	return http.NewResponseController(g.ResponseWriter).Flush()
 }
 
 // Unwrap 让 http.ResponseController 能找到底层的 ResponseWriter，请求体读期限

@@ -53,7 +53,7 @@ type statusRecorder struct {
 func (s *statusRecorder) SetPattern(pattern string) {
 	s.pattern = pattern
 	switch pattern {
-	case "GET /v1/backups/{id}", "GET /v1/blobs/{sha256}", "GET /v2/sync/pull":
+	case "GET /v1/backups/{id}", "GET /v1/blobs/{sha256}", "GET /v2/sync/pull", "POST /v2/sync/push":
 		s.writeIdle = true
 	}
 }
@@ -107,10 +107,14 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 	return n, err
 }
 
-func (s *statusRecorder) Flush() {
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
+func (s *statusRecorder) Flush() { _ = s.FlushError() }
+
+// ResponseController 优先调用 FlushError，逐层返回缓冲区写入网络时的错误。
+func (s *statusRecorder) FlushError() error {
+	if s.status == 0 {
+		s.status = http.StatusOK
 	}
+	return http.NewResponseController(s.ResponseWriter).Flush()
 }
 
 func (s *statusRecorder) HeaderWritten() bool { return s.status != 0 }

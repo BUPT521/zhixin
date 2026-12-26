@@ -165,9 +165,9 @@ func (g *gzipResponseWriter) commitGzip() error {
 	return nil
 }
 
-func (g *gzipResponseWriter) commitRaw() {
+func (g *gzipResponseWriter) commitRaw() error {
 	if g.decided {
-		return
+		return nil
 	}
 	g.decided = true
 	g.compress = false
@@ -176,21 +176,21 @@ func (g *gzipResponseWriter) commitRaw() {
 		g.wroteHeader = true
 	}
 	g.ResponseWriter.WriteHeader(g.status)
-	if g.buf.Len() > 0 {
-		_, _ = g.ResponseWriter.Write(g.buf.Bytes())
-		g.buf.Reset()
-	}
+	_, err := g.buf.WriteTo(g.ResponseWriter)
+	return err
 }
 
-func (g *gzipResponseWriter) Flush() {
-	if !g.decided {
-		g.commitRaw()
-	} else if g.gz != nil {
-		_ = g.gz.Flush()
+func (g *gzipResponseWriter) Flush() { _ = g.FlushError() }
+
+func (g *gzipResponseWriter) FlushError() error {
+	if g.gz != nil {
+		if err := g.gz.Flush(); err != nil {
+			return err
+		}
+	} else if err := g.commitRaw(); err != nil {
+		return err
 	}
-	if f, ok := g.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	return http.NewResponseController(g.ResponseWriter).Flush()
 }
 
 func (g *gzipResponseWriter) finish() {
@@ -202,6 +202,6 @@ func (g *gzipResponseWriter) finish() {
 		return
 	}
 	if g.wroteHeader && !g.decided {
-		g.commitRaw()
+		_ = g.commitRaw()
 	}
 }
