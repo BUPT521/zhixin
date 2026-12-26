@@ -23,6 +23,25 @@ class ConversationRepository {
   final RawDatabase _db;
   final Clock _clock;
 
+  Future<bool> messagesCurrentForAnswer(Iterable<ChatMessage> selected) async {
+    final expected = {for (final item in selected) item.id: item};
+    if (expected.isEmpty) return true;
+    final rows = await _db.selectGenerated(
+      (db) =>
+          db.evidenceMessagesCurrent(jsonEncode(expected.keys.toList())).get(),
+    );
+    if (rows.length != expected.length) return false;
+    for (final row in rows) {
+      final item = expected[row.id]!;
+      if (item.conversationId != row.conversationId ||
+          item.role.value != row.role ||
+          item.content != row.content) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   late final WriteTransactions _tx = WriteTransactions(_db, clock: _clock);
 
   Future<T> _scope<T>(

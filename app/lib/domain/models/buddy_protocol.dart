@@ -1,4 +1,5 @@
 import '../rules/content_identity.dart' as identity;
+import 'chat_message.dart';
 import 'conversation.dart';
 import 'evidence.dart';
 import 'material.dart';
@@ -49,6 +50,21 @@ class BuddyPersona {
   final String text;
 }
 
+/// 本轮实际选入历史、提示与工具结果的内容。重发原请求时仍须核对这些来源。
+typedef BuddyRequestSources = ({
+  Iterable<Memory> memories,
+  Iterable<MaterialHit> pages,
+  Iterable<EvidenceHit> hits,
+  Iterable<Attempt> attempts,
+  List<ChatMessage> history,
+  List<String> imageHashes,
+});
+
+/// 授权或来源已经变化，整轮停止。不能当成网络中断保存半截回答或重试。
+final class BuddySourcesChanged implements Exception {
+  const BuddySourcesChanged();
+}
+
 /// 生成回答所需的最小上下文（支持单流对话、提示、讲解与批改，01 §3.1/3.3）。
 class BuddyContext {
   const BuddyContext({
@@ -70,6 +86,7 @@ class BuddyContext {
     this.relatedRecords = const [],
     this.evidence = const [],
     this.sourceSearch,
+    this.sourcesCurrent,
     this.memorySearch,
     this.memoryLookup,
     this.materialPageLookup,
@@ -80,6 +97,7 @@ class BuddyContext {
   });
 
   final DateTime now;
+  final Future<bool> Function(BuddyRequestSources sources)? sourcesCurrent;
   final BuddyPersona? persona;
   final Tag? goal;
   final List<Tag> goals;

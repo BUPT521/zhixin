@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import '../ai/buddy_capabilities.dart';
 import '../data/repository/attempt_repository.dart';
@@ -8,6 +9,7 @@ import '../data/repository/memory_repository.dart';
 import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
 import '../domain/models/buddy_protocol.dart';
+import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/evidence.dart';
@@ -16,7 +18,9 @@ import '../domain/models/material.dart';
 import '../domain/models/question.dart';
 import '../domain/models/score.dart';
 import '../domain/models/study.dart';
+import '../domain/rules/attachments.dart';
 import '../domain/rules/plan_intent.dart';
+import 'cross_session_service.dart';
 import 'evidence_service.dart';
 import 'memory_recall.dart';
 import 'service_runtime.dart';
@@ -71,7 +75,9 @@ class ContextService {
     final pageNo = request.pageNo ?? question?.pageNo;
     final conversationId = request.conversationId;
     final query = request.query;
-    final broughtIdentities = request.broughtIdentities;
+    final broughtIdentities = Set<String>.unmodifiable(
+      request.broughtIdentities,
+    );
     final includeEarlier = request.includeEarlier;
     final current = runtime.policy;
     final now = current.now;
@@ -142,6 +148,7 @@ class ContextService {
     var materialHits = const <MaterialHit>[];
     var related = const <RelatedRecord>[];
     var evidenceHits = const <EvidenceHit>[];
+    final initialHits = <EvidenceHit>[];
     final evidenceService = evidence;
     final answerScope = EvidenceScope.answer(
       goalId: goalId,
@@ -180,6 +187,7 @@ class ContextService {
             final hitPageNo = hit.location.pageNo;
             if (hitMaterialId == null || hitPageNo == null) break;
             if (hitMaterialId == materialId && hitPageNo == pageNo) break;
+            initialHits.add(hit);
             materialHitsFound.add(
               MaterialHit(
                 materialId: hitMaterialId,
@@ -195,6 +203,7 @@ class ContextService {
             if (hitConversationId == null || !relatedSeen.add(hit.identity)) {
               break;
             }
+            initialHits.add(hit);
             relatedFound.add(
               RelatedRecord(
                 conversationId: hitConversationId,
@@ -208,6 +217,7 @@ class ContextService {
             );
             chosen++;
           case EvidenceKind.question || EvidenceKind.answer:
+            initialHits.add(hit);
             otherHits.add(hit);
             chosen++;
           case EvidenceKind.unknown:
@@ -263,6 +273,15 @@ class ContextService {
       ].take(maxContextMaterialHits).toList(growable: false);
     }
 
+    final visiblePages = {for (final hit in materialHits) hit.pageKey};
+    initialHits.removeWhere(
+      (hit) =>
+          hit.kind == EvidenceKind.materialPage &&
+          !visiblePages.contains((
+            hit.location.materialId,
+            hit.location.pageNo,
+          )),
+    );
     return BuddyContext(
       now: now,
       persona: await personaSource?.call(),
@@ -283,6 +302,15 @@ class ContextService {
       evidence: evidenceHits,
       conversationId: conversationId ?? request.routingSessionId,
       currentTurnImageHashes: request.currentTurnImageHashes,
+      sourcesCurrent: (sources) => _sourcesCurrent(
+        epoch: epoch,
+        request: request,
+        scope: answerScope,
+        files: attachments,
+        recent: recentAttempts,
+        initialHits: initialHits,
+        sources: sources,
+      ),
       sourceSearch: evidenceService == null
           ? null
           : (query, limit) async {
@@ -299,14 +327,23 @@ class ContextService {
               );
               return runtime.dataEpoch == epoch ? bundle.hits : const [];
             },
-      memorySearch: (query, limit) => recallService.search(
-        now: runtime.policy.now,
-        query: query,
-        limit: limit,
-      ),
+      memorySearch: (query, limit) async {
+        if (runtime.dataEpoch != epoch) return const [];
+        final matches = await recallService.search(
+          now: runtime.policy.now,
+          query: query,
+          limit: limit,
+        );
+        if (runtime.dataEpoch != epoch) return const [];
+        final current = runtime.policy.now;
+        return matches.where((memory) => memory.isValidAt(current)).toList();
+      },
       memoryLookup: (id) async {
+        if (runtime.dataEpoch != epoch) return null;
         final memory = await memories.byId(id);
-        if (memory == null || !memory.isValidAt(runtime.policy.now)) {
+        if (runtime.dataEpoch != epoch ||
+            memory == null ||
+            !memory.isValidAt(runtime.policy.now)) {
           return null;
         }
         return memory;
@@ -336,6 +373,7 @@ class ContextService {
         );
       },
       questionAttemptsLookup: (targetQuestionId, {int limit = 5}) async {
+        if (runtime.dataEpoch != epoch) return const [];
         final id = targetQuestionId.trim();
         if (id.isEmpty || (!discussion && id != answerScope.questionId)) {
           return const [];
@@ -348,10 +386,164 @@ class ContextService {
           broughtIdentities: broughtIdentities,
           scope: answerScope,
         );
-        if (!allowed) return const [];
-        return attempts.submittedForQuestion(id, limit: limit);
+        if (!allowed || runtime.dataEpoch != epoch) return const [];
+        final rows = await attempts.submittedForQuestion(id, limit: limit);
+        return runtime.dataEpoch == epoch ? rows : const [];
       },
     );
+  }
+
+  /// 请求会重复携带历史、图片和已读工具结果。只按选中的标识读回相应记录，
+  /// 其他题目、未引用的记忆和材料的改动不影响这次回答。
+  Future<bool> _sourcesCurrent({
+    required int epoch,
+    required ContextRequest request,
+    required EvidenceScope scope,
+    required List<Material> files,
+    required List<AttemptWithQuestion> recent,
+    required List<EvidenceHit> initialHits,
+    required BuddyRequestSources sources,
+  }) async {
+    if (runtime.dataEpoch != epoch) return false;
+    final user = request.userMessage;
+    if (!await conversations.messagesCurrentForAnswer([
+          ...sources.history,
+          ?user,
+        ]) ||
+        !await materials.currentForAnswer(files, sources.pages)) {
+      return false;
+    }
+
+    final hits = [...initialHits, ...sources.hits];
+    final versioned = hits.where((hit) => hit.sourceVersion != null).toList();
+    if (versioned.isNotEmpty) {
+      final checked = await evidence!.repository.verify(
+        versioned,
+        scope: scope,
+        limit: versioned.length,
+      );
+      if (checked.rejected != 0) return false;
+    }
+    final summaries = hits.where((hit) => hit.sourceVersion == null);
+    final question = request.question;
+    final current = question == null
+        ? null
+        : await questions?.byId(question.id);
+    if (question != null &&
+        (current == null ||
+            current.displayStem != question.displayStem ||
+            current.referenceSolution != question.referenceSolution ||
+            current.mastery != question.mastery ||
+            current.goalId != question.goalId ||
+            current.materialId != question.materialId ||
+            current.pageNo != question.pageNo)) {
+      return false;
+    }
+    final expected = {
+      for (final record in recent) record.attempt.id: record.attempt,
+      for (final item in sources.attempts) item.id: item,
+      if (request.attempt case final item? when item.questionId == question?.id)
+        item.id: request.storedAttempt ?? item,
+    };
+    final rows = await attempts.currentForAnswer({
+      ...expected.keys,
+      for (final hit in summaries) ?hit.location.attemptId,
+    });
+    for (final item in expected.values) {
+      final row = rows[item.id];
+      if (row == null ||
+          row.questionId != item.questionId ||
+          row.fullAnswerText != item.fullAnswerText ||
+          row.submittedAt != item.submittedAt ||
+          row.isCorrect != item.isCorrect ||
+          row.usedHint != item.usedHint ||
+          row.feedback != item.feedback ||
+          row.modelResult != item.modelResult ||
+          row.modelBasis != item.modelBasis) {
+        return false;
+      }
+    }
+    for (final hit in summaries) {
+      final row = rows[hit.location.attemptId];
+      if (row == null ||
+          row.questionId != hit.location.questionId ||
+          !row.submitted ||
+          CrossSessionService.snippet(row) != hit.text) {
+        return false;
+      }
+    }
+    for (final id in {
+      for (final item in sources.attempts) item.questionId,
+      for (final hit in summaries) ?hit.location.questionId,
+    }) {
+      if (!await _canReadQuestionAttempts(
+        id,
+        currentQuestionId: question?.id,
+        goalId: scope.goalId,
+        conversationId: scope.conversationId,
+        broughtIdentities: scope.broughtIdentities,
+        scope: scope,
+      )) {
+        return false;
+      }
+    }
+    if (!await _imagesCurrent(
+      request,
+      sources.imageHashes,
+      current,
+      rows[request.attempt?.id],
+    )) {
+      return false;
+    }
+    if (!await memories.currentForAnswer(sources.memories)) return false;
+    final now = runtime.policy.now;
+    return runtime.dataEpoch == epoch &&
+        sources.memories.every((memory) => memory.isValidAt(now));
+  }
+
+  Future<bool> _imagesCurrent(
+    ContextRequest request,
+    List<String> hashes,
+    Question? question,
+    Attempt? attempt,
+  ) async {
+    if (hashes.isEmpty) return true;
+    final user = request.userMessage;
+    final sourceId = request.followupImageSourceId;
+    final List<String> allowed;
+    if (user == null) {
+      // 同一张图片可能同时是题图和作答图，两处的来源分别核对。
+      for (final hash in hashes) {
+        if (request.question?.imageHashes.contains(hash) !=
+                question?.imageHashes.contains(hash) ||
+            request.attempt?.imageHashes.contains(hash) !=
+                attempt?.imageHashes.contains(hash)) {
+          return false;
+        }
+      }
+      allowed = [...?question?.imageHashes, ...?attempt?.imageHashes];
+    } else if (sourceId != null) {
+      allowed = await conversations.followupImageHashes(
+        conversationId: user.conversationId,
+        currentId: user.id,
+        sourceId: sourceId,
+      );
+    } else {
+      final message = await conversations.messageById(user.id);
+      if (message == null ||
+          !message.isUser ||
+          message.conversationId != user.conversationId) {
+        return false;
+      }
+      allowed = message.imageHashes;
+    }
+    for (final hash in hashes) {
+      if (!allowed.contains(hash) ||
+          !await File(resolveAttachment(runtime.filesDir, hash)).exists()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// 校验 `get_attempts` 是否允许读取目标题目：放行当前题、本轮带入题，以及
@@ -458,6 +650,9 @@ class NowActivity {
 /// 一次上下文组装的输入；单流讨论、题目复习与批改共用这一个请求对象。
 class ContextRequest {
   const ContextRequest({
+    this.userMessage,
+    this.followupImageSourceId,
+    this.storedAttempt,
     this.question,
     this.attempt,
     this.mode = BuddyMode.chat,
@@ -474,6 +669,11 @@ class ContextRequest {
     this.currentTurnImageHashes = const [],
   });
 
+  final ChatMessage? userMessage;
+  final String? followupImageSourceId;
+
+  /// 求助时用户可带入未保存的草稿，复核数据库要对照求助前的作答。
+  final Attempt? storedAttempt;
   final Question? question;
   final Attempt? attempt;
   final BuddyMode mode;

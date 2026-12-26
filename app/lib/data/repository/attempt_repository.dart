@@ -52,6 +52,14 @@ class AttemptRepository {
     return rows.map(fromRow).toList(growable: false);
   }
 
+  Future<Map<String, Attempt>> currentForAnswer(Iterable<String> ids) async {
+    if (ids.isEmpty) return const {};
+    final rows = await _db.selectGenerated(
+      (db) => db.attemptsForAnswer(jsonEncode(ids.toList())).get(),
+    );
+    return {for (final row in rows) row.id: fromRow(row)};
+  }
+
   Future<List<Attempt>> submittedForQuestion(
     String questionId, {
     int? limit,

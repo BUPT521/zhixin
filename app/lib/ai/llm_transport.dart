@@ -53,6 +53,7 @@ class HttpLlmClient implements LlmClient {
     required this.config,
     http.Client? httpClient,
     this.budget,
+    this.beforeSend,
     this.retryDelay = const Duration(milliseconds: 600),
     math.Random? random,
   }) : _http = httpClient ?? http.Client(),
@@ -63,6 +64,9 @@ class HttpLlmClient implements LlmClient {
 
   /// 构造时给的期限模板；每次请求按它新建预算、从零计时。
   final LlmRequestBudget? budget;
+
+  /// 在每次实际发送前复核来源并取当前令牌，包括自动重试与协议回退。
+  final Future<String> Function()? beforeSend;
   final Duration retryDelay;
   final http.Client _http;
   final bool _ownsClient;
@@ -136,6 +140,8 @@ class HttpLlmClient implements LlmClient {
     }
     final lifecycle = budget ?? _budgetFor();
     for (var attempt = 0; ; attempt++) {
+      final check = beforeSend;
+      final token = check == null ? config.apiKey : await lifecycle.run(check);
       try {
         final response = await lifecycle.run(
           () => _http.send(
@@ -143,6 +149,7 @@ class HttpLlmClient implements LlmClient {
               system: system,
               messages: messages,
               stream: false,
+              token: token,
               tools: tools,
               forceTool: forceTool,
               allowToolCalls: allowToolCalls,
@@ -199,6 +206,8 @@ class HttpLlmClient implements LlmClient {
     final lifecycle = budget ?? _budgetFor(cancelToken: cancelToken);
     for (var index = 0; ; index++) {
       lifecycle.check();
+      final check = beforeSend;
+      final token = check == null ? config.apiKey : await lifecycle.run(check);
       final attempt = _StreamAttempt(lifecycle: lifecycle);
       var serverUnavailable = false;
       var waitFor = retryDelay;
@@ -209,6 +218,7 @@ class HttpLlmClient implements LlmClient {
               system: system,
               messages: messages,
               stream: true,
+              token: token,
               tools: tools,
               forceTool: forceTool,
               allowToolCalls: allowToolCalls,
@@ -291,6 +301,7 @@ class HttpLlmClient implements LlmClient {
   }
 
   http.AbortableRequest _request({
+    required String token,
     required String system,
     required List<LlmMessage> messages,
     required bool stream,
@@ -307,7 +318,7 @@ class HttpLlmClient implements LlmClient {
       abortTrigger: abortTrigger,
     );
     request.headers.addAll({
-      'Authorization': 'Bearer ${config.apiKey.trim()}',
+      'Authorization': 'Bearer ${token.trim()}',
       'Content-Type': 'application/json',
       'Accept': stream ? 'text/event-stream' : 'application/json',
       // 本轮剩余预算，单位毫秒；服务端按自己的上限截断，并把它用作整段回答与

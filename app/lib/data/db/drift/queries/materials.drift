@@ -51,3 +51,6 @@ proposalSourceExists(REQUIRED :pageNo AS INT OR NULL):
 SELECT EXISTS(SELECT 1 FROM material m WHERE m.id = :materialId AND m.deleted_at IS NULL
   AND (:pageNo IS NULL OR EXISTS (SELECT 1 FROM material_page p WHERE p.material_id = m.id
     AND p.page_no = :pageNo AND p.deleted_at IS NULL))) AS present;
+
+materialsForAnswer:
+SELECT id, title FROM material WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(:ids));

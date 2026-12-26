@@ -16,7 +16,7 @@
 
 ## tool.get_attempts
 
-读取指定题目最近几次已提交的作答，只返回本轮尚未读过的记录。judgment 是记录的判定，model_result 和 model_basis 是当时的模型建议及依据。used_hint 只表示应用内是否记录过提示或讲解，不能据此推断是否独立完成。image_count 仅表示当时的作答图片数量，历史图片不随查询返回。
+读取指定题目最近几次已提交的作答，只返回本轮尚未读过的记录。answer 是用户作答，judgment 是用户确认的判定或未判分状态，model_result、model_basis 和 feedback 分别是当时搭子的建议、依据和批改反馈。used_hint 只表示应用内是否记录过提示或讲解，不能据此推断是否独立完成。image_count 仅表示当时的作答图片数量，历史图片不随查询返回。
 
 ## tool.get_attempts.question_id
 

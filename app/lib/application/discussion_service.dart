@@ -675,8 +675,24 @@ class DiscussionService {
       activeAttempt = await attempts!.byId(attemptId);
     }
 
+    final plainDiscussion =
+        allowImageFollowup &&
+        record.attemptId == null &&
+        record.materialId == null;
+    final sourceId = plainDiscussion && imageRefs.isEmpty
+        ? previousAnswer?.followupImageSourceId
+        : null;
+    final sentImages = sourceId == null
+        ? imageRefs
+        : await conversations.followupImageHashes(
+            conversationId: conversationId,
+            currentId: userMessage.id,
+            sourceId: sourceId,
+          );
     final facts = await context.load(
       ContextRequest(
+        userMessage: userMessage,
+        followupImageSourceId: sourceId,
         question: activeQuestion,
         attempt: activeAttempt,
         mode: BuddyMode.chat,
@@ -696,20 +712,6 @@ class DiscussionService {
         currentTurnImageHashes: imageRefs,
       ),
     );
-    final plainDiscussion =
-        allowImageFollowup &&
-        record.attemptId == null &&
-        record.materialId == null;
-    final sourceId = plainDiscussion
-        ? previousAnswer?.followupImageSourceId
-        : null;
-    final sentImages = imageRefs.isNotEmpty || sourceId == null
-        ? imageRefs
-        : await conversations.followupImageHashes(
-            conversationId: conversationId,
-            currentId: userMessage.id,
-            sourceId: sourceId,
-          );
 
     final run = await runAnswer(
       ai: ai,

@@ -20,6 +20,7 @@ AgentTool searchSourcesReader(
   required AgentReadBudget budget,
   required List<CitationSource> providedSources,
   required Map<(String, int), MaterialHit> pages,
+  void Function(EvidenceHit hit)? onRead,
   Set<(String, int)>? seedKeys,
 }) {
   final reader = _SourceReader(
@@ -27,6 +28,7 @@ AgentTool searchSourcesReader(
     budget: budget,
     providedSources: providedSources,
     pages: pages,
+    onRead: onRead,
     seedKeys: seedKeys,
   );
   return QueryTool(
@@ -58,6 +60,7 @@ class _SourceReader {
     required this.budget,
     required this.providedSources,
     required this.pages,
+    this.onRead,
     this.seedKeys,
   });
 
@@ -65,6 +68,7 @@ class _SourceReader {
   static const int excerptLength = 200;
 
   final SourceSearch search;
+  final void Function(EvidenceHit hit)? onRead;
   final AgentReadBudget budget;
   final List<CitationSource> providedSources;
 
@@ -100,6 +104,7 @@ class _SourceReader {
         continue;
       }
       if (!budget.take(excerpt.text.runes.length)) break;
+      onRead?.call(hit);
       ranges.add((start: excerpt.start, end: excerpt.end));
       results.add({
         'source': hit.identity,

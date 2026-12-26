@@ -122,9 +122,6 @@ class _MaterialReader {
         (hit == null && _isAdjacentAuthorized(materialId, pageNo))) {
       hit = pageNo < 1 ? null : await pageLookup?.call(materialId, pageNo);
       if (hit != null && hit.pageKey != key) hit = null;
-      if (hit != null) {
-        _pages[key] = hit;
-      }
     }
     if (hit == null) {
       return const AgentToolResult.error('page_unavailable', '这页材料不在本轮检索结果中');
@@ -220,6 +217,8 @@ class _MaterialReader {
     final result = resultFor(count, content, id);
     reads.insert(index, (id: id, start: offset, end: end, hasMore: hasMore));
     budget.remaining -= count;
+    // 已送出的摘录仍在请求历史中，补读时不能覆盖首份快照。
+    if (!_pages.containsKey(key)) _pages[key] = activeHit;
     _recordProvided(activeHit);
     return result;
   }

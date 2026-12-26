@@ -81,3 +81,6 @@ restoreMemory:
 UPDATE memory SET deleted_at = NULL,
   updated_at = :stamp
 WHERE id = :memoryId;
+
+memoriesForAnswer:
+SELECT * FROM memory WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(:ids));

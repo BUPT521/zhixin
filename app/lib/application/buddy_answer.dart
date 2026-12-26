@@ -6,6 +6,7 @@ import '../domain/models/chat_message.dart';
 import '../domain/rules/notices.dart';
 import 'attachment_service.dart';
 import 'service_runtime.dart';
+import 'user_failure.dart';
 
 /// 读配置、备图并调用模型之后的结果。
 ///
@@ -135,6 +136,8 @@ Future<BuddyAnswerRun> askBuddyModel({
       notices: notices,
       omittedImages: prepared.omitted,
     );
+  } on BuddySourcesChanged {
+    throw const UserFailure('本轮资料或授权已变化，已停止继续发送，未保存回答。请核对后再试。');
   } on LlmException catch (error, stack) {
     // 取消是用户自己停下的，不算需要排障的失败。
     if (error.failure != LlmFailure.cancelled) {
