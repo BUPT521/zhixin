@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>知新 · 研习本｜交互原型</title>
+<title>知新 · 研习本｜历史提案</title>
 <style>
 *{box-sizing:border-box}
 :root{--blue:#245be0;--ink:#182239;--muted:#56657c;--line:#e2e6ed;--soft:#f3f5f9;--tint:#edf3ff;--paper:#fff;
@@ -438,7 +438,7 @@ let mode = innerWidth >= 1000 ? 0 : 1,
   selected = 0,
   offline = false;
 function controls() {
-  document.querySelector('.brand').innerHTML = logo(34) + '知新<small>研习本 · 交互原型</small>';
+  document.querySelector('.brand').innerHTML = logo(34) + '知新<small>研习本 · 历史提案</small>';
   document.querySelector('.mode').innerHTML = ['三屏总览', '手机', '平板']
     .map((v, i) =>
       button('mode' + i, icon(['layout', 'phone', 'tablet'][i], 17) + v, i === mode ? 'active' : ''),
