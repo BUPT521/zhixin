@@ -111,8 +111,20 @@ void main() {
     const original = '例 3-2 的样本空间已经变了。';
     const reply = '例 3-2 先限定在事件 B 中。';
     final pair = (await tester.runAsync(() async {
+      final materials = scope!.testing.materials;
+      final source = await materials.create(title: '概率讲义');
+      await materials.addPage(
+        materialId: source,
+        pageNo: 1,
+        content: '第一页是上次阅读的位置。',
+      );
+      await materials.addPage(
+        materialId: source,
+        pageNo: 2,
+        content: '第二页说明如何限定样本空间。',
+      );
       final repo = scope!.testing.conversations;
-      final id = await repo.create();
+      final id = await repo.create(materialId: source, pageNo: 2);
       final first = await repo.append(
         id,
         role: MessageRole.user,
@@ -171,6 +183,15 @@ void main() {
     expect(find.byKey(const ValueKey('discussion-search-bar')), findsNothing);
     expect(highlighted(other), findsOneWidget);
     expect(tester.getCenter(highlighted(other)).dy, inInclusiveRange(60, 760));
+    await tester.tap(discussionMoreMenu());
+    await settle(tester);
+    await tester.tap(find.text('查看原文'));
+    await settle(tester);
+    expect(find.text('概率讲义 · 第 2 页'), findsOneWidget);
+    expect(find.textContaining('第二页说明如何限定样本空间'), findsOneWidget);
+    expect(find.textContaining('第一页是上次阅读的位置'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
     await tester.binding.handlePopRoute();
     await settle(tester);
     expect(tester.widget<EditableText>(field('all')).controller.text, '例 3-2');

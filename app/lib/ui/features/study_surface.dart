@@ -89,9 +89,6 @@ class StudySurface {
         _invoke<void>('desk', {
           'todo': counts.todo,
           'due': [for (final at in counts.dueAt) at.millisecondsSinceEpoch],
-          'linkedDue': [
-            for (final at in counts.linkedDueAt) at.millisecondsSinceEpoch,
-          ],
         }),
       ),
       onError: (Object _) {},
@@ -351,23 +348,27 @@ class StudySurface {
           unawaited(
             openNewDiscussion(context, initialImages: [photo], autoSend: false),
           );
-        case 'review' when data.activity.dueQuestions.isNotEmpty:
-          final question = data.activity.dueQuestions.first;
-          final item = data.activity.todoItems
-              .where((item) => item.questionId == question.id)
+        case 'review':
+          final suggestion = data.activity.todoRows
+              .where((row) => row.temporaryDue)
               .firstOrNull;
-          unawaited(openLearning(context, question.id, planItemId: item?.id));
-        // 按下时题目可能已经在别处复习完，改按“接下来”处理。
-        case 'next' || 'review':
+          if (suggestion == null) return unavailable('当前没有复习建议');
+          unawaited(openLearning(context, suggestion.questionId!));
+
+        case 'todo':
+        case 'next':
           final row = data.activity.todoRows.firstOrNull;
-          if (row == null) return unavailable('当前没有待办');
-          final questionId = row.questionId;
-          if (questionId != null) {
+          if (row == null || (key == 'todo' && !row.persistent)) {
+            return unavailable('当前没有待办');
+          }
+          if (row.item case final item?) {
             unawaited(
-              openLearning(context, questionId, planItemId: row.item?.id),
+              item.targets.isEmpty
+                  ? openPlanDetail(context, item.id)
+                  : openPlanItem(context, item),
             );
-          } else if (row.item case final item?) {
-            unawaited(openPlanDetail(context, item.id));
+          } else if (row.questionId case final questionId?) {
+            unawaited(openLearning(context, questionId));
           }
         case 'recent':
         case 'resume':

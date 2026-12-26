@@ -41,6 +41,15 @@ List<SearchEntry> fuseSearch(
       byKey[key] = SearchEntry(key: key, hits: [hit], semanticRank: rank);
       continue;
     }
+    if (existing.hits.length == 1 && hit.hasTextForFile(existing.hits.first)) {
+      byKey[key] = SearchEntry(
+        key: key,
+        hits: [hit],
+        localRank: existing.localRank,
+        semanticRank: existing.semanticRank ?? rank,
+      );
+      continue;
+    }
     // 同一来源的多个片段命中时只记最好的一次；后面的片段不覆盖已记名次。
     if (existing.semanticRank == null || rank < existing.semanticRank!) {
       byKey[key] = existing.withSemanticRank(rank);

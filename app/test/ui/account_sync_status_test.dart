@@ -8,6 +8,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/domain/models/server_models.dart' show ServerProblem;
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/features/account_page.dart';
 import 'package:zhixin/ui/features/mine_page.dart';
@@ -145,6 +146,33 @@ void main() {
     await openMinePage(tester);
     await waitFor(tester, find.text('待同步 1 条'), rounds: 150);
     expect(find.text('待同步 1 条'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('手动同步只查一次云端状态，断网时不再显示已同步', (tester) async {
+    await pumpApp(tester);
+    await signInThisDevice(tester);
+    await tester.runAsync(() => scope!.accountServices.sync.syncNow());
+    await openMinePage(tester);
+    await waitFor(tester, find.text('已同步'), rounds: 150);
+    final button = find.widgetWithText(forui.FButton, '立即同步');
+    var calls = 0;
+    server.onHead = () async {
+      calls++;
+      throw const ServerProblem(status: 0, code: 'offline');
+    };
+    await tester.tap(button);
+    await waitFor(tester, find.text('等待联网'), rounds: 150);
+    expect(find.text('已同步'), findsNothing);
+    expect(calls, 1);
+
+    server.onHead = () async {
+      calls++;
+    };
+    await tester.tap(button);
+    await waitFor(tester, find.text('已同步'), rounds: 150);
+    expect(calls, 2);
+    expect(find.text('等待联网'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

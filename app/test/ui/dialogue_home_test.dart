@@ -132,6 +132,68 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('对话首屏按用户安排和建议分组，窄屏大字与宽屏都能辨认原文', (tester) async {
+    await openApp(tester, clock: () => fixedNow);
+    await preview(tester, 'start');
+    final conversationId = await tester.runAsync(() async {
+      final id = await scope!.testing.conversations.create(title: '两种解法的适用条件');
+      await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.user,
+        content: '条件改变了，所以不能直接用原来的公式。',
+      );
+      return id;
+    });
+    await settle(tester);
+    await preview(tester, 'resume');
+    final item = await tester.runAsync(() async {
+      final id = await scope!.testing.tasks.createItem(
+        title: '读讲义里关于条件概率的推导',
+        startAt: DateTime(2027, 1, 1, 10),
+      );
+      for (final title in ['区分独立与互斥', '条件概率的乘法公式', '全概率公式', '贝叶斯公式']) {
+        final q = await captureQuestion(title);
+        await scheduleDue(q, fixedNow.subtract(const Duration(days: 2)));
+      }
+      return id;
+    });
+    await settle(tester);
+    final task = find.byKey(ValueKey('now-todo-$item'));
+    await pumpUntil(tester, task);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    for (final (size, scale, brightness, name) in [
+      (const Size(390, 844), 1.0, Brightness.light, 'mobile'),
+      (const Size(320, 740), 2.0, Brightness.dark, 'narrow'),
+      (const Size(1024, 768), 1.3, Brightness.light, 'wide'),
+    ]) {
+      tester.view.physicalSize = size;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      await settle(tester);
+      expect(task, findsOneWidget);
+      expect(find.byKey(const ValueKey('now-review-section')), findsOneWidget);
+      expect(
+        find.byKey(ValueKey('now-recent-$conversationId')),
+        findsOneWidget,
+      );
+      final quote = find.text('你：条件改变了，所以不能直接用原来的公式。');
+      expect(quote, findsOneWidget);
+      if (size.width < nowWideBreakpoint) {
+        expect(
+          tester.getRect(quote).bottom,
+          lessThan(
+            tester
+                .getRect(find.byKey(const ValueKey('now-review-section')))
+                .top,
+          ),
+        );
+      }
+      await preview(tester, 'home-$name');
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('同一道题既有人工待办又到期时只出现一行', (tester) async {
     await openApp(tester, clock: () => fixedNow, size: const Size(390, 1400));
     final seeded = await tester.runAsync(() async {
@@ -152,10 +214,51 @@ void main() {
       find.byKey(ValueKey('now-todo-due-${seeded.questionId}')),
       findsNothing,
     );
-    // 人工待办的标题保留，并带“到期复习”标记。
+    // 保留用户安排的时间，不以复习建议的日期代替。
     expect(find.text('复习条件概率'), findsOneWidget);
     expect(find.text('条件概率的一道题'), findsNothing);
-    expect(find.text('到期复习'), findsOneWidget);
+    expect(find.text('关联题目'), findsOneWidget);
+    expect(find.text('今天 10:00'), findsOneWidget);
+    expect(find.text('复习建议'), findsNothing);
+    expect(find.textContaining('建议复习日'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('个人安排优先，展开和收起复习建议不改变待办或题目', (tester) async {
+    await openApp(tester, clock: () => fixedNow, size: const Size(320, 1200));
+    await tester.runAsync(() async {
+      await scope!.testing.tasks.createItem(
+        title: '整理自己的推导',
+        startAt: DateTime(2027, 1, 1, 10),
+      );
+      for (var i = 1; i <= 4; i++) {
+        final id = await captureQuestion('复习题 $i');
+        await scheduleDue(id, fixedNow.subtract(Duration(hours: 5 - i)));
+      }
+    });
+    await settle(tester);
+    final toggle = find.byKey(const ValueKey('now-toggle-reviews'));
+    await pumpUntil(tester, toggle);
+    expect(
+      tester.getTopLeft(find.text('整理自己的推导')).dy,
+      lessThan(tester.getTopLeft(find.text('复习建议')).dy),
+    );
+    expect(find.text('2027年1月1日 10:00'), findsOneWidget);
+    expect(find.text('复习题 3'), findsOneWidget);
+    expect(find.text('复习题 4'), findsNothing);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await settle(tester);
+    expect(find.text('复习题 4'), findsOneWidget);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await settle(tester);
+    expect(find.text('复习题 4'), findsNothing);
+    final activity = await tester.runAsync(
+      () => scope!.study.continueLast.loadHome(),
+    );
+    expect(activity!.activity.todoItems, hasLength(1));
+    expect(activity.activity.dueQuestions, hasLength(4));
     expect(tester.takeException(), isNull);
   });
 
@@ -171,7 +274,9 @@ void main() {
     await pumpUntil(tester, row);
 
     expect(find.text('到期的一道题'), findsOneWidget);
-    expect(find.text('今天到期'), findsOneWidget);
+    expect(find.text('复习建议'), findsOneWidget);
+    expect(find.text('建议复习日：今天'), findsOneWidget);
+    expect(find.text('待办'), findsNothing);
     // 临时行没有完成勾，点按直接进题目页。
     expect(
       find.descendant(of: row, matching: find.text('到期的一道题')),
@@ -287,7 +392,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('库非空但待办为空时写“还没有待办”，最近讨论为空时整节隐藏', (tester) async {
+  testWidgets('没有待办或建议时只保留添加入口，最近讨论为空时整节隐藏', (tester) async {
     await openApp(tester, clock: () => fixedNow);
     await tester.runAsync(
       () => scope!.testing.materials.create(title: '高数讲义', totalPages: 10),
@@ -295,7 +400,9 @@ void main() {
     await settle(tester);
     await pumpUntil(tester, find.byKey(const ValueKey('now-todo-section')));
 
-    expect(find.text(emptyTodo), findsOneWidget);
+    expect(find.text('添加待办'), findsOneWidget);
+    expect(find.text('待办'), findsNothing);
+    expect(find.text('复习建议'), findsNothing);
     expect(find.byKey(const ValueKey('now-recent-section')), findsNothing);
     expect(find.text('最近讨论'), findsNothing);
     expect(tester.takeException(), isNull);

@@ -12,6 +12,7 @@ import '../data/repository/memory_repository.dart';
 import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
 import '../domain/models/action_receipt.dart';
+import '../domain/models/answer_draft.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
@@ -181,7 +182,7 @@ class HelpResult {
   final AnswerOutcome outcome;
   final Attempt attempt;
 
-  /// 本次提示或讲解是否实际交付了有效正文；交付后作答记为借助提示。
+  /// 应用是否实际交付有效的提示或讲解正文。
   final bool usedHint;
   final GradeAttemptDraft? gradeResult;
   final List<MemorySkip> skipped;
@@ -560,9 +561,8 @@ class LearningService {
     }
   }
 
-  /// 取这道题未提交的作答；[fresh] 为真时清掉旧草稿与旧批改，从空白开始作答。
-  ///
-  /// schema 42 起不再记“重做自哪一次作答”，重做就是新建一次没有作答内容的尝试。
+  /// 继续这道题未提交的作答，没有草稿时新建。只有用户明确放弃当前草稿时
+  /// 才传 [fresh]，从列表或待办进入“重做”时仍需保留后来出现的草稿。
   Future<Attempt> openAttempt(String questionId, {bool fresh = false}) async {
     final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
@@ -574,19 +574,32 @@ class LearningService {
     });
   }
 
-  Future<void> saveDraft({
+  /// 保存成功返回 null。打开编辑后别处也改过正文或图片时，返回当前内容供核对。
+  Future<AnswerDraft?> saveDraft({
     required String attemptId,
     required String draftText,
     String approach = '',
     List<String> imageHashes = const [],
+    AnswerDraft? expectedDraft,
   }) async {
     final requestEpoch = runtime.dataEpoch;
-    await transactions.run((txn) async {
+    return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       final before = await attempts.byId(attemptId, transaction: txn);
       if (before == null) throw const UserFailure('未找到这次作答');
       if (before.submitted) {
         throw const UserFailure('这次作答已经提交，草稿不能再修改');
+      }
+      if (expectedDraft != null) {
+        final current = AnswerDraft.forEditing(before);
+        if (current != expectedDraft) {
+          final next = AnswerDraft(
+            answer: draftText,
+            solution: approach,
+            images: imageHashes,
+          );
+          return current == next ? null : current;
+        }
       }
       await attempts.saveDraft(
         attemptId,
@@ -595,17 +608,19 @@ class LearningService {
         approach: approach,
         transaction: txn,
       );
+      return null;
     });
   }
 
   /// 对一道题发起提示、分步讲解或正式批改（ADR-0154）。
   ///
-  /// 提示与讲解交付有效正文后都把本次作答记为借助提示，随后由掌握度规则按
-  /// “借助提示答对”结算；批改只写入模型结论，不改用户改判与掌握度。
+  /// 提示或讲解交付有效正文后，作答会留下应用内求助记录，供计算复习间隔。
+  /// 批改只写入模型结论，用户判定和掌握度保持原样。
   Future<HelpResult> help({
     required String questionId,
     required BuddyMode mode,
     String draftInput = '',
+    ({String id, AnswerDraft draft})? expectedGrade,
     Set<String> broughtIdentities = const {},
     void Function(String text)? onText,
     LlmCancelToken? cancelToken,
@@ -614,12 +629,18 @@ class LearningService {
     final loaded = await questions.load(questionId);
     if (loaded == null) throw const UserFailure('未找到这道题');
 
-    // 正式批改针对已经提交的这一次作答；没有开放草稿时不再新建一条空白
-    // attempt，否则批改结论会落在一道从未作答过的记录上。
+    // 订正页只批改用户刚看到的那份作答，避免为已失效的请求调用模型。
     final gradeTarget = mode == BuddyMode.grade
         ? (await attempts.openFor(questionId) ??
               await attempts.latestSubmitted(questionId))
         : null;
+    if (expectedGrade != null &&
+        (gradeTarget == null ||
+            gradeTarget.id != expectedGrade.id ||
+            gradeTarget.submitted ||
+            AnswerDraft.forEditing(gradeTarget) != expectedGrade.draft)) {
+      throw const UserFailure('作答已更新，请返回草稿核对后再批改');
+    }
     final Attempt storedAttempt =
         gradeTarget ??
         await transactions.run<Attempt>((txn) async {
@@ -717,12 +738,14 @@ class LearningService {
             target.questionId != questionId) {
           throw const UserFailure('题目或作答已删除，无法保存回答');
         }
-        // 写入前再核对一次：工具层的参数校验之外，模型仍可能用别的编号交付
-        // 结构化结论；与当前作答不符时按未取得结构化判定收尾，不写模型结论、
-        // 不留回执。
+        // 模型返回前，同一条作答的正文或照片也可能已更新。保留原回复，
+        // 但不给新答案写入旧批改、标签建议或批改回执。
         if (mode == BuddyMode.grade &&
             gradeResult != null &&
-            gradeResult!.attemptId != target.id) {
+            (gradeResult!.attemptId != target.id ||
+                storedAttempt.submitted != target.submitted ||
+                AnswerDraft.forEditing(storedAttempt) !=
+                    AnswerDraft.forEditing(target))) {
           gradeResult = null;
         }
         // 每次作答的求助消息都写进它的专属线程；线程经 attempt_id 显式归属。
@@ -738,7 +761,7 @@ class LearningService {
             );
         String? gradeReceipt;
 
-        // 简要提示只有一档，讲解是完整展开；两者交付有效正文都算用到提示
+        // 简要提示与完整讲解实际交付有效正文后才标记本次作答有求助记录
         // （02 §3.2）。失败、停止与截断的部分正文不标记。
         if ((mode == BuddyMode.hint || mode == BuddyMode.explain) &&
             effectiveDelivery) {
@@ -838,12 +861,12 @@ class LearningService {
     return const [];
   }
 
-  /// 提交一次作答并在同一事务内推进题目掌握度与间隔复习调度（ADR-0154）。
+  /// 提交一次作答并在同一事务内更新复习建议（00 §4 R3）。
   ///
-  /// [isCorrect] 是用户在批改视图里确认或改判的对错结论，为空表示未判定；
-  /// [masteryOverride] 是用户手动点选的掌握度，传入时按 `manualMasteryOverride`
-  /// 计算调度。两者与作答一起写进同一次提交与同一张回执，撤销时整组恢复；同一
-  /// 道题单独关联的待办在确认后一并标记完成，撤销时回到未完成。
+  /// [isCorrect] 和 [masteryOverride] 分别记录用户确认的对错与主动选择的掌握度。
+  /// 未判定时不采纳模型判分，未选择档位时保留原评价。单独关联本题的待办
+  /// 随作答一并完成，撤销时整组恢复。传入 [expectedDraft] 时，正文和图片
+  /// 必须与用户确认的内容相同，否则保留现有作答和调度。
   Future<WriteResult> submit({
     required String attemptId,
     required String answerText,
@@ -852,11 +875,18 @@ class LearningService {
     required bool? isCorrect,
     List<String>? tagNames,
     QuestionMastery? masteryOverride,
+    AnswerDraft? expectedDraft,
   }) {
     final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       final before = await attempts.byId(attemptId, transaction: txn);
+      if (expectedDraft != null &&
+          (before == null ||
+              before.submitted ||
+              AnswerDraft.forEditing(before) != expectedDraft)) {
+        return const WriteResult.skipped('作答已更新，请核对后再确认');
+      }
       if (before == null) throw const UserFailure('未找到这次作答');
       if (before.submitted) {
         throw const UserFailure('这次作答已经提交，请新建一次作答');
@@ -868,42 +898,41 @@ class LearningService {
       if (question == null) throw const UserFailure('未找到对应的题目');
 
       final now = runtime.policy.now;
-      // 用户确认或改判的对错决定这次结算；显式传 null（模型没有结论、用户也
-      // 没选）走未判定分支，不回退到模型写进开放尝试的判分。
-      final effectiveCorrect = isCorrect;
-      final override = masteryOverride == QuestionMastery.unknown
-          ? null
-          : masteryOverride;
-      final transition = override == null
-          ? nextMasteryTransition(
-              currentMastery: question.mastery,
-              currentIntervalDays: question.intervalDays,
-              isCorrect: effectiveCorrect,
-              memory: reviewMemory(
+      final transition = nextMasteryTransition(
+        currentMastery: question.mastery,
+        currentIntervalDays: question.intervalDays,
+        currentNextReviewAt: question.nextReviewAt,
+        masteryOverride: masteryOverride,
+        isCorrect: isCorrect,
+        memory: isCorrect == true
+            ? reviewMemory(
                 await attempts.submittedForQuestion(
                   question.id,
                   transaction: txn,
                 ),
-              ),
-              usedHint: before.usedHint,
-              now: now,
-            )
-          : manualMasteryOverride(
-              targetMastery: override,
-              currentIntervalDays: question.intervalDays,
-              now: now,
-            );
+              )
+            : const Sm2State(),
+        usedHint: before.usedHint,
+        now: now,
+      );
+      final changedMastery = transition.mastery != question.mastery;
+      final changedSchedule =
+          changedMastery ||
+          transition.intervalDays != question.intervalDays ||
+          transition.nextReviewAt != question.nextReviewAt;
 
       final todoIds = await tasks.todosForSingleQuestion(
         question.id,
         transaction: txn,
       );
       final undo = UndoChanges(txn);
-      await undo.capture(
-        'question',
-        question.id,
-        only: {'mastery', 'interval_days', 'next_review_at'},
-      );
+      if (changedSchedule || tagNames != null) {
+        await undo.capture(
+          'question',
+          question.id,
+          only: {'mastery', 'interval_days', 'next_review_at'},
+        );
+      }
       await undo.capture(
         'attempt',
         attemptId,
@@ -925,10 +954,16 @@ class LearningService {
         answerText: answerText,
         imageHashes: imageHashes,
         approach: approach,
-        isCorrect: effectiveCorrect,
+        isCorrect: isCorrect,
         transaction: txn,
       );
-      await questions.applySchedule(question.id, transition, transaction: txn);
+      if (changedSchedule) {
+        await questions.applySchedule(
+          question.id,
+          transition,
+          transaction: txn,
+        );
+      }
       if (tagNames != null) {
         await questions.setTags(question.id, tagNames, transaction: txn);
       }
@@ -943,7 +978,13 @@ class LearningService {
       }
       await receipts.create(
         actionKind: 'submit_attempt',
-        summary: '提交作答（${transition.mastery.label}）',
+        summary: changedMastery
+            ? '提交作答（${transition.mastery.label}）'
+            : switch (isCorrect) {
+                true => '记录作答（做对了）',
+                false => '记录作答（做错了）',
+                null => '保存作答',
+              },
         undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
@@ -956,10 +997,14 @@ class LearningService {
     return transactions.run((txn) async {
       final question = await questions.byId(questionId, transaction: txn);
       if (question == null) throw const UserFailure('未找到这道题');
+      if (mastery == QuestionMastery.unknown || mastery == question.mastery) {
+        return const WriteResult.skipped('掌握度没有变化');
+      }
       final now = runtime.policy.now;
       final transition = manualMasteryOverride(
         targetMastery: mastery,
         currentIntervalDays: question.intervalDays,
+        currentNextReviewAt: question.nextReviewAt,
         now: now,
       );
       final undo = UndoChanges(txn);
@@ -971,7 +1016,7 @@ class LearningService {
       await questions.applySchedule(questionId, transition, transaction: txn);
       await receipts.create(
         actionKind: 'set_question_mastery',
-        summary: '掌握度改为 ${transition.mastery.label}',
+        summary: mastery.isRated ? '掌握度改为 ${mastery.label}' : '清除掌握度',
         undoPayloadJson: await undo.encode(),
         transaction: txn,
       );

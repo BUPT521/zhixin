@@ -157,6 +157,24 @@ void main() {
     expect(result.all.map((memory) => memory.content), ['晚上学习']);
   });
 
+  test('重排已有候选时按当前时间排除过期、删除和空白项，再分配名额', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final now = DateTime.utc(2026, 11, 15);
+    final ranked = await MemoryRecallService(MemoryRepository(db)).rank(
+      now: now,
+      limit: 1,
+      query: '概率题',
+      candidates: [
+        Memory(id: 'old', content: '概率题', isPinned: true, validUntil: now),
+        const Memory(id: 'blank', content: ' ', isPinned: true),
+        Memory(id: 'removed', content: '概率题', deletedAt: now),
+        const Memory(id: 'current', content: '概率题先核对条件'),
+      ],
+    );
+    expect(ranked.all.single.id, 'current');
+  });
+
   test('带来源的条目保留站内链接，最近的排在前面', () async {
     final db = await openTestDb();
     addTearDown(db.close);

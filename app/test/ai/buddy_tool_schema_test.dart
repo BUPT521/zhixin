@@ -358,14 +358,44 @@ void main() {
     expect(tooLong.outcomes.single.result.errorCode, 'invalid_args');
   });
 
+  test('掌握度建议只接受四档或留空，不允许把未评价当成一个评分', () async {
+    final tools = _tools(BuddyMode.grade);
+    final schema = tools.registry.schemas.singleWhere(
+      (tool) => tool.name == gradeAttemptTool,
+    );
+    final mastery =
+        (schema.parameters['properties'] as Map)['suggested_mastery'] as Map;
+    expect(mastery['enum'], ['unmastered', 'vague', 'basic', 'mastered', null]);
+    for (final invalid in ['unrated', '']) {
+      final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
+      final batch = await tools.registry.execute(
+        tools.registry.prepare([
+          LlmToolCall(
+            id: 'grade-$invalid',
+            name: gradeAttemptTool,
+            arguments: jsonEncode({
+              'model_result': 'correct',
+              'suggested_mastery': invalid,
+            }),
+          ),
+        ], budget),
+        budget,
+        extraResultTokens: 0,
+      );
+      expect(batch.outcomes.single.result.errorCode, 'invalid_args');
+    }
+    expect(tools.finish('没有给出有效建议。').gradeResult, isNull);
+  });
+
   test('update_memory 不暴露 source 参数且 get_attempts 可省略当前题编号', () async {
     final budget = LlmRequestBudget(timeout: const Duration(seconds: 1));
     final tools = _tools(
       BuddyMode.chat,
-      questionAttemptsLookup: (questionId, {int limit = 5}) async => const [
+      questionAttemptsLookup: (questionId, {int limit = 5}) async => [
         Attempt(
           id: 'previous',
           questionId: 'q-1',
+          submittedAt: DateTime.utc(2026, 11, 1),
           approach: '两边同除以 2',
           imageHashes: ['old-photo'],
         ),

@@ -27,13 +27,10 @@ import 'now_greeting.dart';
 import 'now_widgets.dart';
 import 'plan_actions.dart';
 
-/// 对话：顶栏是页标题与查找，一句简短问候，下面是新对话引导、待办区块与最多
-/// 三条最近讨论；输入条固定在底栏上方。
-///
-/// 待办区块同时展示未完成的人工待办与依据 `question.next_review_at` 到期的复习
-/// 题目，按 `question_id` 去重（判定见 [mergeTodoRows]）：人工待办就地勾选完成、
-/// 长按编辑与删除，到期复习题点按直接进入题目页；不再有独立的待复习主区、
-/// 时间条与材料续读混排。空库首屏换成三条起步动作。
+/// 对话首屏保留随时可用的输入条，空库时提供三种起步动作。
+/// 个人待办和复习建议共用 [mergeTodoRows] 的关联规则，分组展示。
+/// 最近讨论只列自由讨论，保留用户上次写下的原话。
+
 class NowPage extends StatefulWidget {
   const NowPage({
     super.key,
@@ -82,6 +79,7 @@ class _NowPageState extends State<NowPage>
   final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   bool _opening = false;
+  bool _showAllReviews = false;
 
   /// 首屏摘要的订阅：最近讨论、待办与空库判断一次读回（ADR-0014）。
   ///
@@ -319,7 +317,7 @@ class _NowPageState extends State<NowPage>
     unawaited(_newDiscussion());
   }
 
-  /// 空库首屏的“直接问一个问题”：焦点落到输入条。
+  /// 提问入口只聚焦输入条，保留首屏正在编辑的文字。
   void _focusComposer() {
     _inputFocus.requestFocus();
   }
@@ -438,6 +436,7 @@ class _NowPageState extends State<NowPage>
         _starterSection(theme)
       else ...[
         NowDialogueGuide(
+          onAsk: _focusComposer,
           onCamera: () =>
               unawaited(_newDiscussion(imageSource: ImageSource.camera)),
           onImport: widget.onOpenMaterials,
@@ -494,83 +493,111 @@ class _NowPageState extends State<NowPage>
         : _recentSection(theme, discussions, now);
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
+    final rows = home.activity.todoRows;
+    final tasks = rows.where((row) => row.persistent).toList();
+    final suggestions = rows.where((row) => row.temporaryDue).toList();
     return NowColumns(
-      left: _todoSection(theme, home.activity.todoRows, now),
-      right: recent ?? const SizedBox.shrink(),
-      rightEmpty: recent == null,
+      hasTasks: tasks.isNotEmpty,
+      todo: _todoSection(tasks, now),
+      recent: recent,
+      reviews: suggestions.isEmpty ? null : _reviewSection(suggestions, now),
       shortLandscape: landscape && TabScaffold.hasShortBody(context),
     );
   }
 
-  /// 待办区块：人工待办与到期复习题按题去重成一行一条。
-  Widget _todoSection(ZhixinTheme theme, List<TodoRow> rows, DateTime now) {
+  Widget _todoSection(List<TodoRow> tasks, DateTime now) {
+    final add = NowTextLink(
+      key: const ValueKey('now-todo-add'),
+      label: tasks.isEmpty ? '添加待办' : '添加',
+      semanticsLabel: '添加待办',
+      onPressed: () => unawaited(TodoActions.add(context)),
+    );
     return Column(
       key: const ValueKey('now-todo-section'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        NowSectionHeader(
-          title: todoName,
-          action: NowTextLink(
-            key: const ValueKey('now-todo-add'),
-            label: '添加',
-            semanticsLabel: '添加待办',
-            onPressed: () => unawaited(TodoActions.add(context)),
-          ),
-        ),
-        const SizedBox(height: 2),
-        if (rows.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              emptyTodo,
-              key: const ValueKey('now-todo-empty'),
-              style: theme.text.bodyMedium.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-          )
-        else
-          for (var index = 0; index < rows.length; index++) ...[
+        if (tasks.isNotEmpty) ...[
+          NowSectionHeader(title: todoName, action: add),
+          for (final (index, task) in tasks.indexed) ...[
             if (index > 0) const HairlineDivider(),
-            _todoRow(theme, rows[index], now),
+            _todoRow(task, now),
           ],
+        ] else
+          Align(alignment: AlignmentDirectional.centerEnd, child: add),
       ],
     );
   }
 
-  Widget _todoRow(ZhixinTheme theme, TodoRow row, DateTime now) {
+  Widget _reviewSection(List<TodoRow> suggestions, DateTime now) {
+    const preview = 3;
+    final visible = _showAllReviews ? suggestions : suggestions.take(preview);
+    return Column(
+      key: const ValueKey('now-review-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const NowSectionHeader(title: '复习建议'),
+        for (final (index, suggestion) in visible.indexed) ...[
+          if (index > 0) const HairlineDivider(),
+          _todoRow(suggestion, now),
+        ],
+        if (suggestions.length > preview)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: NowTextLink(
+              key: const ValueKey('now-toggle-reviews'),
+              label: _showAllReviews
+                  ? '收起'
+                  : '查看其余 ${suggestions.length - preview} 道',
+              semanticsLabel: _showAllReviews ? '收起复习建议' : '展开全部复习建议',
+              onPressed: () =>
+                  setState(() => _showAllReviews = !_showAllReviews),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _todoRow(TodoRow row, DateTime now) {
     final item = row.item;
-    final dueAt = row.dueAt;
     final startLabel = todoStartLabel(row.startAt, now);
-    final dueLabel = dueAt == null ? '' : dueReviewLabel(dueAt, now);
-    final trailing = startLabel.isNotEmpty ? startLabel : dueLabel;
-    // 读不到的状态按“待办”列出，但不能勾选完成（清单 A2）。
     final checkable = item != null && item.open;
     return NowTodoRow(
       key: ValueKey('now-todo-${item?.id ?? 'due-${row.question?.id}'}'),
+      suggestion: row.temporaryDue,
       completeKey: !checkable ? null : ValueKey('now-todo-complete-${item.id}'),
       completeLabel: checkable ? '完成「${item.title}」' : null,
       title: row.title,
-      meta: dueAt == null ? const [] : const ['到期复习'],
-      trailing: trailing,
-      trailingStrong: row.temporaryDue,
+      meta: [
+        if (startLabel.isNotEmpty) startLabel,
+        if (item?.hasUnavailableTargets == true)
+          item!.targets.isEmpty ? '关联内容暂时无法打开' : '部分关联内容暂时无法打开'
+        else if (item != null && item.targets.isNotEmpty)
+          item.targets.length > 1
+              ? '关联 ${item.targets.length} 项内容'
+              : item.questionId != null
+              ? '关联题目'
+              : '关联材料',
+        if (row.temporaryDue && row.dueAt != null)
+          dueReviewLabel(row.dueAt!, now),
+      ],
       onComplete: checkable ? () => unawaited(_completeTodo(item)) : null,
       onLongPress: item == null ? null : () => unawaited(_openTodoSheet(item)),
       onPressed: () => unawaited(_openTodoRow(row)),
     );
   }
 
-  /// 一行待办的去向：有关联题目（含到期复习临时行）直接进题目页，人工待办打开
-  /// 操作面板。
+  /// 有关联内容的待办先看原文，无关联内容的待办就地操作。
   Future<void> _openTodoRow(TodoRow row) async {
-    final questionId = row.questionId;
-    if (questionId != null) {
-      await openLearning(context, questionId, planItemId: row.item?.id);
-      return;
-    }
     final item = row.item;
-    if (item == null) return;
-    await _openTodoSheet(item);
+    if (item != null) {
+      if (item.targets.isNotEmpty) {
+        await openPlanItem(context, item);
+      } else {
+        await _openTodoSheet(item);
+      }
+    } else if (row.questionId case final id?) {
+      await openLearning(context, id);
+    }
   }
 
   /// 长按人工待办：就地编辑、完成或删除。
@@ -616,8 +643,9 @@ class _NowPageState extends State<NowPage>
     return NowDiscussionRow(
       key: ValueKey('now-recent-${record.id}'),
       title: nowDiscussionTitle(record),
+      excerpt: nowDiscussionExcerpt(record),
       meta: [
-        '${record.questionCount} 道题',
+        if (record.questionCount > 0) '${record.questionCount} 道题',
         if (time != null) nowRelativeTime(time, now),
       ],
       onPressed: () => unawaited(openDiscussion(context, record.id)),
@@ -629,7 +657,7 @@ class _NowPageState extends State<NowPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const NowSectionHeader(title: '先做一件事'),
+        const NowSectionHeader(title: '想从哪里开始？'),
         const SizedBox(height: 8),
         NowStarterTile(
           key: const ValueKey('now-start-photo'),
@@ -674,18 +702,14 @@ class _NowPageState extends State<NowPage>
       bounded: bounded,
       onHeightChanged: _composerClearance.report,
       note: _signedIn == false
-          ? ColoredBox(
-              // 常规字号沿用悬浮输入条，滚动到提示下方的正文不应透出来。
-              color: theme.colors.surface,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-                child: Text(
-                  '未登录 · 登录后发送',
-                  key: const ValueKey('now-signed-out-note'),
-                  textAlign: TextAlign.center,
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+              child: Text(
+                '未登录 · 登录后发送',
+                key: const ValueKey('now-signed-out-note'),
+                textAlign: TextAlign.center,
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
                 ),
               ),
             )
@@ -920,7 +944,13 @@ class _KeyboardRidingComposerState extends State<_KeyboardRidingComposer>
     }
     return AnimatedBuilder(
       animation: _fall,
-      child: RepaintBoundary(child: stableContent),
+      // 浮动输入条的圆角外沿也要遮住底下滚过的文字。固定包装层以保留编辑焦点。
+      child: RepaintBoundary(
+        child: ColoredBox(
+          color: context.zhixin.colors.surface,
+          child: stableContent,
+        ),
+      ),
       builder: (context, boundary) {
         final currentBottom = _bottom;
         final liftAboveGap = math.max(

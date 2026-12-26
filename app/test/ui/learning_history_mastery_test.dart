@@ -2,139 +2,70 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/learning_question_parts.dart';
 
-/// 历次作答的“当时掌握度”：有完整规则可复核时逐次推导，对不上当前状态时退回统一值。
 void main() {
-  Attempt attempt(
-    String id,
-    DateTime at, {
-    bool? correct,
-    bool usedHint = false,
-  }) => Attempt(
-    id: id,
-    questionId: 'question-1',
-    isCorrect: correct,
-    usedHint: usedHint,
-    submittedAt: at,
-  );
+  test('历次作答按原记录展示对错与收到的帮助，不推断用户是否独立完成', () {
+    for (final (verdict, summary, judgment) in const [
+      (true, '答对', '答对'),
+      (false, '有误', '有误'),
+      (null, '未判定', '未判分'),
+    ]) {
+      final attempt = Attempt(
+        id: 'a',
+        questionId: 'q',
+        isCorrect: verdict,
+        submittedAt: DateTime.utc(2026, 12, 1),
+      );
+      expect(attemptSummary(attempt), summary);
+      expect(attempt.judgmentLabel, judgment);
+      final helped = attempt.copyWith(usedHint: true);
+      expect(attemptSummary(helped), '$summary，有提示或讲解记录');
+      expect(helped.judgmentLabel, judgment);
+    }
+  });
 
-  final firstDay = DateTime.utc(2026, 12, 1, 8);
-  final wrong = attempt('a1', firstDay, correct: false);
-  final helped = attempt(
-    'a2',
-    firstDay.add(const Duration(days: 1)),
-    correct: true,
-    usedHint: true,
-  );
-  final independent = attempt(
-    'a3',
-    firstDay.add(const Duration(days: 2)),
-    correct: true,
-  );
-  // 表单里的历史按时间从新到旧；规则重放先按时间从旧到新走完再对回原顺序。
-  final newestFirst = [independent, helped, wrong];
-
-  test('按规则重放历史：错题、提示后做对与独立做对依次得到当时掌握度', () {
-    expect(
-      deriveHistoryMasteries(
-        history: newestFirst,
-        masteryBefore: QuestionMastery.basic,
+  test('历史记录只参与复习间隔计算，用户当前的判断和模型建议互不覆盖', () {
+    final now = DateTime.utc(2026, 12, 1);
+    final submitted = Attempt(
+      id: 'a1',
+      questionId: 'q',
+      isCorrect: true,
+      submittedAt: now,
+    );
+    for (final current in [QuestionMastery.unrated, QuestionMastery.vague]) {
+      final form = CorrectionForm(
+        attemptId: 'a2',
+        answer: '',
+        approach: '',
+        usedHint: false,
+        masteryBefore: current,
         intervalBefore: 1,
-      ),
-      [
-        QuestionMastery.basic,
-        QuestionMastery.vague,
-        QuestionMastery.unmastered,
-      ],
-    );
-  });
-
-  test('只有一次作答且与当前状态一致时显示作答后的掌握度', () {
-    expect(
-      deriveHistoryMasteries(
-        history: [wrong],
-        masteryBefore: QuestionMastery.unmastered,
-        intervalBefore: 1,
-      ),
-      [QuestionMastery.unmastered],
-    );
-  });
-
-  test('手动改档或旧数据与重放结果对不上时，统一退回订正前的掌握度', () {
-    expect(
-      deriveHistoryMasteries(
-        history: newestFirst,
-        masteryBefore: QuestionMastery.mastered,
-        intervalBefore: 7,
-      ),
-      [
-        QuestionMastery.mastered,
-        QuestionMastery.mastered,
-        QuestionMastery.mastered,
-      ],
-    );
-    // 间隔对不上同样不逐行显示推导值。
-    expect(
-      deriveHistoryMasteries(
-        history: newestFirst,
-        masteryBefore: QuestionMastery.basic,
-        intervalBefore: 15,
-      ),
-      [QuestionMastery.basic, QuestionMastery.basic, QuestionMastery.basic],
-    );
-  });
-
-  test('暂不判断保持原档、用过提示后归入模糊，重放与列表顺序一致', () {
-    final kept = attempt(
-      'a2',
-      firstDay.add(const Duration(days: 1)),
-      correct: null,
-    );
-    expect(
-      deriveHistoryMasteries(
-        history: [kept, wrong],
-        masteryBefore: QuestionMastery.unmastered,
-        intervalBefore: 1,
-      ),
-      [QuestionMastery.unmastered, QuestionMastery.unmastered],
-    );
-
-    final hinted = attempt(
-      'a2',
-      firstDay.add(const Duration(days: 1)),
-      correct: true,
-      usedHint: true,
-    );
-    expect(
-      deriveHistoryMasteries(
-        history: [hinted, wrong],
-        masteryBefore: QuestionMastery.vague,
-        intervalBefore: 1,
-      ),
-      [QuestionMastery.vague, QuestionMastery.unmastered],
-    );
-  });
-
-  test('没有历史作答时不产生任何行', () {
-    expect(
-      deriveHistoryMasteries(
-        history: const [],
-        masteryBefore: QuestionMastery.basic,
-        intervalBefore: 7,
-      ),
-      isEmpty,
-    );
-  });
-
-  test('一次作答只描述判定和已记录的提示或讲解', () {
-    expect(attemptSummary(attempt('a1', firstDay, correct: false)), '有误');
-    expect(
-      attemptSummary(attempt('a2', firstDay, correct: null, usedHint: true)),
-      '未判定',
-    );
-    expect(
-      attemptSummary(attempt('a3', firstDay, correct: true, usedHint: true)),
-      '答对，有提示或讲解记录',
-    );
-    expect(attemptSummary(attempt('a4', firstDay, correct: true)), '答对');
+        history: [submitted],
+        referenceSolution: '',
+        conversationId: null,
+      )..suggestedMastery = QuestionMastery.mastered;
+      final kept = form.masteryPlan(
+        verdict: true,
+        manualOverride: null,
+        now: now,
+      );
+      expect(kept.mastery, current);
+      expect(kept.intervalDays, 6);
+      final chosen = form.masteryPlan(
+        verdict: true,
+        manualOverride: form.suggestedMastery,
+        now: now,
+      );
+      expect(chosen.mastery, QuestionMastery.mastered);
+      expect(chosen.nextReviewAt, isNull);
+      final changed = form.masteryPlan(
+        verdict: false,
+        manualOverride: QuestionMastery.basic,
+        now: now,
+      );
+      expect(changed.mastery, QuestionMastery.basic);
+      expect(changed.intervalDays, 3);
+      expect(form.suggestedMastery, QuestionMastery.mastered);
+      expect(form.masteryBefore, current);
+    }
   });
 }

@@ -49,7 +49,7 @@ void main() {
   }
 
   group('学习库掌握度面板', () {
-    testWidgets('筛选用面板列出全部与四档掌握度，选一档交回并收起', (tester) async {
+    testWidgets('掌握度筛选区分全部、未评价与四档判断，选一项交回并收起', (tester) async {
       QuestionMastery? picked;
       var calls = 0;
       await pumpHost(tester, '掌握度', (context) async {
@@ -66,6 +66,7 @@ void main() {
       await tester.tap(find.text('掌握度'));
       await tester.pumpAndSettle();
       expect(find.text('全部掌握度'), findsOneWidget);
+      expect(find.text('未评价'), findsOneWidget);
       expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(550));
       expect(
         selected(tester, const ValueKey('records-filter-mastery-all')),
@@ -120,6 +121,7 @@ void main() {
       expect(find.text('调整掌握度'), findsOneWidget);
       expect(find.text('已掌握的题目不再自动复习。'), findsOneWidget);
       expect(find.text('全部掌握度'), findsNothing);
+      expect(find.text('清除掌握度'), findsOneWidget);
       expect(
         selected(tester, const ValueKey('records-filter-mastery-unmastered')),
         isTrue,

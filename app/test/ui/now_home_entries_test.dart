@@ -73,7 +73,7 @@ void main() {
   testWidgets('空库的“拍一道题”打开相机，退回来仍停在首屏', (tester) async {
     await openApp(tester, size: const Size(390, 1200));
 
-    expect(find.text('先做一件事'), findsOneWidget);
+    expect(find.text('想从哪里开始？'), findsOneWidget);
     expect(find.text('拍照提问，可直接发图'), findsOneWidget);
     await openCameraThenBack(tester);
     expect(tester.takeException(), isNull);
@@ -109,6 +109,27 @@ void main() {
     expect(inputFocused(tester), isTrue);
     expect(find.byType(DiscussionPage), findsNothing, reason: '只有空白字符不算一个问题');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('已有记录时提问只聚焦，不覆盖草稿或自动发送', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(
+      () => scope!.testing.conversations.create(title: '已有记录'),
+    );
+    await settle(tester);
+    await tester.enterText(composerInput(), '保留这段没有发出的文字');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle(tester);
+    expect(inputFocused(tester), isFalse);
+    await tester.tap(find.byKey(const ValueKey('now-guide-ask')));
+    await settle(tester);
+    expect(inputFocused(tester), isTrue);
+    expect(find.text('保留这段没有发出的文字'), findsOneWidget);
+    expect(find.byType(DiscussionPage), findsNothing);
+    expect(
+      await tester.runAsync(() => scope!.study.continueLast.load()),
+      hasLength(1),
+    );
   });
 
   testWidgets('快速提问返回后重新输入相同文字，旧问题落库不清除新草稿', (tester) async {
@@ -234,13 +255,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('库非空但没有待办时待办区块写一句空态并给出添加入口', (tester) async {
+  testWidgets('库非空但没有待办时可以直接添加，不提示补填', (tester) async {
     await openApp(tester, size: const Size(390, 1200));
     await tester.runAsync(() => scope!.library.material.create(title: '概率论讲义'));
     await settle(tester);
 
     expect(find.byKey(const ValueKey('now-todo-section')), findsOneWidget);
-    expect(find.text(emptyTodo), findsOneWidget);
+    expect(find.text('添加待办'), findsOneWidget);
     expect(find.byKey(const ValueKey('now-todo-add')), findsOneWidget);
     // 没有讨论时最近讨论整节不出现。
     expect(find.byKey(const ValueKey('now-recent-section')), findsNothing);
@@ -276,8 +297,9 @@ void main() {
     await settle(tester);
 
     expect(find.text('泰勒展开的余项'), findsOneWidget);
-    expect(find.text('到期复习'), findsOneWidget);
-    expect(find.text('已过期 2 天'), findsOneWidget);
+    expect(find.text('复习建议'), findsOneWidget);
+    expect(find.text('建议复习日：11月8日'), findsOneWidget);
+    expect(find.textContaining('过期'), findsNothing);
     expect(find.text('另一道还没到期的题'), findsNothing, reason: '没有到期的题不进待办');
 
     await tester.tap(find.text('泰勒展开的余项'));
@@ -356,7 +378,7 @@ void main() {
     await tester.tap(find.text('去对话提问'));
     await settle(tester);
     expect(tabIndex(tester), 0);
-    expect(find.text('先做一件事'), findsOneWidget);
+    expect(find.text('想从哪里开始？'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

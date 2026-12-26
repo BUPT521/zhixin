@@ -72,7 +72,8 @@ void main() {
     final counts = await questions.masteryByTag();
     expect(counts, hasLength(2));
     for (final group in counts.values) {
-      expect(group[QuestionMastery.unmastered], 1);
+      expect(group[QuestionMastery.unrated], 1);
+      expect(group[QuestionMastery.unmastered], isNull);
     }
     await questions.delete(oldest);
     expect(await questions.masteryByTag(), isEmpty);

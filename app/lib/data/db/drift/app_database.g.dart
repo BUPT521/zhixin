@@ -7648,7 +7648,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String id,
   ) {
     return customUpdate(
-      'UPDATE question SET mastery = ?1, interval_days = ?2, next_review_at = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      'UPDATE question SET mastery = COALESCE(NULLIF(?1, \'\'), mastery), interval_days = ?2, next_review_at = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
       variables: [
         Variable<String>(mastery),
         Variable<int>(intervalDays),
@@ -7667,6 +7667,29 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       variables: [Variable<String>(questionId)],
       readsFrom: {this.planItems, this.links},
     ).map((QueryRow row) => row.read<String>('id'));
+  }
+
+  Selectable<PlanTargetsResult> planTargets(String itemIds) {
+    return customSelect(
+      'SELECT l.source_id, q.id AS question_id, m.id AS material_id, p.page_no AS page_no, substr(q.stem, 1, 240) AS question_text, m.title AS material_title, m.source_kind AS material_kind FROM link AS l LEFT JOIN question AS q ON l.target_table = \'question\' AND q.id = l.target_id AND q.deleted_at IS NULL LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL LEFT JOIN material AS m ON (l.target_table = \'material\' OR p.id IS NOT NULL) AND m.id = COALESCE(p.material_id, l.target_id) AND m.deleted_at IS NULL WHERE l.source_table = \'plan_item\' AND l.kind = \'about\' AND l.deleted_at IS NULL AND l.source_id IN (SELECT value FROM json_each(?1)) ORDER BY l.created_at DESC, l.id',
+      variables: [Variable<String>(itemIds)],
+      readsFrom: {
+        this.links,
+        this.questions,
+        this.materials,
+        this.materialPages,
+      },
+    ).map(
+      (QueryRow row) => PlanTargetsResult(
+        sourceId: row.read<String>('source_id'),
+        questionId: row.readNullable<String>('question_id'),
+        materialId: row.readNullable<String>('material_id'),
+        pageNo: row.readNullable<int>('page_no'),
+        questionText: row.readNullable<String>('question_text'),
+        materialTitle: row.readNullable<String>('material_title'),
+        materialKind: row.readNullable<String>('material_kind'),
+      ),
+    );
   }
 
   Selectable<PlanItemRow> itemById(String id) {
@@ -8435,9 +8458,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<String> activePageId(String materialId, int pageNo) {
     return customSelect(
-      'SELECT id FROM material_page WHERE material_id = ?1 AND page_no = ?2 AND deleted_at IS NULL',
+      'SELECT p.id FROM material_page AS p JOIN material AS m ON m.id = p.material_id WHERE p.material_id = ?1 AND p.page_no = ?2 AND p.deleted_at IS NULL AND m.deleted_at IS NULL',
       variables: [Variable<String>(materialId), Variable<int>(pageNo)],
-      readsFrom: {this.materialPages},
+      readsFrom: {this.materialPages, this.materials},
     ).map((QueryRow row) => row.read<String>('id'));
   }
 
@@ -8879,6 +8902,22 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         this.tags,
       },
     ).map((QueryRow row) => row.read<bool>('empty'));
+  }
+
+  Selectable<String> followupImageHashes(
+    String conversationId,
+    String currentId,
+    String sourceId,
+  ) {
+    return customSelect(
+      'SELECT src.image_hashes_json FROM message AS src JOIN conversation AS c ON c.id = src.conversation_id JOIN message AS current_msg ON current_msg.conversation_id = c.id WHERE c.id = ?1 AND c.deleted_at IS NULL AND current_msg.id = ?2 AND current_msg.role = \'user\' AND current_msg.deleted_at IS NULL AND src.id = ?3 AND src.deleted_at IS NULL AND src.id = (SELECT prior.id FROM message AS prior WHERE prior.conversation_id = c.id AND prior.role = \'user\' AND (prior.created_at, prior.id) < (current_msg.created_at, current_msg.id) ORDER BY prior.created_at DESC, prior.id DESC LIMIT 1)',
+      variables: [
+        Variable<String>(conversationId),
+        Variable<String>(currentId),
+        Variable<String>(sourceId),
+      ],
+      readsFrom: {this.messages, this.conversations},
+    ).map((QueryRow row) => row.read<String>('image_hashes_json'));
   }
 
   Selectable<TrashedTagsResult> trashedTags() {
@@ -10093,6 +10132,25 @@ class EvidenceQuestionsCurrentResult {
     this.originLink,
     this.materialId,
     this.pageNo,
+  });
+}
+
+class PlanTargetsResult {
+  final String sourceId;
+  final String? questionId;
+  final String? materialId;
+  final int? pageNo;
+  final String? questionText;
+  final String? materialTitle;
+  final String? materialKind;
+  PlanTargetsResult({
+    required this.sourceId,
+    this.questionId,
+    this.materialId,
+    this.pageNo,
+    this.questionText,
+    this.materialTitle,
+    this.materialKind,
   });
 }
 

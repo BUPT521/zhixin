@@ -310,8 +310,8 @@ void main() {
     expect(find.text('矩阵的秩'), findsNothing);
     expect(find.text('作答已保存'), findsNothing);
     expect(find.text('高等数学、极限'), findsWidgets);
-    expect(find.text('尚未安排复习'), findsWidgets);
-    expect(find.byType(ZhixinMasteryTicks), findsWidgets);
+    expect(find.text('尚未安排复习'), findsNothing);
+    expect(find.byType(ZhixinMasteryTicks), findsNothing);
 
     // 切到材料再切回来，滚动位置仍在。
     final offset = tester.widget<ListView>(questionsList).controller!.offset;
@@ -464,7 +464,8 @@ void main() {
     await settle(tester);
     await tester.tap(manage);
     await settle(tester);
-    expect(find.textContaining('未掌握 1'), findsNWidgets(2));
+    expect(find.textContaining('未评价 1'), findsNWidgets(2));
+    expect(find.textContaining('未掌握'), findsNothing);
     await tester.tap(find.text('积分').last);
     await settle(tester);
     await tester.tap(find.text('设为常用'));
@@ -479,6 +480,13 @@ void main() {
     await tester.runAsync(() async {
       final id = await createGoal('高数', targetDate: '2026-12-31');
       await createQuestion('多重积分', goalId: id);
+      for (final level in QuestionMastery.rated) {
+        final questionId = await createQuestion(
+          '练习 ${level.label}',
+          goalId: id,
+        );
+        await schedule(questionId, mastery: level);
+      }
     });
     await openLibrary(tester);
     tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -488,14 +496,15 @@ void main() {
     await tester.ensureVisible(manage);
     await settle(tester);
     await tester.tap(manage);
-    final stats = find.textContaining('已掌握 0');
+    final stats = find.textContaining('已掌握 1');
     await pumpUntil(tester, stats);
     await settle(tester);
     final paragraph = tester.renderObject<RenderParagraph>(stats);
     expect(paragraph.text.toPlainText(), contains('截止 2026-12-31'));
+    expect(paragraph.text.toPlainText(), contains('未评价 1'));
     expect(paragraph.text.toPlainText(), contains('未掌握 1'));
-    expect(paragraph.text.toPlainText(), contains('模糊 0'));
-    expect(paragraph.text.toPlainText(), contains('基本掌握 0'));
+    expect(paragraph.text.toPlainText(), contains('模糊 1'));
+    expect(paragraph.text.toPlainText(), contains('基本掌握 1'));
     expect(paragraph.didExceedMaxLines, isFalse);
     expect(tester.takeException(), isNull);
   });
@@ -575,8 +584,9 @@ void main() {
     expect(find.text('作答已保存'), findsOneWidget);
     expect(find.text('极限'), findsNWidgets(2));
     expect(find.text('积分'), findsOneWidget);
-    expect(find.text('已逾期'), findsOneWidget);
-    expect(find.text('今天复习'), findsOneWidget);
+    expect(find.text('已逾期'), findsNothing);
+    expect(find.text('建议12月16日复习'), findsOneWidget);
+    expect(find.text('建议今天复习'), findsOneWidget);
     await preview(tester, 'library-questions');
     expect(find.text('已掌握'), findsOneWidget);
 

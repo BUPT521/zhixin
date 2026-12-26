@@ -191,7 +191,11 @@ void main() {
   testWidgets('桌面的开始复习直接打开到期题，不被人工待办排在前面', (tester) async {
     await openApp(tester);
     final id = await tester.runAsync(() async {
-      await scope!.testing.tasks.createItem(title: '看第三章');
+      final linked = await scope!.testing.questions.create(
+        stem: '已经有个人安排',
+        nextReviewAt: DateTime.now().toUtc().subtract(const Duration(days: 2)),
+      );
+      await scope!.testing.tasks.createItem(title: '看第三章', questionId: linked);
       return scope!.testing.questions.create(
         stem: '已经到期',
         nextReviewAt: DateTime.now().toUtc().subtract(const Duration(days: 1)),
@@ -204,11 +208,51 @@ void main() {
     );
   });
 
+  testWidgets('桌面的复习建议失效后不开其他待办，个人入口仍可回到原题', (tester) async {
+    await openApp(tester);
+    final id = await tester.runAsync(() async {
+      final question = await scope!.testing.questions.create(
+        stem: '已经另有安排',
+        nextReviewAt: DateTime.now().toUtc().subtract(const Duration(days: 2)),
+      );
+      await scope!.testing.tasks.createItem(
+        title: '按我安排的日期重做',
+        questionId: question,
+      );
+      return question;
+    });
+    await deliver(tester, 'review');
+    expect(find.byType(LearningPage), findsNothing);
+    expect(find.byType(DiscussionPage), findsNothing);
+    await deliver(tester, 'todo');
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).questionId,
+      id,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('过期的查看待办入口不会误开复习建议', (tester) async {
+    await openApp(tester);
+    await tester.runAsync(
+      () => scope!.testing.questions.create(
+        stem: '只有建议没有待办',
+        nextReviewAt: DateTime.now().toUtc().subtract(const Duration(days: 1)),
+      ),
+    );
+    await deliver(tester, 'todo');
+    expect(find.byType(LearningPage), findsNothing);
+    expect(find.byType(DiscussionPage), findsNothing);
+    await deliver(tester, 'review');
+    expect(find.byType(LearningPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('桌面小组件只收到待办数与到期时刻，写入之后随之更新', (tester) async {
     await openApp(tester);
     Map<Object?, Object?> desk() =>
         calls.lastWhere((call) => call.method == 'desk').arguments as Map;
-    expect(desk(), {'todo': 0, 'due': <int>[], 'linkedDue': <int>[]});
+    expect(desk(), {'todo': 0, 'due': <int>[]});
 
     final now = DateTime.now().toUtc();
     final overdue = now.subtract(const Duration(days: 1));
@@ -227,15 +271,16 @@ void main() {
         nextReviewAt: tomorrow,
       );
       await repositories.tasks.createItem(title: '今天先复习', questionId: future);
+      await repositories.questions.create(stem: '建议一', nextReviewAt: overdue);
+      await repositories.questions.create(stem: '建议二', nextReviewAt: tomorrow);
       await repositories.questions.create(
         stem: '超出范围',
         nextReviewAt: now.add(const Duration(days: 60)),
       );
     });
     await settle(tester);
-    expect(desk().keys, unorderedEquals(['todo', 'due', 'linkedDue']));
+    expect(desk().keys, unorderedEquals(['todo', 'due']));
     expect(desk()['todo'], 3);
-    expect(desk()['linkedDue'], desk()['due']);
     final due = (desk()['due']! as List).cast<int>();
     expect(due, hasLength(2));
     expect(due.first, closeTo(overdue.millisecondsSinceEpoch, 1000));

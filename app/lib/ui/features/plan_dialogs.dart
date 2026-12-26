@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../../application/plan_service.dart' show PlanItemConflict;
 import '../../domain/models/study.dart';
 import '../../domain/models/time_values.dart';
 import '../../domain/models/write_result.dart';
@@ -15,7 +16,9 @@ import '../shared/workspace_widgets.dart' show InlineNotice;
 
 /// 新建或修改一条待办时的草稿：名称、可选的开始日期与开始时刻。
 class ItemDraft {
-  const ItemDraft({required this.title, this.startAt});
+  const ItemDraft({required this.title, this.startAt, this.initial});
+
+  final PlanItem? initial;
 
   final String title;
 
@@ -52,15 +55,22 @@ class _ItemDialogState extends State<ItemDialog> {
   String? _titleError;
   String? _failure;
   bool _saving = false;
+  PlanItem? _initial;
+  bool _conflict = false;
 
   bool get _editing => widget.initial != null;
 
   @override
   void initState() {
     super.initState();
-    final initial = widget.initial;
-    _title.text = initial?.title ?? widget.suggestedTitle ?? '';
-    final stored = initial?.startAt;
+    _initial = widget.initial;
+    _title.text = _initial?.title ?? widget.suggestedTitle ?? '';
+    _loadDate(_initial?.startAt);
+  }
+
+  void _loadDate(DateTime? stored) {
+    _date = null;
+    _time = null;
     if (stored != null) {
       final startAt = stored.toLocal();
       _date = DateUtils.dateOnly(startAt);
@@ -106,7 +116,7 @@ class _ItemDialogState extends State<ItemDialog> {
     if (date == null) return null;
     if (time == null) return DateUtils.dateOnly(date);
     // 选择器只显示到分钟。仅改名时保留原始时刻，避免丢失秒和毫秒。
-    final initial = widget.initial?.startAt?.toLocal();
+    final initial = _initial?.startAt?.toLocal();
     if (initial != null &&
         DateUtils.isSameDay(initial, date) &&
         TimeOfDay.fromDateTime(initial) == time) {
@@ -133,9 +143,26 @@ class _ItemDialogState extends State<ItemDialog> {
     if (!_saving) return;
     try {
       final result = await widget.onSave(
-        ItemDraft(title: title, startAt: _startAt()),
+        ItemDraft(title: title, startAt: _startAt(), initial: _initial),
       );
       if (mounted) Navigator.of(context).pop(result);
+    } on PlanItemConflict catch (error) {
+      if (!mounted) return;
+      final current = error.current;
+      final date = current.startAt?.toLocal();
+      final when = date == null
+          ? '未设开始时间'
+          : current.startAt!.isUtc
+          ? '${dateText(date)} ${ClockTime(date.hour, date.minute).format()}'
+          : dateText(date);
+      setState(() {
+        if (title == _initial?.title) _title.text = current.title;
+        if (_startAt() == _initial?.startAt) _loadDate(current.startAt);
+        _initial = current;
+        _saving = false;
+        _conflict = true;
+        _failure = '待办已在别处改为“${current.title}”（$when）。请核对，继续保存将采用表单中的内容。';
+      });
     } catch (error, stack) {
       if (!mounted) return;
       final message = describeFailure(
@@ -147,6 +174,7 @@ class _ItemDialogState extends State<ItemDialog> {
       );
       setState(() {
         _saving = false;
+        _conflict = false;
         _failure = message;
       });
     }
@@ -207,6 +235,8 @@ class _ItemDialogState extends State<ItemDialog> {
             child: Text(
               _saving
                   ? '保存中…'
+                  : _conflict
+                  ? '继续保存'
                   : _failure == null
                   ? '保存'
                   : '重试保存',

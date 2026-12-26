@@ -1,10 +1,12 @@
 import '../domain/models/buddy_protocol.dart';
 import '../domain/models/chat_message.dart';
+import '../domain/models/evidence_id.dart';
 import '../domain/models/question.dart';
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
 import 'buddy_capabilities.dart';
+import 'evidence_excerpt.dart';
 import 'material_page_tool.dart';
 import 'prompt_text.dart';
 import 'search_sources_tool.dart';
@@ -12,10 +14,11 @@ import 'search_sources_tool.dart';
 /// 系统提示构造器：前段 `instructions` 保持可缓存稳定前缀，后段 `turn` 携带本轮上下文。
 BuddyPrompt buildBuddyPrompt(
   BuddyContext context, {
-  List<String> attachedImageHashes = const [],
+  List<String>? attachedImageHashes,
 }) {
   final text = PromptText.instance;
   final capabilities = BuddyCapabilities.of(context.mode);
+  final discussion = context.mode == BuddyMode.chat;
   final currentGoal = context.goal;
   final goals = uniqueById(
     context.goals,
@@ -33,6 +36,7 @@ BuddyPrompt buildBuddyPrompt(
       BuddyMode.explain => text['system.rule.explain'],
       BuddyMode.grade => text['system.rule.grade_mode'],
     },
+    text['system.rule.ambiguity'],
     text['system.rule.evidence'],
     if (!capabilities.gradeAttempt) text['system.rule.no_grading'],
     text['system.rule.length'],
@@ -48,7 +52,8 @@ BuddyPrompt buildBuddyPrompt(
       text.format('system.rule.read_material', {'tool': readMaterialPageTool}),
     if (canSearchSources(context))
       text.format('system.rule.search_sources', {'tool': searchSourcesTool}),
-    if (capabilities.getAttempts) text['system.rule.get_attempts'],
+    if (capabilities.getAttempts && context.questionAttemptsLookup != null)
+      text['system.rule.get_attempts'],
     if (capabilities.proposeQuestion) text['system.rule.propose_question'],
     text['system.rule.no_goal'],
     if (capabilities.citations) text['system.rule.citations'],
@@ -74,9 +79,9 @@ BuddyPrompt buildBuddyPrompt(
     }),
   ];
 
-  if (goals.isEmpty) {
+  if (discussion && goals.isEmpty) {
     lines.add(text['system.goals_none']);
-  } else {
+  } else if (discussion) {
     lines.add(text['system.goals_header']);
     for (final goal in goals) {
       lines.add(
@@ -90,7 +95,7 @@ BuddyPrompt buildBuddyPrompt(
     }
   }
 
-  if (context.availableTags.isNotEmpty) {
+  if (discussion && context.availableTags.isNotEmpty) {
     lines.add(text['system.tags_header']);
     for (final tag in context.availableTags.toSet()) {
       lines.add(text.format('system.tag_line', {'name': tag}));
@@ -113,7 +118,7 @@ BuddyPrompt buildBuddyPrompt(
       )
       ..add(text['system.material_content'])
       ..add(page.content);
-  } else {
+  } else if (context.attachedMaterials.isEmpty) {
     lines.add(text['system.material_none']);
   }
 
@@ -122,16 +127,32 @@ BuddyPrompt buildBuddyPrompt(
   lines
     ..add('')
     ..add(text.format('system.time', {'time': formatDateTime(context.now)}));
-  if (capabilities.proposeQuestion &&
-      context.currentTurnImageHashes.isNotEmpty) {
+  if (capabilities.proposeQuestion) {
+    final images = context.visibleTurnImages(attachedImageHashes);
+    if (images.isNotEmpty) {
+      lines.add(
+        text.format('system.turn_images', {
+          'count': '${images.length}',
+          'max_index': '${images.length - 1}',
+        }),
+      );
+    }
+    if (images.length < context.currentTurnImageHashes.length) {
+      lines.add(text['system.omitted_images']);
+    } else if (images.isEmpty && attachedImageHashes?.isNotEmpty == true) {
+      lines.add(text['system.earlier_images']);
+    }
+  }
+
+  for (final file in context.attachedMaterials) {
     lines.add(
-      text.format('system.turn_images', {
-        'count': '${context.currentTurnImageHashes.length}',
-        'max_index': '${context.currentTurnImageHashes.length - 1}',
+      text.format('system.attached_material', {
+        'id': file.id,
+        'title': truncateCodePoints(file.title, 60, ellipsis: '…'),
+        'count': '${file.effectiveTotalPages}',
       }),
     );
   }
-
   if (materialHits.isNotEmpty) {
     lines.add(text['system.material_hits']);
     for (final hit in materialHits) {
@@ -153,11 +174,20 @@ BuddyPrompt buildBuddyPrompt(
     lines.add(text['system.related_records']);
     for (final record in uniqueById(
       context.relatedRecords,
-      (record) => record.conversationId,
+      (record) => (record.conversationId, record.messageId),
     )) {
+      final source = [
+        if (record.messageRole == MessageRole.user) '用户',
+        if (record.messageRole == MessageRole.assistant) '搭子',
+        if (record.createdAt case final at?) formatDateTime(at),
+        if (record.messageId case final id?) EvidenceId.message(id).value,
+      ];
       lines.add(
         text.format('system.related_line', {
-          'title': record.title ?? text['system.untitled_record'],
+          'title': record.title?.trim().isNotEmpty == true
+              ? record.title!
+              : text['system.untitled_record'],
+          'source': source.isEmpty ? '' : '（${source.join('，')}）',
           'snippet': record.snippet,
         }),
       );
@@ -172,7 +202,10 @@ BuddyPrompt buildBuddyPrompt(
           'kind': hit.kind.label,
           'title': hit.title,
           'identity': hit.identity,
-          'snippet': hit.snippet,
+          'when': hit.createdAt == null
+              ? ''
+              : '，${formatDateTime(hit.createdAt!)}',
+          'snippet': evidenceExcerpt(hit, hit.snippet),
         }),
       );
     }
@@ -183,7 +216,11 @@ BuddyPrompt buildBuddyPrompt(
       text.format('system.question', {
         'id': question.id,
         'stem': question.displayStem,
-        'mastery': question.mastery.label,
+        'mastery': QuestionMastery.rated.contains(question.mastery)
+            ? text.format('system.question_mastery', {
+                'label': question.mastery.label,
+              })
+            : '',
       }),
     );
     final questionTags = question.tagNames;
@@ -205,7 +242,8 @@ BuddyPrompt buildBuddyPrompt(
       // 编号对应去重后实际发出的图片。试卷和作答在同一张照片上时保留两种用途。
       void describeImages(String key, List<String> hashes) {
         final positions = [
-          for (final (index, hash) in attachedImageHashes.indexed)
+          for (final (index, hash)
+              in (attachedImageHashes ?? const <String>[]).indexed)
             if (hashes.contains(hash)) index + 1,
         ];
         if (positions.isNotEmpty) {
@@ -228,6 +266,7 @@ BuddyPrompt buildBuddyPrompt(
           'judgment': text.format('system.attempt_judgment', {
             'label': attempt.judgmentLabel,
           }),
+          'help': attempt.usedHint ? text['system.attempt_help'] : '',
           'feedback': attempt.feedback.trim().isEmpty
               ? ''
               : text.format('system.attempt_feedback', {
@@ -267,18 +306,24 @@ BuddyPrompt buildBuddyPrompt(
   }
 
   final recent = context.recentAttempts
-      .where((entry) => attemptIds.add(entry.attempt.id))
+      .where(
+        (entry) =>
+            entry.attempt.submitted &&
+            !entry.attempt.deleted &&
+            !entry.question.deleted &&
+            entry.attempt.questionId == entry.question.id &&
+            (context.question == null ||
+                entry.question.id == context.question!.id) &&
+            attemptIds.add(entry.attempt.id),
+      )
       .toList(growable: false);
   if (recent.isNotEmpty) {
     lines.add(text['system.recent_attempts']);
     for (final entry in recent) {
       final attempt = entry.attempt;
-      final submittedAt = attempt.submittedAt;
       lines.add(
         text.format('system.recent_line', {
-          'when': submittedAt == null
-              ? ''
-              : '${shortTime(submittedAt, now: context.now)} ',
+          'when': '${formatDateTime(attempt.submittedAt!)} ',
           'stem': entry.question.displayStem,
           'judgment': attempt.judgmentLabel,
           'help': _helpCondition(entry),
@@ -310,7 +355,7 @@ BuddyPrompt buildBuddyPrompt(
           'valid': memory.validUntil == null
               ? ''
               : text.format('system.memory_valid', {
-                  'date': formatDate(memory.validUntil!),
+                  'date': formatDateTime(memory.validUntil!),
                 }),
         }),
       );

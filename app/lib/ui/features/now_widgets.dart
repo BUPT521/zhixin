@@ -148,18 +148,17 @@ class NowTextLink extends StatelessWidget {
   }
 }
 
-/// 新对话引导：一张浅底卡片，说明提问、拍题与导入材料都会进入新讨论。
-///
-/// 首屏只保留一个主动作（输入条发送），卡片里的两个入口是相机与材料，点按之后
-/// 与输入条上的同名操作走同一条路径；空库时这张卡片换成三条起步动作。
+/// 文字入口聚焦现有草稿，拍题打开相机，材料入口打开学习库。
 class NowDialogueGuide extends StatelessWidget {
   const NowDialogueGuide({
     super.key,
+    required this.onAsk,
     required this.onCamera,
     required this.onImport,
     this.busy = false,
   });
 
+  final VoidCallback onAsk;
   final VoidCallback onCamera;
   final VoidCallback onImport;
   final bool busy;
@@ -174,45 +173,28 @@ class NowDialogueGuide extends StatelessWidget {
       shape: RoundedSuperellipseBorder(borderRadius: theme.radius.card),
       clipBehavior: Clip.antiAlias,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 10, 6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Wrap(
+          alignment: WrapAlignment.spaceEvenly,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Row(
-              children: [
-                Icon(
-                  FLucideIcons.messageCirclePlus,
-                  size: 20,
-                  color: colors.primary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '提问、拍一道题或导入一份材料',
-                    style: theme.text.rowTitle.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: colors.onSurface,
-                    ),
-                  ),
-                ),
-              ],
+            _GuideAction(
+              key: const ValueKey('now-guide-ask'),
+              icon: FLucideIcons.messageCirclePlus,
+              label: '提问',
+              onPressed: busy ? null : onAsk,
             ),
-            const SizedBox(height: 2),
-            Row(
-              children: [
-                _GuideAction(
-                  key: const ValueKey('now-guide-photo'),
-                  icon: FLucideIcons.camera,
-                  label: '拍一道题',
-                  onPressed: busy ? null : onCamera,
-                ),
-                _GuideAction(
-                  key: const ValueKey('now-guide-import'),
-                  icon: FLucideIcons.fileText,
-                  label: '导入材料',
-                  onPressed: onImport,
-                ),
-              ],
+            _GuideAction(
+              key: const ValueKey('now-guide-photo'),
+              icon: FLucideIcons.camera,
+              label: '拍一道题',
+              onPressed: busy ? null : onCamera,
+            ),
+            _GuideAction(
+              key: const ValueKey('now-guide-import'),
+              icon: FLucideIcons.fileText,
+              label: '导入材料',
+              onPressed: busy ? null : onImport,
             ),
           ],
         ),
@@ -221,7 +203,7 @@ class NowDialogueGuide extends StatelessWidget {
   }
 }
 
-/// 引导卡里的一行文字动作：图标加文字，可点区域高 44。
+/// 每个入口至少高 44，大字号下按可用宽度换行。
 class _GuideAction extends StatelessWidget {
   const _GuideAction({
     super.key,
@@ -259,14 +241,16 @@ class _GuideAction extends StatelessWidget {
                       : theme.colors.onSurfaceVariant,
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: theme.text.caption.copyWith(
-                    height: 1.43,
-                    fontWeight: FontWeight.w500,
-                    color: enabled
-                        ? theme.colors.primary
-                        : theme.colors.onSurfaceVariant,
+                Flexible(
+                  child: Text(
+                    label,
+                    style: theme.text.caption.copyWith(
+                      height: 1.43,
+                      fontWeight: FontWeight.w500,
+                      color: enabled
+                          ? theme.colors.primary
+                          : theme.colors.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ],
@@ -278,19 +262,18 @@ class _GuideAction extends StatelessWidget {
   }
 }
 
-/// 待办区块的一行：行首完成勾，正文进入待办操作面板，右侧写开始或到期说法。
+/// 待办区块的一行：只给用户的待办提供完成勾，日期跟随标题换行。
 ///
 /// 人工待办（[onComplete] 非空）可以就地勾选完成；到期复习题临时成行时没有
-/// 完成勾，点按直接进入题目页，作答确认之后这一行自然消失。
+/// 完成勾，整行点按进入题目页，建议日期更新后随列表刷新。
 class NowTodoRow extends StatelessWidget {
   const NowTodoRow({
     super.key,
     required this.title,
     required this.meta,
-    required this.trailing,
+    required this.suggestion,
     this.completeKey,
     this.completeLabel,
-    this.trailingStrong = false,
     this.onComplete,
     this.onLongPress,
     required this.onPressed,
@@ -298,14 +281,14 @@ class NowTodoRow extends StatelessWidget {
 
   final String title;
   final List<String> meta;
-  final String trailing;
+
+  final bool suggestion;
 
   /// 完成勾的定位键；到期复习题临时行没有完成勾。
   final Key? completeKey;
 
   /// 完成勾的读屏说明，例如“完成「整理例题」”。
   final String? completeLabel;
-  final bool trailingStrong;
   final VoidCallback? onComplete;
   final VoidCallback? onLongPress;
   final VoidCallback onPressed;
@@ -321,7 +304,7 @@ class NowTodoRow extends StatelessWidget {
         ? Padding(
             padding: const EdgeInsets.all(13),
             child: Icon(
-              FLucideIcons.clock,
+              suggestion ? FLucideIcons.clock : FLucideIcons.list,
               size: 20,
               color: colors.onSurfaceVariant,
             ),
@@ -346,92 +329,78 @@ class NowTodoRow extends StatelessWidget {
               ),
             ),
           );
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 56),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          leading,
-          Expanded(
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: onPressed,
-                onLongPress: onLongPress,
-                splashFactory: NoSplash.splashFactory,
-                highlightColor: Colors.transparent,
-                child: PressFeedback.dim(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.text.rowTitle.copyWith(
-                            height: 1.4,
-                            fontWeight: trailingStrong
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: colors.onSurface,
-                          ),
-                        ),
-                        if (meta.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 2,
-                            children: [
-                              for (final item in meta)
-                                Text(item, style: metaStyle),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+          Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.text.rowTitle.copyWith(
+              height: 1.4,
+              fontWeight: FontWeight.w400,
+              color: colors.onSurface,
             ),
           ),
-          if (trailing.isNotEmpty) ...[
-            const SizedBox(width: 8),
-            Padding(
-              padding: const EdgeInsets.only(right: 2),
-              child: Text(
-                trailing,
-                maxLines: 1,
-                style: theme.text.caption.copyWith(
-                  fontWeight: trailingStrong
-                      ? FontWeight.w600
-                      : FontWeight.w400,
-                  color: trailingStrong
-                      ? colors.onSurface
-                      : colors.onSurfaceVariant,
-                  fontFeatures: theme.text.figures.fontFeatures,
-                ),
-              ),
+          if (meta.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Wrap(
+              spacing: 10,
+              runSpacing: 2,
+              children: [for (final item in meta) Text(item, style: metaStyle)],
             ),
           ],
         ],
       ),
     );
+    final open = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onPressed,
+        onLongPress: onLongPress,
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        child: PressFeedback.dim(
+          child: onComplete == null
+              ? Row(
+                  children: [
+                    leading,
+                    Expanded(child: content),
+                  ],
+                )
+              : content,
+        ),
+      ),
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 56),
+      child: onComplete == null
+          ? open
+          : Row(
+              children: [
+                leading,
+                Expanded(child: open),
+              ],
+            ),
+    );
   }
 }
 
-/// 最近讨论的一行：左边一道竖条，中间标题与次行，右侧写“讨论”。
+/// 最近讨论优先为标题和用户原话留出宽度。
 class NowDiscussionRow extends StatelessWidget {
   const NowDiscussionRow({
     super.key,
     required this.title,
     required this.meta,
+    this.excerpt,
     required this.onPressed,
   });
 
   final String title;
+  final String? excerpt;
   final List<String> meta;
   final VoidCallback onPressed;
 
@@ -473,13 +442,24 @@ class NowDiscussionRow extends StatelessWidget {
                         children: [
                           Text(
                             title,
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: theme.text.rowTitle.copyWith(
                               height: 1.4,
                               color: colors.onSurface,
                             ),
                           ),
+                          if (excerpt != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '你：$excerpt',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.text.bodyMedium.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                           if (meta.isNotEmpty) ...[
                             const SizedBox(height: 2),
                             Wrap(
@@ -492,20 +472,6 @@ class NowDiscussionRow extends StatelessWidget {
                             ),
                           ],
                         ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: Text(
-                        tabDialogue,
-                        maxLines: 1,
-                        style: theme.text.caption.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
                       ),
                     ),
                   ),
@@ -716,28 +682,27 @@ class NowComposerBar extends StatelessWidget {
   }
 }
 
-/// 首屏两栏的排法：窄屏单栏，宽屏左待办、右最近讨论。
+/// 窄屏将复习建议放在最近讨论之后。宽屏左侧是待办和建议，右侧是最近讨论。
 class NowColumns extends StatelessWidget {
   const NowColumns({
     super.key,
-    required this.left,
-    required this.right,
-    this.rightEmpty = false,
+    required this.todo,
+    required this.hasTasks,
+    this.recent,
+    this.reviews,
     this.shortLandscape = false,
   });
 
-  final Widget left;
-  final Widget right;
-
-  /// 右栏没有内容时整栏收成左栏，避免出现一条空的窄栏。
-  final bool rightEmpty;
+  final Widget todo;
+  final bool hasTasks;
+  final Widget? recent;
+  final Widget? reviews;
 
   /// 手机横屏只有三百来点高、六百多点宽：按住方向分两栏。
   final bool shortLandscape;
 
   @override
   Widget build(BuildContext context) {
-    if (rightEmpty) return left;
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide =
@@ -745,10 +710,21 @@ class NowColumns extends StatelessWidget {
         final split =
             wide ||
             (shortLandscape && constraints.maxWidth >= nowLandscapeSplitWidth);
-        if (!split) {
+        if (!split || recent == null || (!hasTasks && reviews == null)) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [left, const _BlockRule(), right],
+            children: [
+              if (hasTasks) todo,
+              if (recent != null) ...[
+                if (hasTasks) const _BlockRule(),
+                recent!,
+              ],
+              if (!hasTasks) todo,
+              if (reviews != null) ...[
+                if (hasTasks || recent != null) const SizedBox(height: 20),
+                reviews!,
+              ],
+            ],
           );
         }
         return Row(
@@ -758,7 +734,13 @@ class NowColumns extends StatelessWidget {
               child: Column(
                 key: const ValueKey('now-column-left'),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [left],
+                children: [
+                  todo,
+                  if (reviews != null) ...[
+                    const SizedBox(height: 20),
+                    reviews!,
+                  ],
+                ],
               ),
             ),
             const SizedBox(width: 36),
@@ -766,7 +748,7 @@ class NowColumns extends StatelessWidget {
               child: Column(
                 key: const ValueKey('now-column-right'),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [right],
+                children: [recent!],
               ),
             ),
           ],

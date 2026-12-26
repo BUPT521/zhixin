@@ -736,6 +736,29 @@ void main() {
     expect(ai.contexts.first.material?.id, materialId);
     expect(ai.contexts.first.materialPage?.pageNo, 2);
     expect(find.text('关于《高等数学讲义》第 2 页'), findsOneWidget);
+
+    // 返回后只凭讨论编号重开，不再由材料阅读页提供页码。
+    final id = (await tester.runAsync(
+      () async => (await scope!.chat.discussion.records()).single.id,
+    ))!;
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => DiscussionPage(conversationId: id),
+          ),
+        );
+    await settle(tester);
+    expect(find.text('关于《高等数学讲义》第 2 页'), findsOneWidget);
+    await tester.tap(discussionMoreMenu());
+    await settle(tester);
+    await tester.tap(find.text('查看原文'));
+    await settle(tester);
+    expect(find.text('高等数学讲义 · 第 2 页'), findsOneWidget);
+    expect(find.textContaining('第二页正文'), findsOneWidget);
+    expect(find.textContaining('第一页正文'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

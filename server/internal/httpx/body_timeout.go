@@ -4,10 +4,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"time"
 )
+
+// WriteBodyReadProblem 让同步 JSON、整包与分片在读取超时时都能触发客户端重试。
+func WriteBodyReadProblem(w http.ResponseWriter, r *http.Request, err error, detail string) {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		WriteProblem(w, r, http.StatusRequestTimeout, CodeUnavailable, "request body read timed out")
+		return
+	}
+	WriteProblem(w, r, http.StatusBadRequest, CodeInvalidRequest, detail)
+}
 
 // BodyReadTimeout 同时限制请求体的读取间隔和总时长，每次读之前采用两个期限中
 // 较早的一个。总时长从请求进入中间件起算。

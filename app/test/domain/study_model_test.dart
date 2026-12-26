@@ -78,7 +78,7 @@ void main() {
     final review = PlanItem(
       id: 'plan-2',
       title: '复习错题',
-      questionId: 'question-1',
+      targets: const [PlanTarget.question('question-1', '题目')],
       status: PlanItemStatus.done,
     );
     expect(review.done, isTrue);

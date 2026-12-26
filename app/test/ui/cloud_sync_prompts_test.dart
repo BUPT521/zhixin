@@ -84,6 +84,7 @@ void main() {
 
   test('同步结束之后的说明按结论给出', () {
     expect(syncResultNotice(null), '已取消同步');
+    expect(syncResultNotice(const SyncResult()), '没有需要同步的更改。');
     expect(
       syncResultNotice(
         const SyncResult(

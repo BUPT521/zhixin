@@ -126,7 +126,7 @@ class ConversationRepository {
     ];
   }
 
-  /// 给一批讨论补上全部标签（清单 B5）。
+  /// 一次读取讨论的标签与材料关联，只有明确关联到材料页时才恢复页码。
   Future<List<ConversationRecord>> _withTags(
     List<ConversationRecord> items, {
     WriteTransaction? transaction,
@@ -140,7 +140,13 @@ class ConversationRepository {
     );
     return [
       for (final item in items)
-        item.copyWith(tags: related[item.id]?.tagItems ?? const []),
+        item.copyWith(
+          tags: related[item.id]?.tagItems ?? const [],
+          pageNo: related[item.id]?.materials
+              .where((entry) => entry.$1 == item.materialId)
+              .firstOrNull
+              ?.$2,
+        ),
     ];
   }
 
@@ -246,6 +252,7 @@ class ConversationRepository {
     String? goalId,
     List<Tag> tags = const [],
     String? materialId,
+    int? pageNo,
     String? attemptId,
     WriteTransaction? transaction,
   }) async {
@@ -265,7 +272,7 @@ class ConversationRepository {
       if (tags.isNotEmpty) {
         await links.replaceTagLinks(txn, 'conversation', id, tags);
       }
-      await links.setMaterial(txn, 'conversation', id, materialId, null);
+      await links.setMaterial(txn, 'conversation', id, materialId, pageNo);
     });
     return id;
   }
@@ -325,9 +332,10 @@ class ConversationRepository {
   Future<void> setMaterial(
     String id, {
     required String? materialId,
+    int? pageNo,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    await links.setMaterial(txn, 'conversation', id, materialId, null);
+    await links.setMaterial(txn, 'conversation', id, materialId, pageNo);
     await txn.writeSynced(
       'conversation',
       id,
@@ -432,14 +440,16 @@ class ConversationRepository {
     String conversationId, {
     String? beforeMessageId,
     String? throughMessageId,
+    bool includeContext = true,
     int limit = 50,
   }) async {
-    // 从命中的原话向前多读两条，既保留问题的来由，也能连续阅读后来补充的条件。
+    // 查找命中的原话向前多读两条。已展开的较早一页从原有起点读起。
     if (throughMessageId != null && beforeMessageId == null) {
       final depth = await _db.selectGenerated(
         (db) => db.messageDepth(conversationId, throughMessageId).getSingle(),
       );
-      if (depth > 0 && depth + 2 > limit) limit = depth + 2;
+      final requested = depth + (includeContext ? 2 : 0);
+      if (depth > 0 && requested > limit) limit = requested;
     }
     final rows = await _db.selectGenerated(
       (db) => db.messagesPage(conversationId, beforeMessageId, limit + 1).get(),
@@ -640,6 +650,20 @@ class ConversationRepository {
       );
       return current.copyWith(payload: next);
     });
+  }
+
+  /// 仅复核既有来源，不从同一讨论的其他历史消息补图。
+  Future<List<String>> followupImageHashes({
+    required String conversationId,
+    required String currentId,
+    required String sourceId,
+  }) async {
+    final hashes = await _db.selectGenerated(
+      (db) => db
+          .followupImageHashes(conversationId, currentId, sourceId)
+          .getSingleOrNull(),
+    );
+    return ChatMessage.decodeHashes(hashes);
   }
 
   Future<void> deleteMessage(

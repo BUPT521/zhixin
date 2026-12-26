@@ -56,10 +56,12 @@ class EvidenceScope {
     required this.origin,
     required this.kind,
     this.goalId,
+    this.questionId,
     this.materialId,
     this.pageNo,
     this.conversationId,
     this.broughtIdentities = const {},
+    this.attachedMaterialIds = const {},
   });
 
   /// 用户在记录页主动查找：默认本机全部记录。
@@ -67,9 +69,11 @@ class EvidenceScope {
     : origin = EvidenceOrigin.user,
       kind = EvidenceScopeKind.all,
       goalId = null,
+      questionId = null,
       materialId = null,
       pageNo = null,
       conversationId = null,
+      attachedMaterialIds = const {},
       broughtIdentities = const {};
 
   /// 用户主动查找时选定一个标签。
@@ -77,9 +81,11 @@ class EvidenceScope {
     : origin = EvidenceOrigin.user,
       kind = EvidenceScopeKind.goal,
       goalId = id,
+      questionId = null,
       materialId = null,
       pageNo = null,
       conversationId = null,
+      attachedMaterialIds = const {},
       broughtIdentities = const {};
 
   /// 用户主动查找时选定一份材料。
@@ -87,9 +93,11 @@ class EvidenceScope {
     : origin = EvidenceOrigin.user,
       kind = EvidenceScopeKind.material,
       goalId = null,
+      questionId = null,
       materialId = id,
       pageNo = null,
       conversationId = null,
+      attachedMaterialIds = const {},
       broughtIdentities = const {};
 
   /// 回答前检索：按当前题目、材料与标签限制候选。
@@ -99,10 +107,12 @@ class EvidenceScope {
   /// 这一次回答有效，由调用方逐轮传入，不写进讨论或记录。
   const EvidenceScope.answer({
     this.goalId,
+    this.questionId,
     this.materialId,
     this.pageNo,
     this.conversationId,
     this.broughtIdentities = const {},
+    this.attachedMaterialIds = const {},
   }) : origin = EvidenceOrigin.answer,
        kind = EvidenceScopeKind.all;
 
@@ -110,6 +120,9 @@ class EvidenceScope {
   final EvidenceScopeKind kind;
   final String? goalId;
   final String? materialId;
+
+  /// 题目页求助限定本题及其作答和求助线程，材料仍按原范围检索。
+  final String? questionId;
 
   /// 当前材料页码；跨次综合沿“这份材料页”找作答时使用。
   final int? pageNo;
@@ -121,13 +134,16 @@ class EvidenceScope {
   /// 它只对这一次回答有效，由调用方逐轮传入，不写进讨论或记录。
   final Set<String> broughtIdentities;
 
+  /// 仅本次在讨论输入区附入的整份文件。单独选中的材料页不能授予整份文件的范围。
+  final Set<String> attachedMaterialIds;
+
   bool get isUserSearch => origin == EvidenceOrigin.user;
   bool get isAnswerContext => origin == EvidenceOrigin.answer;
   bool get limitsToAll => kind == EvidenceScopeKind.all && isUserSearch;
 
-  /// 没有标签归属的求助：只读当前讨论与本轮带入的来源。有标签时仍按“同标签
-  /// 或无归属”取候选，另外放行本轮带入的来源。
-  bool get restrictsToCurrentRecord => isAnswerContext && goalId == null;
+  /// 题目求助只追溯本题。无标签讨论只追溯当前记录，均保留显式带入的来源。
+  bool get restrictsToCurrentRecord =>
+      isAnswerContext && (questionId != null || goalId == null);
 
   /// 界面上的一句话说明，避免用户以为回答会自动使用全部记录。
   String get label {
@@ -163,6 +179,19 @@ class EvidenceLocation {
   final int? offset;
 }
 
+/// 一道题和历次作答中的原文位置。作答、思路来自用户，反馈来自搭子。
+enum QuestionField {
+  title('题名'),
+  stem('题干'),
+  referenceSolution('参考解法'),
+  answer('你的作答'),
+  approach('你的思路'),
+  feedback('搭子反馈');
+
+  const QuestionField(this.label);
+  final String label;
+}
+
 /// 一条可核对的检索命中。
 ///
 /// [identity] 是来源标识：同一个业务记录无论由哪条检索路径命中，都得到同一个
@@ -187,6 +216,7 @@ class EvidenceHit {
     this.materialTitle,
     this.text = '',
     this.semanticBlocks,
+    this.questionFields = const {},
   });
 
   final EvidenceKind kind;
@@ -212,7 +242,23 @@ class EvidenceHit {
 
   /// 消息原文的说话人。其他来源或没有证据时留空。
   final MessageRole? messageRole;
+
+  /// 仅在本机查找只匹配到材料原文件名时保留，不作为正文或回答引用。
   final String? sourceRef;
+
+  bool get fileNameOnly =>
+      kind == EvidenceKind.materialPage && sourceRef != null;
+
+  /// 文件名只作打开材料的入口，同页同版本的正文命中优先保留。
+  bool hasTextForFile(EvidenceHit file) =>
+      file.fileNameOnly &&
+      !fileNameOnly &&
+      !semantic &&
+      identity == file.identity &&
+      sourceVersion != null &&
+      sourceVersion == file.sourceVersion &&
+      location.materialId == file.location.materialId &&
+      location.pageNo == file.location.pageNo;
 
   /// 材料页命中所属材料的标题；其他来源为空。标题与页码的展示形式由 [title]
   /// 负责，这里保留原始标题，补搜结果与引用来源不必再从展示文案反解。
@@ -223,6 +269,9 @@ class EvidenceHit {
 
   /// 材料页解析器保留的页内语义块；摘要定位与实际切片使用同一份边界。
   final List<SemanticBlock>? semanticBlocks;
+
+  /// 题目与作答的各段原文。索引正文可以拼接，展示摘录时不能把反馈算作作答。
+  final Map<QuestionField, String> questionFields;
 
   bool get opensDiscussion =>
       location.conversationId != null &&
@@ -255,6 +304,7 @@ class EvidenceHit {
       materialTitle: materialTitle,
       text: text,
       semanticBlocks: semanticBlocks,
+      questionFields: questionFields,
     );
   }
 }
@@ -351,6 +401,8 @@ class EvidenceBundle {
   }
 
   static bool _better(EvidenceHit candidate, EvidenceHit current) {
+    if (current.fileNameOnly) return candidate.hasTextForFile(current);
+    if (candidate.fileNameOnly) return !current.hasTextForFile(candidate);
     if (candidate.literal != current.literal) return candidate.literal;
     // 同一来源同时被关键词和语义命中时保留关键词那条：它的片段里有用户
     // 输入的词，可以直接核对，语义分数只用来排序。

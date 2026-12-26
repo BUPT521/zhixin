@@ -618,7 +618,8 @@ void main() {
     // 回来之后显示已关联的题目卡，仍可继续去作答。
     expect(find.text('继续作答'), findsNothing);
     expect(find.byType(QuestionCard), findsOneWidget);
-    expect(find.text('未掌握'), findsOneWidget);
+    expect(find.text('未掌握'), findsNothing);
+    expect(find.text('未评价'), findsNothing);
     expect(find.text('去作答'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

@@ -28,7 +28,7 @@ class DiscussionDraft extends ChangeNotifier {
   bool get hasContent =>
       input.text.isNotEmpty ||
       attachments.picked.isNotEmpty ||
-      !attachments.documents.isEmpty;
+      attachments.documents.isNotEmpty;
   bool _sending = false;
   bool get sending => _sending;
   int _revision = 0;

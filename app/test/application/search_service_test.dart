@@ -51,6 +51,146 @@ SearchIndexService _textIndex(EvidenceRepository repository) =>
     );
 
 void main() {
+  test('原文件名仅供本机查找，保留逐页正文、范围和删除状态，回答不按文件名取材', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final materials = MaterialRepository(db);
+    final evidence = EvidenceService(repository: EvidenceRepository(db));
+    final search = SearchService(evidence: evidence, materials: materials);
+    final goal = await TaskRepository(db).createGoal(title: '自习');
+    const file = '草稿-7X.互斥.样本.MD';
+    final id = await materials.create(
+      title: '练习记录',
+      sourceRef: file,
+      kind: MaterialSourceKind.markdown,
+      goalId: goal,
+    );
+    for (var n = 1; n <= 3; n++) {
+      await materials.addPage(
+        materialId: id,
+        pageNo: n,
+        content: n == 1 ? '互斥的例子。' : '互斥事件的样本 $n。',
+      );
+    }
+    Future<List<EvidenceHit>> lookup(
+      String text, [
+      EvidenceScope scope = const EvidenceScope.userAll(),
+    ]) async => _hits(
+      await search.searchGroupPage(
+        text,
+        kind: RecordSearchKind.material,
+        scope: scope,
+      ),
+    );
+
+    final named = (await lookup(
+      '“草稿-7x”',
+      EvidenceScope.userGoal(goal),
+    )).single;
+    expect(named.sourceRef, file);
+    expect(named.location.materialId, id);
+    expect(named.location.pageNo, 1);
+    expect(named.snippet, isEmpty);
+    expect(named.matchedText, isEmpty);
+    expect(
+      (await search.searchMaterialsPage('草稿-7x')).items.single.material.id,
+      id,
+    );
+    expect(await lookup('草稿-7'), isEmpty);
+    expect(
+      await lookup('草稿-7x', const EvidenceScope.userGoal('other')),
+      isEmpty,
+    );
+    final body = await lookup('互斥', EvidenceScope.userMaterial(id));
+    expect(body.map((hit) => hit.location.pageNo), unorderedEquals([1, 2, 3]));
+    expect(
+      body.every((hit) => hit.sourceRef == null && hit.snippet.contains('互斥')),
+      isTrue,
+    );
+    final mixed = await lookup('样本');
+    expect(mixed.first.location.pageNo, isNot(1));
+    expect(mixed.first.snippet, contains('样本'));
+    final answer = EvidenceScope.answer(goalId: goal);
+    Future<EvidenceBundle> forAnswer(String query) => evidence.forAnswer(
+      query: query,
+      scope: answer,
+      now: DateTime.utc(2026),
+    );
+    expect((await forAnswer('草稿-7x')).hits, isEmpty);
+    expect((await forAnswer('互斥')).hits, hasLength(3));
+    await materials.delete(id);
+    expect(await lookup('草稿-7x'), isEmpty);
+  });
+
+  test('只逐字命中文件名时，未加引号的原词仍可从本机索引找到各页的正文', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final materials = MaterialRepository(db);
+    final repository = EvidenceRepository(db);
+    final index = _textIndex(repository);
+    final evidence = EvidenceService(repository: repository, index: index);
+    const query = 'Corrected_Marker';
+    final id = await materials.create(title: '校对', sourceRef: '$query.md');
+    for (final n in [1, 2]) {
+      await materials.addPage(
+        materialId: id,
+        pageNo: n,
+        content: '这里写作 ${query}Long$n。',
+      );
+    }
+    await index.refresh();
+    final body = (await evidence.userSearchWindow(query)).hits;
+    expect(body.map((hit) => hit.location.pageNo), unorderedEquals([1, 2]));
+    expect(body.every((hit) => hit.snippet.contains('Long')), isTrue);
+    final fused = await SearchService(evidence: evidence).searchGroupPage(
+      query,
+      kind: RecordSearchKind.material,
+      semanticHits: body,
+    );
+    expect(
+      _hits(fused).map((hit) => hit.location.pageNo),
+      unorderedEquals([1, 2]),
+    );
+    expect(_hits(fused).every((hit) => hit.snippet.contains('Long')), isTrue);
+    final first = body.singleWhere((hit) => hit.location.pageNo == 1);
+    final stale = await SearchService(evidence: evidence).searchGroupPage(
+      query,
+      kind: RecordSearchKind.material,
+      semanticHits: [
+        first.copyWith(sourceVersion: 'old'),
+        first.copyWith(semantic: true),
+      ],
+    );
+    expect(_hits(stale).single.fileNameOnly, isTrue);
+    final quoted = (await evidence.userSearchWindow('“$query”')).hits.single;
+    expect(quoted.sourceRef, '$query.md');
+    expect(quoted.snippet, isEmpty);
+  });
+
+  test('旧记录中的路径、来源说明和控制字符不能当成原文件名查找', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final materials = MaterialRepository(db);
+    final evidence = EvidenceService(repository: EvidenceRepository(db));
+    for (final name in [
+      r'C:\本机目录\私有文档.md',
+      '/本机目录/私有文档.md',
+      'file:///本机目录/私有文档.md',
+      '私有文档\n.md',
+      '私有文档\u0000.md',
+      '私有文档\u007f.md',
+      '私有文档',
+    ]) {
+      final id = await materials.create(title: '练习记录', sourceRef: name);
+      await materials.addPage(materialId: id, pageNo: 1, content: '独立性练习。');
+    }
+    expect((await evidence.userSearchWindow('本机目录')).hits, isEmpty);
+    expect((await evidence.userSearchWindow('私有文档')).hits, isEmpty);
+    final body = (await evidence.userSearchWindow('独立性练习')).hits;
+    expect(body, hasLength(7));
+    expect(body.every((hit) => hit.sourceRef == null), isTrue);
+  });
+
   test('记录检索覆盖全部目标的讨论、题目与材料', () async {
     final db = await openTestDb();
     addTearDown(db.close);
@@ -257,6 +397,53 @@ void main() {
     // 旧索引可能仍命中这句话。两条分别提到一个词的消息不能拼成另一人的原话。
     await repo.deleteMessage(mine.id);
     expect((await find(query)).hits.single.location.messageId, exact.id);
+  });
+
+  test('按意思找保留同一讨论的完整关键词原话，翻页不再展示已删除的另一人消息', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final repo = ConversationRepository(db);
+    final repository = EvidenceRepository(db);
+    final search = SearchService(
+      evidence: EvidenceService(repository: repository),
+    );
+    final id = await repo.create();
+    final partial = await repo.append(
+      id,
+      role: MessageRole.assistant,
+      content: '先看独立事件。',
+    );
+    final reply = await repo.append(
+      id,
+      role: MessageRole.assistant,
+      content: '独立不等于互斥。',
+    );
+    final mine = await repo.append(
+      id,
+      role: MessageRole.user,
+      content: '互斥和独立有什么区别？',
+    );
+    final hits = [
+      for (final message in [partial, reply, mine])
+        (await repository.currentByIdentity('message/${message.id}'))!,
+    ];
+    Future<SearchEntry> grouped(String query) async =>
+        (await search.searchGroupPage(
+          query,
+          kind: RecordSearchKind.discussion,
+          semanticHits: hits,
+        )).items.single;
+    final paired = await grouped('独立 互斥');
+    expect(paired.semanticRank, 1);
+    expect(paired.hits.first.location.messageId, mine.id);
+    expect(paired.otherSpeaker?.location.messageId, reply.id);
+    final exact = await grouped(mine.content);
+    expect(exact.hits.first.literal, isTrue);
+    expect(exact.otherSpeaker?.location.messageId, reply.id);
+    await repo.deleteMessage(reply.id);
+    final remaining = await grouped('独立 互斥');
+    expect(remaining.hits.single.location.messageId, mine.id);
+    expect(remaining.otherSpeaker, isNull);
   });
 
   test('讨论标题只在用户查找范围内命中，标题和正文同时命中仍定位消息', () async {

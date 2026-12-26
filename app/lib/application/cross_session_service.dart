@@ -21,6 +21,7 @@ class CrossSessionSummary {
 
 class _ThreadTier {
   const _ThreadTier({
+    this.questionId,
     this.conversationId,
     this.stem,
     this.materialId,
@@ -29,6 +30,7 @@ class _ThreadTier {
     this.includeUnassigned = false,
   });
 
+  final String? questionId;
   final String? conversationId;
   final String? stem;
   final String? materialId;
@@ -57,7 +59,9 @@ class CrossSessionService {
     if (condition == null && !cue) return const CrossSessionSummary();
 
     final questionTiers = <_ThreadTier>[
-      if (scope.conversationId != null)
+      if (scope.questionId != null)
+        _ThreadTier(questionId: scope.questionId)
+      else if (scope.conversationId != null)
         _ThreadTier(conversationId: scope.conversationId),
       if (!scope.restrictsToCurrentRecord &&
           stem != null &&
@@ -82,6 +86,7 @@ class CrossSessionService {
     final collected = <String, ThreadAttempt>{};
     for (final tier in tiers) {
       final found = await repository.threadAttempts(
+        questionId: tier.questionId,
         conversationId: tier.conversationId,
         stem: tier.stem,
         materialId: tier.materialId,
@@ -158,7 +163,7 @@ class CrossSessionService {
     return [for (final index in chosen) attempts[index]];
   }
 
-  /// 最近一次无提示做对，以及它之前最近一次需要分级提示的作答。
+  /// 最近一次没有应用内提示记录的正确作答，以及此前最近一次求助或答错的记录。
   static ({int at, int later})? _laterPair(List<ThreadAttempt> attempts) {
     int? later;
     for (var index = attempts.length - 1; index >= 0; index--) {

@@ -17,7 +17,6 @@ import '../shared/copy.dart';
 import 'cloud_sync_prompts.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
-import '../design/haptics.dart';
 import 'navigation.dart';
 import 'now_widgets.dart' show dashboardMaxWidth;
 import 'persona_dialog.dart';
@@ -256,11 +255,10 @@ class _MinePageState extends State<MinePage>
       _noticeFromSync = false;
     });
     try {
-      final flow = await runCloudSync(context, services.sync);
-      ZhixinHaptics.medium();
+      final notice = await runCloudSyncNotice(context, services.sync);
       if (!mounted) return;
       // 同步结果是这一次动作的回执，给一条短提示；页面上只留失败说明。
-      showToast(context, syncResultNotice(flow));
+      showToast(context, notice);
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
@@ -1009,6 +1007,9 @@ class _AccountCard extends StatelessWidget {
     }
     if (sync.needsBootstrap) {
       return const StatusTag('待首次同步', tone: TagTone.neutral);
+    }
+    if (sync.conflictCount > 0) {
+      return const StatusTag('有冲突', tone: TagTone.attention);
     }
     if (sync.pendingCommits > 0) {
       return StatusTag('待同步 ${sync.pendingCommits} 条', tone: TagTone.neutral);

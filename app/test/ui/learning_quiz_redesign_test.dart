@@ -189,7 +189,7 @@ void main() {
     // 更多菜单允许单独调整掌握度。
     await openLearningMenu(tester);
     expect(menuItem('编辑题目'), findsOneWidget);
-    expect(menuItem('调整掌握度'), findsOneWidget);
+    expect(menuItem('添加掌握度'), findsOneWidget);
     expect(menuItem('存为笔记'), findsOneWidget);
     expect(menuItem('删除题目'), findsOneWidget);
     expect(menuItem('不改掌握度'), findsNothing);
@@ -493,7 +493,7 @@ void main() {
     final questionBefore = (await tester.runAsync(
       () => scope!.testing.questions.byId(questionId),
     ))!;
-    expect(questionBefore.mastery, QuestionMastery.unmastered);
+    expect(questionBefore.mastery, QuestionMastery.unrated);
     expect(questionBefore.intervalDays, 1);
 
     // 结论、说明、我的作答、错行与依据。
@@ -516,7 +516,7 @@ void main() {
       findsOneWidget,
     );
     // partial 不预选对错，并说明模型没有替用户决定。
-    expect(find.text('批改结果「部分正确」，请手动选择对错，或直接确认按未判定记录。'), findsOneWidget);
+    expect(find.text('批改结果「部分正确」，对错可以留空。'), findsOneWidget);
     expect(find.textContaining('这次算'), findsNothing);
     expect(find.textContaining('暂不判断'), findsNothing);
 
@@ -528,32 +528,44 @@ void main() {
     expect(find.text('历次作答'), findsOneWidget);
     expect(find.text('1 次'), findsOneWidget);
     await tapVisible(tester, find.text('历次作答'));
-    expect(find.text('有误'), findsWidgets);
-    expect(find.text('当时掌握度'), findsOneWidget);
+    expect(find.text('有误'), findsOneWidget);
+    expect(find.text('当时掌握度'), findsNothing);
+    expect(find.text('AI 建议：模糊'), findsOneWidget);
+    expect(find.byType(ZhixinMasteryTicks), findsNothing);
 
-    // 没有选对错时按未判定结算，保持原档与原间隔：下次复习仍是 1 天后。
-    expect(find.textContaining('（1 天后）'), findsOneWidget);
+    // 还没选择对错时沿用题卡原有的日期，不另给一条复习建议。
+    expect(find.textContaining('建议复习时间：'), findsNothing);
 
-    // 用户直接改判：做对且没有用过提示 → 基本掌握、1 天后。
+    // 改判只影响复习建议，保留未评价。
     await tapVisible(
       tester,
       find.byKey(const ValueKey('learning-verdict-correct')),
     );
-    expect(find.text('基本掌握'), findsWidgets);
+    expect(find.text('基本掌握'), findsNothing);
     expect(find.textContaining('（1 天后）'), findsOneWidget);
-    expect(find.text('批改结果「部分正确」，请手动选择对错，或直接确认按未判定记录。'), findsNothing);
+    expect(find.text('批改结果「部分正确」，对错可以留空。'), findsNothing);
 
-    // 手动改档：点掌握度四格里的“已掌握”→ 按 manualMasteryOverride 退出每日复习。
-    final interactive = find.descendant(
-      of: find.byType(ZhixinMasteryTicks).last,
-      matching: find.byType(GestureDetector),
+    // 掌握度由用户主动选择，改判不清除已经选好的档位。
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-select-mastery')),
     );
-    expect(interactive, findsNWidgets(4));
-    await tester.tap(interactive.at(3));
-    await tester.pump();
-    expect(find.text('已掌握'), findsOneWidget);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('records-filter-mastery-mastered')),
+    );
+    expect(find.text('掌握度：已掌握'), findsOneWidget);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-verdict-wrong')),
+    );
+    expect(find.text('掌握度：已掌握'), findsOneWidget);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-verdict-correct')),
+    );
     expect(find.text('不再自动复习（可在学习库里抽查）'), findsOneWidget);
-    expect(find.text('按建议掌握度'), findsOneWidget);
+    expect(find.text('取消更改'), findsOneWidget);
     expect(find.textContaining('（1 天后）'), findsNothing);
 
     // 确认才落库：改判的对错与手改档位随一次提交保存。
@@ -580,10 +592,10 @@ void main() {
       find.byKey(const ValueKey('learning-answer-line-3')),
       findsOneWidget,
     );
-    // 题卡与订正的掌握度都显示为已掌握（提交成功后题卡随之刷新）。
-    expect(find.text('已掌握'), findsWidgets);
+    // 提交后题卡按已保存的结果更新，不在回执重复显示档位。
+    expect(find.text('已掌握'), findsOneWidget);
     expect(find.byKey(const ValueKey('learning-receipt')), findsOneWidget);
-    expect(find.text('已更新掌握度与复习日期'), findsOneWidget);
+    expect(find.text('已记录这次作答'), findsOneWidget);
     expect(find.text('完成'), findsOneWidget);
     expect(find.byKey(const ValueKey('learning-confirm-button')), findsNothing);
     expect(
@@ -608,7 +620,7 @@ void main() {
     final undoneQuestion = (await tester.runAsync(
       () => scope!.testing.questions.byId(questionId),
     ))!;
-    expect(undoneQuestion.mastery, QuestionMastery.unmastered);
+    expect(undoneQuestion.mastery, QuestionMastery.unrated);
     expect(undoneQuestion.intervalDays, 1);
     expect(undoneQuestion.nextReviewAt, now.add(const Duration(days: 1)));
     expect(find.byKey(const ValueKey('learning-receipt')), findsNothing);
@@ -621,13 +633,27 @@ void main() {
       find.byKey(const ValueKey('learning-answer-line-3')),
       findsOneWidget,
     );
-    expect(find.text('已掌握'), findsOneWidget);
-    expect(find.text('按建议掌握度'), findsOneWidget);
-
-    // 改回按建议掌握度：做对了、没用提示 → 基本掌握、1 天后，再确认即可。
-    await tapVisible(tester, find.text('按建议掌握度'));
-    expect(find.text('基本掌握'), findsWidgets);
+    expect(find.text('掌握度：已掌握'), findsOneWidget);
+    await tapVisible(tester, find.text('取消更改'));
+    expect(find.byType(ZhixinMasteryTicks), findsNothing);
+    expect(find.text('AI 建议：模糊'), findsOneWidget);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-adopt-mastery')),
+    );
+    expect(find.text('掌握度：模糊'), findsOneWidget);
+    expect(
+      (await readQuestion(tester, questionId)).mastery,
+      QuestionMastery.unrated,
+    );
     expect(find.textContaining('（1 天后）'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
+    await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+    expect(
+      (await readQuestion(tester, questionId)).mastery,
+      QuestionMastery.vague,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -644,6 +670,7 @@ void main() {
             modelBasis: '移项之后符号应当相反。',
             feedback: '把第二行移到右边时改一次符号。',
             firstErrorPoint: '第二步移项',
+            suggestedMastery: QuestionMastery.unmastered,
           ),
         );
       }
@@ -679,8 +706,10 @@ void main() {
     expect(find.text('第二步移项'), findsOneWidget);
     expect(find.text('移项之后符号应当相反。'), findsOneWidget);
     expect(find.text('没有发现错误'), findsNothing);
-    expect(find.text('批改结果「有误」，请手动选择对错，或直接确认按未判定记录。'), findsOneWidget);
+    expect(find.text('批改结果「有误」，对错可以留空。'), findsOneWidget);
     expect(find.text('按未判定记录'), findsOneWidget);
+    expect(find.text('按错误记录'), findsOneWidget);
+    expect(find.text('AI 建议：未掌握'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
     await settle(tester);
@@ -695,8 +724,9 @@ void main() {
     ))!;
     expect(question.mastery, QuestionMastery.basic);
     expect(question.intervalDays, 4);
-    expect(question.nextReviewAt, now.add(const Duration(days: 4)));
-    expect(find.textContaining('（4 天后）'), findsOneWidget);
+    expect(question.nextReviewAt, isNull);
+    expect(find.textContaining('建议复习'), findsNothing);
+    expect(find.textContaining('不再自动复习'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -725,6 +755,9 @@ void main() {
     expect(find.text('做错了').hitTestable(), findsOneWidget);
     expect(find.byKey(const ValueKey('learning-submit-button')), findsNothing);
     expect(draftText(), findsNothing);
+    expect(find.byType(ZhixinMasteryTicks), findsNothing);
+    expect(find.text('未评价'), findsNothing);
+    expect(find.text('未掌握'), findsNothing);
     await tester.tap(correct);
     await tester.tap(correct);
     await waitForFinder(tester, receipt);
@@ -740,6 +773,11 @@ void main() {
     expect(first.imageHashes, isEmpty);
     expect(first.modelResult, isNull);
     expect((await readQuestion(tester, id)).nextReviewAt!.isAfter(now), isTrue);
+    expect((await readQuestion(tester, id)).mastery, QuestionMastery.unrated);
+    expect(find.byType(ZhixinMasteryTicks), findsNothing);
+    expect(find.text('添加掌握度'), findsNothing);
+    expect(find.text('历次作答'), findsNothing);
+    expect(find.text('独立完成'), findsNothing);
     expect(ai.contexts, isEmpty);
 
     await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
@@ -749,7 +787,7 @@ void main() {
     expect(confirm, findsNothing);
     final restored = await readQuestion(tester, id);
     expect(restored.nextReviewAt!.isAtSameMomentAs(now), isTrue);
-    expect(restored.mastery, QuestionMastery.unmastered);
+    expect(restored.mastery, QuestionMastery.unrated);
     await tester.tap(wrong);
     await waitForFinder(tester, receipt);
     await settle(tester);
@@ -760,6 +798,7 @@ void main() {
     expect(second.submitted, isTrue);
     expect(second.isCorrect, isFalse);
     expect(second.modelResult, isNull);
+    expect((await readQuestion(tester, id)).mastery, QuestionMastery.unrated);
     expect(ai.contexts, isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -862,12 +901,13 @@ void main() {
       find.byKey(const ValueKey('learning-confirm-button')),
     );
     await settle(tester);
-    // 无批改段、无预选；第一次做写“第一次做”；判定与控制照常。
+    // 没有历史作答时省略这一栏，无须先选择掌握度。
     expect(find.text('未启用自动批改，请手动判定。'), findsNothing);
     expect(find.text('部分正确'), findsNothing);
     expect(find.text('有误'), findsNothing);
-    expect(find.text('选择对错，或直接确认按未判定记录。'), findsOneWidget);
-    expect(find.text('第一次做'), findsOneWidget);
+    expect(find.text('对错可以留空。'), findsOneWidget);
+    expect(find.text('历次作答'), findsNothing);
+    expect(find.text('添加掌握度'), findsOneWidget);
     attempt = (await tester.runAsync(
       () => scope!.testing.attempts.forQuestion(questionId),
     ))!.single;
@@ -889,7 +929,7 @@ void main() {
     final question = (await tester.runAsync(
       () => scope!.testing.questions.byId(questionId),
     ))!;
-    expect(question.mastery, QuestionMastery.basic);
+    expect(question.mastery, QuestionMastery.unrated);
     expect(question.nextReviewAt, now.add(const Duration(days: 1)));
     expect(find.byKey(const ValueKey('learning-receipt')), findsOneWidget);
     expect(find.text('我的作答'), findsOneWidget);
@@ -963,7 +1003,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('模型判正确时可改判为做错，确认后按改判结算并降为未掌握', (tester) async {
+  testWidgets('模型判对也不预选，可自行选择、取消或改判为做错，保留先前的掌握度', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     final server = FakeServer();
     final ai = _QuizAi((context, call) {
@@ -1014,15 +1054,42 @@ void main() {
     expect(attempt.isCorrect, isNull, reason: '模型批改不写入用户改判字段');
     expect(attempt.modelResult, AttemptModelResult.correct);
 
-    // 模型判正确时预选“做对了”（说明文字已经按有结论写）；改判为“做错了”后
-    // 预览降为未掌握、次日复习。
-    expect(find.text('批改结果「正确」，可修改，确认后按所选结算。'), findsOneWidget);
+    expect(find.text('批改结果「正确」，对错可以留空。'), findsOneWidget);
+    expect(find.text('按未判定记录'), findsOneWidget);
+    expect(find.text('按正确记录'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('learning-adopt-verdict')));
+    await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+    attempt = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(questionId),
+    ))!.single;
+    expect(attempt.isCorrect, isTrue);
+    expect(attempt.submitted, isTrue);
+    expect(find.text('我的判定：做对了'), findsOneWidget);
+    expect(
+      (await readQuestion(tester, questionId)).mastery,
+      QuestionMastery.basic,
+    );
+    await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
+    await settle(tester);
+    expect(find.text('按未判定记录'), findsNothing);
+    expect(find.text('批改结果「正确」，可改判或再次点按取消选择。'), findsOneWidget);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-verdict-correct')),
+    );
+    expect(find.text('按未判定记录'), findsOneWidget);
     await tapVisible(
       tester,
       find.byKey(const ValueKey('learning-verdict-wrong')),
     );
     expect(find.textContaining('（1 天后）'), findsOneWidget);
-    expect(find.text('未掌握'), findsWidgets);
+    expect(find.text('未掌握'), findsNothing);
+    expect(find.text('基本掌握'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
@@ -1037,10 +1104,10 @@ void main() {
     final question = (await tester.runAsync(
       () => scope!.testing.questions.byId(questionId),
     ))!;
-    expect(question.mastery, QuestionMastery.unmastered);
+    expect(question.mastery, QuestionMastery.basic);
     expect(question.intervalDays, 1);
     expect(question.nextReviewAt, now.add(const Duration(days: 1)));
-    expect(find.textContaining('（1 天后）'), findsOneWidget);
+    expect(find.text('建议12月18日复习'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1070,7 +1137,20 @@ void main() {
     // 参考解法与历次作答都在题卡里默认折叠，不防剧透也不再额外隐藏。
     expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('参考：先把被积函数展开'), findsNothing);
-    expect(find.textContaining('上次作答：'), findsOneWidget);
+    expect(find.textContaining('上次作答：有误'), findsOneWidget);
+    expect(find.text('历次作答'), findsOneWidget);
+    expect(find.textContaining('历史作答'), findsNothing);
+    await tapVisible(tester, find.text('历次作答'));
+    expect(find.text('历史作答'), findsOneWidget);
+    expect(find.byKey(const ValueKey('learning-confirm-button')), findsNothing);
+    expect(ai.contexts, isEmpty);
+    final reopened = (await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questionId),
+    ))!;
+    expect(reopened.attempts, hasLength(1));
+    expect(reopened.openAttempt, isNull);
+    expect(reopened.question.mastery, QuestionMastery.unrated);
+    await tapVisible(tester, find.text('历次作答'));
     expect(find.textContaining('历史作答'), findsNothing);
 
     // 点“查看完整讲解”直接请求分步讲解，不再先弹确认。
@@ -1635,18 +1715,21 @@ void main() {
     await tester.pump();
     await reviewAnswer(tester, withModel: true);
     // 批改跑完但没有结构化结论：出现说明与“重试批改”。
-    await waitForFinder(tester, find.textContaining('未能生成批改，请手动判定或重试。'));
+    await waitForFinder(tester, find.textContaining('批改未完成。可以重试，或直接保存作答。'));
     await settle(tester);
     expect(find.text('重试批改'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('learning-verdict-correct')));
     await tester.pump();
-    final ticks = find.descendant(
-      of: find.byType(ZhixinMasteryTicks).last,
-      matching: find.byType(GestureDetector),
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-select-mastery')),
     );
-    await tapVisible(tester, ticks.at(3));
-    expect(find.text('按建议掌握度'), findsOneWidget);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('records-filter-mastery-mastered')),
+    );
+    expect(find.text('掌握度：已掌握'), findsOneWidget);
 
     final retry = find.text('重试批改');
     await tester.ensureVisible(retry);
@@ -1656,7 +1739,7 @@ void main() {
     await waitForFinder(tester, retry);
     await settle(tester);
     expect(ai.contexts.where((c) => c.mode == BuddyMode.grade), hasLength(2));
-    expect(find.text('按建议掌握度'), findsOneWidget);
+    expect(find.text('掌握度：已掌握'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
@@ -1762,7 +1845,7 @@ void main() {
     );
     await tapVisible(tester, find.text('做对了'));
     expect(
-      find.descendant(of: confirm, matching: find.text('确认')),
+      find.descendant(of: confirm, matching: find.text('按正确记录')),
       findsOneWidget,
     );
     await tester.tap(confirm);
@@ -2030,8 +2113,8 @@ void main() {
 
     // 撤销整组写入：标签回到修改前。
     await tapToastUndo(tester);
-    await waitForFinder(tester, find.text('未加标签'));
-    expect(find.text('未加标签'), findsOneWidget);
+    await settle(tester);
+    expect(find.text('未加标签'), findsNothing);
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, isEmpty);
 
@@ -2076,8 +2159,10 @@ void main() {
     ))!;
     await pushLearning(tester, LearningPage(questionId: id));
     await openLearningMenu(tester);
-    await tester.tap(menuItem('调整掌握度'));
+    await tester.tap(menuItem('添加掌握度'));
     await settleFrames(tester, scope, rounds: 8);
+    expect(find.text('清除掌握度'), findsNothing);
+    expect(find.text('未评价'), findsNothing);
     await tester.tap(
       find.byKey(const ValueKey('records-filter-mastery-mastered')),
     );
@@ -2088,6 +2173,14 @@ void main() {
     expect(view.question.mastery, QuestionMastery.mastered);
     expect(view.question.nextReviewAt, isNull);
     expect(view.hasSubmittedAttempt, isFalse);
+    await openLearningMenu(tester);
+    await tester.tap(menuItem('调整掌握度'));
+    await settleFrames(tester, scope, rounds: 8);
+    await tapVisible(tester, find.text('清除掌握度'));
+    await settleFrames(tester, scope, rounds: 8);
+    expect((await readQuestion(tester, id)).mastery, QuestionMastery.unrated);
+    expect((await readQuestion(tester, id)).nextReviewAt, isNull);
+    expect(find.byType(ZhixinMasteryTicks), findsNothing);
   });
 
   testWidgets('更多菜单的“存为笔记”写入来源指向题目的笔记并可撤销', (tester) async {

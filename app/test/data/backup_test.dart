@@ -16,6 +16,7 @@ import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/restore_inspection.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/attachments.dart';
@@ -100,6 +101,8 @@ void main() {
     final path1 = '${dir1.path}/zhixin.db';
     final db1 = await openZhixinDatabase(path: path1);
     final recordId = await _captureRecord(db1, '导出前的题目');
+    final ratedId = await QuestionRepository(db1)
+        .create(stem: '明确标记为未掌握的题目', mastery: QuestionMastery.unmastered);
     final goalId = 'goal-1';
     await insertRow(db1, 'tag', {
       'id': goalId,
@@ -233,6 +236,15 @@ void main() {
     );
 
     expect(await _recordStem(restored, recordId), '导出前的题目');
+    final restoredQuestions = QuestionRepository(restored);
+    expect(
+      (await restoredQuestions.byId(recordId))!.mastery,
+      QuestionMastery.unrated,
+    );
+    expect(
+      (await restoredQuestions.byId(ratedId))!.mastery,
+      QuestionMastery.unmastered,
+    );
 
     final conversations = await selectRows(restored, 'conversation');
     expect(conversations, hasLength(1));

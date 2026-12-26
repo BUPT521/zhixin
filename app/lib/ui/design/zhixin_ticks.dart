@@ -292,35 +292,25 @@ class ZhixinMasteryTicks extends StatelessWidget {
   final double height;
   final double gap;
 
-  static const List<QuestionMastery> levels = [
-    QuestionMastery.unmastered,
-    QuestionMastery.vague,
-    QuestionMastery.basic,
-    QuestionMastery.mastered,
-  ];
+  static const levels = QuestionMastery.rated;
 
-  /// 当前掌握度对应的格数，从 1 起算。
-  static int filledFor(QuestionMastery mastery) => switch (mastery) {
-    QuestionMastery.unmastered => 1,
-    QuestionMastery.vague => 2,
-    QuestionMastery.basic => 3,
-    QuestionMastery.mastered => 4,
-    QuestionMastery.unknown => 1,
-  };
+  /// 未评价或读到未知值时没有可呈现的档位。
+  static int filledFor(QuestionMastery mastery) => levels.indexOf(mastery) + 1;
 
   @override
   Widget build(BuildContext context) {
-    final label = mastery == QuestionMastery.unknown ? '未掌握' : mastery.label;
+    final selected = filledFor(mastery);
+    if (selected == 0) return const SizedBox.shrink();
     final tickWidth = compact ? math.min(width, 8.0) : width;
     final tickHeight = compact ? math.min(height, 5.0) : height;
     final tickGap = compact ? math.min(gap, 3.0) : gap;
     final ticks = ZhixinTicks(
-      count: 4,
-      filled: filledFor(mastery),
+      count: levels.length,
+      filled: selected,
       width: tickWidth,
       height: tickHeight,
       gap: tickGap,
-      semanticLabel: '掌握度 $label',
+      semanticLabel: '掌握度 ${mastery.label}',
     );
     final onChanged = this.onChanged;
     if (onChanged == null || compact) return ticks;
@@ -334,7 +324,7 @@ class ZhixinMasteryTicks extends StatelessWidget {
             height: 48,
             child: Semantics(
               button: true,
-              selected: i + 1 == filledFor(mastery),
+              selected: i + 1 == selected,
               label: levels[i].label,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -342,10 +332,10 @@ class ZhixinMasteryTicks extends StatelessWidget {
                 child: Center(
                   child: ZhixinTicks(
                     count: 1,
-                    filled: i + 1 == filledFor(mastery) ? 1 : 0,
+                    filled: i + 1 == selected ? 1 : 0,
                     width: math.max(width, 22),
                     height: math.max(height, 8),
-                    radius: i == 0 || i + 1 == filledFor(mastery) ? 2 : 1.5,
+                    radius: i == 0 || i + 1 == selected ? 2 : 1.5,
                   ),
                 ),
               ),

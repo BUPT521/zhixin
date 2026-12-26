@@ -29,6 +29,17 @@ final _skipWithoutZvec =
     ? null
     : '未设置 ZVEC_LIBRARY_PATH，跳过真实 zvec 的界面用例';
 
+class _CountingClient extends FixedEmbeddingClient {
+  _CountingClient({required super.vectors}) : super(spec: _spec);
+  int queryCount = 0;
+
+  @override
+  Future<List<double>> embed(String text, {required EmbeddingPurpose purpose}) {
+    if (purpose == EmbeddingPurpose.query) queryCount++;
+    return super.embed(text, purpose: purpose);
+  }
+}
+
 class _FailingClient extends EmbeddingClient {
   int queryCount = 0;
 
@@ -142,7 +153,7 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
   }
 
-  testWidgets('普通查找带出语义命中并标“按意思”，按意思找仍保留两类结果', (tester) async {
+  testWidgets('普通查找只用本机索引，主动按意思找才使用远程向量并保留原文命中', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
       final local = await scope!.testing.materials.create(title: '概率论讲义');
@@ -174,12 +185,10 @@ void main() {
     await openSearch(tester, initialRange: SearchRange.materials);
     await search(tester, '矩阵');
     await pumpUntilInSearchPage(tester, find.textContaining('矩阵的秩怎么求'));
-    // 索引接入普通查找：字面命中的材料页先出现，语义命中的那一页带“按意思”。
-    await pumpUntilInSearchPage(tester, find.text('按意思'));
-    await pumpUntilInSearchPage(tester, find.textContaining('线性无关的行向量个数'));
-    expect(find.textContaining('矩阵的秩怎么求'), findsOneWidget);
-
     await settle(tester);
+    expect(find.text('按意思'), findsNothing);
+    expect(find.textContaining('线性无关的行向量个数'), findsNothing);
+    expect(find.textContaining('会将搜索词发给语义服务'), findsOneWidget);
     await tester.tap(find.text('按意思找'));
     await pumpUntilInSearchPage(tester, find.text('按意思'));
     await pumpUntilInSearchPage(tester, find.textContaining('线性无关的行向量个数'));
@@ -273,6 +282,64 @@ void main() {
     await drain(tester);
   }, skip: _skipWithoutZvec != null);
 
+  testWidgets('按意思找成功后保留各自命中的原话，另一人只说过其中一词时不补配', (tester) async {
+    await openApp(tester);
+    const query = '独立 互斥';
+    const mine = '我以为互斥的事件一定不独立。';
+    const answer = '两个正概率事件若互斥，就不可能相互独立。';
+    const single = '我想复习独立和互斥的定义。';
+    const partial = '先来讨论独立。';
+    final client = _CountingClient(
+      vectors: {
+        for (final text in [query, mine, answer, single, partial])
+          text: [1, 0, 0, 0],
+      },
+    );
+    final reply = (await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final pair = await repo.create();
+      final other = await repo.create();
+      await repo.append(pair, role: MessageRole.user, content: mine);
+      final reply = await repo.append(
+        pair,
+        role: MessageRole.assistant,
+        content: answer,
+      );
+      await repo.append(other, role: MessageRole.user, content: single);
+      await repo.append(other, role: MessageRole.assistant, content: partial);
+      scope!.library.searchIndex.configure(client: client);
+      expect((await scope!.library.searchIndex.refresh()).failed, 0);
+      return reply;
+    }))!;
+    final opened = <(String, String, String?)>[];
+    await openSearch(
+      tester,
+      onOpenMessage: (id, message, text) async {
+        opened.add((id, message, text));
+      },
+    );
+    await search(tester, query);
+    await pumpUntilInSearchPage(tester, find.text(mine));
+    await settle(tester);
+    expect(find.text(answer), findsOneWidget);
+    expect(client.queryCount, 0);
+    await tester.tap(find.text('按意思找'));
+    await settle(tester);
+    expect(client.queryCount, 1);
+    expect(find.textContaining('正在按意思查找'), findsNothing);
+    expect(find.textContaining('当前仅按关键词查找'), findsNothing);
+    expect(find.text(mine), findsOneWidget);
+    expect(find.text(answer), findsOneWidget);
+    expect(find.text(single), findsOneWidget);
+    expect(find.text(partial), findsNothing);
+    await tester.tap(find.text(answer));
+    await settle(tester);
+    expect(opened.single, (reply.conversationId, reply.id, null));
+    expect(scope!.broughtSources.identities, isEmpty);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  }, skip: _skipWithoutZvec != null);
+
   testWidgets('按意思找退回关键词时保留本地两人的原话，不发起第二次查询', (tester) async {
     await openApp(tester);
     const mine = '独立是条件变化后概率不变，互斥是两个事件不能同时发生。';
@@ -300,11 +367,15 @@ void main() {
     await pumpUntilInSearchPage(tester, find.text(mine));
     await settle(tester);
     expect(find.text(answer), findsOneWidget);
-    final before = unavailable.queryCount;
+    await search(tester, '互斥和独立到底有什么区别？');
+    await settle(tester);
+    expect(find.text(mine), findsOneWidget);
+    expect(find.text(answer), findsOneWidget);
+    expect(unavailable.queryCount, 0);
     await tester.tap(find.text('按意思找'));
     await pumpUntil(tester, find.text('语义服务暂不可用，当前仅按关键词查找'));
     await settle(tester);
-    expect(unavailable.queryCount, before + 1);
+    expect(unavailable.queryCount, 1);
     expect(find.text(mine), findsOneWidget);
     expect(find.text(answer), findsOneWidget);
     expect(find.text('按意思'), findsNothing);
@@ -416,8 +487,11 @@ void main() {
 
     await openSearch(tester, initialRange: SearchRange.materials);
     await search(tester, '行列式');
-    // 索引接入普通查找之后，关键词没有字面命中的记录也会由语义一路返回，
-    // 页面不显示空态；“按意思”标签照常标出这条候选来自语义。
+    await pumpUntilInSearchPage(tester, find.text('按意思找'));
+    await settle(tester);
+    expect(find.textContaining('det(A) 的几何意义是面积缩放'), findsNothing);
+    await tester.tap(find.text('按意思找'));
+    // 用户主动选择后，只有语义命中的结果也能取代关键词查找的空态。
     await pumpUntilInSearchPage(
       tester,
       find.textContaining('det(A) 的几何意义是面积缩放'),

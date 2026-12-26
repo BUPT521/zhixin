@@ -44,6 +44,22 @@ String pageRefFor(String materialId, int pageNo) =>
     'material_page/${materialPageId(materialId, pageNo)}';
 
 void main() {
+  test('追问图片只保留所属消息编号，修改其他卡片时不丢失，旧载荷不补编号', () {
+    const payload = ChatMessagePayload(followupImageSourceId: 'source');
+    expect(payload.isEmpty, isFalse);
+    final restored = ChatMessagePayload.decode(payload.encode())!;
+    expect(restored.copyWith().followupImageSourceId, 'source');
+    expect(restored.toJson(), {'followup_image_source_id': 'source'});
+    for (final id in [null, ' ', 12]) {
+      final invalid = ChatMessagePayload.fromJson({
+        'followup_image_source_id': id,
+      });
+      expect(invalid.followupImageSourceId, isNull);
+      expect(invalid.isEmpty, isTrue);
+    }
+    expect(ChatMessagePayload.fromJson({}).followupImageSourceId, isNull);
+  });
+
   test('仅含新版字段的消息仍可原样保存', () {
     const raw = '{"future":{"items":[null,false,2]},"optional":null}';
     final payload = ChatMessagePayload.decode(raw)!;

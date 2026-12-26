@@ -6,6 +6,7 @@ abstract final class ScreenTables {
     'attempt',
     'plan_item',
     'material',
+    'material_page',
     'tag',
     'conversation',
     'message',
@@ -79,7 +80,13 @@ abstract final class ScreenTables {
   static const Set<String> settings = {'app_meta', 'setting'};
 
   /// 待办事项列表。
-  static const Set<String> planItems = {'plan_item', 'link'};
+  static const Set<String> planItems = {
+    'plan_item',
+    'link',
+    'question',
+    'material',
+    'material_page',
+  };
 
   /// 统计页读取的标签与设置。
   static const Set<String> studyStats = {'tag', 'app_meta', 'link'};

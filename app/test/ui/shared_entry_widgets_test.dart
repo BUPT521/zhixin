@@ -188,7 +188,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Word 文档按片段计，页码越界与未开始时都收在范围内', (tester) async {
+    testWidgets('Word 文档按片段计，位置无效时只显示总数', (tester) async {
       await tester.pumpWidget(
         pageHost(
           MaterialProgressRow(
@@ -203,13 +203,8 @@ void main() {
         ),
       );
       expect(find.text('Word 文档'), findsOneWidget);
-      expect(find.text('第 4 / 4 个片段'), findsOneWidget);
-      expect(
-        tester
-            .widget<FractionallySizedBox>(find.byType(FractionallySizedBox))
-            .widthFactor,
-        1.0,
-      );
+      expect(find.text('4 个片段'), findsOneWidget);
+      expect(find.byType(FractionallySizedBox), findsNothing);
 
       await tester.pumpWidget(
         pageHost(
@@ -220,13 +215,8 @@ void main() {
           scaffold: true,
         ),
       );
-      expect(find.text('第 1 / 5 页'), findsOneWidget);
-      expect(
-        tester
-            .widget<FractionallySizedBox>(find.byType(FractionallySizedBox))
-            .widthFactor,
-        0.0,
-      );
+      expect(find.text('5 页'), findsOneWidget);
+      expect(find.byType(FractionallySizedBox), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

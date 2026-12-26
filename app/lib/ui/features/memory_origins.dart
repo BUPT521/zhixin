@@ -1,21 +1,17 @@
 import 'package:flutter/foundation.dart' show setEquals;
-import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
-import '../../application/learning_service.dart' show QuestionView;
 import '../../application/memory_service.dart';
 import '../../domain/models/memory.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../design/theme.dart';
-import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/live_view.dart';
-import 'learning_question_parts.dart' show attemptSummary;
-import 'learning_question_widgets.dart' show QuizAttemptImages;
 import 'navigation.dart';
+import 'question_source_sheet.dart';
 
 typedef MemorySourceLine = Widget? Function(Memory memory);
 
@@ -180,7 +176,7 @@ class _MemoryOriginsViewState extends State<MemoryOriginsView>
         await openMaterial(context, target.id, pageNo: current?.pageNo);
       case ZhixinLinkKind.question:
         if (current?.attemptId case final attemptId?) {
-          final goToQuestion = await _showAttempt(
+          final goToQuestion = await showAttemptSource(
             context,
             target.id,
             attemptId,
@@ -194,53 +190,4 @@ class _MemoryOriginsViewState extends State<MemoryOriginsView>
         showToast(context, '来源暂时无法打开');
     }
   }
-}
-
-/// 一道题可能做过多次，先看来源指向的那次提交。返回或查看原题都不新建作答。
-Future<bool> _showAttempt(
-  BuildContext context,
-  String questionId,
-  String attemptId,
-) async {
-  final stream = AppScope.of(context).chat.learning.watchQuestion(questionId);
-  return await showZhixinSheet<bool>(
-        context: context,
-        title: '当时的作答',
-        builder: (context) => StreamBuilder<QuestionView>(
-          stream: stream,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) return const Text('暂时无法读取这次作答，请稍后再试。');
-            final view = snapshot.data;
-            if (view == null) return const forui.FCircularProgress();
-            final attempt = view.attempts
-                .where((a) => a.id == attemptId && a.submitted)
-                .firstOrNull;
-            if (attempt == null) return const Text('来源已删除');
-            final theme = context.zhixin;
-            return ZhixinSheetList(
-              children: [
-                Text(view.question.displayTitle, style: theme.text.labelLarge),
-                if (attempt.fullAnswerText.isNotEmpty)
-                  Padding(
-                    padding: EdgeInsets.symmetric(vertical: theme.space.sm),
-                    child: SelectableText(attempt.fullAnswerText),
-                  ),
-                if (attempt.imageHashes.isNotEmpty)
-                  QuizAttemptImages(hashes: attempt.imageHashes),
-                Text('当时的判断 · ${attemptSummary(attempt)}'),
-                if (attempt.modelResult case final result?)
-                  Text('AI 批改建议 · ${result.label}'),
-                if (attempt.modelBasis case final basis? when basis.isNotEmpty)
-                  Text(basis),
-                SizedBox(height: theme.space.md),
-                forui.FButton(
-                  onPress: () => Navigator.of(context).pop(true),
-                  child: const Text('查看原题'),
-                ),
-              ],
-            );
-          },
-        ),
-      ) ??
-      false;
 }

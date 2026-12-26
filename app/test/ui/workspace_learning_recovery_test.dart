@@ -202,6 +202,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('提示发出后再选择的来源不会被本次回答清除', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '求助期间保留另选的依据'),
+    ))!;
+    final sources = scope!.broughtSources..add('question/$id');
+    await pushLearning(tester, LearningPage(questionId: id));
+    await tester.tap(find.byKey(const ValueKey('learning-hint-button')));
+    expect(sources.isEmpty, isTrue);
+    sources
+      ..add('question/$id')
+      ..add('message/new');
+    await waitFor(tester, find.text('登录后使用模型'));
+    await settle(tester);
+    expect(sources.identities, {'question/$id', 'message/new'});
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('带入的来源在题卡下可清除，未登录时恢复入口可打开账号页', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final questionId = (await tester.runAsync(() async {
@@ -212,10 +230,10 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
-    expect(find.text('已加入 1 条来源，本次回答后清除。'), findsOneWidget);
+    expect(find.text('已加入 1 条来源，提示或讲解时带入一次。'), findsOneWidget);
     await tester.tap(find.text('不带入'));
     await settle(tester);
-    expect(find.text('已加入 1 条来源，本次回答后清除。'), findsNothing);
+    expect(find.text('已加入 1 条来源，提示或讲解时带入一次。'), findsNothing);
     expect(scope!.broughtSources.length, 0);
 
     // 没有模型时求助给恢复入口；未登录时并排一个登录入口。

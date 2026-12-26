@@ -693,18 +693,22 @@ class SyncRepository {
         if (!syncedTableNames.contains(row.tableName)) {
           throw FormatException('未知同步表：${row.tableName}');
         }
-        if (pendingKeys.contains((row.tableName, row.rowId))) {
-          throw StateError('同步期间本机记录已变化，请重试');
-        }
         final columns = await _columns(txn.executor, row.tableName);
         if (!row.isDeleted) {
           _validatePayload(row, columns);
         }
-        // 只跳过本轮回执确认且仍无新待推修改的原行。其它设备穿插的序号照常写入。
-        if (echoes[row.serverSeq] ==
-            (row.tableName, row.rowId, row.updatedAt, row.deletedAt)) {
+        // 回执确认的旧版本不再写回。推送期间的再次编辑仍在队列，不能阻断同页的其他记录。
+        final echo = echoes[row.serverSeq];
+        if (echo != null &&
+            echo.$1 == row.tableName &&
+            echo.$2 == row.rowId &&
+            sameStoredInstant(echo.$3, row.updatedAt) &&
+            sameStoredInstant(echo.$4, row.deletedAt)) {
           seq = row.serverSeq;
           continue;
+        }
+        if (pendingKeys.contains((row.tableName, row.rowId))) {
+          throw StateError('同步期间本机记录已变化，请重试');
         }
         try {
           await _apply(txn, row);

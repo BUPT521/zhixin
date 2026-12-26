@@ -79,9 +79,10 @@ WHERE id = :pageId AND deleted_at IS NULL
 LIMIT 1;
 
 activePageId:
-SELECT id
-FROM material_page
-WHERE material_id = :materialId AND page_no = :pageNo AND deleted_at IS NULL;
+SELECT p.id
+FROM material_page p JOIN material m ON m.id = p.material_id
+WHERE p.material_id = :materialId AND p.page_no = :pageNo
+  AND p.deleted_at IS NULL AND m.deleted_at IS NULL;
 
 pageCoordinates:
 SELECT id, material_id, page_no

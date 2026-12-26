@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import '../db/drift/app_database.dart';
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
 import 'link_repository.dart' as links;
+import '../../domain/models/material.dart' show MaterialSourceKind;
+import '../../domain/models/question.dart' show QuestionText;
 import '../../domain/models/study.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
@@ -37,43 +41,51 @@ class TaskRepository {
     deletedAt: optionalDateTime(row.deletedAt),
   );
 
-  static PlanItem itemFromRow(PlanItemRow row, {String? questionId}) =>
-      PlanItem(
-        id: row.id,
-        questionId: questionId,
-        title: row.title,
-        status: PlanItemStatus.fromValue(row.status),
-        startAt: _planStartAt(row.startAt),
-        createdAt: optionalDateTime(row.createdAt),
-        updatedAt: optionalDateTime(row.updatedAt),
-        deletedAt: optionalDateTime(row.deletedAt),
-      );
+  static PlanItem itemFromRow(
+    PlanItemRow row, {
+    List<PlanTarget?> targets = const [],
+  }) => PlanItem(
+    id: row.id,
+    targets: List.unmodifiable(targets.nonNulls),
+    hasUnavailableTargets: targets.contains(null),
+    title: row.title,
+    status: PlanItemStatus.fromValue(row.status),
+    startAt: _planStartAt(row.startAt),
+    createdAt: optionalDateTime(row.createdAt),
+    updatedAt: optionalDateTime(row.updatedAt),
+    deletedAt: optionalDateTime(row.deletedAt),
+  );
 
-  /// 给一批待办补上 `about` 指向的题目。
-  Future<List<PlanItem>> _withRelations(
-    List<PlanItem> items, {
-    WriteTransaction? transaction,
-  }) async {
-    if (items.isEmpty) return items;
-    final executor = writeExecutor(transaction, _db);
-    final related = await links.relations(
-      executor,
-      'plan_item',
-      items.map((item) => item.id),
+  /// 每批待办只查一次关联。暂时读不到目标时用空值保留这条关联，不能按无关联处理。
+  Future<Map<String, List<PlanTarget?>>> _targets(
+    RawExecutor executor,
+    List<String> ids,
+  ) async {
+    if (ids.isEmpty) return const {};
+    final related = <String, List<PlanTarget?>>{};
+    final rows = await executor.selectGenerated(
+      (db) => db.planTargets(jsonEncode(ids)).get(),
     );
-    return [
-      for (final item in items)
-        PlanItem(
-          id: item.id,
-          questionId: related[item.id]?.questions.firstOrNull,
-          title: item.title,
-          status: item.status,
-          startAt: item.startAt,
-          createdAt: item.createdAt,
-          updatedAt: item.updatedAt,
-          deletedAt: item.deletedAt,
-        ),
-    ];
+    for (final row in rows) {
+      final targets = related.putIfAbsent(row.sourceId, () => []);
+      if (row.questionId case final id?) {
+        final text = QuestionText.decode(row.questionText ?? '');
+        final name = text.title.isEmpty ? text.stem.trim() : text.title;
+        targets.add(PlanTarget.question(id, name));
+      } else if (row.materialId case final id?) {
+        targets.add(
+          PlanTarget.material(
+            id,
+            row.materialTitle ?? '',
+            pageNo: row.pageNo,
+            isFragment: row.materialKind == MaterialSourceKind.docx.value,
+          ),
+        );
+      } else {
+        targets.add(null);
+      }
+    }
+    return related;
   }
 
   // ---- 常用标签（原课程） ----
@@ -213,10 +225,11 @@ class TaskRepository {
           .items(status?.value, includeDone ? 1 : 0, startFrom, startTo)
           .get(),
     );
-    final items = await _withRelations(
-      rows.map((row) => itemFromRow(row)).toList(growable: false),
-      transaction: transaction,
-    );
+    final related = await _targets(executor, [for (final row in rows) row.id]);
+    final items = [
+      for (final row in rows)
+        itemFromRow(row, targets: related[row.id] ?? const []),
+    ];
     // 只选日期的开始时间在库里是 `YYYY-MM-DD`，排在时刻写法之前时文本比较
     // 不一定等于真实先后（例如本地零点落在前一个 UTC 日期），这里按读回的
     // 时间重排一遍，日期按当天开始处理（清单 B10）。
@@ -229,10 +242,8 @@ class TaskRepository {
       (db) => db.itemById(id).getSingleOrNull(),
     );
     if (row == null) return null;
-    final items = await _withRelations([
-      itemFromRow(row),
-    ], transaction: transaction);
-    return items.first;
+    final related = await _targets(executor, [id]);
+    return itemFromRow(row, targets: related[id] ?? const []);
   }
 
   Future<String> createItem({
@@ -293,11 +304,9 @@ class TaskRepository {
   Future<void> linkQuestion(
     WriteTransaction txn,
     String id,
-    String? questionId,
+    String questionId,
   ) async {
-    await links.replaceLinks(txn, 'plan_item', id, 'about', {
-      if (questionId != null) ('question', questionId),
-    });
+    await links.putLink(txn, 'about', 'plan_item', id, 'question', questionId);
     await txn.writeSynced(
       'plan_item',
       id,
@@ -351,14 +360,11 @@ class TaskRepository {
     final ids = await executor.selectGenerated(
       (db) => db.openItemIdsForQuestion(questionId).get(),
     );
-    final related = await links.relations(executor, 'plan_item', ids);
+    final related = await _targets(executor, ids);
     return [
       for (final id in ids)
-        if (related[id] case final item?)
-          if (item.questions.length == 1 &&
-              item.questions.single == questionId &&
-              item.materials.isEmpty)
-            id,
+        if (related[id] case [final target?])
+          if (target.isQuestion && target.id == questionId) id,
     ];
   }
 

@@ -102,9 +102,8 @@ class DiscussionController extends ChangeNotifier {
 
   String? _conversationId;
 
-  /// 这次讨论关联的材料与当前页：从材料页进入时带着页码，之后每次继续提问
-  /// 都把当前页传给回答，引用才落在正在看的那一页。已有讨论从记录恢复时只有
-  /// 材料、没有页码，输入条上方写“关于《材料名》”。
+  /// 重开讨论时恢复用户选择的材料页。阅读期间的临时翻页只影响眼前的提问，
+  /// 新消息与标签更新不会重置阅读位置。
   String? _materialId;
   String? _materialTitle;
   int? _pageNo;
@@ -121,17 +120,20 @@ class DiscussionController extends ChangeNotifier {
 
   Stream<ConversationView>? _stream;
   ConversationView? _view;
-  List<ChatMessage> _olderMessages = const [];
+  // 历史页只记录已经读到的位置。正文始终来自当前订阅，查找不覆盖分页位置。
+  String? _historyStart;
+  int? _expandedLimit;
+  bool _searchHistory = false;
   List<ChatMessage> _draftMessages = const [];
   String? _initialMessageId;
   String? _initialSearchQuery;
 
   bool _readFailed = false;
   bool _loadingOlder = false;
-  bool _reachedStart = false;
   bool _retryableNotice = false;
   bool _configured = false;
   bool _initialized = false;
+  BroughtSources? _broughtSources;
   bool _disposed = false;
   bool _followOnSettle = false;
 
@@ -199,10 +201,7 @@ class DiscussionController extends ChangeNotifier {
   String? get result => _result;
 
   /// 查找读到整条讨论之后不再提示“读取较早讨论”，关闭查找时恢复原状态。
-  bool get hasOlderMessages =>
-      (_search?.open ?? false) && (_search?.ready ?? false)
-      ? false
-      : (!_reachedStart && (_view?.hasOlder ?? false));
+  bool get hasOlderMessages => !_searchHistory && (_view?.hasOlder ?? false);
 
   /// 讨论内查找优先，关闭后恢复进入讨论时定位的原消息。
   String? get highlightedMessageId =>
@@ -215,19 +214,16 @@ class DiscussionController extends ChangeNotifier {
       !_readFailed &&
       _draftMessages.isEmpty;
 
-  // 分页、订阅和草稿都以新列表替换旧列表。同一批消息在查找、定位和
-  // 组装时间线时共享去重结果，任意一路换页都会使缓存失效。
-  (List<ChatMessage>, List<ChatMessage>?, List<ChatMessage>)? _messageSources;
+  // 同一批消息在查找、定位和组装时间线时共享去重结果。
+  (List<ChatMessage>?, List<ChatMessage>)? _messageSources;
   List<ChatMessage> _mergedMessages = const [];
 
-  /// 屏幕上正在显示的消息：更早几页 + 订阅最近一页 + 待回填草稿，按编号去重。
+  /// 屏幕上正在显示的消息：订阅中的连续记录与待回填草稿，按编号去重。
   List<ChatMessage> get messages {
-    final sources = (_olderMessages, _view?.messages, _draftMessages);
+    final sources = (_view?.messages, _draftMessages);
     if (sources == _messageSources) return _mergedMessages;
     final seen = <String>{};
     _mergedMessages = List.unmodifiable([
-      for (final message in _olderMessages)
-        if (seen.add(message.id)) message,
       for (final message in _view?.messages ?? const <ChatMessage>[])
         if (seen.add(message.id)) message,
       for (final message in _draftMessages)
@@ -258,6 +254,14 @@ class DiscussionController extends ChangeNotifier {
 
   void _notifySearch() {
     if (_disposed) return;
+    if (_searchHistory != search.needsHistory) {
+      _searchHistory = search.needsHistory;
+      if (_conversationId == null) {
+        if (search.loading) search.refresh(messages);
+      } else {
+        _setStream(_createStream(_context!));
+      }
+    }
     final changed = _searchWasOpen != search.open;
     _searchWasOpen = search.open;
     if (changed) _headerSignal.fire();
@@ -290,6 +294,8 @@ class DiscussionController extends ChangeNotifier {
     if (_initialized) return;
     _draft = DiscussionDraft.open(AppScope.of(context), conversationId)
       ..addListener(_notifyComposer);
+    _broughtSources = AppScope.of(context).broughtSources
+      ..addListener(_notifyComposer);
     _initialized = true;
     // 入口预填不能覆盖或代发这条讨论原先的草稿，补充的来源仍可预览。
     final canAutoSend =
@@ -305,6 +311,7 @@ class DiscussionController extends ChangeNotifier {
     _conversationId = conversationId;
     _initialMessageId = initialMessageId;
     _initialSearchQuery = initialMessageId == null ? null : initialSearchQuery;
+    _searchHistory = _initialSearchQuery != null;
     _materialId = initialMaterialId ?? _materialId;
     _pageNo = initialPageNo ?? _pageNo;
 
@@ -314,21 +321,6 @@ class DiscussionController extends ChangeNotifier {
       onChanged: _notifySearch,
       onReveal: onRevealSearchHit,
       isMounted: () => !_disposed && context.mounted,
-      conversationId: () => _conversationId,
-      loadMessages: (id) =>
-          AppScope.of(context).chat.discussion.messagesForSearch(id),
-      describeError: (error, stack) => describeFailure(
-        context,
-        error,
-        stack,
-        action: '在讨论里查找',
-        kind: 'discussion_search',
-        next: '可以再试一次，也可以继续聊天',
-      ),
-      onMessagesLoaded: (loaded) {
-        _olderMessages = loaded;
-        _notify();
-      },
     );
 
     if (_conversationId != null) {
@@ -358,9 +350,9 @@ class DiscussionController extends ChangeNotifier {
     if (id == null) throw StateError('还没有打开任何讨论');
     return AppScope.of(context).chat.discussion.watchConversation(
       id,
-      olderMessages: _olderMessages,
-      throughMessageId: _initialMessageId,
-      searchHistory: _initialSearchQuery != null,
+      expandedLimit: _expandedLimit,
+      throughMessageId: _historyStart ?? _initialMessageId,
+      searchHistory: _searchHistory,
     );
   }
 
@@ -395,10 +387,8 @@ class DiscussionController extends ChangeNotifier {
     _notify();
   }
 
-  Set<String> sources(AppScopeState scope) => {
-    ...scope.broughtSources.identities,
-    ...attachments.documents.identities,
-  };
+  int sourceCount(AppScopeState scope) =>
+      scope.broughtSources.length + attachments.documents.length;
 
   /// 清空“已带入来源”并刷新输入区。
   void clearBroughtSources(BuildContext context) {
@@ -421,6 +411,7 @@ class DiscussionController extends ChangeNotifier {
 
   /// 订阅回填一屏结果：替换记录与消息，并决定是否贴底与收起生成气泡。
   void onConversation(ConversationView view) {
+    final previousSource = _view?.record;
     final previousLastId = _view?.messages.lastOrNull?.id;
     final firstResult = _view == null;
     _view = view;
@@ -428,8 +419,13 @@ class DiscussionController extends ChangeNotifier {
     if (current != null) {
       if (current.materialId != null) {
         final switched = _materialId != current.materialId;
+        final changedPage =
+            previousSource != null && previousSource.pageNo != current.pageNo;
+        if (switched || changedPage || _pageNo == null) {
+          _pageNo = current.pageNo;
+        }
+        if (switched) _materialTitle = null;
         _materialId = current.materialId;
-        if (switched) _pageNo = null;
         final title = current.materialTitle?.trim() ?? '';
         if (title.isNotEmpty) {
           _materialTitle = title;
@@ -474,7 +470,7 @@ class DiscussionController extends ChangeNotifier {
       }
       return;
     }
-    if (_initialSearchQuery != null && search.open) {
+    if (search.needsHistory) {
       search.refresh(current == null ? const [] : view.messages);
       return;
     }
@@ -494,6 +490,19 @@ class DiscussionController extends ChangeNotifier {
     StackTrace stack,
   ) {
     if (_disposed || !context.mounted) return;
+    if (search.needsHistory) {
+      search.fail(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '在讨论里查找',
+          kind: 'discussion_search',
+          next: '可以再试一次，也可以继续聊天',
+        ),
+      );
+      return;
+    }
     _readFailed = true;
     final message = describeFailure(
       context,
@@ -517,13 +526,14 @@ class DiscussionController extends ChangeNotifier {
   }
 
   void openSearch() {
-    search.openBar(older: _olderMessages, offset: currentScrollOffset());
+    search.openBar(offset: currentScrollOffset());
   }
 
-  // 查找期间订阅整条讨论。关掉查找或打开时已不足两处命中，就恢复分页读取。
+  // 从学习库进入时，原消息或其他命中已经删除，直接恢复分页读取。
   void _resumePagedHistory() {
     if (_initialSearchQuery == null) return;
     _initialSearchQuery = null;
+    _searchHistory = false;
     final context = _context;
     if (context != null && context.mounted) {
       _setStream(_createStream(context));
@@ -532,23 +542,23 @@ class DiscussionController extends ChangeNotifier {
 
   void closeSearch() {
     if (!search.open) return;
-    final anchor = search.highlightedId;
-    final restore = search.close();
-    _olderMessages = restore.older;
-    if (_initialSearchQuery != null) {
-      _initialMessageId = anchor ?? _initialMessageId;
-      _resumePagedHistory();
-      _notify();
+    final fromLibrary = _initialSearchQuery != null;
+    if (fromLibrary) {
+      _initialMessageId = search.highlightedId ?? _initialMessageId;
+      _initialSearchQuery = null;
+    }
+    final offset = search.close();
+    _notify();
+    if (fromLibrary) {
       onRevealSearchHit();
       return;
     }
-    _notify();
-    onJumpToOffset(restore.offset);
+    onJumpToOffset(offset);
   }
 
   Future<void> loadOlder(BuildContext context) async {
     final id = _conversationId;
-    final current = messages;
+    final current = _view?.messages ?? const <ChatMessage>[];
     if (id == null ||
         search.open ||
         _loadingOlder ||
@@ -564,9 +574,13 @@ class DiscussionController extends ChangeNotifier {
       final page = await AppScope.of(context).chat.discussion
           .historyPage(id, beforeMessageId: beforeId);
       if (_disposed || !context.mounted) return;
-      _olderMessages = [...page.messages, ..._olderMessages];
-      _reachedStart = !page.hasOlder;
       _loadingOlder = false;
+      if (search.open) {
+        _notify();
+        return;
+      }
+      _historyStart = page.messages.firstOrNull?.id ?? beforeId;
+      _expandedLimit = current.length + page.messages.length;
       _setStream(_createStream(context));
       _notify();
       onJumpToOffset(oldOffset);
@@ -678,7 +692,8 @@ class DiscussionController extends ChangeNotifier {
     if (text.isEmpty && picks.isEmpty) return;
     final scope = AppScope.of(context);
     final version = scope.dataVersion.value;
-    final brought = sources(scope);
+    final brought = scope.broughtSources.beginSend();
+    final documents = Set<String>.unmodifiable(attachments.documents);
     ZhixinHaptics.light();
     final submittedRevision = _draft.beginSend();
     final cancel = _beginReply(retrying: false);
@@ -688,9 +703,6 @@ class DiscussionController extends ChangeNotifier {
       generatingId = message.conversationId;
       if (!scope.mounted || version != scope.dataVersion.value) return;
       _draft.submitted(generatingId!, submittedRevision);
-      for (final source in brought) {
-        scope.broughtSources.remove(source);
-      }
       DiscussionActivity.begin(generatingId!);
       if (!_disposed && context.mounted) {
         unawaited(StudySurface.track(context, generatingId!, cancel));
@@ -719,7 +731,8 @@ class DiscussionController extends ChangeNotifier {
         materialId: _materialId,
         pageNo: _pageNo,
         tags: _conversationId == null ? _pendingTags : const [],
-        broughtIdentities: brought,
+        broughtIdentities: brought.identities,
+        attachedMaterialIds: documents,
         onUserMessage: handleUserMessage,
         onPartial: reply.showPartial,
         cancelToken: cancel,
@@ -737,6 +750,9 @@ class DiscussionController extends ChangeNotifier {
       );
     } catch (error, stack) {
       final saved = sent || generatingId != null;
+      if (!saved && scope.mounted && scope.dataVersion.value == version) {
+        brought.restoreIfUnsent();
+      }
       if (!saved && paths.isNotEmpty) {
         await discardCapturedImages(scope, paths);
       }
@@ -844,6 +860,7 @@ class DiscussionController extends ChangeNotifier {
       final selection = await showMaterialPicker(
         context,
         initialMaterialId: _materialId,
+        initialPageNo: _pageNo,
       );
       if (selection == null || _disposed || !context.mounted) return;
       _materialId = selection.materialId;
@@ -855,11 +872,16 @@ class DiscussionController extends ChangeNotifier {
     final selection = await showMaterialPicker(
       context,
       initialMaterialId: current.materialId,
+      initialPageNo: _pageNo,
     );
     if (selection == null || _disposed || !context.mounted) return;
     final service = AppScope.of(context).chat.discussion;
     try {
-      await service.setMaterial(current.id, materialId: selection.materialId);
+      await service.setMaterial(
+        current.id,
+        materialId: selection.materialId,
+        pageNo: selection.pageNo,
+      );
       if (_disposed || !context.mounted) return;
       _materialId = selection.materialId;
       _materialTitle = selection.materialTitle;
@@ -1164,6 +1186,7 @@ class DiscussionController extends ChangeNotifier {
     _disposed = true;
     reply.dispose();
     _search?.dispose();
+    _broughtSources?.removeListener(_notifyComposer);
     if (_initialized) _draft.detach(_notifyComposer);
     _streamNotifier.dispose();
     _headerSignal.dispose();

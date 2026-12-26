@@ -111,6 +111,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('消息写入前再次加入同一条来源，选择仍留给下一问', (tester) async {
+    await openApp(tester);
+    final sources = scope!.broughtSources;
+    await pushDiscussion(tester);
+    sources.add('message/first');
+    await settle(tester);
+    expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
+    await tester.enterText(editableFields(), '再解释一下这段原话');
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('发送'));
+    expect(sources.isEmpty, isTrue);
+    sources.add('message/first');
+    await settle(tester);
+    expect(sources.identities, {'message/first'});
+    expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final changeScope in [false, true]) {
     testWidgets('${changeScope ? '切换空间' : '替换资料库'}后同一会话编号不会恢复先前的草稿', (
       tester,
@@ -119,7 +137,12 @@ void main() {
       final id = (await tester.runAsync(
         () => scope!.testing.conversations.create(title: '导数'),
       ))!;
-      await pushDiscussion(tester, id: id);
+      final document = await tester.runAsync(
+        () => scope!.testing.materials.create(title: '导数讲义'),
+      );
+      expect(scope!.broughtSources.add('material_page/selected-page'), isTrue);
+      await pushDiscussion(tester, id: id, documentId: document);
+      expect(find.text('已加入 2 条来源，发送后清除。'), findsOneWidget);
       await tester.enterText(editableFields(), '未发的问题');
       await tester.pump();
       await tester.binding.handlePopRoute();
@@ -135,6 +158,8 @@ void main() {
         scope!.dataVersion.value++;
       }
       await pushDiscussion(tester, id: id);
+      expect(scope!.broughtSources.isEmpty, isTrue);
+      expect(find.text('不带入'), findsNothing);
       expect(
         tester.widget<EditableText>(editableFields()).controller.text,
         isEmpty,

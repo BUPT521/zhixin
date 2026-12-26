@@ -11,7 +11,7 @@ PlanItem item(
   DateTime? startAt,
 }) => PlanItem(
   id: id,
-  questionId: questionId,
+  targets: [if (questionId != null) PlanTarget.question(questionId, '题目')],
   title: title,
   status: status,
   startAt: startAt,
@@ -54,9 +54,29 @@ void main() {
     expect(rows.single.persistent, isTrue);
     expect(rows.single.item!.id, 'item-1');
     expect(rows.single.title, '复习条件概率');
-    // 这一行同时带上到期时间，界面据此写出“到期复习”。
+    // 仍可核对原建议时间，待办保留自己的开始时间。
     expect(rows.single.dueAt, due);
     expect(rows.single.temporaryDue, isFalse);
+  });
+
+  test('一条待办关联多道题和材料时保留原安排，所有关联题都不另列建议', () {
+    final rows = mergeTodoRows(
+      items: const [
+        PlanItem(
+          id: 'linked',
+          title: '看完两道例题',
+          targets: [
+            PlanTarget.question('q1', '例一'),
+            PlanTarget.question('q2', '例二'),
+            PlanTarget.material('m1', '讲义', pageNo: 2),
+          ],
+        ),
+      ],
+      dueQuestions: [question('q1'), question('q2'), question('q3')],
+    );
+    expect(rows.map((row) => row.title), ['看完两道例题', '一道题']);
+    expect(rows.first.questionId, isNull);
+    expect(rows.last.questionId, 'q3');
   });
 
   test('同一道题的两条人工待办独立可见，不再重复生成临时行', () {
@@ -127,6 +147,12 @@ void main() {
     final rows = mergeTodoRows(
       items: [
         item('item-unknown', title: '新版状态的待办', status: PlanItemStatus.unknown),
+        PlanItem(
+          id: 'gone',
+          title: '已删除的未知状态',
+          status: PlanItemStatus.unknown,
+          deletedAt: DateTime(2026, 12, 18),
+        ),
         PlanItem(id: 'item-done', title: '已完成', status: PlanItemStatus.done),
       ],
       dueQuestions: const [],

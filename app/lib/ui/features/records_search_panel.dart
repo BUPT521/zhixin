@@ -19,6 +19,7 @@ import '../../domain/models/question.dart';
 import '../../domain/models/search.dart';
 import '../../domain/models/study.dart';
 import '../../domain/rules/query_shape.dart';
+import '../../domain/rules/question_search.dart';
 import '../../domain/rules/search_terms.dart';
 import '../../domain/rules/time_format.dart';
 import '../shared/failure_feedback.dart';
@@ -26,6 +27,7 @@ import '../shared/goal_picker.dart';
 import 'materials_list.dart' show changeMaterialGoal;
 import 'navigation.dart';
 import 'plan_rows.dart' show libraryTags, planMetaStyle;
+import 'question_source_sheet.dart';
 import 'record_actions.dart';
 import 'records_search_filter_sheet.dart';
 import '../shared/search_page_frame.dart';
@@ -573,7 +575,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// 把这一条来源加入下一次回答；只保存在应用根上，不写进记录。
   void _bring(EvidenceHit hit) {
     AppScope.of(context).broughtSources.add(hit.identity);
-    setState(() {});
   }
 
   /// 返回时只核对刚才打开的原文。内容未变时保留分页、滚动位置和语义结果。
@@ -608,9 +609,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
 
   /// 复查（先不看上次）：先读这条记录有没有未提交草稿。
   ///
-  /// 查找结果只带命中，没有记录本身的状态；草稿里的作答与已提交的作答会同时
-  /// 出现在命中里，直接进复查会让人以为上次已经完成。因此点按之后读一次记录，
-  /// 有草稿就接着作答，与记录列表“有草稿时不出现复查”的规则一致。
+  /// 查找只收录已提交的作答，同一道题可能已经有另一份新草稿。
+  /// 点按时再核对一次，有草稿就接着作答。
   Future<void> _openFreshAttempt(SearchEntry entry) async {
     final questionId = _questionIdOf(entry);
     final openFreshAttempt = widget.onOpenFreshAttempt;
@@ -767,7 +767,11 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       onOpenFilter: _openFilterSheet,
       onClearFilter: _resetScope,
       extraControls: _semanticControls(theme),
-      banner: _broughtBanner(theme),
+      banner: ListenableBuilder(
+        listenable: AppScope.of(context).broughtSources,
+        builder: (context, _) =>
+            _broughtBanner(theme) ?? const SizedBox.shrink(),
+      ),
       holdEmpty: _semanticLoading,
       entry: _entry(),
       empty: (context) {
@@ -830,7 +834,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             size: forui.FButtonSizeVariant.sm,
             mainAxisSize: MainAxisSize.min,
             onPress: () {
-              setState(() => AppScope.of(context).broughtSources.clear());
+              AppScope.of(context).broughtSources.clear();
             },
             child: const Text('清除'),
           ),
@@ -842,7 +846,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// “按意思找”控制区；没有打开开发者模式时不占位置。
   Widget? _semanticControls(ZhixinTheme theme) {
     if (!_developerMode) return null;
-    final configured = AppScope.of(context).library.searchIndex.configured;
+    final index = AppScope.of(context).library.searchIndex;
+    final configured = index.configured;
     final status = _semanticStatus;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -855,10 +860,13 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           prefix: const Icon(FLucideIcons.brain),
           child: const Text('按意思找'),
         ),
-        if (!configured)
+        if (!configured || index.client?.usesNetwork == true)
           Padding(
             padding: EdgeInsets.only(top: theme.space.xs),
-            child: Text('配置语义服务后可用', style: theme.text.bodySmall),
+            child: Text(
+              configured ? '按意思找会将搜索词发给语义服务，可能消耗积分' : '配置语义服务后可用',
+              style: theme.text.bodySmall,
+            ),
           ),
         if (status != null)
           Padding(
@@ -907,7 +915,10 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     final titleText = pageNo == null ? title : '$title · 第 $pageNo 页';
     final query = shapeQuery(_appliedQuery).text;
     final inBody = literalMatchIndex(hit.text, query) >= 0;
-    final snippet = hit.literal && !inBody
+    final file = hit.sourceRef;
+    final snippet = file != null
+        ? '按文件名找到 · $file'
+        : hit.literal && !inBody
         ? (literalMatchIndex(title, query) >= 0 ? '按标题找到' : '按页标签找到')
         : hit.snippet.trim().isNotEmpty
         ? hit.snippet
@@ -938,11 +949,12 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           onSelected: open,
         ),
         if (materialId != null) _tagAction(editTags),
-        ZhixinContextAction(
-          label: '加入本次回答',
-          icon: FLucideIcons.listPlus,
-          onSelected: () => _bring(hit),
-        ),
+        if (file == null)
+          ZhixinContextAction(
+            label: '加入本次回答',
+            icon: FLucideIcons.listPlus,
+            onSelected: () => _bring(hit),
+          ),
       ],
       child: SearchResultRow(
         title: Column(
@@ -1144,22 +1156,60 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     );
   }
 
-  /// 题目行只整理题目本身。关联讨论通过菜单打开。
+  /// 点按和返回时都核对这一题。范围、库或查询已经改变时不再使用旧结果。
+  Future<bool> _questionStillCurrent(SearchEntry entry) async {
+    if (!mounted || !_searchState.items.contains(entry)) return false;
+    final scope = AppScope.of(context);
+    final version = scope.dataVersion.value;
+    try {
+      if (await scope.library.search.questionSourcesCurrent(
+        entry,
+        scope: _scope,
+      )) {
+        return mounted &&
+            scope.dataVersion.value == version &&
+            _searchState.items.contains(entry);
+      }
+    } catch (_) {
+      // 批量核对失败后沿用查找页的错误与重试。
+    }
+    if (mounted &&
+        scope.dataVersion.value == version &&
+        _searchState.items.contains(entry)) {
+      await _refreshResults();
+    }
+    return false;
+  }
+
+  /// 每题一行，直接给出匹配处的原句与出处，原题仍可从作答或解法进入。
   Widget _questionTile(BuildContext context, SearchEntry entry) {
     final theme = context.zhixin;
+    final query = shapeQuery(_appliedQuery).text;
+    final matches = questionMatches(entry.hits, query);
+    final primary = matches.firstOrNull;
+    final label = [
+      if (primary != null) primary.label(AppScope.of(context).timePolicy.now),
+      if (matches.length > 1) '共 ${matches.length} 处',
+    ].join(' · ');
     final questionHit = entry.hits
         .where((hit) => hit.kind == EvidenceKind.question)
         .firstOrNull;
     final questionId = _questionIdOf(entry);
     final meta = questionId == null ? null : _questionById(questionId);
-    // 命中里的题干就是这次匹配到的那一行；题目元数据只补掌握度与日期，
-    // 题干缺失（例如只由作答命中这道题）时才用库里的展示题干。
+    // 只有作答命中时，仍补上原题标题，便于分清不同题目的相似回答。
     final title = (questionHit?.title.trim().isNotEmpty ?? false)
         ? questionHit!.title.trim()
         : ((meta?.displayTitle.trim().isNotEmpty ?? false)
               ? meta!.displayTitle.trim()
               : '未命名题目');
     final tags = meta == null ? '' : libraryTags(meta.tagNames);
+    final headline = primary?.excerpt ?? title;
+    final showTitle =
+        primary != null &&
+        primary.field != QuestionField.title &&
+        !headline.contains(title) &&
+        !(primary.field == QuestionField.stem &&
+            title == primary.hit.questionFields[QuestionField.stem]?.trim());
     final due = meta?.nextReviewAt;
     final subline = [
       if (tags.isNotEmpty) tags,
@@ -1177,19 +1227,31 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
               unawaited(_loadRedoIds([entry]));
             }
           };
-    final mastery = switch (meta?.mastery) {
-      QuestionMastery.unmastered ||
-      QuestionMastery.vague ||
-      QuestionMastery.basic ||
-      QuestionMastery.mastered => meta?.mastery,
-      _ => null,
-    };
+    Future<void> review() async {
+      if (questionId == null ||
+          !await _questionStillCurrent(entry) ||
+          !context.mounted) {
+        return;
+      }
+      final goToQuestion = await reviewQuestionMatches(
+        context,
+        questionId,
+        matches,
+        query,
+      );
+      if (goToQuestion && mounted && _searchState.items.contains(entry)) {
+        await open!();
+      }
+      await _questionStillCurrent(entry);
+    }
+
+    final mastery = meta?.mastery.isRated == true ? meta?.mastery : null;
     final muted = planMetaStyle(theme);
 
     return ZhixinInteractiveRow(
       rowKey: ValueKey('records-search-row-${entry.key}'),
       previewTitle: title,
-      previewSubtitle: subline.isEmpty ? null : subline,
+      previewSubtitle: primary?.excerpt ?? (subline.isEmpty ? null : subline),
       clipRadius: BorderRadius.zero,
       leadingSwipe: canRedo
           ? ZhixinSwipeAction(
@@ -1223,7 +1285,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           ZhixinContextAction(
             label: '加入本次回答',
             icon: FLucideIcons.listPlus,
-            onSelected: () => _bring(entry.hits.first),
+            onSelected: () => _bring(primary?.hit ?? entry.hits.first),
           ),
       ],
       child: SearchResultRow(
@@ -1235,7 +1297,24 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
                 padding: const EdgeInsets.only(bottom: 4),
                 child: _semanticTag(theme),
               ),
-            SearchHighlightText(title, query: _appliedQuery, maxLines: 2),
+            if (label.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(label, style: muted),
+              ),
+            SearchHighlightText(
+              headline,
+              query: query,
+              literal: primary?.literal ?? entry.hasLiteral,
+              maxLines: 3,
+            ),
+            if (showTitle)
+              Text(
+                title,
+                style: muted,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
           ],
         ),
         subtitle: subline.isEmpty && mastery == null
@@ -1259,7 +1338,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
                 ],
               ),
         trailing: ZhixinRowMenuButton(label: '题目更多操作，$title'),
-        onTap: open,
+        onTap: primary == null ? open : review,
       ),
     );
   }

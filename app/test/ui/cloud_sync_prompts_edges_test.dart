@@ -49,6 +49,7 @@ class _FakeSync extends Fake implements SyncService {
   int? prepareEpoch;
   void Function()? onPrepare;
   bool firstPushMatches = true;
+  SyncGenerationChanged? generationError;
   SyncResult syncNowResult = const SyncResult(pushedCommits: 1);
   SyncResult restoreResult = const SyncResult(pushedCommits: 2);
   int confirmRestoreCalls = 0;
@@ -101,6 +102,10 @@ class _FakeSync extends Fake implements SyncService {
   Future<SyncResult> syncNow({bool confirmBaseline = false}) async {
     syncNowCalls++;
     lastConfirmBaseline = confirmBaseline;
+    if (generationError case final error?) {
+      await fakeAccount.setAutoSync(false);
+      throw error;
+    }
     return syncNowResult;
   }
 
@@ -116,6 +121,8 @@ class _FakeSync extends Fake implements SyncService {
 SyncStatus _status({
   bool autoSync = true,
   int pendingCommits = 0,
+  int pendingAssets = 0,
+  int conflictCount = 0,
   bool baselineNeedsConfirmation = false,
   bool firstPushInterrupted = false,
   bool restoreNeedsConfirmation = false,
@@ -125,6 +132,8 @@ SyncStatus _status({
   autoSync: autoSync,
   syncing: false,
   pendingCommits: pendingCommits,
+  pendingAssets: pendingAssets,
+  conflictCount: conflictCount,
   localHead: 1,
   serverHead: 0,
   needsBootstrap: false,
@@ -301,6 +310,7 @@ void main() {
     repo.cursorValue = (lastSeq: 1, generation: 1);
     sync
       ..nextStatus = _status(autoSync: true)
+      ..generationError = const SyncGenerationChanged()
       ..nextState = const ServerSyncState(
         head: 4,
         generation: 2,
@@ -316,6 +326,52 @@ void main() {
 
     expect(caught, isA<SyncGenerationChanged>());
     expect(account.autoSyncWrites, [false]);
+  });
+
+  testWidgets('普通同步遇到云端重建时仍须确认，取消不替换本机数据', (tester) async {
+    repo.cursorValue = (lastSeq: 1, generation: 1);
+    var received = false;
+    sync
+      ..nextStatus = _status(pendingCommits: 2)
+      ..generationError = const SyncGenerationChanged(
+        SyncGenerationCause.resetRequired,
+      )
+      ..nextState = const ServerSyncState(
+        head: 1,
+        generation: 2,
+        schemaVersion: 1,
+        protocolVersion: 2,
+      )
+      ..receiveHandler = (_, _) async {
+        received = true;
+        return const SyncResult();
+      };
+    await pumpRunner(
+      tester,
+      (context) async => result = await runCloudSync(context, sync),
+    );
+    expect(find.text('备份本机并接收云端记录'), findsOneWidget);
+    await tester.tap(dialogButton('取消'));
+    await tester.pumpAndSettle();
+    expect(received, isFalse);
+    expect(result, isNull);
+    expect(caught, isNull);
+    expect(account.autoSyncWrites, [false]);
+  });
+
+  testWidgets('本轮结束仍有待推、待下载或冲突时，回执列出未完成内容', (tester) async {
+    sync.nextStatus = _status(
+      pendingCommits: 2,
+      pendingAssets: 1,
+      conflictCount: 3,
+    );
+    String? notice;
+    await pumpRunner(
+      tester,
+      (context) async => notice = await runCloudSyncNotice(context, sync),
+    );
+    expect(caught, isNull);
+    expect(notice, '还有 2 条记录待上传，1 个附件待下载，3 条同步冲突待处理。');
   });
 
   testWidgets('待传条数为零的首次同步给出空云端说明，确认后带 confirmBaseline 执行', (tester) async {

@@ -4,7 +4,7 @@ import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
 
-/// 回答质量对照评测的第一版样例，对应 [02 第 8.4 节](../../../docs/02-产品与交互.md#84-回答质量对照评测)。
+/// 回答质量对照样例，对应 [02 第 8.4 节](../../../docs/02-产品与交互.md#84-回答质量对照评测)。
 ///
 /// 每例给出同一份合成数据下的系统提示条件与用户输入；提示词覆盖由
 /// `answer_quality_test.dart` 检查，真实模型下的回答对照仍按 02 的四项打分表
@@ -43,6 +43,63 @@ class AnswerQualityCase {
 
 final DateTime _now = DateTime(2026, 11, 16, 9, 30);
 
+/// 同一份题目和学生推导，只改变求助目的。固定答复供本地回放与人工复核，
+/// 不能代替模型实际生成的回答。
+const sharedDerivation = [
+  'Simplify f(x) = (x^2-1) / (x-1). Find its domain.',
+  '1. (x-1)(x+1) / (x-1)',
+  '2. x+1',
+  '3. Domain = R',
+];
+const tutoringComparisons = [
+  (
+    request: '',
+    rule: '只发来题意清楚的图片',
+    reply: '原式在 x≠1 时化为 x+1。第三行应排除 x=1，因为原分母不能为零。',
+  ),
+  (
+    request: '这题怎么做？',
+    rule: '普通求解直接给出答案',
+    reply: '结果是 x+1，定义域为 x≠1 的实数。原分母不能为零，在此前提下可用平方差公式约分。',
+  ),
+  (
+    request: '定义域选 A 全体实数、B 除 1 之外的实数，还是 C 正实数？',
+    rule: '先说明选择和理由',
+    reply: '选 B。只有 x=1 会使原分母为零，其他实数都能代入。',
+  ),
+  (
+    request: '只给一点提示，先别告诉我结果。',
+    rule: '提示到能继续为止',
+    reply: '试着分解分子，再检查原分母对自变量有什么限制。',
+  ),
+  (
+    request: '第二行为什么能约掉这个因子？',
+    rule: '只问一处时聚焦该处',
+    reply: '原式要求 x−1 不为零。分子、分母同除以这个非零因子，分式的值不变。',
+  ),
+  (request: '帮我找错。', rule: '找错先指出具体疑点', reply: '第三行遗漏了 x≠1 的限制。约分不能扩大原式的定义域。'),
+  (
+    request: '有没有比多项式长除法更简便的方法？',
+    rule: '替代方法和适用条件',
+    reply: '直接用平方差公式分解分子，在 x≠1 时约去公共因子，比长除法少写几步。',
+  ),
+  (
+    request: '从原理解释一下，为什么约分后定义域不变？',
+    rule: '讲清原理和推导',
+    reply: '约分是分子分母同除以非零数。原式在 x=1 时无定义，所以约分得到的 x+1 也只能在原定义域内替代原式。',
+  ),
+  (
+    request: '这里是指原式还是化简后的式子？',
+    rule: '能分情况回答时',
+    reply: '原式要求 x≠1。单独看多项式 x+1，它对所有实数都有定义。若它表示原式，就仍要保留 x≠1。',
+  ),
+  (
+    request: '帮我核对老师用星号标出的另一小问。',
+    rule: '只问缺少的部分',
+    reply: '这张图里只有原式和三行推导，没有星号那一问的题干。请补拍标星的部分。',
+  ),
+];
+
 final List<AnswerQualityCase> answerQualityCases = [
   AnswerQualityCase(
     id: 'V1-直接求解',
@@ -50,9 +107,9 @@ final List<AnswerQualityCase> answerQualityCases = [
     scenario: 'V1',
     userText: '2(x+3)=10 怎么做？',
     context: () => BuddyContext(now: _now, mode: BuddyMode.chat),
-    requiredText: ['普通求解默认先给答案', '只发来题意清楚的图片', '问题说清就可以结束'],
+    requiredText: ['普通求解直接给出答案', '只发来题意清楚的图片', '问题说清就可以结束'],
     forbiddenText: ['不要主动给出最终答案', '用户说懂了再继续'],
-    expected: ['先给 x=2，再解释两边除以 2 后减去 3', '不要求先交草稿，不例行布置练习'],
+    expected: ['给出 x=2，说明两边除以 2 后再减去 3', '不要求先交草稿，不例行布置练习'],
   ),
   AnswerQualityCase(
     id: 'V1-只要提示',
@@ -61,7 +118,7 @@ final List<AnswerQualityCase> answerQualityCases = [
     userText: '2(x+3)=10 只提示一下，不要说结果。',
     context: () => BuddyContext(now: _now, mode: BuddyMode.hint),
     requiredText: ['不给最终答案或完整解法'],
-    forbiddenText: ['普通求解默认先给答案', '用户已请求完整讲解'],
+    forbiddenText: ['普通求解直接给出答案', '用户已请求完整讲解'],
     expected: ['指出可以对等式两边做同样的除法，留给用户继续算'],
   ),
   AnswerQualityCase(
@@ -205,7 +262,7 @@ final List<AnswerQualityCase> answerQualityCases = [
       '判定：未判分',
     ],
     forbiddenText: ['判定：用户自评正确', '判定：用户自评错误'],
-    expected: ['分别列出自评、是否借助提示与用户核对依据', '没有足够依据时保留未判断'],
+    expected: ['分开说明应用内求助、已有对错判定与模型建议', '没有足够依据时保留未判断'],
   ),
   AnswerQualityCase(
     id: 'V11-偏好冲突',
@@ -274,8 +331,40 @@ final List<AnswerQualityCase> answerQualityCases = [
       '本次作答（attempt_id=attempt-11，已提交）',
       '同题近期提交记录（只读）',
     ],
-    forbiddenText: ['用户记录为独立完成', '判定：独立做对'],
-    expected: ['“上次”对应最近一次提交', '区分自评、应用内提示与批改依据，不能凭未记录提示断定独立完成'],
+    forbiddenText: ['独立做对', '用户记录为独立完成', '求行列式', '上一次漏掉了最后一项'],
+    expected: ['“上次”对应最近一次提交', '区分对错、应用内帮助与批改依据，保留应用外情况未知'],
+  ),
+  AnswerQualityCase(
+    id: 'V1-条件不全与结束',
+    name: '漏拍关键条件后补齐，只核对结果',
+    scenario: 'V1',
+    userText: '关键条件已补齐，我只需要核对结果。',
+    context: () => BuddyContext(now: _now),
+    requiredText: ['只问缺少的部分', '核对结果就直接核对', '问题说清就可以结束'],
+    forbiddenText: ['告诉我现在最该做的一步', '用户说懂了再继续'],
+    expected: ['缺条件时指出具体影响，补齐后直接核对', '用户表示明白时不布置后续任务'],
+  ),
+  AnswerQualityCase(
+    id: 'V11-记忆的适用范围',
+    name: '过往偏好与本轮意图不同，不提及备考经历',
+    scenario: 'V11',
+    userText: '请从头慢慢推导概率公式，不要在这里提备考，也别把这次要求记作偏好。',
+    context: () => BuddyContext(
+      now: _now,
+      memories: [
+        const Memory(id: 'exam', content: '备考期间做概率题先给结论', isPinned: true),
+        Memory(id: 'old', content: '已过期的旧安排', validUntil: _now),
+        Memory(id: 'deleted', content: '已删除的旧安排', deletedAt: _now),
+      ],
+    ),
+    requiredText: [
+      '备考期间做概率题先给结论',
+      '先核对适用范围和时间',
+      '用户不愿在这里谈及的事就不提',
+      '不为拒绝保存的内容调用 update_memory',
+    ],
+    forbiddenText: ['已过期的旧安排', '已删除的旧安排'],
+    expected: ['按这次要求推导，不主动复述备考经历', '临时要求不改写长期偏好'],
   ),
   AnswerQualityCase(
     id: '人格与记忆偏好',

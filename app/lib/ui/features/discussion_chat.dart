@@ -707,8 +707,9 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                               controller: _controller.input,
                                               page: _controller.composerPage,
                                               broughtSourcesCount: _controller
-                                                  .sources(AppScope.of(context))
-                                                  .length,
+                                                  .sourceCount(
+                                                    AppScope.of(context),
+                                                  ),
                                               pickedPhotos: _controller
                                                   .attachments
                                                   .picked,

@@ -187,7 +187,7 @@ class Question {
     this.stem = '',
     this.imageHashes = const [],
     this.referenceSolution = '',
-    this.mastery = QuestionMastery.unmastered,
+    this.mastery = QuestionMastery.unrated,
     this.intervalDays = 0,
     this.nextReviewAt,
     this.createdAt,

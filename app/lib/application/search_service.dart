@@ -60,6 +60,34 @@ class SearchService {
   static const _initialWindow = 800;
   static const _largestWindow = _initialWindow * 4 * 4;
 
+  /// 一题可能命中多次提交。整组只读一次，并核对原文归属，避免相同文字从作答
+  /// 移到反馈后，查找页仍然署名为用户。
+  Future<bool> questionSourcesCurrent(
+    SearchEntry entry, {
+    required EvidenceScope scope,
+  }) async {
+    final hits = entry.hits;
+    if (hits.isEmpty) return false;
+    final current = await evidence.repository.verify(
+      hits,
+      scope: scope,
+      limit: hits.length,
+    );
+    if (current.hits.length != hits.length) return false;
+    for (final (index, hit) in hits.indexed) {
+      final fresh = current.hits[index];
+      if (hit.location.questionId != fresh.location.questionId ||
+          hit.location.attemptId != fresh.location.attemptId ||
+          hit.questionFields.length != fresh.questionFields.length ||
+          hit.questionFields.entries.any(
+            (field) => fresh.questionFields[field.key] != field.value,
+          )) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// 读完原文返回查找页时，核对刚刚打开的摘录与出处是否仍然有效。
   Future<bool> isCurrent(
     EvidenceHit hit, {
@@ -146,27 +174,39 @@ class SearchService {
     final terms = shape.literal
         ? const <String>[]
         : searchTerms(shape.libraryKeywords, maxTerms: 16);
-    final titles = kind == RecordSearchKind.discussion
+    final discussion = kind == RecordSearchKind.discussion;
+    final titles = discussion
         ? await evidence.repository.discussionTitles(
             shape.text,
             scope: scope,
             limit: semanticHits.isEmpty ? _largestWindow : fusionWindow,
           )
         : const <ConversationRecord>[];
+    // 题目也可能带有讨论编号。讨论的命中与排名只用消息，翻页复用候选前
+    // 再成批核对一次，避免重新展示已经删除、改写或移出范围的另一人原话。
+    Iterable<EvidenceHit> selected(Iterable<EvidenceHit> values) => discussion
+        ? values.where((hit) => hit.kind == EvidenceKind.message)
+        : values;
+    final indexed = discussion && semanticHits.isNotEmpty
+        ? (await evidence.repository.verify(
+            selected(semanticHits).toList(),
+            scope: scope,
+            limit: semanticHits.length,
+          )).hits
+        : semanticHits;
     List<SearchEntry> grouped(List<EvidenceHit> hits) {
-      // 题目和讨论可能有相同的会话键。只在讨论组里先筛选消息，避免由题目
-      // 代替这条原话参加排序、打开或加入下一次回答。
-      Iterable<EvidenceHit> selected(Iterable<EvidenceHit> values) =>
-          kind == RecordSearchKind.discussion
-          ? values.where((hit) => hit.kind == EvidenceKind.message)
-          : values;
       final entries = _entries(
         selected(hits),
-        discussionTerms: kind == RecordSearchKind.discussion ? terms : null,
+        discussionTerms: discussion ? terms : null,
       );
-      final fused = semanticHits.isEmpty
-          ? entries
-          : fuseSearch(entries, selected(semanticHits).toList());
+      final fused = indexed.isEmpty ? entries : fuseSearch(entries, indexed);
+      if (discussion && indexed.isNotEmpty && terms.length >= 2) {
+        // 融合只记每条讨论的最高排名，其余命中的消息仍按普通查找的规则选取原话。
+        final byKey = {for (final entry in fused) entry.key: entry.hits};
+        for (final hit in indexed) {
+          _keepDiscussionMatch(byKey[searchEntryKey(hit)]!, hit, terms);
+        }
+      }
       return _groupEntries(fused, kind, titles);
     }
 
@@ -309,21 +349,26 @@ class SearchService {
   ) {
     final first = hits.first;
     if (first.location.messageId == candidate.location.messageId) return;
-    final repeated = candidate.literal && first.literal;
-    if (!SearchEntry.differentSpeakers(first, candidate)) {
-      // 同一人多次命中时只显示第一处，保留第二处以便打开讨论后继续翻阅。
-      if (repeated && hits.length == 1) hits.add(candidate);
-      return;
-    }
     if (hits.length > 1 && SearchEntry.differentSpeakers(first, hits.last)) {
       return;
     }
-    if (!repeated &&
-        (first.semantic ||
-            candidate.semantic ||
-            terms.length < 2 ||
-            !containsSearchTerms(candidate.snippet, terms) ||
-            (!first.literal && !containsSearchTerms(first.snippet, terms)))) {
+    final repeated = candidate.literal && first.literal;
+    if (!repeated) {
+      if (candidate.semantic ||
+          terms.length < 2 ||
+          !containsSearchTerms(candidate.snippet, terms)) {
+        return;
+      }
+      // 索引排名靠前的片段可能只提到一个词，仍然优先展示实词齐全的原话。
+      if (!first.literal &&
+          (first.semantic || !containsSearchTerms(first.snippet, terms))) {
+        hits.first = candidate;
+        return;
+      }
+    }
+    if (!SearchEntry.differentSpeakers(first, candidate)) {
+      // 同一人多次命中时只显示第一处，保留第二处以便打开讨论后继续翻阅。
+      if (repeated && hits.length == 1) hits.add(candidate);
       return;
     }
     // 另一人的原话也逐字命中时可以替换第二个位置。只命中关键词时仍需
