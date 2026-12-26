@@ -15,7 +15,7 @@ import '../support/app_settle.dart';
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
-/// 归属选择：单选面板始终留一条“无归属”，多选标签页按常用、非常用与未使用
+/// 文件导入明确区分直接导入、选标签导入与取消。多选标签页按常用、非常用与未使用
 /// 分组，搜索与新建都在页面里，读不到标签时只提示、不打开页面。
 void main() {
   registerWorkspaceTests();
@@ -91,42 +91,86 @@ void main() {
     expect(GoalChoice('g1'), isNot(GoalChoice.unassigned));
   });
 
-  testWidgets('单选面板列出无归属与各标签的截止日期，点按交出这一项', (tester) async {
+  testWidgets('导入可以不加标签，点标签立即导入，取消不返回导入选择', (tester) async {
     GoalChoice? choice;
-    var goals = <Tag>[];
     await tester.pumpWidget(
-      hostButton('选择标签', (context) async {
-        choice = await showGoalChoice(
+      hostButton('选文件', (context) async {
+        choice = await showFileImportSheet(
           context,
-          goals: goals,
-          initialGoalId: 'g1',
+          title: '导入文本材料',
+          fileName: '课堂讲义.txt',
+          summary: '共 1 页',
+          goals: [
+            const Tag(id: 'g1', title: '概率论期末', targetDate: '2026-12-31'),
+            const Tag(id: 'g2', title: '极限'),
+            Tag(id: 'g3', title: '已删除', deletedAt: DateTime.utc(2026)),
+          ],
         );
       }),
     );
-    goals = [
-      const Tag(id: 'g1', title: '概率论期末', targetDate: '2026-12-31'),
-      const Tag(id: 'g2', title: '极限'),
-    ];
 
-    await tester.tap(find.text('选择标签'));
+    await tester.tap(find.text('选文件'));
     await tester.pumpAndSettle();
-    expect(find.text(goalUnassigned), findsOneWidget);
-    expect(find.text('可选，也可暂不归属。'), findsOneWidget);
+    expect(find.text(goalUnassigned), findsNothing);
+    expect(find.text('不加标签导入'), findsOneWidget);
+    expect(find.text('选择标签并导入'), findsOneWidget);
     expect(find.text('概率论期末'), findsOneWidget);
     expect(find.text('截止 2026-12-31'), findsOneWidget);
     expect(find.text('极限'), findsOneWidget);
+    expect(find.text('导入'), findsNWidgets(2));
+    expect(find.text('已删除'), findsNothing);
 
     await tester.tap(find.text('极限'));
     await tester.pumpAndSettle();
     expect(choice?.goalId, 'g2');
 
-    // 再打开一次，选“无归属”交出的是空归属，而不是关掉面板。
-    await tester.tap(find.text('选择标签'));
+    await tester.tap(find.text('选文件'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(goalUnassigned));
+    await tester.tap(find.text('不加标签导入'));
     await tester.pumpAndSettle();
-    expect(choice?.goalId, isNull);
-    expect(choice, isNotNull);
+    expect(choice, GoalChoice.unassigned);
+
+    await tester.tap(find.text('选文件'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(choice, isNull);
+  });
+
+  testWidgets('小屏大字下可读完长文件名与同步说明，标签失效时直接导入', (tester) async {
+    tester.view.physicalSize = const Size(340, 410);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final name = '${'概率论课堂讲义第八章' * 6}课后习题与参考解法.pptx';
+    GoalChoice? choice;
+    await tester.pumpWidget(
+      hostButton('选文件', (context) async {
+        choice = await showFileImportSheet(
+          context,
+          title: '导入 PPT 演示文稿',
+          fileName: name,
+          summary: '共 4 页，逐页提取文字与备注。',
+          goals: [Tag(id: 'g1', title: '归档', deletedAt: DateTime.utc(2026))],
+        );
+      }),
+    );
+    await tester.tap(find.text('选文件'));
+    await tester.pumpAndSettle();
+    expect(find.text(name), findsOneWidget);
+    expect(find.text('取消').hitTestable(), findsOneWidget);
+    expect(find.text('选择标签并导入'), findsNothing);
+    await tester.scrollUntilVisible(find.textContaining('同步账号数据时一并上传'), 90);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('导入材料'), 90);
+    await tester.pumpAndSettle();
+    expect(find.text('取消').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('导入材料'));
+    await tester.pumpAndSettle();
+    expect(choice, GoalChoice.unassigned);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('标签目录为空时提示还没有标签', (tester) async {

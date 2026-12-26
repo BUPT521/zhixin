@@ -1813,7 +1813,7 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 导入前读一次标签列表；归属选项只在打开对话框时用得到。
   Future<List<({String id, String title, bool active})>?> _loadGoals() =>
-      loadMaterialGoalChoices(context);
+      loadMaterialGoalChoices(context, pinnedOnly: true);
 
   /// 粘贴原文导入：先填材料名称、类型、出处、标签与第一页原文。
   Future<void> _importPaste() async {
@@ -1845,7 +1845,7 @@ class _RecordsPageState extends State<RecordsPage>
         file.readAsByteStream(),
       );
       if (!mounted) return;
-      final goals = await _loadGoals();
+      final goals = await loadMaterialGoalChoices(context);
       if (goals == null || !mounted) return;
       final selection = await showDocxReview(
         context,
@@ -1874,6 +1874,7 @@ class _RecordsPageState extends State<RecordsPage>
   Future<void> _importPdf() async {
     final scope = AppScope.of(context);
     final service = scope.library.material;
+    final expectedEpoch = service.dataEpoch;
     try {
       final picked = await FilePicker.pickFile(
         dialogTitle: '选择 PDF 文件',
@@ -1889,14 +1890,14 @@ class _RecordsPageState extends State<RecordsPage>
       }
 
       if (!mounted) return;
-      final goals = await scope.study.plan.goals();
+      final goals = await scope.study.plan.allTags();
       if (!mounted) return;
-      final choice = await showGoalChoice(
+      final choice = await showFileImportSheet(
         context,
         goals: goals,
-        initialGoalId: _goalId,
-        title: '这份 PDF 属于哪个标签',
-        note: '本机提取文字（不上传）；扫描页留空。',
+        title: '导入 PDF 材料',
+        fileName: picked.name,
+        summary: '只提取已有文字，扫描页保留页码和空正文。',
       );
       if (choice == null || !mounted) return;
       final task = PdfImportTask();
@@ -1911,7 +1912,7 @@ class _RecordsPageState extends State<RecordsPage>
         fileName: picked.name,
         stream: picked.readAsByteStream(),
         goalId: choice.goalId,
-        expectedEpoch: service.dataEpoch,
+        expectedEpoch: expectedEpoch,
         task: task,
       );
       if (!mounted) return;
@@ -1962,18 +1963,19 @@ class _RecordsPageState extends State<RecordsPage>
         file.name,
         file.readAsByteStream(),
       );
-      final goals = await scope.study.plan.goals();
+      final goals = await scope.study.plan.allTags();
       if (!mounted) return;
-      final choice = await showGoalChoice(
+      final choice = await showFileImportSheet(
         context,
         goals: goals,
-        initialGoalId: _goalId,
         title: '导入文本材料',
-        note:
-            '${truncateCodePoints(document.fileName, 40)}，共 ${document.pages.length} 页。$materialFileSyncNotice',
+        fileName: document.fileName,
+        summary: document.sourceKind == MaterialSourceKind.markdown
+            ? '共 ${document.pages.length} 个片段'
+            : '共 ${document.pages.length} 页',
       );
       if (choice == null || !mounted) return;
-      // 选完文件、确认标签之后才写入，进度只覆盖写入这一段。
+      // 用户确认导入后才写入，进度只覆盖写入这一段。
       setState(() => _importingDocument = true);
       final title = p.basenameWithoutExtension(document.fileName).trim();
       final id = await service.importTextFile(
@@ -2028,14 +2030,14 @@ class _RecordsPageState extends State<RecordsPage>
         file.readAsByteStream(),
       );
       if (!mounted) return;
-      final goals = await scope.study.plan.goals();
+      final goals = await scope.study.plan.allTags();
       if (!mounted) return;
-      final choice = await showGoalChoice(
+      final choice = await showFileImportSheet(
         context,
         goals: goals,
-        initialGoalId: _goalId,
-        title: '这份 PPT 属于哪个标签',
-        note: '每张幻灯片算一页，本机提取文字与备注。',
+        title: '导入 PPT 演示文稿',
+        fileName: file.name,
+        summary: '共 ${document.pages.length} 页，逐页提取文字与备注。',
       );
       if (choice == null || !mounted) return;
       setState(() => _importingDocument = true);

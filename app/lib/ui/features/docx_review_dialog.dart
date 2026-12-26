@@ -6,6 +6,7 @@ import '../../domain/models/user_format_exception.dart';
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
 import '../../domain/models/material.dart';
+import '../shared/copy.dart' show materialFileImportNotice;
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
 import '../design/theme.dart';
@@ -18,9 +19,11 @@ import '../design/zhixin_toast.dart';
 Future<List<({String id, String title, bool active})>?> loadMaterialGoalChoices(
   BuildContext context, {
   String? kept,
+  bool pinnedOnly = false,
 }) async {
   try {
-    final goals = await AppScope.of(context).study.plan.goals();
+    final plan = AppScope.of(context).study.plan;
+    final goals = pinnedOnly ? await plan.goals() : await plan.allTags();
     return [
       for (final goal in goals)
         (id: goal.id, title: goal.title, active: goal.active),
@@ -119,6 +122,13 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(widget.document.fileName),
+          SizedBox(height: theme.space.sm),
+          Text(
+            materialFileImportNotice,
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
+          ),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
             control: .managed(

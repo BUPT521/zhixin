@@ -21,7 +21,8 @@ import '../../domain/rules/text.dart';
 import '../../platform/share_intake_channel.dart';
 import 'capture_entry.dart' show kCaptureLimit;
 import 'docx_review_dialog.dart';
-import '../shared/copy.dart' show materialFileSyncNotice;
+import '../shared/copy.dart'
+    show materialFileImportNotice, materialFileSyncNotice;
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
 import '../shared/image_preview.dart';
@@ -163,14 +164,15 @@ Future<bool> _handlePptxShare(
       File(doc.path).openRead().map(Uint8List.fromList),
     );
     if (!context.mounted) return false;
-    final goals = await scope.study.plan.goals();
+    final goals = await scope.study.plan.allTags();
     await beforeReview?.call();
     if (!context.mounted) return false;
-    final choice = await showGoalChoice(
+    final choice = await showFileImportSheet(
       context,
       goals: goals,
       title: '导入 PPT 演示文稿',
-      note: '${doc.name}，共 ${document.pages.length} 页',
+      fileName: doc.name,
+      summary: '共 ${document.pages.length} 页，逐页提取文字与备注。',
     );
     if (choice == null || !context.mounted) return false;
     final title = p.basenameWithoutExtension(doc.name).trim();
@@ -690,7 +692,7 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
         if (_hasTextContent) ...[
           if (textDoc != null) ...[
             Text(
-              '带入讨论只预填正文。选择“导入为材料”后，$materialFileSyncNotice',
+              '文件在本机解析，带入讨论只预填正文。选择“导入为材料”后，$materialFileSyncNotice',
               style: theme.text.bodySmall.copyWith(
                 color: theme.colors.onSurfaceVariant,
               ),
@@ -831,7 +833,7 @@ class _PdfReviewDialogState extends State<_PdfReviewDialog> {
           ],
           SizedBox(height: theme.space.gap),
           Text(
-            '本机解析，不上传、不消耗积分。',
+            materialFileImportNotice,
             style: theme.text.bodySmall.copyWith(
               color: theme.colors.onSurfaceVariant,
             ),
