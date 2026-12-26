@@ -6,7 +6,9 @@ import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
+import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/domain/models/action_receipt.dart' show ReceiptState;
+import 'package:zhixin/domain/models/answer_draft.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/question.dart';
@@ -23,6 +25,7 @@ class _ScriptedAi implements BuddyAi {
   List<BuddyReply> replies = const [];
   final contexts = <BuddyContext>[];
   int _index = 0;
+  Future<void> Function()? beforeReply;
 
   @override
   Future<Result<LlmConfig?>> config() async => Success(modelConfig);
@@ -39,6 +42,7 @@ class _ScriptedAi implements BuddyAi {
     LlmConfigSnapshot? configSnapshot,
   }) async {
     contexts.add(context);
+    await beforeReply?.call();
     final reply = replies[_index.clamp(0, replies.length - 1)];
     _index++;
     return reply;
@@ -378,6 +382,55 @@ void main() {
     expect(checked.$4, isEmpty);
   });
 
+  testWidgets('批改期间同步了同一作答的新内容，旧结论不落库，再次批改前先核对', (tester) async {
+    final ai = _ScriptedAi();
+    await openApp(tester, ai: ai);
+    await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await learning.capture(stem: '核对更新过的答案');
+      final attempt = await learning.openAttempt(id);
+      await learning.saveDraft(attemptId: attempt.id, draftText: '批改前的答案');
+      final expected = (
+        id: attempt.id,
+        draft: const AnswerDraft(answer: '批改前的答案'),
+      );
+      ai.replies = [
+        BuddyReply(
+          text: '原作答的反馈',
+          gradeResult: GradeAttemptDraft(
+            attemptId: attempt.id,
+            modelResult: AttemptModelResult.wrong,
+            modelBasis: '原作答缺少中间步骤',
+          ),
+        ),
+      ];
+      ai.beforeReply = () async {
+        await learning.saveDraft(attemptId: attempt.id, draftText: '新补充的中间步骤');
+      };
+      final result = await learning.help(
+        questionId: id,
+        mode: BuddyMode.grade,
+        expectedGrade: expected,
+      );
+      expect(result.gradeResult, isNull);
+      final view = await learning.loadQuestion(id);
+      expect(view.openAttempt!.answerText, '新补充的中间步骤');
+      expect(view.openAttempt!.modelResult, isNull);
+      expect(view.openAttempt!.modelBasis, isNull);
+      expect(view.recentMessages.single.content, '原作答的反馈');
+      expect(view.recentMessages.single.payload!.operations, isEmpty);
+      await expectLater(
+        learning.help(
+          questionId: id,
+          mode: BuddyMode.grade,
+          expectedGrade: expected,
+        ),
+        throwsA(isA<UserFailure>()),
+      );
+      expect(ai.contexts, hasLength(1));
+    });
+  });
+
   testWidgets('重新开始作答不隐藏参考解法与上次作答，提示照常请求', (tester) async {
     final ai = _ScriptedAi()..replies = const [BuddyReply(text: '先看题目里的条件')];
     await openApp(tester, ai: ai, size: const Size(390, 1400));
@@ -408,7 +461,7 @@ void main() {
     expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('上次作答：答对'), findsOneWidget);
 
-    // 从学习库“重做”进入：只清掉本次草稿，参考解法与上次作答摘要照常显示。
+    // 从学习库“重做”进入，参考解法与上次作答摘要照常显示。
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await settle(tester);
     navigator.push(

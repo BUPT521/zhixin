@@ -12,6 +12,7 @@ import '../data/repository/memory_repository.dart';
 import '../data/repository/question_repository.dart';
 import '../data/repository/task_repository.dart';
 import '../domain/models/action_receipt.dart';
+import '../domain/models/answer_draft.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
@@ -560,9 +561,8 @@ class LearningService {
     }
   }
 
-  /// 取这道题未提交的作答；[fresh] 为真时清掉旧草稿与旧批改，从空白开始作答。
-  ///
-  /// schema 42 起不再记“重做自哪一次作答”，重做就是新建一次没有作答内容的尝试。
+  /// 继续这道题未提交的作答，没有草稿时新建。只有用户明确放弃当前草稿时
+  /// 才传 [fresh]，从列表或待办进入“重做”时仍需保留后来出现的草稿。
   Future<Attempt> openAttempt(String questionId, {bool fresh = false}) async {
     final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
@@ -574,19 +574,32 @@ class LearningService {
     });
   }
 
-  Future<void> saveDraft({
+  /// 保存成功返回 null。打开编辑后别处也改过正文或图片时，返回当前内容供核对。
+  Future<AnswerDraft?> saveDraft({
     required String attemptId,
     required String draftText,
     String approach = '',
     List<String> imageHashes = const [],
+    AnswerDraft? expectedDraft,
   }) async {
     final requestEpoch = runtime.dataEpoch;
-    await transactions.run((txn) async {
+    return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       final before = await attempts.byId(attemptId, transaction: txn);
       if (before == null) throw const UserFailure('未找到这次作答');
       if (before.submitted) {
         throw const UserFailure('这次作答已经提交，草稿不能再修改');
+      }
+      if (expectedDraft != null) {
+        final current = AnswerDraft.forEditing(before);
+        if (current != expectedDraft) {
+          final next = AnswerDraft(
+            answer: draftText,
+            solution: approach,
+            images: imageHashes,
+          );
+          return current == next ? null : current;
+        }
       }
       await attempts.saveDraft(
         attemptId,
@@ -595,6 +608,7 @@ class LearningService {
         approach: approach,
         transaction: txn,
       );
+      return null;
     });
   }
 
@@ -606,6 +620,7 @@ class LearningService {
     required String questionId,
     required BuddyMode mode,
     String draftInput = '',
+    ({String id, AnswerDraft draft})? expectedGrade,
     Set<String> broughtIdentities = const {},
     void Function(String text)? onText,
     LlmCancelToken? cancelToken,
@@ -614,12 +629,18 @@ class LearningService {
     final loaded = await questions.load(questionId);
     if (loaded == null) throw const UserFailure('未找到这道题');
 
-    // 正式批改针对已经提交的这一次作答；没有开放草稿时不再新建一条空白
-    // attempt，否则批改结论会落在一道从未作答过的记录上。
+    // 订正页只批改用户刚看到的那份作答，避免为已失效的请求调用模型。
     final gradeTarget = mode == BuddyMode.grade
         ? (await attempts.openFor(questionId) ??
               await attempts.latestSubmitted(questionId))
         : null;
+    if (expectedGrade != null &&
+        (gradeTarget == null ||
+            gradeTarget.id != expectedGrade.id ||
+            gradeTarget.submitted ||
+            AnswerDraft.forEditing(gradeTarget) != expectedGrade.draft)) {
+      throw const UserFailure('作答已更新，请返回草稿核对后再批改');
+    }
     final Attempt storedAttempt =
         gradeTarget ??
         await transactions.run<Attempt>((txn) async {
@@ -717,12 +738,14 @@ class LearningService {
             target.questionId != questionId) {
           throw const UserFailure('题目或作答已删除，无法保存回答');
         }
-        // 写入前再核对一次：工具层的参数校验之外，模型仍可能用别的编号交付
-        // 结构化结论；与当前作答不符时按未取得结构化判定收尾，不写模型结论、
-        // 不留回执。
+        // 模型返回前，同一条作答的正文或照片也可能已更新。保留原回复，
+        // 但不给新答案写入旧批改、标签建议或批改回执。
         if (mode == BuddyMode.grade &&
             gradeResult != null &&
-            gradeResult!.attemptId != target.id) {
+            (gradeResult!.attemptId != target.id ||
+                storedAttempt.submitted != target.submitted ||
+                AnswerDraft.forEditing(storedAttempt) !=
+                    AnswerDraft.forEditing(target))) {
           gradeResult = null;
         }
         // 每次作答的求助消息都写进它的专属线程；线程经 attempt_id 显式归属。
@@ -842,7 +865,8 @@ class LearningService {
   ///
   /// [isCorrect] 和 [masteryOverride] 分别记录用户确认的对错与主动选择的掌握度。
   /// 未判定时不采纳模型判分，未选择档位时保留原评价。单独关联本题的待办
-  /// 随作答一并完成，撤销时整组恢复。
+  /// 随作答一并完成，撤销时整组恢复。传入 [expectedDraft] 时，正文和图片
+  /// 必须与用户确认的内容相同，否则保留现有作答和调度。
   Future<WriteResult> submit({
     required String attemptId,
     required String answerText,
@@ -851,11 +875,18 @@ class LearningService {
     required bool? isCorrect,
     List<String>? tagNames,
     QuestionMastery? masteryOverride,
+    AnswerDraft? expectedDraft,
   }) {
     final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
       final before = await attempts.byId(attemptId, transaction: txn);
+      if (expectedDraft != null &&
+          (before == null ||
+              before.submitted ||
+              AnswerDraft.forEditing(before) != expectedDraft)) {
+        return const WriteResult.skipped('作答已更新，请核对后再确认');
+      }
       if (before == null) throw const UserFailure('未找到这次作答');
       if (before.submitted) {
         throw const UserFailure('这次作答已经提交，请新建一次作答');

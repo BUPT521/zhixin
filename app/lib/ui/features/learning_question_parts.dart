@@ -5,62 +5,11 @@
 library;
 
 import '../../application/answer_outcome.dart';
+import '../../domain/models/answer_draft.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/time_format.dart';
 
-/// 草稿的三项内容：答案步骤、思路与作答图片。
-class AnswerDraft {
-  const AnswerDraft({
-    this.answer = '',
-    this.solution = '',
-    this.images = const [],
-  });
-
-  factory AnswerDraft.from(Attempt? attempt) {
-    if (attempt == null) return const AnswerDraft();
-    return AnswerDraft(
-      answer: attempt.answerText,
-      solution: attempt.approach,
-      images: attempt.imageHashes,
-    );
-  }
-
-  /// 旧作答两栏只在读回时合并。此后每次保存只写统一文本，避免重复追加。
-  factory AnswerDraft.forEditing(Attempt? attempt) => AnswerDraft(
-    answer: attempt?.fullAnswerText ?? '',
-    images: attempt?.imageHashes ?? const [],
-  );
-
-  final String answer;
-  final String solution;
-
-  /// 作答图片的内容哈希，按添加顺序排列（01 `attempt.image_hashes_json`）。
-  final List<String> images;
-
-  bool get hasContent =>
-      answer.trim().isNotEmpty ||
-      solution.trim().isNotEmpty ||
-      images.isNotEmpty;
-
-  @override
-  bool operator ==(Object other) =>
-      other is AnswerDraft &&
-      other.answer.trim() == answer.trim() &&
-      other.solution.trim() == solution.trim() &&
-      _sameImages(other.images, images);
-
-  @override
-  int get hashCode =>
-      Object.hash(answer.trim(), solution.trim(), Object.hashAll(images));
-
-  static bool _sameImages(List<String> left, List<String> right) {
-    if (left.length != right.length) return false;
-    for (var index = 0; index < left.length; index++) {
-      if (left[index] != right[index]) return false;
-    }
-    return true;
-  }
-}
+export '../../domain/models/answer_draft.dart' show AnswerDraft;
 
 /// 草稿自动保存的状态：没有草稿时为 idle，输入后先 saving，落库后 saved。
 enum DraftSaveStatus { idle, saving, saved, failed }
@@ -110,6 +59,9 @@ class CorrectionForm {
 
   /// 本次作答的图片，确认时与答案、思路一起写进 `attempt.image_hashes_json`。
   final List<String> images;
+
+  AnswerDraft get draft =>
+      AnswerDraft(answer: answer, solution: approach, images: images);
 
   /// 应用是否为本次作答交付过有效的提示或讲解（01 `attempt.used_hint`）。
   final bool usedHint;

@@ -8,7 +8,9 @@ import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/learning_service.dart';
+import 'package:zhixin/domain/models/answer_draft.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
+import 'package:zhixin/ui/shared/copy.dart';
 
 import 'workspace_support.dart';
 
@@ -39,15 +41,17 @@ class _HeldDraftService extends LearningService {
   }
 
   @override
-  Future<void> saveDraft({
+  Future<AnswerDraft?> saveDraft({
     required String attemptId,
     required String draftText,
     String approach = '',
     List<String> imageHashes = const [],
+    AnswerDraft? expectedDraft,
   }) async {
     writes.add(draftText);
     if (writes.length == 1) await release.future;
-    await super.saveDraft(
+    return super.saveDraft(
+      expectedDraft: expectedDraft,
       attemptId: attemptId,
       draftText: draftText,
       approach: approach,
@@ -225,6 +229,182 @@ void main() {
     final view = await tester.runAsync(() => service.loadQuestion(questionId));
     expect(view!.openAttempt!.answerText, isEmpty);
   });
+
+  testWidgets('平板缩窄时上一次保存尚未完成，接着清空的输入也能保留', (tester) async {
+    await openApp(tester, size: const Size(1180, 820));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '计算第一项'),
+    ))!;
+    final service = holdWrites();
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+    await tester.tap(find.text(recordsTabQuestions).first);
+    await settle(tester);
+    await tester.tap(find.byKey(ValueKey('question-row-$id')));
+    final toggle = find.byKey(const ValueKey('learning-answer-toggle'));
+    await waitFor(tester, toggle);
+    await tester.tap(toggle);
+    await tester.pump();
+    await tester.enterText(draftField(), '写下又清空');
+    await tester.pump(const Duration(milliseconds: 700));
+    await settle(tester);
+    expect(service.writes, ['写下又清空']);
+
+    await tester.enterText(draftField(), '');
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    service.release.complete();
+    await waitFor(tester, find.byKey(const ValueKey('learning-answer-draft')));
+    await tester.pump(const Duration(milliseconds: 700));
+    await settle(tester);
+    expect(tester.widget<EditableText>(draftField()).controller.text, isEmpty);
+    expect(service.writes, ['写下又清空', '']);
+    expect(find.text('核对两份作答'), findsNothing);
+    final view = (await tester.runAsync(() => service.loadQuestion(id)))!;
+    expect(view.openAttempt!.answerText, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final keepLocal in [true, false]) {
+    final choice = keepLocal ? '用这里的' : '用已保存的';
+    testWidgets('同一草稿并发修改时保留两份图文，明确选择后$choice', (tester) async {
+      await openApp(tester, size: const Size(390, 1400));
+      final learning = scope!.chat.learning;
+      final (id, attemptId, hashes) = (await tester.runAsync(() async {
+        final id = await learning.capture(stem: '不同步的两份解法');
+        final attempt = await learning.openAttempt(id);
+        final photo = File('${directory.path}/local.jpg')
+          ..writeAsBytesSync(img.encodeJpg(img.Image(width: 6, height: 8)));
+        final hashes = await learning.storeAnswerImages([photo.path]);
+        await learning.saveDraft(
+          attemptId: attempt.id,
+          draftText: '共同的第一步',
+          imageHashes: hashes,
+        );
+        return (id, attempt.id, hashes);
+      }))!;
+      final service = holdWrites();
+      await pushLearning(tester, LearningPage(questionId: id));
+      await tester.enterText(draftField(), '这里补充的第二步');
+      await tester.pump(const Duration(milliseconds: 700));
+      await settle(tester);
+      expect(service.writes, ['这里补充的第二步']);
+
+      // 本机仍在等待首次自动保存完成，另一份作答已在同一行写入。
+      await tester.runAsync(
+        () => learning.saveDraft(attemptId: attemptId, draftText: '另一种做法'),
+      );
+      service.release.complete();
+      final compare = find.text('核对两份作答');
+      await waitFor(tester, compare);
+      await settle(tester);
+      expect(
+        tester.widget<EditableText>(draftField()).controller.text,
+        '这里补充的第二步',
+      );
+      final image = find.byKey(const ValueKey('learning-draft-image-0'));
+      expect(image, findsOneWidget);
+      final current = (await tester.runAsync(() => learning.loadQuestion(id)))!
+          .openAttempt!;
+      expect(current.answerText, '另一种做法');
+      expect(current.imageHashes, isEmpty);
+
+      await tester.ensureVisible(compare);
+      await tester.tap(compare);
+      await settle(tester);
+      expect(find.text('另一种做法'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('learning-answer-image-0')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('取消'));
+      await settle(tester);
+      expect(
+        tester.widget<EditableText>(draftField()).controller.text,
+        '这里补充的第二步',
+      );
+      await tester.tap(compare);
+      await settle(tester);
+      await tester.tap(find.text(choice));
+      await settle(tester);
+      await waitFor(tester, find.text('已自动保存'));
+      final saved = (await tester.runAsync(() => learning.loadQuestion(id)))!
+          .openAttempt!;
+      expect(saved.answerText, keepLocal ? '这里补充的第二步' : '另一种做法');
+      expect(saved.imageHashes, keepLocal ? hashes : isEmpty);
+      expect(
+        tester.widget<EditableText>(draftField()).controller.text,
+        saved.answerText,
+      );
+      expect(image, keepLocal ? findsOneWidget : findsNothing);
+      expect(compare, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final photoOnly in [true, false]) {
+    final change = photoOnly ? '照片' : '答案';
+    testWidgets('进入订正后同一作答只更新$change，确认时保留最新内容和未完成待办', (tester) async {
+      await openApp(tester, size: const Size(390, 1400));
+      final learning = scope!.chat.learning;
+      final plan = scope!.study.plan;
+      final (id, attemptId) = (await tester.runAsync(() async {
+        final id = await learning.capture(stem: '核对订正对象');
+        final attempt = await learning.openAttempt(id);
+        await learning.saveDraft(attemptId: attempt.id, draftText: '原始答案');
+        await plan.addItem(title: '订正以后完成', questionId: id);
+        return (id, attempt.id);
+      }))!;
+      await pushLearning(tester, LearningPage(questionId: id));
+      await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+      final confirm = find.byKey(const ValueKey('learning-confirm-button'));
+      await waitFor(tester, confirm);
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('learning-verdict-correct')));
+      await tester.pump();
+
+      final latestText = photoOnly ? '原始答案' : '更新后的答案';
+      final hashes = (await tester.runAsync(() async {
+        final photo = File('${directory.path}/correction.jpg')
+          ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
+        final hashes = photoOnly
+            ? await learning.storeAnswerImages([photo.path])
+            : <String>[];
+        await learning.saveDraft(
+          attemptId: attemptId,
+          draftText: latestText,
+          imageHashes: hashes,
+        );
+        return hashes;
+      }))!;
+      await settle(tester);
+      await tester.tap(confirm);
+      await waitFor(
+        tester,
+        find.byKey(const ValueKey('learning-answer-draft')),
+      );
+      await settle(tester);
+      expect(find.byKey(const ValueKey('learning-receipt')), findsNothing);
+      expect(
+        tester.widget<EditableText>(draftField()).controller.text,
+        latestText,
+      );
+      expect(
+        find.byKey(const ValueKey('learning-draft-image-0')),
+        photoOnly ? findsOneWidget : findsNothing,
+      );
+      final view = (await tester.runAsync(() => learning.loadQuestion(id)))!;
+      expect(view.attempts.single.submitted, isFalse);
+      expect(view.openAttempt!.id, attemptId);
+      expect(view.openAttempt!.answerText, latestText);
+      expect(view.openAttempt!.imageHashes, hashes);
+      expect(view.openAttempt!.isCorrect, isNull);
+      expect(view.question.nextReviewAt, isNull);
+      final todo = (await tester.runAsync(() => plan.todoItems()))!.single;
+      expect(todo.open, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('空白作答允许直判，输入文字后也能选择记录再订正', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
