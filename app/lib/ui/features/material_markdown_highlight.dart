@@ -37,7 +37,7 @@ final RegExp _htmlTagRegex = RegExp(
   caseSensitive: false,
 );
 final RegExp _htmlOpenTagNameRegex = RegExp(
-  r'^<([a-zA-Z][a-zA-Z0-9:-]*)\b(?:[^>"'
+  r'<([a-zA-Z][a-zA-Z0-9:-]*)\b(?:[^>"'
   "'"
   r']|"[^"]*"|'
   "'"
@@ -230,13 +230,12 @@ MaterialHighlightResult annotateMaterialMarkdown(
 }
 
 enum _HighlightKind {
-  citation(1, _citationOpen, _citationClose),
-  otherFind(2, _otherFindOpen, _otherFindClose),
-  currentFind(3, _currentFindOpen, _currentFindClose);
+  citation(_citationOpen, _citationClose),
+  otherFind(_otherFindOpen, _otherFindClose),
+  currentFind(_currentFindOpen, _currentFindClose);
 
-  const _HighlightKind(this.priority, this.open, this.close);
+  const _HighlightKind(this.open, this.close);
 
-  final int priority;
   final String open;
   final String close;
 }
@@ -342,6 +341,12 @@ MaterialHighlightResult _applyHighlights(
   var currentMatchHighlighted = false;
   var citationHighlighted = false;
   var unsafeCursor = 0;
+  // 引文至多一段，若有则在首位。literalOccurrences 的命中有序且互不重叠，
+  // 逐段前移即可，避免密集命中时每个分界点都重新扫描整页。
+  final citation = intervals.first.kind == _HighlightKind.citation
+      ? intervals.first
+      : null;
+  var findCursor = citation == null ? 0 : 1;
 
   _HighlightKind? pendingKind;
   int? pendingStart;
@@ -410,13 +415,17 @@ MaterialHighlightResult _applyHighlights(
       continue;
     }
 
+    while (findCursor < intervals.length &&
+        intervals[findCursor].end <= start) {
+      findCursor++;
+    }
     _CandidateSpan? winner;
-    for (final item in intervals) {
-      if (item.start <= start && item.end >= end) {
-        if (winner == null || item.kind.priority > winner.kind.priority) {
-          winner = item;
-        }
-      }
+    if (findCursor < intervals.length && intervals[findCursor].start <= start) {
+      winner = intervals[findCursor];
+    } else if (citation != null &&
+        citation.start <= start &&
+        citation.end >= end) {
+      winner = citation;
     }
 
     if (winner == null) {

@@ -216,6 +216,41 @@ void main() {
       expect(onlyCode.markdown, '```\n导数\n``` 与 `导数`');
     });
 
+    test('正文中间的 HTML 代码和预格式文本不插入查找或引文标记', () {
+      const hidden = '<code class="lang">导数</code> 和 <PRE>导数</PRE>';
+      const source = '示例：$hidden，正文导数';
+      final result = annotateMaterialMarkdown(
+        source,
+        findQuery: '导数',
+        currentMatchOffset: source.indexOf('导数'),
+        citationQuote: '导数</code>',
+      );
+      expect(result.findMatchCount, 1);
+      expect(result.currentMatchHighlighted, isFalse);
+      expect(result.citationHighlighted, isFalse);
+      expect(result.markdown, '示例：$hidden，正文$_otherOpen导数$_otherClose');
+    });
+
+    test('长页密集命中时保留当前命中与相邻引文', () {
+      final text = '甲乙' * 12000;
+      final result = annotateMaterialMarkdown(
+        text,
+        findQuery: '甲',
+        currentMatchOffset: 12000,
+        citationQuote: '乙甲乙',
+      );
+      expect(result.findMatchCount, 12000);
+      expect(result.currentMatchHighlighted, isTrue);
+      expect(result.markdown.replaceAll(_anySentinel, ''), text);
+      expect(result.markdown, contains('$_currentOpen甲$_currentClose'));
+      expect(
+        result.markdown,
+        contains(
+          '$_citationOpen乙$_citationClose$_otherOpen甲$_otherClose$_citationOpen乙$_citationClose',
+        ),
+      );
+    });
+
     test('HTML 表格只高亮单元格文字，保留标签完整', () {
       const source =
           '<table><thead><tr><th>导数</th></tr></thead>'
