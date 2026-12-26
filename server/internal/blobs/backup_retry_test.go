@@ -35,11 +35,12 @@ func (s *retryBackupStore) Put(ctx context.Context, user string, meta backup.Met
 
 func TestBackupRetryAfterRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name                   string
-		removeObject, rollback bool
-		wantCalls              int
+		name                               string
+		removeObject, rollback, retryStart bool
+		wantCalls                          int
 	}{
 		{name: "lost receipt", wantCalls: 1},
+		{name: "resume by start", retryStart: true, wantCalls: 1},
 		{name: "metadata rollback", removeObject: true, rollback: true, wantCalls: 2},
 		{name: "missing object", removeObject: true, wantCalls: 2},
 	} {
@@ -77,7 +78,11 @@ func TestBackupRetryAfterRestart(t *testing.T) {
 			if err != nil || resumed.Offset != 4 || m.TempBudget().TryAcquire(1) {
 				t.Fatalf("restored session: %+v %v", resumed, err)
 			}
-			if _, done, err := sendPart(t, m, "u", resumed, "", 0); err != nil || !done {
+			if tc.retryStart {
+				if exists, _, err := m.start(ctx, "u", info.SHA256, 4, 43, "phone", uploadOptions{}); err != nil || !exists {
+					t.Fatalf("lost receipt: %v %v", exists, err)
+				}
+			} else if _, done, err := sendPart(t, m, "u", resumed, "", 0); err != nil || !done {
 				t.Fatalf("empty confirmation: %v %v", done, err)
 			}
 			if store.calls != tc.wantCalls || !m.TempBudget().TryAcquire(4) || len(m.sessions) != 0 {

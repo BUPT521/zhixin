@@ -192,6 +192,7 @@ func (m *UploadManager) start(ctx context.Context, userID, sha string, size int6
 			return false, UploadInfo{}, err
 		}
 		if session == nil {
+			m.releaseCompleted(userID, sha, storedSize, schema)
 			if m.observer != nil && schema == 0 {
 				m.observer("dedup", storedSize)
 			}
@@ -231,6 +232,29 @@ func (m *UploadManager) start(ctx context.Context, userID, sha string, size int6
 		}
 	}
 	return false, UploadInfo{}, ErrUploadBusy
+}
+
+// 对象或备份已保存但提交回执丢失时，客户端收到 exists=true 就停止请求。
+// findOrCreate 已释放对象锁，这里也要先释放管理器锁再等会话锁，与 PATCH 的顺序一致。
+func (m *UploadManager) releaseCompleted(userID, sha string, size int64, schema int) {
+	m.mu.Lock()
+	var match *uploadSession
+	for _, s := range m.sessions {
+		if s.userID == userID && s.sha256 == sha && s.size == size && s.schema == schema {
+			match = s
+			break
+		}
+	}
+	m.mu.Unlock()
+	if match == nil {
+		return
+	}
+	match.mu.Lock()
+	defer match.mu.Unlock()
+	if match.offset == match.size {
+		// 删除失败时仍保留磁盘预留，交给定时清理重试。
+		m.removeSessionLocked(match)
+	}
 }
 
 // findOrCreate shares Service.Put's key lock so a completed upload cannot disappear
