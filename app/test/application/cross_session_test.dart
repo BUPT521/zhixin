@@ -489,14 +489,15 @@ void main() {
     expect(later.attempts.last.attempt.id, independent);
     expect(
       later.attempts.last.attempt.judgmentLabel,
-      '独立做对',
-      reason: '之后一次要保留独立表现',
+      '答对',
+      reason: '只有答对记录时不能推断独立性',
     );
     expect(
       later.evidence.last.snippet,
-      contains('独立做对'),
+      contains('答对'),
       reason: '进入上下文的是证据摘录，后来一次的表现写在里面',
     );
+    expect(later.evidence.last.snippet, isNot(contains('独立做对')));
     final times = later.attempts
         .map((entry) => entry.attempt.submittedAt)
         .whereType<DateTime>()

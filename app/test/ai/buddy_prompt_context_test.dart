@@ -173,7 +173,7 @@ void main() {
     expect(prompt.turn, endsWith('- [m2]（常驻）习惯先看例子'));
   });
 
-  test('同题近期提交记录帮助档位的次数，没有记录时说明或写未借助', () {
+  test('同题作答分别列出结果和应用内求助，不推断独立性', () {
     final prompt = promptFor(
       BuddyContext(
         now: DateTime(2026, 11, 6, 9),
@@ -216,9 +216,9 @@ void main() {
       ),
     );
     expect(prompt.turn, contains('同题近期提交记录（只读）：'));
-    expect(prompt.turn, contains('；借助过提示 2 次、分步讲解 1 次'));
+    expect(prompt.turn, contains('；应用内求助记录：提示 2 次、分步讲解 1 次'));
     expect(prompt.turn, contains('；卡在：符号'));
-    expect(prompt.turn, contains('；借助过提示（档位未记录）'));
-    expect(prompt.turn, contains('判断收敛：独立做对；未借助提示'));
+    expect(prompt.turn, contains('；应用内有提示或讲解记录（类型未记录）'));
+    expect(prompt.turn, contains('判断收敛：答对；应用内无提示或讲解记录'));
   });
 }

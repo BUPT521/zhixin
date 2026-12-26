@@ -27,11 +27,14 @@ BuddyPrompt buildBuddyPrompt(
 
   final rules = <String>[
     text['system.rule.grounded'],
-    text['system.rule.answer_first'],
-    if (capabilities.gradeAttempt)
-      text['system.rule.grade_mode']
-    else
-      text['system.rule.no_grading'],
+    switch (context.mode) {
+      BuddyMode.chat => text['system.rule.answer_first'],
+      BuddyMode.hint => text['system.rule.hint'],
+      BuddyMode.explain => text['system.rule.explain'],
+      BuddyMode.grade => text['system.rule.grade_mode'],
+    },
+    text['system.rule.evidence'],
+    if (!capabilities.gradeAttempt) text['system.rule.no_grading'],
     text['system.rule.length'],
     text['system.rule.markdown'],
     text['system.rule.tools'],
@@ -253,7 +256,7 @@ BuddyPrompt buildBuddyPrompt(
             'title': item.title,
             'due': item.startAt == null
                 ? ''
-                : text.format('system.plan_due', {
+                : text.format('system.plan_start', {
                     'date': formatDateTime(item.startAt!),
                   }),
             'note': '',
@@ -323,10 +326,7 @@ BuddyPrompt buildBuddyPrompt(
 String buildBuddySystemPrompt(BuddyContext context) =>
     buildBuddyPrompt(context).text;
 
-/// 这次作答的帮助条件：收到过哪几档帮助、各几次，或者明确没有借助提示。
-///
-/// “后来有没有独立做对”要把判定与这一句一起读：同一道题可能先答错、经提示
-/// 后答对，只看对错分不清是不是独立完成的。
+/// 只描述本次作答在应用内收到的帮助，缺少记录时无法判断是否独立完成。
 String _helpCondition(AttemptWithQuestion entry) {
   final text = PromptText.instance;
   final kinds = entry.helpKinds;

@@ -191,7 +191,7 @@ class CrossSessionService {
       attempt.judgmentLabel,
       if (answer.isNotEmpty) '答案：$shortAnswer',
       if (attempt.feedback.trim().isNotEmpty) '批改反馈：${attempt.feedback.trim()}',
-      if (attempt.hintUsed) '借助过提示',
+      if (attempt.hintUsed) '有提示或讲解记录',
     ];
     return EvidenceHit(
       kind: EvidenceKind.answer,

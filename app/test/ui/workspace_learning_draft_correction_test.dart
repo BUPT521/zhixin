@@ -525,7 +525,7 @@ void main() {
       find.descendant(of: questionCard(), matching: find.text('参考解法')),
       findsOneWidget,
     );
-    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
+    expect(find.textContaining('上次作答：答对'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
     await settle(tester);
@@ -563,7 +563,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('当时掌握度'), findsNWidgets(2));
     expect(find.text('有误'), findsOneWidget);
-    expect(find.text('独立完成'), findsOneWidget);
+    expect(find.text('答对'), findsOneWidget);
     expect(find.text('基本掌握'), findsWidgets);
     expect(tester.takeException(), isNull);
   });

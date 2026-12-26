@@ -99,8 +99,7 @@ class ContextService {
         for (final item in past)
           if (item.id != attempt?.id) item.id,
       ];
-      // 帮助消息一次取齐：判断“后来有没有独立做对”要看当时收到的是提示、
-      // 讲解还是批改，不能只看这次的对错。
+      // 一次取齐提示、讲解和批改记录，与本次对错分别说明。
       final helpKinds = earlierIds.isEmpty
           ? null
           : await conversations.helpKindsForAttempts(earlierIds);

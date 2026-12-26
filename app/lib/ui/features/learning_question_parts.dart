@@ -84,11 +84,11 @@ String masteryLabel(QuestionMastery mastery) =>
     ? QuestionMastery.unmastered.label
     : mastery.label;
 
-/// 一次作答的一句话摘要：有误、用到提示或独立完成。
+/// 作答结果与应用内的提示记录分开表达，未记录提示不代表独立完成。
 String attemptSummary(Attempt attempt) {
   if (attempt.isCorrect == false) return '有误';
   if (attempt.isCorrect == null) return '未判定';
-  return attempt.usedHint ? '用到提示' : '独立完成';
+  return attempt.usedHint ? '答对，有提示或讲解记录' : attempt.judgmentLabel;
 }
 
 /// 订正视图要展示的一份固定快照。

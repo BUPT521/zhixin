@@ -299,7 +299,8 @@ void main() {
         ],
       ),
     );
-    expect(prompt, contains('重做第 8 题'));
+    expect(prompt, contains('重做第 8 题；开始时间：'));
+    expect(prompt, isNot(contains('重做第 8 题；截止：')));
     expect(prompt, contains('随便看看'));
   });
 

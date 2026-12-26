@@ -450,7 +450,7 @@ void main() {
     expect(prompt, isNot(contains('整理笔记')));
   });
 
-  test('安排类问题读取未完成事项，期限与标题一起进入提示词', () async {
+  test('安排类问题读取未完成事项，开始时间与标题一起进入提示词', () async {
     final db = await openTestDb();
     addTearDown(db.close);
     final tasks = TaskRepository(db);
@@ -481,7 +481,10 @@ void main() {
     final prompt = buildBuddySystemPrompt(context);
     expect(prompt, contains('当前未完成的待办事项'));
     expect(prompt, contains('重做第 8 题'));
-    expect(prompt, contains('截止：${formatDateTime(DateTime(2026, 11, 8, 9))}'));
+    expect(
+      prompt,
+      contains('开始时间：${formatDateTime(DateTime(2026, 11, 8, 9))}'),
+    );
     expect(prompt, isNot(contains('上周的旧任务')));
   });
 
@@ -611,9 +614,9 @@ void main() {
 
     final prompt = buildBuddySystemPrompt(context);
     expect(prompt, contains('同题近期提交记录（只读）'));
-    expect(prompt, contains('独立做对'));
-    expect(prompt, contains('未借助提示'));
-    expect(prompt, contains('借助过提示 1 次、分步讲解 1 次'));
+    expect(prompt, contains('答对；应用内无提示或讲解记录'));
+    expect(prompt, isNot(contains('独立做对；')));
+    expect(prompt, contains('应用内求助记录：提示 1 次、分步讲解 1 次'));
   });
 
   test('模型上下文的标签只取最近使用的二十个，按更新时间倒序', () async {

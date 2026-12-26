@@ -405,7 +405,7 @@ void main() {
     await settle(tester);
     // 非复习时题卡保留折叠的参考解法与一行上次作答摘要。
     expect(find.text('参考解法'), findsOneWidget);
-    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
+    expect(find.textContaining('上次作答：答对'), findsOneWidget);
 
     // 从学习库“重做”进入：只清掉本次草稿，参考解法与上次作答摘要照常显示。
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
@@ -419,7 +419,7 @@ void main() {
     await settle(tester);
     expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('参考解法：先求导再代值'), findsNothing);
-    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
+    expect(find.textContaining('上次作答：答对'), findsOneWidget);
     expect(find.textContaining('旧答案'), findsNothing);
 
     await tester.tap(find.text('要提示'));

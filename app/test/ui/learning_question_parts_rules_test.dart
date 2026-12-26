@@ -117,9 +117,9 @@ void main() {
     expect(attemptSummary(attempt('a2', now, correct: null)), '未判定');
     expect(
       attemptSummary(attempt('a3', now, correct: true, usedHint: true)),
-      '用到提示',
+      '答对，有提示或讲解记录',
     );
-    expect(attemptSummary(attempt('a4', now, correct: true)), '独立完成');
+    expect(attemptSummary(attempt('a4', now, correct: true)), '答对');
     const edited = QuestionEditResult(stem: '新题干', referenceSolution: '新解法');
     expect(edited.stem, '新题干');
     expect(edited.referenceSolution, '新解法');
