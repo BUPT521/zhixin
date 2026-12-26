@@ -13,12 +13,14 @@ import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
 /// 讨论页输入区里待发的内容：已经带入的来源与图片可以逐项移除，选不进来时
-/// 只给一句说明，存不进去的图片跳过而不是整条消息失败。
+/// 只给一句说明，存图不完整时保留草稿与全部待发附件。
 void main() {
   registerWorkspaceTests();
 
-  Future<void> pushNewDiscussion(
+  Future<void> pushDiscussion(
     WidgetTester tester, {
+    String? id,
+    String initialText = '',
     String? documentId,
     List<XFile> images = const [],
   }) async {
@@ -28,10 +30,11 @@ void main() {
     navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => DiscussionPage(
-          startNew: true,
+          startNew: id == null,
+          conversationId: id,
+          initialText: initialText,
           initialDocumentId: documentId,
           initialImages: images,
-          autoSend: false,
         ),
       ),
     );
@@ -46,12 +49,106 @@ void main() {
     return file;
   }
 
+  testWidgets('返回已有讨论恢复自己的文字、图片与文件，发送后再进入不会带回或重发', (tester) async {
+    await openApp(tester, size: const Size(390, 1100));
+    final id = (await tester.runAsync(
+      () => scope!.testing.conversations.create(title: '条件概率'),
+    ))!;
+    final other = (await tester.runAsync(
+      () => scope!.testing.conversations.create(title: '排列组合'),
+    ))!;
+    final material = await tester.runAsync(
+      () => scope!.testing.materials.create(title: '课堂讲义'),
+    );
+    final image = await writeImage(tester, 'draft.jpg');
+    final field = find.descendant(
+      of: find.byType(DiscussionPage),
+      matching: editableFields(),
+    );
+    const draft = '如果两个事件不独立呢？';
+    await pushDiscussion(
+      tester,
+      id: id,
+      documentId: material,
+      images: [XFile(image.path)],
+    );
+    await tester.enterText(field, draft);
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+
+    await pushDiscussion(tester, id: other);
+    expect(tester.widget<EditableText>(field).controller.text, isEmpty);
+    expect(find.bySemanticsLabel('已选图片 1'), findsNothing);
+    expect(find.textContaining('已加入 1 条来源'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+
+    await pushDiscussion(tester, id: id, initialText: '入口预填的问题');
+    expect(tester.widget<EditableText>(field).controller.text, draft);
+    expect(find.bySemanticsLabel('已选图片 1'), findsOneWidget);
+    expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
+    expect(
+      await tester.runAsync(() => scope!.testing.conversations.messages(id)),
+      isEmpty,
+    );
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+
+    await pushDiscussion(tester, id: id);
+    expect(tester.widget<EditableText>(field).controller.text, isEmpty);
+    expect(find.bySemanticsLabel('已选图片 1'), findsNothing);
+    expect(find.textContaining('已加入 1 条来源'), findsNothing);
+    final messages = await tester.runAsync(
+      () => scope!.testing.conversations.messages(id),
+    );
+    expect(
+      messages!.where((m) => m.role == MessageRole.user).single.content,
+      draft,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final changeScope in [false, true]) {
+    testWidgets('${changeScope ? '切换空间' : '替换资料库'}后同一会话编号不会恢复先前的草稿', (
+      tester,
+    ) async {
+      await openApp(tester);
+      final id = (await tester.runAsync(
+        () => scope!.testing.conversations.create(title: '导数'),
+      ))!;
+      await pushDiscussion(tester, id: id);
+      await tester.enterText(editableFields(), '未发的问题');
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      if (changeScope) {
+        // 切换空间会重新创建 AppScope。这里复用原来的数据库，确保讨论编号相同。
+        final previous = scope!;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(previous.closeSpace);
+        await openApp(tester);
+        expect(scope, isNot(same(previous)));
+      } else {
+        scope!.dataVersion.value++;
+      }
+      await pushDiscussion(tester, id: id);
+      expect(
+        tester.widget<EditableText>(editableFields()).controller.text,
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('进页面已经带入的来源写成一行说明，点「不带入」之后整行收起', (tester) async {
     await openApp(tester);
     final materialId = await tester.runAsync(
       () => scope!.testing.materials.create(title: '概率论讲义'),
     );
-    await pushNewDiscussion(tester, documentId: materialId);
+    await pushDiscussion(tester, documentId: materialId);
     expect(find.text('已加入 1 条来源，发送后清除。'), findsOneWidget);
 
     await tester.tap(find.text('不带入'));
@@ -68,7 +165,7 @@ void main() {
     final materialId = await tester.runAsync(
       () => scope!.testing.materials.create(title: '概率论讲义'),
     );
-    await pushNewDiscussion(tester, documentId: materialId);
+    await pushDiscussion(tester, documentId: materialId);
     await tester.enterText(
       find.descendant(
         of: find.byType(DiscussionPage),
@@ -91,7 +188,7 @@ void main() {
   testWidgets('首页取好的图片摆进输入区，点叉号移除后不再显示这一张', (tester) async {
     await openApp(tester);
     final image = await writeImage(tester, 'draft-photo.jpg');
-    await pushNewDiscussion(tester, images: [XFile(image.path)]);
+    await pushDiscussion(tester, images: [XFile(image.path)]);
     expect(find.bySemanticsLabel('已选图片 1'), findsOneWidget);
     expect(find.bySemanticsLabel('移除图片'), findsOneWidget);
 
@@ -105,7 +202,7 @@ void main() {
 
   testWidgets('选图入口打不开取图能力时给一句说明，入口随后恢复可点', (tester) async {
     await openApp(tester);
-    await pushNewDiscussion(tester);
+    await pushDiscussion(tester);
 
     // 用例里没有注册取图通道：点“从相册选择”等同于平台取图失败。
     await tester.tap(find.bySemanticsLabel('添加内容'));
@@ -149,7 +246,7 @@ void main() {
     expect(changes, 2, reason: '清空由调用方自己再通知一次');
   });
 
-  testWidgets('待发图片存不进去时跳过这一张，存下来的图仍写进记录', (tester) async {
+  testWidgets('存图只返回成功写入的副本名，供发送前核对数量与清理', (tester) async {
     await openApp(tester);
     final image = await writeImage(tester, 'persist-photo.jpg');
     final attachments = DiscussionAttachments(onChanged: () {});
@@ -168,10 +265,10 @@ void main() {
     expect(attachments.picked, hasLength(2), reason: '存图不改动待发列表');
   });
 
-  testWidgets('一张待发图片存不进去时仍按文字发出，存下来的那张继续带上', (tester) async {
+  testWidgets('有图片未存好就不发送，清理副本并保留整份草稿，移除缺图后可重试', (tester) async {
     await openApp(tester);
     final image = await writeImage(tester, 'partial-photo.jpg');
-    await pushNewDiscussion(
+    await pushDiscussion(
       tester,
       images: [XFile(p.join(directory.path, 'gone.jpg')), XFile(image.path)],
     );
@@ -188,6 +285,31 @@ void main() {
     await tester.tap(find.bySemanticsLabel('发送'));
     await settle(tester);
 
+    expect(find.textContaining('图片未能全部保存，本条消息未发送'), findsOneWidget);
+    expect(find.bySemanticsLabel('已选图片 1'), findsOneWidget);
+    expect(find.bySemanticsLabel('已选图片 2'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(editableFields()).controller.text,
+      '这张图还带得出去吗',
+    );
+    expect(
+      await tester.runAsync(() => scope!.chat.discussion.records()),
+      isEmpty,
+    );
+    expect(await tester.runAsync(image.exists), isTrue);
+    final leftovers = await tester.runAsync(
+      () =>
+          Directory(scope!.paths.imagesDir)
+              .list()
+              .where((file) => p.basename(file.path).startsWith('m-'))
+              .toList(),
+    );
+    expect(leftovers, isEmpty);
+
+    await tester.tap(find.bySemanticsLabel('移除图片').first);
+    await settle(tester);
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await settle(tester);
     final messages = await tester.runAsync(() async {
       final records = await scope!.chat.discussion.records();
       return scope!.testing.conversations.messages(records.single.id);
@@ -196,7 +318,7 @@ void main() {
       (message) => message.role == MessageRole.user,
     );
     expect(question.content, '这张图还带得出去吗');
-    expect(question.imageHashes, hasLength(1), reason: '存进去的那张仍然随消息发出');
+    expect(question.imageHashes, hasLength(1));
     expect(tester.takeException(), isNull);
   });
 }

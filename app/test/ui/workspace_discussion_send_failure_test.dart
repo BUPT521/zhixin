@@ -11,6 +11,7 @@ import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/discussion_service.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/ui/design/zhixin_composer.dart';
 import 'package:zhixin/ui/features/account_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
@@ -42,6 +43,7 @@ class _FailingDiscussion extends DiscussionService {
   /// 已经写入记录的问题由这个开关决定：真时先落库再失败，假时一进就失败。
   bool saveBeforeFailing = false;
   Completer<void>? beforeWrite;
+  List<String> savedImages = const [];
   int notified = 0;
 
   @override
@@ -70,6 +72,7 @@ class _FailingDiscussion extends DiscussionService {
         text: text,
         imagePaths: imagePaths,
         onUserMessage: (message) {
+          savedImages = imagePaths;
           onUserMessage?.call(message);
           throw StateError('测试注入：图片已保存，回答没有完成');
         },
@@ -112,8 +115,9 @@ void main() {
     );
   }
 
-  Future<void> openNewDiscussion(
+  Future<void> openDiscussion(
     WidgetTester tester, {
+    String? id,
     VoidCallback? onSubmitted,
     List<XFile> images = const [],
   }) async {
@@ -123,7 +127,8 @@ void main() {
     navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => DiscussionPage(
-          startNew: true,
+          startNew: id == null,
+          conversationId: id,
           onSubmitted: onSubmitted,
           initialImages: images,
         ),
@@ -174,13 +179,47 @@ void main() {
     });
   }
 
+  testWidgets('写入未完成就退出再进不会重复发送，旧回调保留后来重写的相同文字', (tester) async {
+    await openApp(tester);
+    final id = (await tester.runAsync(
+      () => scope!.testing.conversations.create(title: '概率'),
+    ))!;
+    final gate = Completer<void>();
+    final fake = _FailingDiscussion(scope!.chat.discussion)
+      ..saveBeforeFailing = true
+      ..beforeWrite = gate;
+    await replaceDiscussion(tester, fake);
+    await openDiscussion(tester, id: id);
+    const draft = '这一步为什么成立？';
+    await tester.enterText(composerField(), draft);
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await openDiscussion(tester, id: id);
+    final bar = find.descendant(
+      of: find.byType(DiscussionPage),
+      matching: find.byType(ComposerBar),
+    );
+    expect(tester.widget<ComposerBar>(bar).onSend, isNull);
+    await tester.enterText(composerField(), '');
+    await tester.enterText(composerField(), draft);
+    gate.complete();
+    await settle(tester);
+    expect(fake.notified, 1);
+    expect(tester.widget<EditableText>(composerField()).controller.text, draft);
+    expect(tester.widget<ComposerBar>(bar).onSend, isNotNull);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('首条消息写入后只通知入口一次，追问不再清空入口草稿', (tester) async {
     await openApp(tester);
     final fake = _FailingDiscussion(scope!.chat.discussion)
       ..saveBeforeFailing = true;
     await replaceDiscussion(tester, fake);
     var submitted = 0;
-    await openNewDiscussion(tester, onSubmitted: () => submitted++);
+    await openDiscussion(tester, onSubmitted: () => submitted++);
     for (final text in ['首条问题', '继续追问']) {
       await tester.enterText(composerField(), text);
       await tester.pump();
@@ -195,7 +234,7 @@ void main() {
     await openApp(tester);
     final fake = _FailingDiscussion(scope!.chat.discussion);
     await replaceDiscussion(tester, fake);
-    await openNewDiscussion(tester);
+    await openDiscussion(tester);
     await tester.enterText(composerField(), '这一问会失败');
     await tester.pump();
 
@@ -263,7 +302,7 @@ void main() {
     await tester.runAsync(
       () => photo.writeAsBytes(img.encodeJpg(img.Image(width: 8, height: 8))),
     );
-    await openNewDiscussion(tester, images: [XFile(photo.path)]);
+    await openDiscussion(tester, images: [XFile(photo.path)]);
     await tester.enterText(composerField(), '看这张图');
     await tester.pump();
     await tester.tap(find.bySemanticsLabel('发送'));
@@ -278,6 +317,14 @@ void main() {
     await settle(tester);
     expect(find.bySemanticsLabel('已选图片 1'), findsNothing);
     expect(await tester.runAsync(photo.exists), isFalse);
+    final stored = File(
+      p.join(scope!.paths.imagesDir, fake.savedImages.single),
+    );
+    expect(
+      await tester.runAsync(stored.exists),
+      isTrue,
+      reason: '已落库问题仍可能引用原路径',
+    );
     final cached = await tester.runAsync(() async {
       final record = (await fake.records()).single;
       final message = (await scope!.testing.conversations.messages(record.id))
@@ -294,15 +341,16 @@ void main() {
     final fake = _FailingDiscussion(scope!.chat.discussion)
       ..saveBeforeFailing = true;
     await replaceDiscussion(tester, fake);
-    await openNewDiscussion(tester);
+    await openDiscussion(tester);
     await tester.enterText(composerField(), '这一问会存下来');
     await tester.pump();
 
     await tester.tap(find.bySemanticsLabel('发送'));
-    await waitFor(tester, find.textContaining('发送这条消息没有完成'));
+    await waitFor(tester, find.textContaining('生成回答没有完成'));
     await settle(tester);
 
     // 问题已经落库并显示，输入框随发送清空，失败说明指出可以重试这次回答。
+    expect(find.textContaining('发送这条消息没有完成'), findsNothing);
     expect(find.textContaining('问题已保存'), findsOneWidget);
     expect(find.textContaining('可以点下方「重试」'), findsOneWidget);
     expect(find.text('这一问会存下来'), findsWidgets);

@@ -90,8 +90,7 @@ class DiscussionAttachments {
 
   /// 把选好的图片存进应用图片目录，返回可以写进记录的文件名。
   ///
-  /// 单张存不进去时跳过，本次改为只发送存下来的那几张；调用方按返回的数量
-  /// 决定是否提示。
+  /// 调用方核对数量，缺图时清理已写入的副本并保留原图供重试。
   Future<List<String>> persist(AppScopeState scope) async {
     if (picked.isEmpty) return const [];
     final paths = await persistCaptureImages(

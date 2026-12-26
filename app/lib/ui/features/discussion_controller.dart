@@ -11,6 +11,7 @@ import '../../application/answer_outcome.dart';
 import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
+import '../../application/user_failure.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/conversation.dart';
 import '../../domain/models/memory.dart' show Memory;
@@ -22,6 +23,7 @@ import 'capture_entry.dart';
 import 'discussion_activity.dart';
 import 'discussion_attachments.dart';
 import 'discussion_card_actions.dart';
+import 'discussion_draft.dart';
 import 'discussion_search_controller.dart';
 import 'discussion_stream.dart';
 import '../shared/failure_feedback.dart';
@@ -65,13 +67,12 @@ class DiscussionController extends ChangeNotifier {
   final ValueChanged<double> onJumpToOffset;
   final VoidCallback onRevealSearchHit;
 
-  final TextEditingController input = TextEditingController();
+  late final DiscussionDraft _draft;
+  TextEditingController get input => _draft.input;
+  DiscussionAttachments get attachments => _draft.attachments;
+  bool get composerBusy => attachments.busy || _draft.sending;
   late final DiscussionStream reply = DiscussionStream(
     onSettled: _onReplySettled,
-  );
-
-  late final DiscussionAttachments attachments = DiscussionAttachments(
-    onChanged: _notifyComposer,
   );
 
   late final DiscussionCardActions cards = DiscussionCardActions(
@@ -282,13 +283,23 @@ class DiscussionController extends ChangeNotifier {
     int? initialPageNo,
   }) {
     if (_initialized) return;
+    _draft = DiscussionDraft.open(AppScope.of(context), conversationId)
+      ..addListener(_notifyComposer);
     _initialized = true;
-    if (initialDocumentId != null) attachments.addSource(initialDocumentId);
+    // 入口预填不能覆盖或代发这条讨论原先的草稿，补充的来源仍可预览。
+    final canAutoSend =
+        autoSend &&
+        !composerBusy &&
+        !_draft.hasContent &&
+        initialDocumentId == null;
+    if (!composerBusy) {
+      if (initialDocumentId != null) attachments.addSource(initialDocumentId);
+      if (input.text.isEmpty) input.text = initialText;
+    }
     _context = context;
     _conversationId = conversationId;
     _materialId = initialMaterialId ?? _materialId;
     _pageNo = initialPageNo ?? _pageNo;
-    input.text = initialText;
 
     _search = DiscussionSearch(
       input: TextEditingController(),
@@ -325,8 +336,10 @@ class DiscussionController extends ChangeNotifier {
 
     if (initialImages.isNotEmpty) {
       // 图片已经在首页或分享面板取好，这里只摆进输入区；文字与图片由用户确认后再发。
-      attachments.adopt(initialImages);
-    } else if (autoSend && initialText.trim().isNotEmpty) {
+      if (!composerBusy && attachments.picked.isEmpty) {
+        attachments.adopt(initialImages);
+      }
+    } else if (canAutoSend && initialText.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_disposed && context.mounted) send(context);
       });
@@ -612,24 +625,29 @@ class DiscussionController extends ChangeNotifier {
   bool get generating => reply.sending || reply.retrying;
 
   Future<void> send(BuildContext context) async {
-    if (generating) return;
+    if (generating || composerBusy) return;
     final text = input.text.trim();
-    final submittedDraft = input.text;
-    if (text.isEmpty && attachments.picked.isEmpty) return;
+    final picks = attachments.picked;
+    if (text.isEmpty && picks.isEmpty) return;
+    final scope = AppScope.of(context);
+    final version = scope.dataVersion.value;
+    final brought = sources(scope);
     ZhixinHaptics.light();
+    final submittedRevision = _draft.beginSend();
     final cancel = _beginReply(retrying: false);
     AnswerOutcome? outcome;
     String? generatingId;
     void handleUserMessage(ChatMessage message) {
       generatingId = message.conversationId;
+      if (!scope.mounted || version != scope.dataVersion.value) return;
+      _draft.submitted(generatingId!, submittedRevision);
+      for (final source in brought) {
+        scope.broughtSources.remove(source);
+      }
       DiscussionActivity.begin(generatingId!);
       if (!_disposed && context.mounted) {
         unawaited(StudySurface.track(context, generatingId!, cancel));
         _showUserMessage(message);
-        // 只清除本轮提交的内容，保留等待写入期间新输入的问题。
-        if (input.text == submittedDraft) input.clear();
-        attachments.clear();
-        _notifyComposer();
       }
       // 首条问题可能在离开讨论后才写入，仍需通知原入口，后续追问不再清空它的草稿。
       final submitted = _onSubmitted;
@@ -637,14 +655,16 @@ class DiscussionController extends ChangeNotifier {
       submitted?.call();
     }
 
-    final picks = attachments.picked;
-    AppScopeState? scope;
     var paths = const <String>[];
     var sent = false;
     try {
-      scope = AppScope.of(context);
-      paths = await _persistPicked(context, scope);
-      final brought = sources(scope);
+      paths = await attachments.persist(scope);
+      if (!scope.mounted || version != scope.dataVersion.value) {
+        throw const UserFailure('资料库已更新，本条消息未发送');
+      }
+      if (paths.length != picks.length) {
+        throw const UserFailure('图片未能全部保存，本条消息未发送');
+      }
       final result = await scope.chat.discussion.reply(
         conversationId: _conversationId,
         text: text,
@@ -659,10 +679,6 @@ class DiscussionController extends ChangeNotifier {
       );
       outcome = result.outcome;
       sent = true;
-      for (final source in brought) {
-        scope.broughtSources.remove(source);
-        attachments.documents.remove(source);
-      }
       final id = result.userMessage.conversationId;
       if (_disposed || !context.mounted) return;
       _conversationId = id;
@@ -673,16 +689,16 @@ class DiscussionController extends ChangeNotifier {
         skipped: result.skipped,
       );
     } catch (error, stack) {
-      if (!sent && scope != null && paths.isNotEmpty) {
+      final saved = sent || generatingId != null;
+      if (!saved && paths.isNotEmpty) {
         await discardCapturedImages(scope, paths);
       }
       if (_disposed || !context.mounted) return;
-      final saved = generatingId != null;
       final message = describeFailure(
         context,
         error,
         stack,
-        action: '发送这条消息',
+        action: saved ? '生成回答' : '发送这条消息',
         kind: 'discussion_send',
         kept: saved ? '问题已保存' : null,
         next: saved ? '可以点下方「重试」' : retryNext,
@@ -696,6 +712,7 @@ class DiscussionController extends ChangeNotifier {
     } finally {
       // 问题落库后重试回答只读消息中的图片，只有问题尚未写入才需保留取图副本。
       if (sent || generatingId != null) await deleteTemporaryCaptures(picks);
+      _draft.finishSend();
       _endReply(
         cancel,
         outcome: outcome,
@@ -708,19 +725,6 @@ class DiscussionController extends ChangeNotifier {
   void stop() {
     ZhixinHaptics.selection();
     reply.stop();
-  }
-
-  Future<List<String>> _persistPicked(
-    BuildContext context,
-    AppScopeState scope,
-  ) async {
-    final picks = attachments.picked;
-    if (picks.isEmpty) return const [];
-    final paths = await attachments.persist(scope);
-    if (paths.length < picks.length && !_disposed && context.mounted) {
-      showResult('图片保存失败，本次已改为发送文字。');
-    }
-    return paths;
   }
 
   Future<void> startAnswering(
@@ -1052,7 +1056,7 @@ class DiscussionController extends ChangeNotifier {
 
   Future<void> retry(BuildContext context) async {
     final id = _conversationId;
-    if (id == null || generating) return;
+    if (id == null || generating || composerBusy) return;
     if (!_configured) {
       await openModelAccount(context);
       return;
@@ -1113,7 +1117,7 @@ class DiscussionController extends ChangeNotifier {
     _disposed = true;
     reply.dispose();
     _search?.dispose();
-    input.dispose();
+    if (_initialized) _draft.detach(_notifyComposer);
     _streamNotifier.dispose();
     _headerSignal.dispose();
     _contextBarSignal.dispose();

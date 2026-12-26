@@ -155,7 +155,7 @@ class DiscussionComposer extends StatelessWidget {
               ComposerBar(
                 controller: controller,
                 hint: '输入问题或添加内容',
-                onSend: onSend,
+                onSend: pickingPhotos ? null : onSend,
                 sending: sending,
                 onStop: onStop,
                 onPickImage: onPickPhotos,

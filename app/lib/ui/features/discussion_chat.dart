@@ -708,7 +708,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                   .attachments
                                                   .picked,
                                               pickingPhotos:
-                                                  _controller.attachments.busy,
+                                                  _controller.composerBusy,
                                               sending: _controller.generating,
                                               onClearBroughtSources: () =>
                                                   _controller

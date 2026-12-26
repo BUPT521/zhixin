@@ -485,6 +485,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('取图或导入文档期间调用发送也不会提前写入问题', (tester) async {
+    await openApp(tester);
+    final controller = _newController();
+    addTearDown(controller.dispose);
+    final context = tester.element(find.byType(ZhixinBottomBar));
+    controller.initialize(
+      context,
+      conversationId: null,
+      initialText: '等附件选好再问',
+      initialImages: const [],
+      autoSend: false,
+    );
+    controller.attachments.picking = true;
+    await controller.send(context);
+    controller.attachments.picking = false;
+    controller.attachments.pickingDocument = true;
+    await controller.send(context);
+    expect(controller.input.text, '等附件选好再问');
+    expect(controller.generating, isFalse);
+    expect(
+      await tester.runAsync(() => scope!.chat.discussion.records()),
+      isEmpty,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('控制器重试覆盖各类模型异常与通用异常说明，并同步材料页码', (tester) async {
     useFakeSecureStorage();
     final server = FakeServer();
