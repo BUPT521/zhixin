@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import '../../domain/models/backup_error.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/chat_message_payload.dart';
+import '../../domain/models/evidence_id.dart';
 import '../../domain/models/material.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/attachments.dart';
@@ -283,12 +284,8 @@ class _ReadingPage {
   }
 
   // 沿用讨论页的状态顺序，只标明未完成的回答，消息正文仍保留当时的文字。
-  static String _speaker(sqlite.Row message) {
-    final role = MessageRole.fromValue(message['role']);
-    if (role != MessageRole.assistant) return role.label;
-    final status = switch (ChatMessagePayload.decode(
-      message['structured_json'],
-    )) {
+  static String _speaker(MessageRole role, ChatMessagePayload? payload) {
+    final status = switch (payload) {
       ChatMessagePayload(stopped: true) => '已停止生成',
       ChatMessagePayload(interrupted: true) => '生成中断',
       ChatMessagePayload(:final notices)
@@ -297,6 +294,36 @@ class _ReadingPage {
       _ => null,
     };
     return status == null ? role.label : '${role.label} · $status';
+  }
+
+  // 只读取回答中明示的引文。按页编号定位当前来源，不复述已经删除或更正的旧内容。
+  void _citations(List<Citation> citations) {
+    final quotes = <String, Set<String>>{};
+    for (final citation in citations) {
+      final ref = citation.extras['ref'];
+      if (ref is! String || citation.quote.isEmpty) continue;
+      final id = EvidenceId.tryParse(ref)?.pageId;
+      if (id != null) (quotes[id] ??= {}).add(citation.quote);
+    }
+    for (final entry in quotes.entries) {
+      final page = db.select(
+        'SELECT p.page_no,p.content,m.title FROM material_page p '
+        'JOIN material m ON m.id=p.material_id '
+        'WHERE p.id=? AND p.deleted_at IS NULL AND m.deleted_at IS NULL',
+        [entry.key],
+      ).firstOrNull;
+      if (page == null) continue;
+      final content = page['content'] as String? ?? '';
+      final title = (page['title'] as String).trim();
+      final label = [
+        title.isEmpty ? '材料' : title,
+        materialPosition(page['page_no']),
+        if (!entry.value.every(content.contains)) '待核实',
+      ].join(' · ');
+      _write(
+        '<a class="source" href="#${_anchor('material_page', entry.key)}">${_text(label)}</a>',
+      );
+    }
   }
 
   void _discussions() {
@@ -318,12 +345,24 @@ class _ReadingPage {
       ''',
         [row['id']],
       )) {
+        final role = MessageRole.fromValue(msg['role']);
+        ChatMessagePayload? payload;
+        if (role == MessageRole.assistant) {
+          try {
+            payload = ChatMessagePayload.decode(msg['structured_json']);
+          } on TypeError {
+            // 旧记录的可选结构损坏时仍可阅读消息正文。
+          }
+        }
         _write(
           '<section id="${_anchor('message', msg['id'])}"><h4>'
-          '${_text(_speaker(msg))} <time>${_date(msg['created_at'])}</time></h4>',
+          '${_text(_speaker(role, payload))} <time>${_date(msg['created_at'])}</time></h4>',
         );
         _body(msg['content']);
         _images(msg);
+        if (payload != null && payload.citations.isNotEmpty) {
+          _citations(payload.citations);
+        }
         _write('</section>');
       }
       _end();

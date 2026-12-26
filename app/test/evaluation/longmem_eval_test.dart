@@ -183,18 +183,18 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     stem: '例 3-2 求条件概率 P(A|B)',
   );
 
-  final helped = await attempts.ensureOpen(questionProbability);
+  const helpedAnswer = 'P(A|B)=P(AB)/P(B)，答案 0.4。';
+  final helped = await attempts.ensureOpen(
+    questionProbability,
+    draftText: helpedAnswer,
+  );
   await attempts.markUsedHint(helped.id);
   await attempts.setModelAssessment(
     helped.id,
     result: AttemptModelResult.correct,
     feedback: '看过提示之后才写对。',
   );
-  await attempts.submit(
-    helped.id,
-    answerText: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
-    isCorrect: true,
-  );
+  await attempts.submit(helped.id, answerText: helpedAnswer, isCorrect: true);
   await conversations.append(
     conversationQuestion,
     role: MessageRole.assistant,

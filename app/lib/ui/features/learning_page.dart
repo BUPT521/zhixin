@@ -21,10 +21,13 @@ import '../../domain/models/question.dart';
 import '../../domain/models/study.dart' show Tag;
 import '../../domain/rules/notices.dart';
 import '../../domain/rules/text.dart';
+import '../../domain/rules/time_format.dart' show shortTime;
 import '../design/haptics.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_menu.dart';
+import '../design/zhixin_sheet.dart';
+import '../design/zhixin_sheet_options.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
@@ -58,7 +61,7 @@ const double learningMaxWidth = 1120;
 /// 和作答区的展开状态随页面交接，已发起的重做不能再执行一次。
 typedef QuestionPaneHandoff = ({
   AnswerDraft? pendingDraft,
-  Future<AnswerDraft> savedDraft,
+  Future<({String? attemptId, AnswerDraft draft})> savedDraft,
   bool answerExpanded,
   bool freshStarted,
 });
@@ -231,17 +234,18 @@ class _LearningPageState extends State<LearningPage>
   Stream<QuestionView> _createQuestionStream() =>
       AppScope.of(context).chat.learning.watchQuestion(widget.questionId);
 
-  // 缩窄时上一份图文可能还在写入。等它结束后再核对下一次编辑的起点。
-  Future<AnswerDraft> _savedAfterWrite() async {
+  // 缩窄时上一份图文可能还在写入。转交保存后的作答编号与内容，不能只认正文。
+  Future<({String? attemptId, AnswerDraft draft})> _savedAfterWrite() async {
     await (_savingDraft ?? _startingFreshAnswer);
-    return _lastSavedDraft;
+    return (attemptId: _draftAttemptId, draft: _lastSavedDraft);
   }
 
   Stream<QuestionView> _afterPaneWrite(QuestionPaneHandoff handoff) async* {
     final saved = await handoff.savedDraft;
     if (!mounted) return;
     if (handoff.pendingDraft case final pending?) {
-      _lastSavedDraft = saved;
+      _draftAttemptId = saved.attemptId;
+      _lastSavedDraft = saved.draft;
       _fillDraft(pending);
       _onDraftChanged();
     }
@@ -495,13 +499,16 @@ class _LearningPageState extends State<LearningPage>
     }
     final service = AppScope.of(context).chat.learning;
     try {
-      final attempt = await service.openAttempt(widget.questionId);
+      // 编辑期间别的设备可能新建了另一份草稿。已开始修改的内容只写入原作答。
+      final attemptId = _draftAttemptId ??= (await service.openAttempt(
+        widget.questionId,
+      )).id;
       // 写入期间用户仍可修改或清空草稿，按每次实际写入的快照核对最新内容。
       while (mounted && _draft != _lastSavedDraft) {
         final draft = _draft;
         final conflict = await service.saveDraft(
           expectedDraft: _lastSavedDraft,
-          attemptId: attempt.id,
+          attemptId: attemptId,
           draftText: draft.answer,
           imageHashes: draft.images,
         );
@@ -520,10 +527,7 @@ class _LearningPageState extends State<LearningPage>
         _lastSavedDraft = draft;
       }
       if (!mounted) return true;
-      setState(() {
-        _draftAttemptId = attempt.id;
-        _markDraftSynced();
-      });
+      setState(_markDraftSynced);
       if (notify) showToast(context, '作答已保存');
       return true;
     } catch (error, stack) {
@@ -831,6 +835,7 @@ class _LearningPageState extends State<LearningPage>
     if (_busy || _submittedView || _addingDraftImage || _leaving) return;
     final selfRated = selfVerdict != null;
     final requested = _draft;
+    final requestedId = _draftAttemptId;
     if (!selfRated && !requested.hasContent) return;
     _autoSaveTimer?.cancel();
     _draftFocus.unfocus();
@@ -859,7 +864,8 @@ class _LearningPageState extends State<LearningPage>
       final attempt = await service.openAttempt(widget.questionId);
       final revealed = await service.loadQuestion(widget.questionId);
       if (!mounted) return;
-      if (revealed.openAttempt?.id != attempt.id ||
+      if ((requestedId != null && requestedId != attempt.id) ||
+          revealed.openAttempt?.id != attempt.id ||
           AnswerDraft.forEditing(revealed.openAttempt) != requested) {
         setState(() {
           _busy = false;
@@ -1450,12 +1456,18 @@ class _LearningPageState extends State<LearningPage>
     helpThreadId: view.helpThreadId,
     onOpenHelpThread: () => unawaited(_openHelpThread()),
     history: history,
+    otherDrafts: view.otherDrafts,
     showReference: showReference,
     similar: view.similar,
     onOpenDiscussion: () => unawaited(_openDiscussion()),
     onEditTags: () => unawaited(_editTags(view.question)),
     onRemoveTag: (tag) => unawaited(_removeTag(view.question, tag)),
-    suggestedTagProposals: view.tagProposals,
+    // 本地已修改但尚未自动保存时，旧批改的建议也不能套用到新答案。
+    suggestedTagProposals: !_submittedView && _hasPendingDraft
+        ? view.tagProposals
+              .where((proposal) => proposal.proposalId != _draftAttemptId)
+              .toList(growable: false)
+        : view.tagProposals,
     onAcceptSuggestedTags: (proposal) =>
         unawaited(_acceptSuggestedTags(proposal)),
     onDismissSuggestedTags: (proposal) =>
@@ -1550,11 +1562,53 @@ class _LearningPageState extends State<LearningPage>
     );
   }
 
-  /// 打开本题最近一次作答的求助线程；没有线程时入口不出现。
+  /// 同一道题可能有多次求助。只有一条有内容的讨论时直接打开。
   Future<void> _openHelpThread() async {
-    final threadId = _view?.helpThreadId;
-    if (threadId == null || _busy) return;
+    final threads = _view?.helpThreadPreviews;
+    if (threads == null || threads.isEmpty || _busy) return;
     FocusScope.of(context).unfocus();
+    final threadId = threads.length == 1
+        ? threads.single.conversationId
+        : await showZhixinSheet<String>(
+            context: context,
+            title: '求助记录',
+            builder: (sheet) => ZhixinSheetList(
+              children: [
+                GroupCard(
+                  children: [
+                    for (final message in threads)
+                      ZhixinSheetOption(
+                        key: ValueKey(
+                          'learning-help-${message.conversationId}',
+                        ),
+                        title: [
+                          message.helpKind?.label ?? '讨论',
+                          if (message.createdAt case final time?)
+                            shortTime(time),
+                        ].join(' · '),
+                        subtitle: message.content.trim().isEmpty
+                            ? '图片'
+                            : truncateCodePoints(
+                                message.content.trim().replaceAll(
+                                  RegExp(r'\s+'),
+                                  ' ',
+                                ),
+                                72,
+                              ),
+                        onPress: () =>
+                            Navigator.of(sheet).pop(message.conversationId),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+    if (!mounted || threadId == null) return;
+    if (_view?.helpThreadPreviews.any((m) => m.conversationId == threadId) !=
+        true) {
+      showToast(context, '这条求助记录已删除');
+      return;
+    }
     await openDiscussion(context, threadId, planItemId: widget.planItemId);
   }
 

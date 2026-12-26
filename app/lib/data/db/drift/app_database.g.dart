@@ -7824,9 +7824,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<MessageRow> messagesForQuestionHelpThreads(String questionId) {
     return customSelect(
-      'SELECT m.* FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id JOIN attempt AS a ON a.id = c.attempt_id WHERE a.question_id = ?1 AND m.deleted_at IS NULL ORDER BY m.created_at ASC, m.id ASC',
+      'SELECT m.* FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id JOIN attempt AS a ON a.id = c.attempt_id JOIN question AS q ON q.id = a.question_id WHERE a.question_id = ?1 AND q.deleted_at IS NULL AND a.deleted_at IS NULL AND c.deleted_at IS NULL AND m.deleted_at IS NULL ORDER BY m.created_at ASC, m.id ASC',
       variables: [Variable<String>(questionId)],
-      readsFrom: {this.messages, this.conversations, this.attempts},
+      readsFrom: {
+        this.messages,
+        this.conversations,
+        this.attempts,
+        this.questions,
+      },
     ).asyncMap(this.messages.mapFromRow);
   }
 
@@ -7834,9 +7839,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String attemptIds,
   ) {
     return customSelect(
-      'SELECT c.attempt_id AS attempt_id, m.id, m.help_kind, m.created_at FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE c.attempt_id IN (SELECT value FROM json_each(?1)) AND m.deleted_at IS NULL AND m.help_kind IS NOT NULL ORDER BY m.created_at ASC, m.id ASC',
+      'SELECT c.attempt_id AS attempt_id, m.id, m.help_kind, m.created_at FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id JOIN attempt AS a ON a.id = c.attempt_id JOIN question AS q ON q.id = a.question_id WHERE c.attempt_id IN (SELECT value FROM json_each(?1)) AND q.deleted_at IS NULL AND a.deleted_at IS NULL AND c.deleted_at IS NULL AND m.deleted_at IS NULL AND m.help_kind IS NOT NULL ORDER BY m.created_at ASC, m.id ASC',
       variables: [Variable<String>(attemptIds)],
-      readsFrom: {this.conversations, this.messages},
+      readsFrom: {
+        this.conversations,
+        this.messages,
+        this.attempts,
+        this.questions,
+      },
     ).map(
       (QueryRow row) => HelpMessagesForAttemptsResult(
         attemptId: row.readNullable<String>('attempt_id'),
@@ -8715,14 +8725,6 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.conversations.mapFromRow);
   }
 
-  Selectable<String> firstHelpThreadId(String ids) {
-    return customSelect(
-      'SELECT c.id FROM json_each(?1) AS attempts_in_order JOIN conversation AS c ON c.attempt_id = attempts_in_order.value WHERE c.deleted_at IS NULL ORDER BY attempts_in_order."key", c.created_at, c.id LIMIT 1',
-      variables: [Variable<String>(ids)],
-      readsFrom: {this.conversations},
-    ).map((QueryRow row) => row.read<String>('id'));
-  }
-
   Future<int> insertConversationRecord(
     String id,
     String? attemptId,
@@ -9479,17 +9481,17 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<AttemptRow> attemptById(String id) {
     return customSelect(
-      'SELECT * FROM attempt WHERE id = ?1 AND deleted_at IS NULL LIMIT 1',
+      'SELECT * FROM attempt WHERE id = ?1 AND deleted_at IS NULL AND EXISTS (SELECT 1 AS _c0 FROM question AS q WHERE q.id = attempt.question_id AND q.deleted_at IS NULL) LIMIT 1',
       variables: [Variable<String>(id)],
-      readsFrom: {this.attempts},
+      readsFrom: {this.attempts, this.questions},
     ).asyncMap(this.attempts.mapFromRow);
   }
 
   Selectable<AttemptRow> attemptsForQuestion(String questionId) {
     return customSelect(
-      'SELECT * FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL ORDER BY COALESCE(submitted_at, created_at) DESC, id DESC',
+      'SELECT * FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL AND EXISTS (SELECT 1 AS _c0 FROM question AS q WHERE q.id = ?1 AND q.deleted_at IS NULL) ORDER BY COALESCE(submitted_at, updated_at) DESC, id DESC',
       variables: [Variable<String>(questionId)],
-      readsFrom: {this.attempts},
+      readsFrom: {this.attempts, this.questions},
     ).asyncMap(this.attempts.mapFromRow);
   }
 
@@ -9514,9 +9516,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<AttemptRow> openAttemptForQuestion(String questionId) {
     return customSelect(
-      'SELECT * FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL AND submitted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 1',
+      'SELECT * FROM attempt WHERE question_id = ?1 AND deleted_at IS NULL AND submitted_at IS NULL AND EXISTS (SELECT 1 AS _c0 FROM question AS q WHERE q.id = ?1 AND q.deleted_at IS NULL) ORDER BY updated_at DESC, id DESC LIMIT 1',
       variables: [Variable<String>(questionId)],
-      readsFrom: {this.attempts},
+      readsFrom: {this.attempts, this.questions},
     ).asyncMap(this.attempts.mapFromRow);
   }
 
@@ -9540,9 +9542,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<AttemptRow> openAttemptsForQuestions(String questionIds) {
     return customSelect(
-      'SELECT * FROM attempt AS a WHERE a.deleted_at IS NULL AND a.submitted_at IS NULL AND a.question_id IN (SELECT value FROM json_each(?1)) AND a.id = (SELECT b.id FROM attempt AS b WHERE b.question_id = a.question_id AND b.deleted_at IS NULL AND b.submitted_at IS NULL ORDER BY b.updated_at DESC, b.id DESC LIMIT 1)',
+      'SELECT * FROM attempt AS a WHERE a.deleted_at IS NULL AND a.submitted_at IS NULL AND EXISTS (SELECT 1 AS _c0 FROM question AS q WHERE q.id = a.question_id AND q.deleted_at IS NULL) AND a.question_id IN (SELECT value FROM json_each(?1)) AND a.id = (SELECT b.id FROM attempt AS b WHERE b.question_id = a.question_id AND b.deleted_at IS NULL AND b.submitted_at IS NULL ORDER BY b.updated_at DESC, b.id DESC LIMIT 1)',
       variables: [Variable<String>(questionIds)],
-      readsFrom: {this.attempts},
+      readsFrom: {this.attempts, this.questions},
     ).asyncMap(this.attempts.mapFromRow);
   }
 
@@ -9555,7 +9557,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String stamp,
   ) {
     return customInsert(
-      'INSERT INTO attempt (id, question_id, answer_text, image_hashes_json, approach, is_correct, used_hint, feedback, grading_json, submitted_at, created_at, updated_at, deleted_at) SELECT ?1, ?2, ?3, ?4, ?5, NULL, 0, \'\', NULL, NULL, ?6, ?6, NULL WHERE NOT EXISTS (SELECT 1 FROM attempt WHERE question_id = ?2 AND deleted_at IS NULL AND submitted_at IS NULL)',
+      'INSERT INTO attempt (id, question_id, answer_text, image_hashes_json, approach, is_correct, used_hint, feedback, grading_json, submitted_at, created_at, updated_at, deleted_at) SELECT ?1, ?2, ?3, ?4, ?5, NULL, 0, \'\', NULL, NULL, ?6, ?6, NULL WHERE EXISTS (SELECT 1 FROM question AS q WHERE q.id = ?2 AND q.deleted_at IS NULL) AND NOT EXISTS (SELECT 1 FROM attempt WHERE question_id = ?2 AND deleted_at IS NULL AND submitted_at IS NULL)',
       variables: [
         Variable<String>(id),
         Variable<String>(questionId),
@@ -9572,15 +9574,19 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String answerText,
     String imageHashesJson,
     String approach,
+    String? gradingJson,
+    String feedback,
     String stamp,
     String attemptId,
   ) {
     return customUpdate(
-      'UPDATE attempt SET answer_text = ?1, image_hashes_json = ?2, approach = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL AND submitted_at IS NULL',
+      'UPDATE attempt SET answer_text = ?1, image_hashes_json = ?2, approach = ?3, grading_json = ?4, feedback = ?5, updated_at = ?6 WHERE id = ?7 AND deleted_at IS NULL AND submitted_at IS NULL',
       variables: [
         Variable<String>(answerText),
         Variable<String>(imageHashesJson),
         Variable<String>(approach),
+        Variable<String>(gradingJson),
+        Variable<String>(feedback),
         Variable<String>(stamp),
         Variable<String>(attemptId),
       ],
@@ -9621,16 +9627,20 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String answerText,
     String imageHashesJson,
     String approach,
+    String? gradingJson,
+    String feedback,
     bool? isCorrect,
     String? stamp,
     String attemptId,
   ) {
     return customUpdate(
-      'UPDATE attempt SET answer_text = ?1, image_hashes_json = ?2, approach = ?3, is_correct = ?4, submitted_at = ?5, updated_at = ?5 WHERE id = ?6 AND deleted_at IS NULL',
+      'UPDATE attempt SET answer_text = ?1, image_hashes_json = ?2, approach = ?3, grading_json = ?4, feedback = ?5, is_correct = ?6, submitted_at = ?7, updated_at = ?7 WHERE id = ?8 AND deleted_at IS NULL AND submitted_at IS NULL',
       variables: [
         Variable<String>(answerText),
         Variable<String>(imageHashesJson),
         Variable<String>(approach),
+        Variable<String>(gradingJson),
+        Variable<String>(feedback),
         Variable<bool>(isCorrect),
         Variable<String>(stamp),
         Variable<String>(attemptId),

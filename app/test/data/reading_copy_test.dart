@@ -99,7 +99,16 @@ void main() {
       'conversation_id': 'talk',
       'role': 'assistant',
       'content': '如果两个事件的概率都大于零，互斥时就不可能独立。',
-      'structured_json': '{"internal":"隐藏的提案字段"}',
+      'structured_json': jsonEncode({
+        'internal': '隐藏的提案字段',
+        'citations': [
+          {
+            'ref': 'material_page/page',
+            'quote': '不会改变另一个事件发生的概率',
+            'verified': true,
+          },
+        ],
+      }),
     });
     await add('question', 'q', {
       'stem': '# 题名：定义的适用条件\n\n怎样判断两个事件是否独立？',
@@ -168,6 +177,7 @@ void main() {
       '原讲义.md',
       '互斥与独立',
       '你 <time>',
+      '概率论讲义 · 第 1 页',
       '搭子 <time>',
       '没有交集',
       '互斥时就',
@@ -225,6 +235,53 @@ void main() {
       }
     }
   });
+  test('回答引文按导出时的原页核对，只链接仍存在的来源', () async {
+    await add('material', 'current', {
+      'title': '讲义 <新版>',
+      'source_kind': 'pdf',
+    });
+    await add('material', 'gone', {
+      'title': '已删除的讲义',
+      'source_kind': 'pdf',
+      'deleted_at': now,
+    });
+    for (final id in ['current', 'gone']) {
+      await add('material_page', 'page-$id', {
+        'material_id': id,
+        'page_no': 5,
+        'content': '修订后的原文',
+      });
+    }
+    await add('conversation', 'c', {'title': '查阅依据'});
+    await add('message', 'reply', {
+      'conversation_id': 'c',
+      'role': 'assistant',
+      'content': '按当时的条件成立',
+      'structured_json': jsonEncode({
+        'citations': [
+          for (final id in ['current', 'current', 'gone', 'missing'])
+            {
+              'ref': 'material_page/page-$id',
+              'quote': '不再出现的原文',
+              'verified': true,
+              'material_title': '旧标题',
+              'page_no': 3,
+            },
+          {'ref': 'message/reply', 'quote': '不应伪装成材料', 'verified': true},
+        ],
+      }),
+    });
+    expect(await service().exportReadingCopyTo(copy.path), 0);
+    final page = html(await archive());
+    const label = '讲义 &lt;新版&gt; · 第 5 页 · 待核实';
+    expect(label.allMatches(page), hasLength(1));
+    expect(page, isNot(contains('已删除的讲义')));
+    expect(page, isNot(contains('不再出现的原文')));
+    expect(page, isNot(contains('旧标题')));
+    expect(page, isNot(contains('不应伪装成材料')));
+    expect(page, isNot(contains('第 3 页')));
+  });
+
   test('重试后的完整回答和未完成的原文分开标注，其他结构化字段不外带', () async {
     await add('conversation', 'talk', {'title': '讨论'});
     final messages = [
