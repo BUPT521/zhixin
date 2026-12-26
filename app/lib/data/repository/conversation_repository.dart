@@ -132,16 +132,7 @@ class ConversationRepository {
     ];
   }
 
-  /// 沿调用方给出的作答顺序，返回首个仍可访问的求助线程编号。
-  Future<String?> firstHelpThreadId(Iterable<String> attemptIds) async {
-    final ids = attemptIds.toList(growable: false);
-    if (ids.isEmpty) return null;
-    return _db.selectGenerated(
-      (db) => db.firstHelpThreadId(jsonEncode(ids)).getSingleOrNull(),
-    );
-  }
-
-  /// 某次作答的专属求助线程；还没有时为 `null`。
+  /// 某次作答最早一条未删除的求助线程；还没有时为 `null`。
   Future<ConversationRecord?> byAttempt(
     String attemptId, {
     WriteTransaction? transaction,
@@ -521,10 +512,8 @@ class ConversationRepository {
     ];
   }
 
-  /// 几次作答各自收到的帮助消息档位，按作答编号分组、按时间先后排列。
-  ///
-  /// 回答里判断“后来有没有独立做对”时要看那次求助是提示、讲解还是批改；
-  /// 这里只读档位，既不读正文，也不用按作答逐条查线程。
+  /// 按作答编号分组读取应用内提示、讲解和批改记录，只取类型与时间。
+  /// 没有提示或讲解记录时，不能据此认定用户独立完成了这次作答。
   Future<Map<String, List<MessageHelpKind>>> helpKindsForAttempts(
     Iterable<String> attemptIds,
   ) async {

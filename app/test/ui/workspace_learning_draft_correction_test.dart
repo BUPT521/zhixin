@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/learning_service.dart';
+import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/answer_draft.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -263,6 +264,47 @@ void main() {
     final view = (await tester.runAsync(() => service.loadQuestion(id)))!;
     expect(view.openAttempt!.answerText, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('平板缩窄时出现同文的另一份草稿，未保存的修改继续写入原作答', (tester) async {
+    await openApp(tester, size: const Size(1180, 820));
+    final learning = scope!.chat.learning;
+    final (id, original) = (await tester.runAsync(() async {
+      final id = await learning.capture(stem: '计算首项');
+      final draft = await learning.openAttempt(id);
+      await learning.saveDraft(attemptId: draft.id, draftText: '首项是 1');
+      await scope!.testing.db.execute(
+        'UPDATE attempt SET created_at = ?, updated_at = ? WHERE id = ?',
+        ['2024-01-01T00:00:00.000Z', '2024-01-01T00:00:00.000Z', draft.id],
+      );
+      return (id, draft.id);
+    }))!;
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+    await tester.tap(find.text(recordsTabQuestions).first);
+    await settle(tester);
+    await tester.tap(find.byKey(ValueKey('question-row-$id')));
+    await waitFor(tester, find.byKey(const ValueKey('learning-answer-draft')));
+    await tester.enterText(draftField(), '首项是 1，公差是 2');
+    await tester.runAsync(
+      () => insertRow(scope!.testing.db, 'attempt', {
+        'id': 'parallel-draft',
+        'question_id': id,
+        'answer_text': '首项是 1',
+        'created_at': '2024-01-02T00:00:00.000Z',
+        'updated_at': '2024-01-02T00:00:00.000Z',
+      }),
+    );
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    await waitFor(tester, find.byKey(const ValueKey('learning-answer-draft')));
+    await tester.pump(const Duration(milliseconds: 700));
+    await settle(tester);
+    final view = (await tester.runAsync(() => learning.loadQuestion(id)))!;
+    expect(view.openAttempt!.id, original);
+    expect(view.openAttempt!.answerText, '首项是 1，公差是 2');
+    expect(view.otherDrafts.single.answerText, '首项是 1');
+    expect(find.text('核对两份作答'), findsNothing);
   });
 
   for (final keepLocal in [true, false]) {

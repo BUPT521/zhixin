@@ -89,19 +89,11 @@ WHERE c.deleted_at IS NULL
 ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
 LIMIT COALESCE(:limit, -1);
 
--- 某次作答的专属求助线程（conversation.attempt_id 唯一）；自由讨论返回空。
+-- 同一作答可有多条求助线程，继续求助时沿用最早的一条。
 conversationForAttempt:
 SELECT * FROM conversation
 WHERE attempt_id = :attemptId AND deleted_at IS NULL
 ORDER BY created_at, id
-LIMIT 1;
-
-firstHelpThreadId:
-SELECT c.id
-FROM json_each(:ids) AS attempts_in_order
-JOIN conversation c ON c.attempt_id = attempts_in_order.value
-WHERE c.deleted_at IS NULL
-ORDER BY attempts_in_order.key, c.created_at, c.id
 LIMIT 1;
 
 insertConversationRecord:

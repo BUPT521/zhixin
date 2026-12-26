@@ -146,6 +146,7 @@ class QuizQuestionCard extends StatelessWidget {
     this.helpThreadId,
     this.onOpenHelpThread,
     this.history = const [],
+    this.otherDrafts = const [],
     this.showReference = false,
     this.showOrigin = true,
     this.similar = const [],
@@ -170,6 +171,7 @@ class QuizQuestionCard extends StatelessWidget {
   final String? helpThreadId;
   final VoidCallback? onOpenHelpThread;
   final List<Attempt> history;
+  final List<Attempt> otherDrafts;
   final bool showReference;
   final bool showOrigin;
   final List<SimilarQuestion> similar;
@@ -416,6 +418,18 @@ class QuizQuestionCard extends StatelessWidget {
             ),
           ],
           if (history.isNotEmpty) _AttemptHistory(history: history),
+          if (otherDrafts.isNotEmpty)
+            QuizFold(
+              title: '其他草稿',
+              trailing: '${otherDrafts.length} 份',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final draft in otherDrafts)
+                    _HistoryAttemptRow(attempt: draft),
+                ],
+              ),
+            ),
           if (similar.isNotEmpty) ...[
             const SizedBox(height: 4),
             QuizFold(
@@ -1715,7 +1729,7 @@ class _HistoryAttemptRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final at = attempt.submittedAt ?? attempt.createdAt;
+    final at = attempt.submittedAt ?? attempt.updatedAt ?? attempt.createdAt;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
@@ -1734,7 +1748,7 @@ class _HistoryAttemptRow extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  attemptSummary(attempt),
+                  attempt.isOpen ? '未提交' : attemptSummary(attempt),
                   style: theme.text.bodyMedium,
                 ),
               ),
