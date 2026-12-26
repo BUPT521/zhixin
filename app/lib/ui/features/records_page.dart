@@ -1004,13 +1004,20 @@ class _RecordsPageState extends State<RecordsPage>
   void _handOffToFullPage() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _wide) return;
+      final handoff = _pane.questionHandoff;
       final detail = _pane.take();
       if (detail == null) return;
       unawaited(switch (detail.kind) {
-        LibraryDetailKind.question =>
-          detail.freshAttempt
-              ? _openFullFreshAttempt(detail.id)
-              : widget.onOpenLearning(detail.id),
+        // 只有右栏尚未来得及执行的重做才转交给整页。重复执行会清空刚写的答案。
+        LibraryDetailKind.question
+            when detail.freshAttempt && handoff?.freshStarted != true =>
+          _openFullFreshAttempt(detail.id),
+        LibraryDetailKind.question when handoff != null => openLearning(
+          context,
+          detail.id,
+          paneHandoff: handoff,
+        ),
+        LibraryDetailKind.question => widget.onOpenLearning(detail.id),
         LibraryDetailKind.material => openMaterial(context, detail.id),
         LibraryDetailKind.discussion => widget.onOpenDiscussion(detail.id),
       });

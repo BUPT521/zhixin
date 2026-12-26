@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart' show XFile;
@@ -62,6 +63,24 @@ void main() {
   Finder draftField() => find
       .descendant(of: find.byType(LearningPage), matching: editableFields())
       .first;
+
+  void expectVisibleCaret(WidgetTester tester) {
+    final field = tester.state<EditableTextState>(draftField());
+    final render = field.renderEditable;
+    final caret = render.getLocalRectForCaret(
+      field.widget.controller.selection.extent,
+    );
+    final header = find.byKey(const ValueKey('zhixin-header-back'));
+    final list = find.byKey(const ValueKey('learning-scroll'));
+    expect(
+      render.localToGlobal(caret.topLeft).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(header).dy),
+    );
+    expect(
+      render.localToGlobal(caret.bottomRight).dy,
+      lessThanOrEqualTo(tester.getBottomRight(list).dy),
+    );
+  }
 
   /// 进入订正与确认落库都要先读模型配置、再写库；逐帧给真实异步留时间。
   Future<void> waitFor(WidgetTester tester, Finder finder) async {
@@ -145,8 +164,12 @@ void main() {
     expect(attempts.single.submitted, isFalse);
     expect(attempts.single.answerText, isEmpty);
 
+    await tester.enterText(draftField(), '  ');
+    await tester.pump();
+    expect(find.text('请先写下答案或添加作答照片。'), findsOneWidget);
     await tester.enterText(draftField(), '先换元再代回原式');
     await tester.pump();
+    expect(find.text('请先写下答案或添加作答照片。'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
     await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
     await settle(tester);
@@ -167,6 +190,118 @@ void main() {
       findsNothing,
     );
     expect(find.text('参考解法'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏大字号下讲解按钮可辨认，空答时提示可见并可直接写答案', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(tester, size: const Size(320, 640));
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '计算定积分 ∫0^1 x dx'),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+
+    final explain = find.descendant(
+      of: find.byKey(const ValueKey('learning-explain-button')),
+      matching: find.textContaining('讲解'),
+    );
+    expect(
+      tester.renderObject<RenderParagraph>(explain).didExceedMaxLines,
+      isFalse,
+    );
+    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await settle(tester);
+    final prompt = find.text('请先写下答案或添加作答照片。');
+    expect(prompt.hitTestable(), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(draftField()).focusNode.hasFocus,
+      isTrue,
+    );
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 285);
+    addTearDown(tester.view.resetViewInsets);
+    await settle(tester);
+    expect(prompt.hitTestable(), findsOneWidget);
+    expect(tester.getBottomRight(prompt).dy, lessThan(640 - 285));
+    expectVisibleCaret(tester);
+    tester.testTextInput.enterText('0.5');
+    await tester.pump();
+    expect(prompt, findsNothing);
+    await tester.pump(const Duration(milliseconds: 700));
+    await settle(tester);
+    expect(find.text('已自动保存'), findsOneWidget);
+    expect(prompt, findsNothing);
+    expectVisibleCaret(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('横屏大字号下长题干空答可直接输入，键盘弹出时光标、说明和提交仍可见', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(tester, size: const Size(710, 350));
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(
+        stem: List.filled(8, '写出计算定积分的完整过程。').join('\n'),
+      ),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+    final submit = find.byKey(const ValueKey('learning-submit-button'));
+    await tester.tap(submit);
+    await settle(tester);
+    expectVisibleCaret(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 150);
+    addTearDown(tester.view.resetViewInsets);
+    await settle(tester);
+    final prompt = find.text('请先写下答案或添加作答照片。');
+    expect(prompt.hitTestable(), findsOneWidget);
+    expectVisibleCaret(tester);
+    tester.testTextInput.enterText('0.5');
+    await settle(tester);
+    expect(prompt, findsNothing);
+    expectVisibleCaret(tester);
+    expect(submit.hitTestable(), findsOneWidget);
+    expect(tester.getBottomRight(submit).dy, lessThanOrEqualTo(350 - 150));
+    tester.view.resetViewInsets();
+    await settle(tester);
+    expect(tester.widget<EditableText>(draftField()).controller.text, '0.5');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('只补充思路仍提示空答，选图取消后保留提示，加图成功才清除', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '用照片作答'),
+    ))!;
+    final photo = File('${directory.path}/answer.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
+    var picks = 0;
+    await pushLearning(
+      tester,
+      LearningPage(
+        questionId: questionId,
+        answerImagePicker: (_, _) async =>
+            picks++ == 0 ? null : XFile(photo.path),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('learning-notes-toggle')));
+    await tester.pump();
+    await tester.enterText(editableFields().last, '先画图');
+    await tester.pump();
+    final prompt = find.text('请先写下答案或添加作答照片。');
+    expect(prompt, findsOneWidget);
+    final gallery = find.byKey(const ValueKey('learning-draft-gallery'));
+    await tester.tap(gallery);
+    await settle(tester);
+    expect(prompt, findsOneWidget);
+    await tester.tap(gallery);
+    final image = find.byKey(const ValueKey('learning-draft-image-0'));
+    await waitFor(tester, image);
+    expect(image, findsOneWidget);
+    expect(prompt, findsNothing);
+    await settle(tester);
     expect(tester.takeException(), isNull);
   });
 

@@ -381,6 +381,83 @@ void main() {
     expect(find.text(tabLearning), findsWidgets);
   });
 
+  for (final redo in [false, true]) {
+    for (final saved in [false, true]) {
+      final entry = redo ? '重做' : '普通作答';
+      final timing = saved ? '自动保存后' : '自动保存前';
+      testWidgets('右栏$entry在$timing缩窄，整页保留原作答和思路', (tester) async {
+        await openApp(tester, size: tablet);
+        const stem = '计算定积分 ∫0^1 x dx';
+        final id = (await tester.runAsync(() async {
+          final service = scope!.chat.learning;
+          final id = await service.capture(stem: stem);
+          final attempt = await service.openAttempt(id);
+          await service.submit(
+            attemptId: attempt.id,
+            answerText: '0',
+            isCorrect: false,
+          );
+          return id;
+        }))!;
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+        await settle(tester);
+        await tester.tap(libraryTab(recordsTabQuestions));
+        await settle(tester);
+        final row = find.text(stem).first;
+        if (redo) {
+          await tester.longPress(row);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('重做'));
+        } else {
+          await tester.tap(row);
+        }
+        Finder field(String key) => find.descendant(
+          of: find.byKey(ValueKey(key)),
+          matching: editableFields(),
+        );
+        final answer = field('learning-answer-draft');
+        final notes = field('learning-solution-draft');
+        await pumpUntil(tester, inPane(answer));
+        await settle(tester);
+        await tester.tap(find.byKey(const ValueKey('learning-notes-toggle')));
+        await tester.pump();
+        const draft = '先求原函数，结果等于 1/2';
+        const approach = '代入上下限';
+        await tester.enterText(answer, draft);
+        await tester.enterText(notes, approach);
+        await tester.pump();
+        if (saved) {
+          await pumpUntil(tester, find.text('已自动保存'));
+        } else {
+          expect(find.text('保存中…'), findsOneWidget);
+        }
+        final before = (await tester.runAsync(
+          () => scope!.testing.attempts.forQuestion(id),
+        ))!.where((attempt) => attempt.isOpen).firstOrNull;
+        if (saved) expect(before?.answerText, draft);
+        if (redo) expect(before, isNotNull);
+
+        await resize(tester, phone);
+        await pumpUntil(tester, answer);
+        expect(find.byType(LibraryDetailPane), findsNothing);
+        expect(tester.widget<EditableText>(answer).controller.text, draft);
+        expect(tester.widget<EditableText>(notes).controller.text, approach);
+        await pumpUntil(tester, find.text('已自动保存'));
+        await settle(tester);
+        final attempts = (await tester.runAsync(
+          () => scope!.testing.attempts.forQuestion(id),
+        ))!;
+        expect(attempts.where((a) => a.submitted).single.answerText, '0');
+        final open = attempts.where((a) => a.isOpen).single;
+        if (before != null) expect(open.id, before.id);
+        expect(open.answerText, draft);
+        expect(open.approach, approach);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   testWidgets('材料与讨论也在右栏打开，换一项时右栏跟着换', (tester) async {
     await openApp(tester, size: tablet);
     await tester.runAsync(() async {

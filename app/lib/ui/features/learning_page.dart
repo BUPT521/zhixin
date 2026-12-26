@@ -54,6 +54,15 @@ const double learningWideBreakpoint = 740;
 /// 题目页两栏时正文与标题栏的最大宽度：每栏仍接近单栏的阅读宽度。
 const double learningMaxWidth = 1120;
 
+/// 右栏缩成整页时，已保存的内容仍从原作答读取。尚未保存的修改（包括清空）
+/// 和思路栏的展开状态随页面交接，已发起的重做不能再执行一次。
+typedef QuestionPaneHandoff = ({
+  AnswerDraft? pendingDraft,
+  bool showNotes,
+  bool freshStarted,
+  Future<void>? writing,
+});
+
 /// 学习中：读题、写草稿、按提示推进，提交后在同一页切换为订正视图。
 ///
 /// 题目页只剩读题、草稿、简要提示、完整讲解、提交与批改判定：题卡常显参考解法
@@ -67,6 +76,8 @@ class LearningPage extends StatefulWidget {
     this.planItemId,
     this.fromDiscussion = false,
     this.answerImagePicker,
+    this.onPaneHandoff,
+    this.paneHandoff,
   });
 
   final String questionId;
@@ -74,6 +85,9 @@ class LearningPage extends StatefulWidget {
 
   /// 从学习库“重做”进入时先清掉旧草稿，开始一次新作答。
   final bool startFreshAttempt;
+
+  final ValueChanged<QuestionPaneHandoff>? onPaneHandoff;
+  final QuestionPaneHandoff? paneHandoff;
 
   /// 从讨论页的题目卡整页进入；返回与“来自讨论”都直接退回原讨论，不另开一页。
   final bool fromDiscussion;
@@ -109,7 +123,7 @@ class _LearningPageState extends State<LearningPage>
   VoidCallback? _failureRetry;
   String? _failureRetryLabel;
 
-  /// 页面引导，例如提交前提示先写答案；只说明怎么做，不表示失败。
+  /// 空答提交时提示补写答案或添加作答照片，与自动保存失败分开显示。
   String? _hint;
 
   /// 一次求助的流式正文；只重建帮助卡，不带着整页一起重建。
@@ -153,7 +167,9 @@ class _LearningPageState extends State<LearningPage>
   String? _lastHelpNotice;
 
   /// 从学习库“重做”进入时，第一次读取之后先清掉旧草稿。
-  bool _freshAttemptStarted = false;
+  bool _freshAttemptScheduled = false;
+  Future<void>? _startingFreshAnswer;
+  AnswerDraft? _pendingPaneDraft;
 
   /// 来源讨论的标题；在题卡上显示“来自讨论：…”。
   String? _originConversationId;
@@ -174,6 +190,8 @@ class _LearningPageState extends State<LearningPage>
   @override
   void initState() {
     super.initState();
+    _pendingPaneDraft = widget.paneHandoff?.pendingDraft;
+    _showNotes = widget.paneHandoff?.showNotes ?? false;
     WidgetsBinding.instance.addObserver(this);
     _answerDraft.addListener(_onDraftChanged);
     _solutionDraft.addListener(_onDraftChanged);
@@ -182,6 +200,12 @@ class _LearningPageState extends State<LearningPage>
 
   @override
   void dispose() {
+    widget.onPaneHandoff?.call((
+      pendingDraft: !_submittedView && _hasPendingDraft ? _draft : null,
+      showNotes: _showNotes,
+      freshStarted: _startingFreshAnswer != null,
+      writing: _savingDraft ?? _startingFreshAnswer,
+    ));
     WidgetsBinding.instance.removeObserver(this);
     _autoSaveTimer?.cancel();
     _helpStream.dispose();
@@ -219,12 +243,21 @@ class _LearningPageState extends State<LearningPage>
   Stream<QuestionView> _createQuestionStream() =>
       AppScope.of(context).chat.learning.watchQuestion(widget.questionId);
 
+  // 右栏可能正在创建作答或写入上一个快照，等这次写入结束后再读取整页的初值。
+  Stream<QuestionView> _afterPaneWrite(Future<void> writing) async* {
+    await writing;
+    if (mounted) yield* _createQuestionStream();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    _stream = _createQuestionStream();
+    final writing = widget.paneHandoff?.writing;
+    _stream = writing == null
+        ? _createQuestionStream()
+        : _afterPaneWrite(writing);
     _readConfigured();
   }
 
@@ -246,15 +279,21 @@ class _LearningPageState extends State<LearningPage>
     final open = view.openAttempt;
     if (!_submittedView) {
       _applyDraft(open);
+      if (_pendingPaneDraft case final pending?) {
+        _pendingPaneDraft = null;
+        _fillDraft(pending);
+        _onDraftChanged();
+      }
       _recoverLastHelp(view, open);
     }
     _loadOriginTitle(_originDiscussionOf(view));
-    if (widget.startFreshAttempt && !_freshAttemptStarted) {
+    if (widget.startFreshAttempt && !_freshAttemptScheduled) {
       if (open != null || view.hasSubmittedAttempt) {
-        _freshAttemptStarted = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) async {
+        _freshAttemptScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
-          await _startFreshAnswer();
+          _startingFreshAnswer = _startFreshAnswer();
+          unawaited(_startingFreshAnswer);
         });
       }
     }
@@ -301,14 +340,20 @@ class _LearningPageState extends State<LearningPage>
     }
     _autoSaveTimer?.cancel();
     _draftAttemptId = attempt?.id;
-    final draft = AnswerDraft.from(attempt);
+    _lastSavedDraft = AnswerDraft.from(attempt);
+    _fillDraft(_lastSavedDraft);
+    _markDraftSynced();
+  }
+
+  void _fillDraft(AnswerDraft draft) {
     _applyingDraft = true;
     try {
       _answerDraft.text = draft.answer;
       _solutionDraft.text = draft.solution;
       _draftImageHashes = [...draft.images];
-      _lastSavedDraft = draft;
-      _markDraftSynced();
+      if (draft.answer.trim().isNotEmpty || draft.images.isNotEmpty) {
+        _hint = null;
+      }
     } finally {
       _applyingDraft = false;
     }
@@ -415,6 +460,7 @@ class _LearningPageState extends State<LearningPage>
     final dirty = _hasPendingDraft;
     if (mounted) {
       setState(() {
+        if (_answerDraft.text.trim().isNotEmpty) _hint = null;
         if (dirty) {
           _draftSaveState = DraftSaveStatus.saving;
         } else {
@@ -564,6 +610,7 @@ class _LearningPageState extends State<LearningPage>
       }
       setState(() {
         _draftImageHashes = [..._draftImageHashes, ...added];
+        _hint = null;
         _draftSaveState = DraftSaveStatus.saving;
       });
       _autoSaveTimer?.cancel();
@@ -748,12 +795,12 @@ class _LearningPageState extends State<LearningPage>
     if (_busy || _submittedView) return;
     final answer = _answerDraft.text.trim();
     if (answer.isEmpty && _draftImageHashes.isEmpty) {
-      setState(() {
-        _failure = null;
-        _failureIsHelp = false;
-        _failureRetry = null;
-        _failureRetryLabel = null;
-        _hint = '请先写下答案或添加作答照片。';
+      setState(() => _hint = '请先写下答案或添加作答照片。');
+      _draftFocus.requestFocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _hint == null) return;
+        final field = _draftFocus.context;
+        if (field != null) unawaited(Scrollable.ensureVisible(field));
       });
       return;
     }
@@ -1768,18 +1815,6 @@ class _LearningPageState extends State<LearningPage>
           onGallery: () => unawaited(_addDraftImage(ImageSource.gallery)),
         ),
       );
-      if (_hint != null) {
-        work.add(
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: InlineNotice(
-              message: _hint!,
-              tone: NoticeTone.info,
-              margin: EdgeInsets.zero,
-            ),
-          ),
-        );
-      }
       if (_failure != null && !_failureIsHelp) {
         work.add(
           Padding(
@@ -1822,9 +1857,10 @@ class _LearningPageState extends State<LearningPage>
       work.add(_correctionBody(context, view));
       work.add(const SizedBox(height: 24));
     }
-    final bottom = _bottomArea(context, view);
     return LayoutBuilder(
       builder: (context, constraints) {
+        final header = MediaQuery.paddingOf(context).top;
+        final bottom = _bottomArea(context, constraints.maxHeight - header);
         if (constraints.maxWidth >= learningWideBreakpoint) {
           return _wideBody(
             context,
@@ -1840,9 +1876,15 @@ class _LearningPageState extends State<LearningPage>
         }
         final children = editing
             ? [
-                ...card,
-                SizedBox(height: theme.space.section),
-                ...work,
+                // 题干很长时，固定的提交按钮仍须能聚焦屏幕下方的答案框。
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...card,
+                    SizedBox(height: theme.space.section),
+                    ...work,
+                  ],
+                ),
                 SizedBox(height: theme.space.section),
                 ...study,
               ]
@@ -1851,13 +1893,21 @@ class _LearningPageState extends State<LearningPage>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: ListView(
-                key: const ValueKey('learning-scroll'),
-                controller: _scroll,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: theme.space.scrollInsets(context, bottom: 16),
-                children: children,
+              // 编辑时悬浮顶栏不参与滚动视区，系统定位光标时才不会被顶栏遮挡。
+              child: Padding(
+                padding: EdgeInsets.only(top: _draftFocused ? header : 0),
+                child: ListView(
+                  key: const ValueKey('learning-scroll'),
+                  controller: _scroll,
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: theme.space.scrollInsets(
+                    context,
+                    bottom: 16,
+                    includeTop: !_draftFocused,
+                  ),
+                  children: children,
+                ),
               ),
             ),
             Padding(
@@ -2132,10 +2182,18 @@ class _LearningPageState extends State<LearningPage>
   }
 
   /// 底部操作条：草稿聚焦时先显示符号栏；确认后先显示回执条。
-  Widget _bottomArea(BuildContext context, QuestionView view) {
+  Widget _bottomArea(BuildContext context, double availableHeight) {
     final editing = !_submittedView;
     final children = <Widget>[];
-    if (editing && _draftFocused) {
+    final compact = editing && availableHeight < 230;
+    // 空答说明跟随提交按钮，窄屏上也不必滚过草稿和思路才能看到。
+    if (editing && !compact && _hint != null) {
+      children.add(InlineNotice(message: _hint, tone: NoticeTone.info));
+    }
+    if (editing &&
+        _draftFocused &&
+        !compact &&
+        (_hint == null || availableHeight >= 330)) {
       children.add(
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
@@ -2153,7 +2211,7 @@ class _LearningPageState extends State<LearningPage>
     }
     final Widget bar;
     if (editing) {
-      bar = _editActionBar(context);
+      bar = _editActionBar(context, compact: compact);
     } else if (_confirmed) {
       bar = quizButton(
         key: const ValueKey('learning-primary-action'),
@@ -2184,7 +2242,7 @@ class _LearningPageState extends State<LearningPage>
     );
   }
 
-  Widget _editActionBar(BuildContext context) {
+  Widget _editActionBar(BuildContext context, {required bool compact}) {
     final busy = _busy;
     // 简要提示只有一档，再要一次仍是同一档提示；不等同于 L1–L5 的逐级推进。
     final hint = quizButton(
@@ -2194,25 +2252,48 @@ class _LearningPageState extends State<LearningPage>
       onPress: busy ? null : () => unawaited(_onHintButton()),
       expand: true,
     );
-    final explain = quizButton(
-      key: const ValueKey('learning-explain-button'),
-      label: '查看完整讲解',
-      variant: forui.FButtonVariant.secondary,
-      onPress: busy ? null : () => unawaited(_requestFullExplanation()),
-      expand: true,
+    final labelSize = MediaQuery.textScalerOf(context).scale(14);
+    final explain = LayoutBuilder(
+      builder: (context, constraints) {
+        const label = '查看完整讲解';
+        final width = label.length * labelSize + context.zhixin.space.md * 2;
+        return quizButton(
+          key: const ValueKey('learning-explain-button'),
+          label: constraints.maxWidth >= width ? label : '看讲解',
+          variant: forui.FButtonVariant.secondary,
+          onPress: busy ? null : () => unawaited(_requestFullExplanation()),
+          expand: true,
+        );
+      },
     );
+    final inlineHint = compact && _hint != null;
     final submit = quizButton(
       key: const ValueKey('learning-submit-button'),
       label: '提交作答',
       onPress: busy ? null : () => unawaited(_beginCorrection()),
-      expand: true,
+      expand: !inlineHint,
     );
-    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final scale = labelSize / 14;
     // 大字号或窄浮窗下，三键同排会把“查看完整讲解”“提交作答”省略成残词。
     // 以操作条实际可用宽度判断，不足一排放完整标签时把提交键整行放到第二排。
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (scale > 1.1 || constraints.maxWidth < 300) {
+        if (inlineHint) {
+          return Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(_hint!, style: context.zhixin.text.bodySmall),
+                ),
+              ),
+              const SizedBox(width: 8),
+              submit,
+            ],
+          );
+        }
+        if (constraints.maxWidth < 300 * scale) {
+          if (compact) return submit;
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

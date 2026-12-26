@@ -44,6 +44,10 @@ class LibraryPaneController extends ChangeNotifier {
   LibraryDetail? _current;
   LibraryDetail? get current => _current;
 
+  // 缩窄时题目页先卸载，随后列表在同一帧末尾接走草稿。关闭或换题时无需保留。
+  QuestionPaneHandoff? _questionHandoff;
+  QuestionPaneHandoff? get questionHandoff => _questionHandoff;
+
   GlobalKey<NavigatorState>? _navigator;
   Completer<void>? _closing;
   int _showSequence = 0;
@@ -77,6 +81,7 @@ class LibraryPaneController extends ChangeNotifier {
       if (sequence != _showSequence) return;
     }
     _current = next;
+    _questionHandoff = null;
     notifyListeners();
   }
 
@@ -89,6 +94,7 @@ class LibraryPaneController extends ChangeNotifier {
     final detail = _current;
     if (detail == null) return null;
     _current = null;
+    _questionHandoff = null;
     notifyListeners();
     return detail;
   }
@@ -96,6 +102,7 @@ class LibraryPaneController extends ChangeNotifier {
   void _removed(LibraryDetail detail) {
     if (_current != detail) return;
     _current = null;
+    _questionHandoff = null;
     final closing = _closing;
     _closing = null;
     if (closing != null && !closing.isCompleted) closing.complete();
@@ -161,7 +168,7 @@ class _LibraryDetailPaneState extends State<LibraryDetailPane> {
         key: _navigator,
         pages: [
           const _PaneEmptyPage(),
-          if (detail != null) _PaneDetailPage(detail),
+          if (detail != null) _PaneDetailPage(detail, widget.controller),
         ],
         onDidRemovePage: (page) {
           if (page is _PaneDetailPage) widget.controller._removed(page.detail);
@@ -208,9 +215,10 @@ class _PaneEmptyPage extends _PaneFadePage {
 }
 
 class _PaneDetailPage extends _PaneFadePage {
-  _PaneDetailPage(this.detail) : super(key: ValueKey(detail));
+  _PaneDetailPage(this.detail, this.controller) : super(key: ValueKey(detail));
 
   final LibraryDetail detail;
+  final LibraryPaneController controller;
 
   @override
   Widget buildChild(BuildContext context) => ZhixinPaneRoot(
@@ -218,6 +226,11 @@ class _PaneDetailPage extends _PaneFadePage {
       LibraryDetailKind.question => questionDetailPane(
         detail.id,
         freshAttempt: detail.freshAttempt,
+        onPaneHandoff: (handoff) {
+          if (identical(controller.current, detail)) {
+            controller._questionHandoff = handoff;
+          }
+        },
       ),
       LibraryDetailKind.material => materialDetailPane(detail.id),
       LibraryDetailKind.discussion => discussionDetailPane(detail.id),
