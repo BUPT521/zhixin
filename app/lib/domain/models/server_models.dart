@@ -30,6 +30,13 @@ class ServerProblem implements Exception {
       extra = const {},
       retryAfterSeconds = null;
 
+  // 与断网沿用同一重试策略，但超时不代表设备已经离线。
+  const ServerProblem.timeout([this.detail = '请求超时'])
+    : code = 'offline',
+      status = 0,
+      extra = const {'reason': 'timeout'},
+      retryAfterSeconds = null;
+
   /// 请求被调用方主动取消。
   const ServerProblem.cancelled([this.detail = '已取消'])
     : code = 'cancelled',
@@ -54,6 +61,8 @@ class ServerProblem implements Exception {
   bool get isConflict => status == 409;
   bool get isDailyTransferLimit =>
       code == 'rate_limited' && extra['reason'] == 'transfer_daily_limit';
+  bool get isTimeout =>
+      status == 408 || (code == 'offline' && extra['reason'] == 'timeout');
   bool get isCancelled => code == 'cancelled';
 
   /// 云端数据世代已重置（如另一台设备执行了备份恢复 rebaseline）：需要拉取对齐新世代。
@@ -66,6 +75,7 @@ class ServerProblem implements Exception {
 
   /// 给界面看的一句说明；未知错误保持笼统，不把 `detail` 带进界面。
   String get userMessage => switch (code) {
+    _ when isTimeout => '请求超时，请稍后重试',
     'cancelled' => '已取消',
     'offline' => '无法连接服务端，请检查网络与服务地址',
     'unauthorized' => '登录状态已失效，请重新登录',

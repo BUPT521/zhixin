@@ -113,13 +113,32 @@ void main() {
     addTearDown(sync.close);
     await sync.syncNow(confirmBaseline: true);
 
-    transport.offline = true;
+    transport.failure = http.ClientException('Network unreachable');
     await expectLater(sync.syncNow(), throwsA(isA<ServerProblem>()));
     final failed = await sync.status();
     expect(failed.lastError, '无法连接服务端，请检查网络与服务地址');
     expect(failed.lastError, isNot(contains('ServerProblem')));
 
-    transport.offline = false;
+    for (final error in [
+      TimeoutException('waiting'),
+      const ServerProblem(code: 'unavailable', status: 408),
+    ]) {
+      transport.failure = error;
+      await expectLater(
+        sync.syncNow(),
+        throwsA(
+          isA<ServerProblem>().having(
+            (e) => SyncService.isTransientFailure(e),
+            'retry',
+            isTrue,
+          ),
+        ),
+      );
+      final timedOut = await sync.status();
+      expect(timedOut.offline, isFalse);
+      expect(timedOut.lastError, '同步请求超时，本机记录已保留。请稍后重试。');
+    }
+    transport.failure = null;
     await sync.syncNow();
     expect((await sync.status()).lastError, isNull);
   });
@@ -356,15 +375,11 @@ class _SwitchableClient extends http.BaseClient {
   _SwitchableClient(this._inner);
 
   final http.Client _inner;
-  bool offline = false;
+  Object? failure;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (offline) {
-      return Future<http.StreamedResponse>.error(
-        http.ClientException('Network unreachable', request.url),
-      );
-    }
+    if (failure case final error?) return Future.error(error);
     return _inner.send(request);
   }
 

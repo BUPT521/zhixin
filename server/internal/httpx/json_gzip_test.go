@@ -3,9 +3,13 @@ package httpx
 import (
 	"bytes"
 	"compress/gzip"
+	"io"
+	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestDecodeGzipJSON(t *testing.T) {
@@ -50,6 +54,36 @@ func TestDecodeGzipJSON(t *testing.T) {
 			var dst map[string]string
 			if ok := DecodeGzipJSON(w, r, 128, &dst); ok != (tc.status == 200) || w.Code != tc.status {
 				t.Fatalf("ok=%v status=%d %s", ok, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestSyncJSONReadDeadline(t *testing.T) {
+	for _, encoding := range []string{"identity", "gzip"} {
+		t.Run(encoding, func(t *testing.T) {
+			var body bytes.Buffer
+			if encoding == "gzip" {
+				z := gzip.NewWriter(&body)
+				if _, err := z.Write([]byte("{}")); err != nil {
+					t.Fatal(err)
+				}
+				if err := z.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				body.WriteString(`{"rows":[`)
+			}
+			// 普通 JSON 在正文中途超时，gzip 在核对压缩流尾部时超时。
+			r := httptest.NewRequest("POST", "/v2/sync/push", io.MultiReader(&body, iotest.ErrReader(os.ErrDeadlineExceeded)))
+			r.Header.Set("Content-Encoding", encoding)
+			w := httptest.NewRecorder()
+			var dst map[string]any
+			if DecodeGzipJSON(w, r, 1024, &dst) {
+				t.Fatal("accepted a timed-out request")
+			}
+			if p := decodeProblem(t, w); w.Code != http.StatusRequestTimeout || p.Code != CodeUnavailable {
+				t.Fatalf("read timeout: %d %+v", w.Code, p)
 			}
 		})
 	}

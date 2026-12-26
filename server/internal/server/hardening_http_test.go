@@ -165,8 +165,7 @@ func TestReleaseManifestIsCacheable(t *testing.T) {
 	}
 }
 
-// TestSlowRequestBodyIsCutByServer 经完整装配发一个只写了半个请求体的请求：读
-// 空闲期限到期后处理器读到错误并回 400，而不是把连接占住。
+// 完整装配下，半途停滞的 JSON 返回 408，及时送达的错误格式仍返回 400。
 func TestSlowRequestBodyIsCutByServer(t *testing.T) {
 	h := newHarness(t, map[string]string{"ZHIXIN_BODY_IDLE_TIMEOUT": "200ms"})
 	conn, err := net.Dial("tcp", h.srv.Listener.Addr().String())
@@ -186,8 +185,13 @@ func TestSlowRequestBodyIsCutByServer(t *testing.T) {
 		t.Fatalf("读响应：%v", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("慢请求体应当读到错误并回 400，得到 %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("慢请求体应当返回 408，得到 %d", resp.StatusCode)
+	}
+	bad := h.do(http.MethodPost, "/v1/feedback", "", bytes.NewBufferString(`{"content":`), map[string]string{"Content-Type": "application/json"})
+	defer bad.Body.Close()
+	if bad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("格式错误应当返回 400，得到 %d", bad.StatusCode)
 	}
 }
 

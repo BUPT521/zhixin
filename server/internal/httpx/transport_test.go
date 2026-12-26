@@ -137,7 +137,7 @@ func (w *deadlineWriter) Write(b []byte) (int, error) {
 	return w.ResponseRecorder.Write(b)
 }
 func TestTransferWriteDeadline(t *testing.T) {
-	for _, pattern := range []string{"GET /v1/backups/{id}", "GET /v1/blobs/{sha256}", "GET /v2/sync/pull"} {
+	for _, pattern := range []string{"GET /v1/backups/{id}", "GET /v1/blobs/{sha256}", "GET /v2/sync/pull", "POST /v2/sync/push"} {
 		w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
 		rec := &statusRecorder{ResponseWriter: w}
 		rec.SetPattern(pattern)
@@ -148,5 +148,25 @@ func TestTransferWriteDeadline(t *testing.T) {
 		if _, err := rec.Write([]byte("x")); err != io.ErrClosedPipe {
 			t.Fatalf("transfer error: %v", err)
 		}
+	}
+}
+
+type brokenFlushWriter struct{ *httptest.ResponseRecorder }
+
+func (w brokenFlushWriter) FlushError() error { return io.ErrClosedPipe }
+
+func TestSyncStreamFlushFailure(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := Chain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, ": keep-alive\n\n")
+		if err := http.NewResponseController(w).Flush(); err != io.ErrClosedPipe {
+			t.Errorf("lost event stream flush error: %v", err)
+		}
+	}), AccessLog(log), SecurityHeaders, Gzip)
+	for _, encoding := range []string{"identity", "gzip"} {
+		r := httptest.NewRequest(http.MethodGet, "/v2/sync/events", nil)
+		r.Header.Set("Accept-Encoding", encoding)
+		h.ServeHTTP(brokenFlushWriter{httptest.NewRecorder()}, r)
 	}
 }

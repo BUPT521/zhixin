@@ -42,6 +42,10 @@ class RequestCancelToken {
 
   Future<void> get whenCancelled => _completer.future;
 
+  Future<void> _abortWith(RequestCancelToken? parent) => parent == null
+      ? whenCancelled
+      : Future.any([whenCancelled, parent.whenCancelled]);
+
   void cancel() {
     if (!_completer.isCompleted) _completer.complete();
   }
@@ -448,6 +452,7 @@ class ServerClient {
     required ServerSyncState expected,
     required List<Uint8List> encodedRows,
     String deviceId = '',
+    RequestCancelToken? cancelToken,
   }) async {
     final prefix = utf8.encode(
       '{"expected_generation":${expected.generation},"expected_head":${expected.head},"rows":[',
@@ -463,6 +468,7 @@ class ServerClient {
         'POST',
         '/v2/sync/rebaseline',
         accessToken: token,
+        cancelToken: cancelToken,
         headers: {
           ..._syncHeaders(deviceId),
           'Content-Type': 'application/json',
@@ -579,7 +585,7 @@ class ServerClient {
           'X-Device-Name': Uri.encodeComponent(deviceName),
       },
     );
-    final bytes = await response.stream.toBytes();
+    final bytes = await _readReply(response, cancelToken);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _problemFrom(response.statusCode, response.headers, bytes);
     }
@@ -630,8 +636,11 @@ class ServerClient {
       if (cancelToken?.isCancelled == true) {
         throw const ServerProblem.cancelled();
       }
-      final request = _buildRequest('GET', uri, cancelToken: cancelToken)
-        ..followRedirects = false;
+      final (request, abort) = _buildRequest(
+        'GET',
+        uri,
+        cancelToken: cancelToken,
+      );
       if (currentToken.trim().isNotEmpty) {
         request.headers['Authorization'] = 'Bearer ${currentToken.trim()}';
       }
@@ -657,6 +666,7 @@ class ServerClient {
       }
       final response = await _sendStreamedRequest(
         request,
+        abort: abort,
         cancelToken: cancelToken,
       );
       final location = response.headers['location'];
@@ -668,7 +678,7 @@ class ServerClient {
         308,
       }.contains(response.statusCode);
       if (isRedirect && location != null && location.trim().isNotEmpty) {
-        await response.stream.drain<void>();
+        await response.stream.listen(null).cancel();
         if (redirects >= _maxRedirects) {
           throw ServerProblem(
             code: 'redirect_blocked',
@@ -1622,17 +1632,19 @@ class ServerClient {
   /// 一次跳转的上限，与 package:http 的默认值一致。
   static const int _maxRedirects = 5;
 
-  http.Request _buildRequest(
+  // 同一轮同步的请求共用取消信号，超时只终止当前 HTTP 请求。
+  (http.AbortableRequest, void Function()) _buildRequest(
     String method,
     Uri uri, {
     RequestCancelToken? cancelToken,
   }) {
-    if (cancelToken == null) return http.Request(method, uri);
-    return http.AbortableRequest(
+    final local = RequestCancelToken();
+    final request = http.AbortableRequest(
       method,
       uri,
-      abortTrigger: cancelToken.whenCancelled,
-    );
+      abortTrigger: local._abortWith(cancelToken),
+    )..followRedirects = false;
+    return (request, local.cancel);
   }
 
   Future<http.Response> _raw(
@@ -1669,7 +1681,7 @@ class ServerClient {
       if (cancelToken?.isCancelled == true) {
         throw const ServerProblem.cancelled();
       }
-      final request = _buildRequest(
+      final (request, abort) = _buildRequest(
         currentMethod,
         currentUri,
         cancelToken: cancelToken,
@@ -1686,9 +1698,9 @@ class ServerClient {
         request.bodyBytes = currentBytes;
       }
       // 不交给 http 自动跟随：带令牌的请求只在同源跳转上继续，跨域一律当作失败。
-      request.followRedirects = false;
       final response = await _sendRequest(
         request,
+        abort: abort,
         timeout: timeout,
         cancelToken: cancelToken,
       );
@@ -1730,26 +1742,44 @@ class ServerClient {
 
   Future<http.Response> _sendRequest(
     http.Request request, {
+    required void Function() abort,
     Duration? timeout,
     RequestCancelToken? cancelToken,
   }) async {
     final limit = timeout ?? this.timeout;
-    var receivedHeaders = false;
+    final streamed = await _sendStreamedRequest(
+      request,
+      abort: abort,
+      totalTimeout: limit,
+      cancelToken: cancelToken,
+    );
+    return _guardTransport(
+      () => http.Response.fromStream(streamed).timeout(limit),
+      cancelToken: cancelToken,
+      receivedHeaders: true,
+      abort: abort,
+    );
+  }
+
+  // 请求超时和用户主动取消的恢复方式不同。响应头到达后，断流也不能再判为未发送。
+  Future<T> _guardTransport<T>(
+    Future<T> Function() action, {
+    required RequestCancelToken? cancelToken,
+    required bool receivedHeaders,
+    void Function()? abort,
+  }) async {
     try {
-      final streamed = await _http.send(request).timeout(limit);
-      receivedHeaders = true;
-      return await http.Response.fromStream(streamed).timeout(limit);
-    } on http.RequestAbortedException catch (_) {
-      throw const ServerProblem.cancelled();
-    } on TimeoutException catch (_) {
-      throw const ServerProblem.offline('请求超时');
-    } on SocketException catch (error) {
+      return await action();
+    } on TimeoutException {
+      abort?.call();
       if (cancelToken?.isCancelled == true) {
         throw const ServerProblem.cancelled();
       }
-      throw _offlineProblem(error, receivedHeaders: receivedHeaders);
-    } on http.ClientException catch (error) {
-      if (cancelToken?.isCancelled == true) {
+      throw const ServerProblem.timeout();
+    } catch (error) {
+      if (error is! SocketException && error is! http.ClientException) rethrow;
+      if (error is http.RequestAbortedException ||
+          cancelToken?.isCancelled == true) {
         throw const ServerProblem.cancelled();
       }
       throw _offlineProblem(error, receivedHeaders: receivedHeaders);
@@ -1758,7 +1788,7 @@ class ServerClient {
 
   static ServerProblem _offlineProblem(
     Object error, {
-    bool receivedHeaders = false,
+    required bool receivedHeaders,
   }) {
     final detail = switch (error) {
       SocketException(:final message) => message,
@@ -1849,10 +1879,7 @@ class ServerClient {
     if (cancelToken?.isCancelled == true) {
       throw const ServerProblem.cancelled();
     }
-    final abortCompleter = Completer<void>();
-    final cancelSub = cancelToken?.whenCancelled.asStream().listen((_) {
-      if (!abortCompleter.isCompleted) abortCompleter.complete();
-    });
+    final local = RequestCancelToken();
     var sent = 0;
     var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
     // 由 HTTP 客户端按需读取文件，进度表示交给传输层的字节数。写入空闲由服务端按实际收包时间判断。
@@ -1860,9 +1887,9 @@ class ServerClient {
         _FileRequest(
             method,
             directUri ?? _uri(path),
-            abortCompleter.future,
+            local._abortWith(cancelToken),
             streamFactory().map((chunk) {
-              if (abortCompleter.isCompleted) {
+              if (local.isCancelled || cancelToken?.isCancelled == true) {
                 throw const ServerProblem.cancelled();
               }
               sent += chunk.length;
@@ -1886,6 +1913,7 @@ class ServerClient {
     try {
       final response = await _sendStreamedRequest(
         request,
+        abort: local.cancel,
         totalTimeout: const Duration(minutes: 30),
         cancelToken: cancelToken,
       );
@@ -1894,67 +1922,41 @@ class ServerClient {
       }
       return response;
     } catch (_) {
-      if (!abortCompleter.isCompleted) abortCompleter.complete();
+      local.cancel();
       rethrow;
-    } finally {
-      await cancelSub?.cancel();
     }
   }
 
   Future<http.StreamedResponse> _sendStreamedRequest(
     http.BaseRequest request, {
+    required void Function() abort,
     Duration? totalTimeout,
     RequestCancelToken? cancelToken,
   }) async {
-    final limit =
-        totalTimeout ??
-        (request.contentLength != null &&
-                request.contentLength! > 32 * 1024 * 1024
-            ? const Duration(minutes: 30)
-            : timeout);
-    try {
-      return await _http.send(request).timeout(limit);
-    } on http.RequestAbortedException catch (_) {
-      throw const ServerProblem.cancelled();
-    } on TimeoutException catch (_) {
-      throw const ServerProblem.offline('请求超时');
-    } on SocketException catch (error) {
-      if (cancelToken?.isCancelled == true) {
-        throw const ServerProblem.cancelled();
-      }
-      throw _offlineProblem(error);
-    } on http.ClientException catch (error) {
-      if (cancelToken?.isCancelled == true) {
-        throw const ServerProblem.cancelled();
-      }
-      throw _offlineProblem(error);
-    }
+    return _guardTransport(
+      () => _http.send(request).timeout(totalTimeout ?? timeout),
+      cancelToken: cancelToken,
+      receivedHeaders: false,
+      abort: abort,
+    );
   }
 
-  // 错误正文同样可能在响应头之后断流，初次请求和续传都要交给同步的离线重试。
+  // 小备份回执和传输错误正文也可能在收到响应头后停滞。
+  Future<Uint8List> _readReply(
+    http.StreamedResponse response,
+    RequestCancelToken? cancelToken,
+  ) => _guardTransport(
+    () => http.ByteStream(response.stream.timeout(timeout)).toBytes(),
+    cancelToken: cancelToken,
+    receivedHeaders: true,
+  );
+
   Future<ServerProblem> _downloadProblem(
     http.StreamedResponse response,
     RequestCancelToken? cancelToken,
   ) async {
-    try {
-      final bytes = await http.ByteStream(response.stream.timeout(timeout))
-          .toBytes();
-      return _problemFrom(response.statusCode, response.headers, bytes);
-    } on http.RequestAbortedException {
-      return const ServerProblem.cancelled();
-    } on TimeoutException {
-      return cancelToken?.isCancelled == true
-          ? const ServerProblem.cancelled()
-          : const ServerProblem.offline('请求超时');
-    } on SocketException catch (error) {
-      return cancelToken?.isCancelled == true
-          ? const ServerProblem.cancelled()
-          : _offlineProblem(error, receivedHeaders: true);
-    } on http.ClientException catch (error) {
-      return cancelToken?.isCancelled == true
-          ? const ServerProblem.cancelled()
-          : _offlineProblem(error, receivedHeaders: true);
-    }
+    final bytes = await _readReply(response, cancelToken);
+    return _problemFrom(response.statusCode, response.headers, bytes);
   }
 
   static String? _strongEtag(String? raw) {
@@ -2084,7 +2086,9 @@ class ServerClient {
       } on http.RequestAbortedException {
         throw const ServerProblem.cancelled();
       } on TimeoutException {
-        streamError = const ServerProblem.offline('请求超时');
+        streamError = cancelToken?.isCancelled == true
+            ? const ServerProblem.cancelled()
+            : const ServerProblem.timeout();
       } on SocketException catch (error) {
         streamError = cancelToken?.isCancelled == true
             ? const ServerProblem.cancelled()
@@ -2106,8 +2110,11 @@ class ServerClient {
         while (true) {
           await retries.wait(cancelToken);
           resumed = true;
-          final resumeReq = _buildRequest('GET', uri, cancelToken: cancelToken)
-            ..followRedirects = false;
+          final (resumeReq, abort) = _buildRequest(
+            'GET',
+            uri,
+            cancelToken: cancelToken,
+          );
           if (accessToken.trim().isNotEmpty) {
             resumeReq.headers['Authorization'] = 'Bearer ${accessToken.trim()}';
           }
@@ -2117,6 +2124,7 @@ class ServerClient {
           try {
             response = await _sendStreamedRequest(
               resumeReq,
+              abort: abort,
               cancelToken: cancelToken,
             );
           } on ServerProblem catch (error) {

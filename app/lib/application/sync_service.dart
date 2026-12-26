@@ -1260,6 +1260,7 @@ class SyncService {
               t,
               expected: state,
               encodedRows: encodedRebaseline!,
+              cancelToken: _transferCancel,
               deviceId: device,
             ),
           );
@@ -1396,8 +1397,8 @@ class SyncService {
       }
       // 账号卡与账号管理直接展示这条状态说明。异常原文只交给调用方写诊断，
       // 这里保留面向用户的说明，避免把 ServerProblem(0 offline) 一类文本画上屏。
-      _offline = e.status == 0;
-      _error = e.userMessage;
+      _offline = e.status == 0 && !e.isTimeout && !e.isCancelled;
+      _error = e.isTimeout ? '同步请求超时，本机记录已保留。请稍后重试。' : e.userMessage;
       rethrow;
     } catch (e) {
       _error = switch (e) {
