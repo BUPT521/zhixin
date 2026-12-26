@@ -14,6 +14,7 @@ import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/app_composition.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
+import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/models/question.dart';
@@ -335,6 +336,48 @@ void main() {
     await cache.writeAsBytes(picture.bytes);
     await discussion.reply(conversationId: id, repeatLast: true);
     expectAttachments();
+  });
+
+  test('普通讨论只发送选中记录的摘要，区分用户作答、思路、搭子反馈和题目原文', () async {
+    final app = await openApp();
+    final question = await app.questions.create(
+      title: '分式化简',
+      stem: '写出约分条件',
+      referenceSolution: '分母不为零',
+    );
+    final attempt = await app.attempts.ensureOpen(question);
+    await app.attempts.setModelAssessment(
+      attempt.id,
+      result: AttemptModelResult.partial,
+      feedback: '要说明非零条件。${'补充' * 100}摘要外的反馈',
+    );
+    await app.attempts.submit(
+      attempt.id,
+      answerText: '我先约掉公因式。',
+      approach: '再检查符号。',
+    );
+    final other = await app.attempts.ensureOpen(question);
+    await app.attempts.submit(other.id, answerText: '另一次未选的作答');
+    final source = EvidenceId.attempt(attempt.id).value;
+    await app.services.chat.discussion.reply(
+      text: '我当时怎么写的？',
+      broughtIdentities: {source, EvidenceId.question(question).value},
+    );
+    final input = sent.single['input'].toString();
+    expect(
+      input,
+      allOf([
+        contains(source),
+        contains('【用户作答】我先约掉公因式。'),
+        contains('【用户思路】再检查符号。'),
+        contains('【搭子反馈】要说明非零条件。'),
+        contains('【题名】分式化简'),
+        contains('【题干】写出约分条件'),
+        contains('【参考解法】分母不为零'),
+        isNot(contains('摘要外的反馈')),
+        isNot(contains('另一次未选的作答')),
+      ]),
+    );
   });
 
   test('本地空间只发送本轮附件命中的第三页，追问、未发送的重试均不恢复整份文件授权', () async {

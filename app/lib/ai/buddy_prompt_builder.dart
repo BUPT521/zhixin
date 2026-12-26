@@ -6,6 +6,7 @@ import '../domain/rules/content_identity.dart';
 import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
 import 'buddy_capabilities.dart';
+import 'evidence_excerpt.dart';
 import 'material_page_tool.dart';
 import 'prompt_text.dart';
 import 'search_sources_tool.dart';
@@ -204,7 +205,7 @@ BuddyPrompt buildBuddyPrompt(
           'when': hit.createdAt == null
               ? ''
               : '，${formatDateTime(hit.createdAt!)}',
-          'snippet': hit.snippet,
+          'snippet': evidenceExcerpt(hit, hit.snippet),
         }),
       );
     }

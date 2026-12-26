@@ -7822,6 +7822,17 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.messages.mapFromRow);
   }
 
+  Selectable<int> messageDepth(String conversationId, String messageId) {
+    return customSelect(
+      'SELECT COUNT(*) AS depth FROM message AS anchor JOIN message AS newer ON newer.conversation_id = anchor.conversation_id AND (newer.created_at, newer.id) >= (anchor.created_at, anchor.id) WHERE anchor.conversation_id = ?1 AND anchor.id = ?2 AND anchor.deleted_at IS NULL AND newer.deleted_at IS NULL',
+      variables: [
+        Variable<String>(conversationId),
+        Variable<String>(messageId),
+      ],
+      readsFrom: {this.messages},
+    ).map((QueryRow row) => row.read<int>('depth'));
+  }
+
   Selectable<MessageRow> messagesForQuestionHelpThreads(String questionId) {
     return customSelect(
       'SELECT m.* FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id JOIN attempt AS a ON a.id = c.attempt_id WHERE a.question_id = ?1 AND m.deleted_at IS NULL ORDER BY m.created_at ASC, m.id ASC',
@@ -7975,7 +7986,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String messageIds,
   ) {
     return customSelect(
-      'SELECT m.id, m.content, m.created_at, c.id AS conversation_id, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.id IN (SELECT value FROM json_each(?1))',
+      'SELECT m.id, m.role, m.content, m.created_at, c.id AS conversation_id, c.title, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id FROM message AS m JOIN conversation AS c ON c.id = m.conversation_id WHERE m.deleted_at IS NULL AND c.deleted_at IS NULL AND m.id IN (SELECT value FROM json_each(?1))',
       variables: [Variable<String>(messageIds)],
       readsFrom: {
         this.messages,
@@ -7987,9 +7998,11 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).map(
       (QueryRow row) => EvidenceMessagesCurrentResult(
         id: row.read<String>('id'),
+        role: row.read<String>('role'),
         content: row.read<String>('content'),
         createdAt: row.read<String>('created_at'),
         conversationId: row.read<String>('conversation_id'),
+        title: row.read<String>('title'),
         goalId: row.readNullable<String>('goal_id'),
         materialId: row.readNullable<String>('material_id'),
       ),
@@ -8021,6 +8034,40 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       variables: [Variable<String>(id)],
       readsFrom: {this.memories},
     ).asyncMap(this.memories.mapFromRow);
+  }
+
+  Selectable<MemoryOriginsResult> memoryOrigins(String memoryIds) {
+    return customSelect(
+      'SELECT l.id AS link_id, l.source_id, l.target_table, l.target_id, c.id AS conversation_id, c.title AS conversation_title, msg.role AS message_role, msg.created_at AS message_created_at, CASE WHEN c.id IS NOT NULL THEN substr(msg.content, 1, 120) END AS message_excerpt, q.id AS question_id, q.stem AS question_stem, a.submitted_at AS submitted_at, m.id AS material_id, m.title AS material_title, p.page_no AS page_no FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL AND msg.role IN (\'user\', \'assistant\') LEFT JOIN conversation AS c ON c.id = CASE WHEN l.target_table = \'conversation\' THEN l.target_id WHEN l.target_table = \'message\' THEN msg.conversation_id END AND c.deleted_at IS NULL LEFT JOIN attempt AS a ON l.target_table = \'attempt\' AND a.id = l.target_id AND a.deleted_at IS NULL LEFT JOIN question AS q ON q.id = CASE WHEN l.target_table = \'question\' THEN l.target_id WHEN l.target_table = \'attempt\' THEN a.question_id END AND q.deleted_at IS NULL LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL LEFT JOIN material AS m ON m.id = CASE WHEN l.target_table = \'material\' THEN l.target_id WHEN l.target_table = \'material_page\' THEN p.material_id END AND m.deleted_at IS NULL WHERE l.source_table = \'memory\' AND l.kind = \'origin\' AND l.deleted_at IS NULL AND l.source_id IN (SELECT value FROM json_each(?1)) ORDER BY l.created_at, l.id',
+      variables: [Variable<String>(memoryIds)],
+      readsFrom: {
+        this.links,
+        this.conversations,
+        this.messages,
+        this.questions,
+        this.attempts,
+        this.materials,
+        this.materialPages,
+      },
+    ).map(
+      (QueryRow row) => MemoryOriginsResult(
+        linkId: row.read<String>('link_id'),
+        sourceId: row.read<String>('source_id'),
+        targetTable: row.read<String>('target_table'),
+        targetId: row.read<String>('target_id'),
+        conversationId: row.readNullable<String>('conversation_id'),
+        conversationTitle: row.readNullable<String>('conversation_title'),
+        messageRole: row.readNullable<String>('message_role'),
+        messageCreatedAt: row.readNullable<String>('message_created_at'),
+        messageExcerpt: row.readNullable<String>('message_excerpt'),
+        questionId: row.readNullable<String>('question_id'),
+        questionStem: row.readNullable<String>('question_stem'),
+        submittedAt: row.readNullable<String>('submitted_at'),
+        materialId: row.readNullable<String>('material_id'),
+        materialTitle: row.readNullable<String>('material_title'),
+        pageNo: row.readNullable<int>('page_no'),
+      ),
+    );
   }
 
   Selectable<MemoryRow> memoriesForContext(String nowUtcIso, int? rowLimit) {
@@ -8595,10 +8642,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
-  Selectable<ConversationByIdResult> conversationById(String conversationId) {
+  Selectable<ConversationsByIdsResult> conversationsByIds(String ids) {
     return customSelect(
-      'SELECT c.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = c.id) OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at, m.id LIMIT 1) AS first_user_message FROM conversation AS c WHERE c.id = ?1 AND c.deleted_at IS NULL LIMIT 1',
-      variables: [Variable<String>(conversationId)],
+      'SELECT c.*, (SELECT t.id FROM link AS l JOIN tag AS t ON t.id = l.target_id WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'tag\' AND l.target_table = \'tag\' AND t.deleted_at IS NULL AND t.is_pinned = 1 ORDER BY l.created_at DESC, l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AS material_id, (SELECT title FROM material WHERE id = (SELECT COALESCE(p.material_id, l.target_id) FROM link AS l LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id AND p.deleted_at IS NULL WHERE l.source_table = \'conversation\' AND l.source_id = c.id AND l.deleted_at IS NULL AND l.kind = \'about\' AND (l.target_table = \'material\' OR p.id IS NOT NULL) ORDER BY l.created_at DESC, l.id LIMIT 1) AND deleted_at IS NULL) AS material_title, (SELECT COUNT(*) FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) AS message_count, (SELECT COUNT(*) FROM question AS q WHERE q.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id AND msg.deleted_at IS NULL WHERE l.source_table = \'question\' AND l.source_id = q.id AND l.deleted_at IS NULL AND l.kind = \'origin\' AND (l.target_table = \'conversation\' OR msg.id IS NOT NULL) AND COALESCE(msg.conversation_id, l.target_id) = c.id) OR q.id = (SELECT a.question_id FROM attempt AS a WHERE a.id = c.attempt_id))) AS question_count, (SELECT m.content FROM message AS m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = \'user\' ORDER BY m.created_at, m.id LIMIT 1) AS first_user_message FROM conversation AS c WHERE c.id IN (SELECT value FROM json_each(?1)) AND c.deleted_at IS NULL',
+      variables: [Variable<String>(ids)],
       readsFrom: {
         this.tags,
         this.links,
@@ -8610,7 +8657,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         this.attempts,
       },
     ).map(
-      (QueryRow row) => ConversationByIdResult(
+      (QueryRow row) => ConversationsByIdsResult(
         id: row.read<String>('id'),
         attemptId: row.readNullable<String>('attempt_id'),
         title: row.read<String>('title'),
@@ -8623,6 +8670,39 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         messageCount: row.read<int>('message_count'),
         questionCount: row.read<int>('question_count'),
         firstUserMessage: row.readNullable<String>('first_user_message'),
+      ),
+    );
+  }
+
+  Selectable<EvidenceDiscussionTitlesResult> evidenceDiscussionTitles(
+    String pattern,
+    EvidenceDiscussionTitles$inScope inScope,
+    int rowLimit,
+  ) {
+    var $arrayStartIndex = 3;
+    final generatedinScope = $write(
+      inScope(alias(this.conversations, 'c'), alias(this.messages, 'm')),
+      hasMultipleTables: true,
+      startIndex: $arrayStartIndex,
+    );
+    $arrayStartIndex += generatedinScope.amountOfVariables;
+    return customSelect(
+      'SELECT c.id, c.title, c.updated_at FROM conversation AS c WHERE (lower(c.title) GLOB lower(?1) OR lower(c.title) GLOB (lower(?1) || \'[^0-9A-Za-z_]*\')) AND EXISTS (SELECT 1 AS _c0 FROM message AS m WHERE m.conversation_id = c.id AND m.role IN (\'user\', \'assistant\') AND ${generatedinScope.sql}) ORDER BY c.updated_at DESC, c.id DESC LIMIT ?2',
+      variables: [
+        Variable<String>(pattern),
+        Variable<int>(rowLimit),
+        ...generatedinScope.introducedVariables,
+      ],
+      readsFrom: {
+        this.conversations,
+        this.messages,
+        ...generatedinScope.watchedTables,
+      },
+    ).map(
+      (QueryRow row) => EvidenceDiscussionTitlesResult(
+        id: row.read<String>('id'),
+        title: row.read<String>('title'),
+        updatedAt: row.read<String>('updated_at'),
       ),
     );
   }
@@ -9401,7 +9481,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
 
   Selectable<NoteOriginsResult> noteOrigins(String materialId) {
     return customSelect(
-      'SELECT l.target_table, l.target_id, msg.conversation_id AS message_conversation_id, msg.deleted_at AS message_deleted_at, c.title AS message_conversation_title, c.deleted_at AS message_conversation_deleted_at, q.stem AS question_stem, q.deleted_at AS question_deleted_at, p.page_no AS page_no, p.deleted_at AS page_deleted_at, p.material_id AS page_material_id, pm.title AS page_material_title, pm.deleted_at AS page_material_deleted_at, cv.title AS conversation_title, cv.deleted_at AS conversation_deleted_at FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id LEFT JOIN conversation AS c ON c.id = msg.conversation_id LEFT JOIN question AS q ON l.target_table = \'question\' AND q.id = l.target_id LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id LEFT JOIN material AS pm ON pm.id = p.material_id LEFT JOIN conversation AS cv ON l.target_table = \'conversation\' AND cv.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = ?1 AND l.kind = \'origin\' AND l.deleted_at IS NULL ORDER BY l.created_at ASC, l.id',
+      'SELECT l.target_table, l.target_id, msg.conversation_id AS message_conversation_id, msg.role AS message_role, CASE WHEN msg.deleted_at IS NULL AND c.id IS NOT NULL AND c.deleted_at IS NULL THEN substr(msg.content, 1, 120) END AS message_excerpt, msg.deleted_at AS message_deleted_at, c.title AS message_conversation_title, c.deleted_at AS message_conversation_deleted_at, q.stem AS question_stem, q.deleted_at AS question_deleted_at, p.page_no AS page_no, p.deleted_at AS page_deleted_at, p.material_id AS page_material_id, pm.title AS page_material_title, pm.deleted_at AS page_material_deleted_at, cv.title AS conversation_title, cv.deleted_at AS conversation_deleted_at FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id LEFT JOIN conversation AS c ON c.id = msg.conversation_id LEFT JOIN question AS q ON l.target_table = \'question\' AND q.id = l.target_id LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id LEFT JOIN material AS pm ON pm.id = p.material_id LEFT JOIN conversation AS cv ON l.target_table = \'conversation\' AND cv.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = ?1 AND l.kind = \'origin\' AND l.deleted_at IS NULL ORDER BY l.created_at ASC, l.id',
       variables: [Variable<String>(materialId)],
       readsFrom: {
         this.links,
@@ -9418,6 +9498,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         messageConversationId: row.readNullable<String>(
           'message_conversation_id',
         ),
+        messageRole: row.readNullable<String>('message_role'),
+        messageExcerpt: row.readNullable<String>('message_excerpt'),
         messageDeletedAt: row.readNullable<String>('message_deleted_at'),
         messageConversationTitle: row.readNullable<String>(
           'message_conversation_title',
@@ -10087,18 +10169,57 @@ class EvidenceMessageSourceByIdResult {
 
 class EvidenceMessagesCurrentResult {
   final String id;
+  final String role;
   final String content;
   final String createdAt;
   final String conversationId;
+  final String title;
   final String? goalId;
   final String? materialId;
   EvidenceMessagesCurrentResult({
     required this.id,
+    required this.role,
     required this.content,
     required this.createdAt,
     required this.conversationId,
+    required this.title,
     this.goalId,
     this.materialId,
+  });
+}
+
+class MemoryOriginsResult {
+  final String linkId;
+  final String sourceId;
+  final String targetTable;
+  final String targetId;
+  final String? conversationId;
+  final String? conversationTitle;
+  final String? messageRole;
+  final String? messageCreatedAt;
+  final String? messageExcerpt;
+  final String? questionId;
+  final String? questionStem;
+  final String? submittedAt;
+  final String? materialId;
+  final String? materialTitle;
+  final int? pageNo;
+  MemoryOriginsResult({
+    required this.linkId,
+    required this.sourceId,
+    required this.targetTable,
+    required this.targetId,
+    this.conversationId,
+    this.conversationTitle,
+    this.messageRole,
+    this.messageCreatedAt,
+    this.messageExcerpt,
+    this.questionId,
+    this.questionStem,
+    this.submittedAt,
+    this.materialId,
+    this.materialTitle,
+    this.pageNo,
   });
 }
 
@@ -10245,7 +10366,7 @@ class PageCoordinatesResult {
   });
 }
 
-class ConversationByIdResult {
+class ConversationsByIdsResult {
   final String id;
   final String? attemptId;
   final String title;
@@ -10258,7 +10379,7 @@ class ConversationByIdResult {
   final int messageCount;
   final int questionCount;
   final String? firstUserMessage;
-  ConversationByIdResult({
+  ConversationsByIdsResult({
     required this.id,
     this.attemptId,
     required this.title,
@@ -10273,6 +10394,22 @@ class ConversationByIdResult {
     this.firstUserMessage,
   });
 }
+
+class EvidenceDiscussionTitlesResult {
+  final String id;
+  final String title;
+  final String updatedAt;
+  EvidenceDiscussionTitlesResult({
+    required this.id,
+    required this.title,
+    required this.updatedAt,
+  });
+}
+
+typedef EvidenceDiscussionTitles$inScope = Expression<bool> Function(
+  $ConversationsTable c,
+  $MessagesTable m,
+);
 
 class ConversationRecordsResult {
   final String id;
@@ -10653,6 +10790,8 @@ class NoteOriginsResult {
   final String targetTable;
   final String targetId;
   final String? messageConversationId;
+  final String? messageRole;
+  final String? messageExcerpt;
   final String? messageDeletedAt;
   final String? messageConversationTitle;
   final String? messageConversationDeletedAt;
@@ -10669,6 +10808,8 @@ class NoteOriginsResult {
     required this.targetTable,
     required this.targetId,
     this.messageConversationId,
+    this.messageRole,
+    this.messageExcerpt,
     this.messageDeletedAt,
     this.messageConversationTitle,
     this.messageConversationDeletedAt,

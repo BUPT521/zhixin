@@ -24,7 +24,7 @@ class _TransferWindow {
     limit = (limit + 1) ~/ 2;
     _successes = 0;
     final delay = problem.retryAfterSeconds ?? 0;
-    if (delay > 0) {
+    if (delay > 0 && !problem.deferTransferRetry) {
       final next = DateTime.now().add(Duration(seconds: delay));
       if (_resumeAt == null || next.isAfter(_resumeAt!)) _resumeAt = next;
     }
@@ -82,12 +82,18 @@ class _TransferQueue {
           final attempt = attempts[hash] ?? 0;
           try {
             await window.wait(cancel);
+            if (_stop) return;
             check();
             await transfer(hash, attempt);
             window.success();
           } catch (error, stack) {
             if (error is ServerProblem) window.slowDown(error);
-            if (SyncService.isTransientFailure(error) &&
+            final defer =
+                error is ServerProblem &&
+                error.deferTransferRetry &&
+                SyncService._transientResponse(error);
+            if (!defer &&
+                SyncService.isTransientFailure(error) &&
                 attempt < 2 &&
                 !cancel.isCancelled) {
               attempts[hash] = attempt + 1;
@@ -99,8 +105,9 @@ class _TransferQueue {
               remaining.add(hash);
             } else {
               final fatal =
-                  error is! StateError &&
-                  SyncService._stopAssetDownloads(error);
+                  defer ||
+                  (error is! StateError &&
+                      SyncService._stopAssetDownloads(error));
               if (!_stop &&
                   (_error == null ||
                       fatal ||

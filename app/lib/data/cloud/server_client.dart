@@ -1169,14 +1169,12 @@ class ServerClient {
             rethrow;
           }
           final canRetry =
-              !error.isCancelled &&
-              (error.code == 'direct_expired' ||
-                  (!receiving && (error.status >= 500 || error.status == 0)));
+              error.code == 'direct_expired' ||
+              (!receiving && (error.status >= 500 || error.status == 0));
           if (!canRetry ||
               resume.ticket == null ||
               resume.proxy ||
-              !retries.available ||
-              (error.retryAfterSeconds ?? 0) > 30) {
+              !retries.canWait(error)) {
             throw retries.mark(error);
           }
           final fallback = retries.used != 0;
@@ -2063,7 +2061,7 @@ class ServerClient {
         rethrow;
       }
       var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
-      Object? streamError;
+      ServerProblem? streamError;
       try {
         await for (final chunk in response.stream.timeout(timeout)) {
           if (cancelToken?.isCancelled == true) {
@@ -2086,10 +2084,9 @@ class ServerClient {
         }
         input?.close();
         await sink.flush();
-      } on ServerProblem catch (_) {
-        rethrow;
-      } on DataPackageTooLarge catch (_) {
-        rethrow;
+        if (totalLength != null && offset != totalLength) {
+          streamError = const ServerProblem.offline('下载不完整：字节数与服务端声明不一致');
+        }
       } on http.RequestAbortedException {
         throw const ServerProblem.cancelled();
       } on TimeoutException {
@@ -2108,14 +2105,18 @@ class ServerClient {
         await sink.close();
       }
       if (streamError != null) {
-        if (streamError is ServerProblem && streamError.isCancelled) {
+        if (!supportsRange ||
+            offset == 0 ||
+            (totalLength != null && offset >= totalLength)) {
           throw streamError;
         }
-        if (!supportsRange || offset == 0 || !retries.available) {
-          throw streamError;
-        }
+        var failure = streamError;
         while (true) {
-          await retries.wait(cancelToken);
+          if (!retries.canWait(failure)) throw failure;
+          await retries.wait(
+            cancelToken,
+            retryAfter: failure.retryAfterSeconds,
+          );
           resumed = true;
           final (resumeReq, abort) = _buildRequest(
             'GET',
@@ -2135,8 +2136,9 @@ class ServerClient {
               cancelToken: cancelToken,
             );
           } on ServerProblem catch (error) {
-            if (error.code == 'offline' && retries.available) continue;
-            rethrow;
+            if (error.code != 'offline') rethrow;
+            failure = error;
+            continue;
           }
           if (response.statusCode == 206) {
             try {
@@ -2159,16 +2161,10 @@ class ServerClient {
             throw const ServerProblem(code: 'direct_expired', status: 403);
           }
           if (response.statusCode == 200) break;
-          if (_isTransientStatus(response.statusCode) && retries.available) {
-            await response.stream.listen(null).cancel();
-            continue;
-          }
-          throw await _downloadProblem(response, cancelToken);
+          failure = await _downloadProblem(response, cancelToken);
+          if (!_isTransientStatus(failure.status)) throw failure;
         }
         continue;
-      }
-      if (totalLength != null && totalLength != offset) {
-        throw const ServerProblem.offline('下载不完整：字节数与服务端声明不一致');
       }
       final actual = (!resumed && digest != null)
           ? digest.value.toString()

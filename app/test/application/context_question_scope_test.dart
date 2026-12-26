@@ -16,6 +16,7 @@ import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
+import 'package:zhixin/domain/models/question.dart';
 
 import '../support/service_runtime.dart';
 import '../support/test_db.dart';
@@ -67,6 +68,11 @@ void main() {
         role: MessageRole.assistant,
         helpKind: MessageHelpKind.hint,
         content: '约分$label提示',
+      );
+      await attempts.setModelAssessment(
+        attempt.id,
+        result: AttemptModelResult.partial,
+        feedback: '约分$label评语',
       );
       await attempts.submit(
         attempt.id,
@@ -149,6 +155,23 @@ void main() {
     expect(sources, contains('约分原话'));
     expect(sources, isNot(contains('讨论中的解释')));
     expect(sources, isNot(contains('另一题')));
+
+    // 单独选中一次提交不等于授权了整道题、求助线程或同标签的其他提交。
+    final selected = EvidenceId.attempt(active.attempt).value;
+    final oneAnswer = await service.load(
+      ContextRequest(query: '约分', broughtIdentities: {selected}),
+    );
+    final excerpts = await _read(BuddyTurnTools(oneAnswer), searchSourcesTool, {
+      'query': '约分',
+    });
+    for (final text in [buildBuddySystemPrompt(oneAnswer), excerpts]) {
+      expect(text, contains(selected));
+      expect(text, contains('【用户作答】约分本题作答'));
+      expect(text, contains('【搭子反馈】约分本题评语'));
+      expect(text, isNot(contains('约分本题提示')));
+      expect(text, isNot(contains('约分原话')));
+      expect(text, isNot(contains('另一题')));
+    }
   });
 
   test('无标签时整份附件可检索和核对第三页，单页只允许原页与相邻页', () async {

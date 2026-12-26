@@ -184,6 +184,64 @@ void main() {
     expect((await rig.sync.repo.cursor()).generation, 0);
   });
 
+  test('首推回执丢失后主键与时间相同、内容不同的行不能自动合并', () async {
+    final rig = await _openRig();
+    await rig.rig.transactions.run(
+      (txn) => txn.insertValues('tag', {'id': 'mine', 'name': '本机目标'}),
+    );
+    await rig.sync.repo.queueBaseline(() {});
+    final local = (await rig.sync.repo.rowPayload('tag', 'mine'))!;
+    rig.server.v2Rows[rig.userId] = {
+      'tag|mine': _cloudRow(
+        table: 'tag',
+        rowId: 'mine',
+        seq: 1,
+        updatedAt: local['updated_at'] as String,
+        payload: {...local, 'name': '云端目标'},
+      ),
+    };
+    rig.server.v2Heads[rig.userId] = 1;
+
+    await expectLater(
+      rig.sync.syncNow(confirmBaseline: true),
+      throwsA(isA<SyncGenerationChanged>()),
+    );
+    expect(rig.client.paths.where((path) => path.endsWith('/push')), isEmpty);
+    expect((await rig.sync.repo.snapshot()).single.payload!['name'], '本机目标');
+    expect((await rig.sync.repo.cursor()).generation, 0);
+  });
+
+  test('首推核对途中云端新增记录时不能只凭已核对的第一页继续上传', () async {
+    final rig = await _openRig();
+    await rig.rig.transactions.run(
+      (txn) => txn.insertValues('tag', {'id': 'mine', 'name': '本机目标'}),
+    );
+    await rig.sync.repo.queueBaseline(() {});
+    final local = (await rig.sync.repo.rowPayload('tag', 'mine'))!;
+    rig.server.v2Rows[rig.userId] = {
+      'tag|mine': _cloudRow(
+        table: 'tag',
+        rowId: 'mine',
+        seq: 1,
+        updatedAt: local['updated_at'] as String,
+        payload: local,
+      ),
+    };
+    rig.server.v2Heads[rig.userId] = 1;
+    rig.server.pullPageSize = 1;
+    rig.server.onPull = () async {
+      rig.server.putSyncedTag(rig.userId);
+    };
+
+    await expectLater(
+      rig.sync.syncNow(confirmBaseline: true),
+      throwsStateError,
+    );
+    expect(rig.client.paths.where((path) => path.endsWith('/push')), isEmpty);
+    expect(await rig.sync.repo.pendingCount(), 1);
+    expect((await rig.sync.repo.cursor()).generation, 0);
+  });
+
   test('首推只有标记、云端行确实来自本机时继续首推', () async {
     final rig = await _openRig();
     await rig.rig.transactions.run(

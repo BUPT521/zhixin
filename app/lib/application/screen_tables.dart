@@ -66,6 +66,15 @@ abstract final class ScreenTables {
   /// 记忆页：记忆条目。
   static const Set<String> memoryPage = {'memory', 'link'};
 
+  /// 来源单独订阅，删除或恢复原件时只重新核对出处。
+  static const Set<String> noteOrigins = {
+    ...materialPages,
+    'conversation',
+    'message',
+    'question',
+  };
+  static const Set<String> memoryOrigins = {...noteOrigins, 'attempt'};
+
   /// 设置页：拍照方式等设置都在 `app_meta` 里。
   static const Set<String> settings = {'app_meta', 'setting'};
 

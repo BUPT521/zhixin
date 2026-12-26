@@ -63,8 +63,8 @@ void main() {
           'kind': 'origin',
           'source_table': 'memory',
           'source_id': id,
-          'target_table': uri.host == 'learning_goal' ? 'tag' : uri.host,
-          'target_id': uri.pathSegments.single,
+          'target_table': uri.hasFragment ? 'message' : uri.host,
+          'target_id': uri.hasFragment ? uri.fragment : uri.pathSegments.single,
           'created_at': '2026-11-10 09:00:00',
           'updated_at': '2026-11-10 09:00:00',
         });
@@ -169,12 +169,9 @@ void main() {
 
     expect(find.text('置顶'), findsWidgets);
     expect(find.text('手动整理'), findsWidgets);
-    expect(find.text('来自作答'), findsOneWidget);
-    expect(find.text('来自讨论'), findsOneWidget);
-    // 来源行写日期与来源类型：作答条目写“来自 11月10日 作答”。
-    expect(find.text('来自 11月10日 作答'), findsOneWidget);
-    // 链接指向的讨论不存在，来源行保留降级说明。
-    expect(find.text('来源已删除'), findsOneWidget);
+    // 两条链接的目标都已不存在，不能借用记忆的创建日期作为来源日期。
+    expect(find.text('来源已删除'), findsNWidgets(2));
+    expect(find.textContaining('11月10日'), findsNothing);
     expect(find.textContaining('有效期：有效至 2030-01-01'), findsOneWidget);
     expect(find.text('已过期'), findsOneWidget);
 
@@ -225,7 +222,8 @@ void main() {
 
     await openSearch(tester);
 
-    expect(find.text('来自 11月10日 矩阵'), findsOneWidget);
+    expect(find.textContaining('你的原话 · '), findsOneWidget);
+    expect(find.textContaining('矩阵 · 矩阵先给例子'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -7,6 +7,7 @@ import '../domain/models/material.dart';
 import '../domain/rules/search_terms.dart';
 import '../domain/rules/time_format.dart';
 import 'agent_tools.dart';
+import 'evidence_excerpt.dart';
 import 'llm_client.dart';
 import 'prompt_text.dart';
 
@@ -164,7 +165,11 @@ class _SourceReader {
     final runes = text.runes.toList(growable: false);
     final total = runes.length;
     if (total <= excerptLength) {
-      return _Excerpt(text: text, start: 0, end: total);
+      return _Excerpt(
+        text: evidenceExcerpt(hit, text, runeOffset: 0),
+        start: 0,
+        end: total,
+      );
     }
     final anchor =
         _bestAnchor(runes, query) ??
@@ -174,8 +179,9 @@ class _SourceReader {
     final start = (anchor - excerptLength ~/ 3).clamp(0, total - excerptLength);
     final end = start + excerptLength;
     final body = String.fromCharCodes(runes.sublist(start, end));
+    final shown = evidenceExcerpt(hit, body, runeOffset: start);
     return _Excerpt(
-      text: '${start > 0 ? '…' : ''}$body${end < total ? '…' : ''}',
+      text: '${start > 0 ? '…' : ''}$shown${end < total ? '…' : ''}',
       start: start,
       end: end,
     );

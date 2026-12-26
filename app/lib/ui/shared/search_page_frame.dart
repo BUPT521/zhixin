@@ -215,8 +215,7 @@ class SearchPageFrame extends StatelessWidget {
 
 /// 搜索页顶栏：搜索框加“取消”，不再摆页标题与返回箭头。
 ///
-/// 顶栏固定 56 高（另加系统状态栏安全区）；[DetailScaffold] 按同一个高度给内容区
-/// 留出顶部空间，输入框与结果列表因此不会钻到顶栏下面。
+/// 顶栏至少高 56。放大系统字号时，输入框和取消按钮按实际行高撑开顶栏。
 class _SearchTopBar extends StatelessWidget {
   const _SearchTopBar({
     required this.searchFieldKey,
@@ -236,16 +235,14 @@ class _SearchTopBar extends StatelessWidget {
   final VoidCallback onCleared;
   final VoidCallback onCancel;
 
-  static const double height = 56;
-
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return SafeArea(
       bottom: false,
       child: PageWidth(
-        child: SizedBox(
-          height: height,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
           child: Padding(
             padding: EdgeInsets.only(
               left: theme.space.page,

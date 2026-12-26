@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import '../../domain/models/memory_draft.dart' show memoryContentLimit;
+import '../db/drift/app_database.dart' show MemoryOriginsResult;
 import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
@@ -18,6 +21,12 @@ class MemoryRepository {
 
   final RawDatabase _db;
   final Clock _clock;
+
+  /// 一条记忆可能指向几次不同的讨论、作答和原文，列表按页一次读取。
+  Future<List<MemoryOriginsResult>> origins(Iterable<String> memoryIds) =>
+      _db.selectGenerated(
+        (db) => db.memoryOrigins(jsonEncode(memoryIds.toList())).get(),
+      );
 
   late final WriteTransactions _tx = WriteTransactions(_db, clock: _clock);
 

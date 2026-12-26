@@ -220,6 +220,16 @@ extension _RangeDownloads on ServerClient {
         if (await file.length() != offset) {
           throw const FormatException('断点文件长度已改变');
         }
+        Future<void> append(Uint8List bytes) async {
+          if (cancel?.isCancelled == true) {
+            throw const ServerProblem.cancelled();
+          }
+          await file.writeFrom(bytes);
+          offset += bytes.length;
+          resume.offset = offset;
+          onProgress?.call(offset, total);
+        }
+
         while (offset < total) {
           if (cancel?.isCancelled == true) {
             throw const ServerProblem.cancelled();
@@ -234,28 +244,24 @@ extension _RangeDownloads on ServerClient {
           final firstResponse = initial;
           initial = null;
           try {
-            final blocks = await Future.wait([
-              read(offset, end, firstResponse),
-              if (parallel) read(end, last, null),
+            // 首段校验完成就按序落盘。后段即使先失败，也要等首段结束后再从实际断点继续。
+            final start = offset;
+            Uint8List? tail;
+            await Future.wait<void>([
+              read(start, end, firstResponse).then(append),
+              if (parallel)
+                read(end, last, null).then((bytes) {
+                  tail = bytes;
+                }),
             ]);
-            if (cancel?.isCancelled == true) {
-              throw const ServerProblem.cancelled();
-            }
-            for (final bytes in blocks) {
-              await file.writeFrom(bytes);
-              offset += bytes.length;
-              resume.offset = offset;
-              onProgress?.call(offset, total);
-            }
-            _downloadTuning.sample(blocks.first.length, clock.elapsed);
+            if (tail != null) await append(tail!);
+            _downloadTuning.sample(end - start, clock.elapsed);
           } on ServerProblem catch (error) {
             if (cancel?.isCancelled == true) {
               throw const ServerProblem.cancelled();
             }
-            if (!retries.available ||
-                error.isCancelled ||
-                (error.status != 0 && error.status < 500) ||
-                (error.retryAfterSeconds ?? 0) > 30) {
+            if (!retries.canWait(error) ||
+                (error.status != 0 && error.status < 500)) {
               rethrow;
             }
             _downloadTuning.slowDown();

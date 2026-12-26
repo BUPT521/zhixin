@@ -452,7 +452,7 @@ func (h *Handler) PatchUpload(w http.ResponseWriter, r *http.Request, uploadID s
 		case errors.Is(err, ErrHashMismatch):
 			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "body does not match the sha256")
 		case errors.Is(err, httpx.ErrBodyRead):
-			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "could not read chunk")
+			httpx.WriteBodyReadProblem(w, r, err, "could not read chunk")
 		case errors.As(err, &full):
 			httpx.WriteProblemExtra(w, r, http.StatusRequestEntityTooLarge, httpx.CodeStorageFull,
 				"account attachment storage is full",

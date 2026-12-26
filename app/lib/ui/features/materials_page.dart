@@ -4,7 +4,8 @@ import 'learning_question_widgets.dart' show QuizAttemptImages;
 
 import 'dart:io';
 
-import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/rendering.dart'
+    show RenderObject, RenderParagraph, RenderProxyBox;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
@@ -15,6 +16,7 @@ import '../design/zhixin_form.dart';
 import '../../app_scope.dart';
 import '../../application/user_failure.dart';
 import '../../application/material_service.dart';
+import '../../domain/models/chat_message.dart' show MessageRole;
 import '../../domain/models/material.dart';
 import '../../domain/models/server_models.dart' show ServerProblem;
 import '../../domain/models/write_result.dart';
@@ -51,6 +53,7 @@ class MaterialDetailPage extends StatefulWidget {
     this.pageFrom,
     this.pageTo,
     this.stepTitle,
+    this.searchText,
     this.planItemId,
     this.citationQuote,
     this.citationVerified,
@@ -64,6 +67,9 @@ class MaterialDetailPage extends StatefulWidget {
   final int? pageFrom;
   final int? pageTo;
   final String? stepTitle;
+
+  /// 全库查找只标出当前正文中的原句，不附加引文核对结论。
+  final String? searchText;
 
   /// 从待办事项打开时记下条目标识，便于关联讨论。
   final String? planItemId;
@@ -113,13 +119,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   /// 最近一次读到的页面，供菜单里的“更正这一页”与滑条读取。
   List<MaterialPage> _pages = const [];
 
-  /// 笔记来源：`origin` 关联解析出的讨论、消息、题目与材料页。
-  ///
-  /// 只有笔记需要来源，读到笔记与页码之后各读一次；来源查询走一次独立读取，
-  /// 不在页面订阅的共享读取里再开写事务。
-  List<NoteOrigin> _origins = const [];
+  /// 只在笔记页订阅一次全部来源，原消息的删除和恢复也会更新摘录。
+  Stream<List<NoteOrigin>>? _originStream;
   String? _originsNotice;
-  bool _originsLoading = false;
 
   bool _findOpen = false;
   bool _askOpen = false;
@@ -216,8 +218,55 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     if (_pdfModeOverride == PdfReadMode.original) {
       setState(() => _pdfModeOverride = PdfReadMode.text);
     }
-    if (match.pageNo == _pageNo) return;
-    _commitPage(match.pageNo);
+    if (match.pageNo != _pageNo) _commitPage(match.pageNo);
+    _revealMatch();
+  }
+
+  /// 同一页可能有多屏内容。先排完正文，再以实际命中行的位置决定是否滚动。
+  void _revealMatch() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final position = _scroll.position;
+      final viewport = position.context.notificationContext?.findRenderObject();
+      if (viewport == null || !viewport.attached) return;
+      double? top;
+      void visit(RenderObject node) {
+        if (top != null) return;
+        if (node is RenderParagraph && node.hasSize) {
+          var cursor = 0;
+          node.text.visitChildren((span) {
+            final end =
+                cursor + (span is TextSpan ? span.text?.length ?? 0 : 1);
+            if (span is MaterialCurrentMatchSpan) {
+              final box = node
+                  .getBoxesForSelection(
+                    TextSelection(baseOffset: cursor, extentOffset: end),
+                  )
+                  .firstOrNull;
+              if (box != null) {
+                top = node
+                    .localToGlobal(Offset(0, box.top), ancestor: viewport)
+                    .dy;
+                return false;
+              }
+            }
+            cursor = end;
+            return true;
+          });
+        }
+        node.visitChildren(visit);
+      }
+
+      visit(viewport);
+      final y = top;
+      final height = position.viewportDimension;
+      if (y == null || (y >= 0 && y <= height * .7)) return;
+      _scroll.jumpTo(
+        (position.pixels + y - height * .3)
+            .clamp(position.minScrollExtent, position.maxScrollExtent)
+            .toDouble(),
+      );
+    });
   }
 
   /// 读取失败后的重试：换两条新流，读到结果之前保留已经显示的内容。
@@ -225,11 +274,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     setState(() {
       _materialNotice = null;
       _pagesNotice = null;
-      _originsNotice = null;
       _checkedPdfHash = null;
       _subscribe();
     });
-    _loadOrigins();
   }
 
   void _checkLocalPdf(Material? material) {
@@ -321,27 +368,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     show: (message) => _originsNotice = message,
   );
 
-  /// 读这份笔记的全部来源；已经有一次读取在跑时不重复发起。
-  void _loadOrigins() {
-    if (_originsLoading) return;
-    _originsLoading = true;
-    final service = AppScope.of(context).library.material;
-    unawaited(() async {
-      try {
-        final origins = await service.noteOrigins(widget.materialId);
-        if (!mounted) return;
-        setState(() {
-          _origins = origins;
-          _originsNotice = null;
-        });
-      } catch (error, stack) {
-        _reportOriginsFailure(error, stack);
-      } finally {
-        _originsLoading = false;
-      }
-    }());
-  }
-
   /// 订阅读到页面之后确定当前页并写一次阅读进度。
   void _onPages(List<MaterialPage> pages, Material? material) {
     _pages = pages;
@@ -349,7 +375,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     _find.updatePages(pages);
     _clearPagesNotice();
     _ensurePage(pages, material);
-    if (material?.sourceKind == MaterialSourceKind.manual) _loadOrigins();
   }
 
   /// 首次打开优先显式定位与阅读进度。手动材料可能从中间一页开始，默认打开有内容的首页。
@@ -374,7 +399,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final changed = next != _pageNo;
     if (changed) setState(() => _pageNo = next);
     _markRead(next);
-    if (changed) _scrollToTop();
+    if (changed) {
+      _scrollToTop();
+      if (widget.searchText != null && next == widget.pageFrom) _revealMatch();
+    }
   }
 
   /// 滑条拖动过程中的即时页码：只换正文，不写进度，也不提前把滚动归位。
@@ -772,9 +800,15 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: AppScope.of(context).dataVersion,
+    builder: (context, version, _) => _reader(context, version),
+  );
+
+  Widget _reader(BuildContext context, int version) {
     final theme = context.zhixin;
     return LiveView<Material?>(
+      key: ValueKey(version),
       stream: _materialStream,
       onError: _reportMaterialFailure,
       onData: (material) {
@@ -988,7 +1022,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     return Stack(
       children: [
         Padding(
-          padding: EdgeInsets.only(bottom: _askOpen ? scrubberOccupancy : 0),
+          // 标题在正文上方悬浮。顶部留白放在滚动区外，长页定位后文字不会透到书名后面。
+          padding: EdgeInsets.only(
+            top: _findOpen ? 0 : topInset,
+            bottom: _askOpen ? scrubberOccupancy : 0,
+          ),
           child: Column(
             children: [
               if (_findOpen) _findBar(theme, topInset),
@@ -999,7 +1037,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: EdgeInsets.fromLTRB(
                     theme.space.page,
-                    _findOpen ? theme.space.xs : topInset + theme.space.xs,
+                    theme.space.xs,
                     theme.space.page,
                     scrollBottomPadding,
                   ),
@@ -1085,38 +1123,51 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final stepTitle = onCitationPage || widget.citationQuote == null
         ? widget.stepTitle
         : null;
-    final needsSpans = citationRange != null || _find.hasQuery;
+    final searchText = onCitationPage && !_findOpen ? widget.searchText : null;
+    final searchOffset = searchText == null
+        ? -1
+        : literalMatchIndex(content, searchText);
+    final findQuery = searchOffset >= 0 ? searchText! : _find.query;
+    final currentOffset = searchOffset >= 0
+        ? searchOffset
+        : _find.current?.pageNo == pageNo
+        ? _find.current?.start
+        : null;
+    final needsSpans = citationRange != null || findQuery.isNotEmpty;
     final hasPageFindMatch =
-        _find.hasQuery && _find.matches.any((m) => m.pageNo == pageNo);
-    final currentMatchOnPage =
-        _find.hasQuery && _find.current?.pageNo == pageNo;
+        currentOffset != null ||
+        (_find.hasQuery && _find.matches.any((m) => m.pageNo == pageNo));
     final mdHighlight = (isMarkdownSource && needsSpans && hasContent)
         ? annotateMaterialMarkdown(
             content,
-            findQuery: _find.hasQuery ? _find.query : null,
-            currentMatchOffset: currentMatchOnPage
-                ? _find.current?.start
-                : null,
+            findQuery: findQuery,
+            currentMatchOffset: currentOffset,
+            requireBoundary: searchOffset >= 0,
             citationQuote: citationQuote,
           )
         : null;
     final useHighlightedMarkdown =
         mdHighlight != null &&
-        (!currentMatchOnPage || mdHighlight.currentMatchHighlighted) &&
+        (currentOffset == null || mdHighlight.currentMatchHighlighted) &&
         ((hasPageFindMatch && mdHighlight.findMatchCount > 0) ||
             (!hasPageFindMatch &&
                 citationRange != null &&
                 mdHighlight.citationHighlighted));
     final contentSpans =
         (needsSpans && (!isMarkdownSource || !useHighlightedMarkdown))
-        ? _spansFor(theme, pageNo, content, citationRange)
+        ? _spansFor(
+            theme,
+            content,
+            citationRange,
+            findQuery,
+            currentOffset,
+            requireBoundary: searchOffset >= 0,
+          )
         : null;
     final effectivePdfMode = !hasLocalPdf
         ? PdfReadMode.text
         : _pdfModeOverride ??
-              ((citationRange != null ||
-                      citationVerified != null ||
-                      _find.hasQuery)
+              ((needsSpans || citationVerified != null)
                   ? PdfReadMode.text
                   : ((assessment?.isEmpty ?? true)
                         ? PdfReadMode.original
@@ -1157,7 +1208,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           trailing: inlinePdfMode ? pdfModeBar : statusTag,
           // 笔记也是材料的一种来源：页首写明类型，正文仍按页码定位与引用。
           caption:
-              stepTitle ??
+              (searchText != null && searchOffset < 0
+                  ? '当前正文里已找不到这句话'
+                  : stepTitle) ??
               (material.sourceKind == MaterialSourceKind.manual ? '笔记' : null),
           unit: unit,
         ),
@@ -1311,30 +1364,36 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     );
   }
 
-  /// 笔记详情列出全部来源：讨论里的回答、题目、材料页或讨论本身。
+  /// 笔记详情列出全部来源，重新读取失败时隐藏上次显示过的摘录。
   ///
   /// 点按跳回原处；来源已被删除时只写“来源已删除”且不提供跳转，与题目页的
   /// 来源入口保持一致（清单 B4、B12）。
-  Widget _noteOrigins(ZhixinTheme theme) {
-    final items = _origins;
-    if (items.isEmpty) {
-      return _originsNotice == null
-          ? const SizedBox.shrink()
-          : Padding(
-              padding: EdgeInsets.only(top: theme.space.section),
-              child: InlineNotice(message: _originsNotice!, onRetry: _reload),
-            );
-    }
+  Widget _noteOrigins(ZhixinTheme theme) => LiveView<List<NoteOrigin>>(
+    stream: _originStream ??= AppScope.of(context).library.material
+        .watchNoteOrigins(widget.materialId),
+    onData: (_) => clearNotice(_originsNotice, () => _originsNotice = null),
+    onError: _reportOriginsFailure,
+    builder: (context, origins, _) {
+      if (_originsNotice case final notice?) {
+        return Padding(
+          padding: EdgeInsets.only(top: theme.space.section),
+          child: InlineNotice(
+            message: notice,
+            onRetry: () => setState(() => _originStream = null),
+          ),
+        );
+      }
+      if (origins == null || origins.isEmpty) return const SizedBox.shrink();
+      return _originRows(theme, origins);
+    },
+  );
+
+  Widget _originRows(ZhixinTheme theme, List<NoteOrigin> items) {
     return Padding(
       padding: EdgeInsets.only(top: theme.space.section),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_originsNotice != null)
-            Padding(
-              padding: EdgeInsets.only(bottom: theme.space.sm),
-              child: InlineNotice(message: _originsNotice!, onRetry: _reload),
-            ),
           Padding(
             padding: EdgeInsets.only(bottom: theme.space.sm),
             child: Text(
@@ -1375,9 +1434,16 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 
   static String _originTitle(NoteOrigin origin) {
     if (origin.deleted) return '来源已删除';
+    if (origin.table == 'message') {
+      final speaker = switch (origin.messageRole) {
+        MessageRole.user => '你的原话',
+        MessageRole.assistant => '搭子的回答',
+        _ => '讨论消息',
+      };
+      return origin.title.isEmpty ? speaker : '$speaker · ${origin.title}';
+    }
     return switch (origin.table) {
-      'message' => '讨论《${origin.title}》里的一条回答',
-      'conversation' => '讨论《${origin.title}》',
+      'conversation' => origin.title.isEmpty ? '未命名讨论' : '讨论《${origin.title}》',
       'material_page' =>
         '《${origin.title}》${origin.pageNo == null ? '' : '第 ${origin.pageNo} 页'}',
       _ => origin.title,
@@ -1385,7 +1451,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   }
 
   static String _originSubtitle(NoteOrigin origin) => switch (origin.table) {
-    'message' => '这条回答转存进这份笔记',
+    'message' => origin.detail.isEmpty ? '查看当时的讨论' : origin.detail,
     'conversation' => '这份笔记来自这条讨论',
     'material_page' => '这段内容取自这一页',
     _ => '这道题转存进这份笔记',
@@ -1397,7 +1463,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       case 'message':
         final conversationId = origin.conversationId;
         if (conversationId == null) return;
-        unawaited(openDiscussion(context, conversationId));
+        unawaited(
+          openDiscussion(context, conversationId, initialMessageId: origin.id),
+        );
         return;
       case 'question':
         unawaited(openLearning(context, origin.id));
@@ -1561,16 +1629,16 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   /// 下划线，与查找命中区分开。
   List<InlineSpan> _spansFor(
     ZhixinTheme theme,
-    int pageNo,
     String content,
     (int, int)? citation,
-  ) {
+    String query,
+    int? currentOffset, {
+    required bool requireBoundary,
+  }) {
     final colors = theme.colors;
-    final query = _find.query;
-    final positions = _find.hasQuery
-        ? literalOccurrences(content, query)
+    final positions = query.isNotEmpty
+        ? literalOccurrences(content, query, requireBoundary: requireBoundary)
         : const <int>[];
-    final current = _find.current;
     final marks = <int>{0, content.length};
     for (final start in positions) {
       marks.add(start);
@@ -1585,23 +1653,19 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final points = marks.where((p) => p >= 0 && p <= content.length).toList()
       ..sort();
     final spans = <InlineSpan>[];
+    var cursor = 0;
     for (var i = 0; i < points.length - 1; i++) {
       final start = points[i];
       final end = points[i + 1];
       if (end <= start) continue;
       TextStyle? style;
-      int? findStart;
-      for (final position in positions) {
-        if (position <= start && start < position + query.length) {
-          findStart = position;
-          break;
-        }
+      while (cursor < positions.length &&
+          positions[cursor] + query.length <= start) {
+        cursor++;
       }
-      if (findStart != null) {
-        final isCurrent =
-            current != null &&
-            current.pageNo == pageNo &&
-            current.start == findStart;
+      final isMatch = cursor < positions.length && positions[cursor] <= start;
+      final isCurrent = isMatch && positions[cursor] == currentOffset;
+      if (isMatch) {
         style = TextStyle(
           backgroundColor: isCurrent
               ? colors.attentionContainer
@@ -1618,7 +1682,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           decorationThickness: 1.5,
         );
       }
-      spans.add(TextSpan(text: content.substring(start, end), style: style));
+      final text = content.substring(start, end);
+      spans.add(
+        isCurrent
+            ? MaterialCurrentMatchSpan(text: text, style: style)
+            : TextSpan(text: text, style: style),
+      );
     }
     return spans;
   }

@@ -163,6 +163,7 @@ MaterialHighlightResult annotateMaterialMarkdown(
   String content, {
   String? findQuery,
   int? currentMatchOffset,
+  bool requireBoundary = false,
   String? citationQuote,
 }) {
   final sanitized = _stripSentinelsWithOffset(content, currentMatchOffset);
@@ -196,7 +197,11 @@ MaterialHighlightResult annotateMaterialMarkdown(
   }
 
   if (needle.isNotEmpty) {
-    final positions = literalOccurrences(clean, needle);
+    final positions = literalOccurrences(
+      clean,
+      needle,
+      requireBoundary: requireBoundary,
+    );
     for (var i = 0; i < positions.length; i++) {
       final start = positions[i];
       final end = start + needle.length;
@@ -1176,13 +1181,18 @@ InlineSpan _buildMaterialHighlightSpan(
   return TextSpan(children: rendered, style: highlightStyle);
 }
 
+/// 正文与 Markdown 共用的当前命中，阅读页按排版后的实际行位置滚动。
+class MaterialCurrentMatchSpan extends TextSpan {
+  const MaterialCurrentMatchSpan({required super.text, required super.style});
+}
+
 InlineSpan _buildCurrentFindSpan(
   BuildContext context,
   RegExpMatch match,
   TextStyle style,
 ) {
   final colors = context.zhixin.colors;
-  return TextSpan(
+  return MaterialCurrentMatchSpan(
     text: match.group(1) ?? '',
     style: style.copyWith(
       backgroundColor: colors.attentionContainer,

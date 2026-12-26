@@ -5,11 +5,13 @@ import 'package:zhixin/ai/agent_tools.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/search_sources_tool.dart';
+import 'package:zhixin/data/repository/answer_text.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/score.dart';
+import 'package:zhixin/domain/rules/question_search.dart';
 
 EvidenceHit _page(int pageNo, String content) {
   return EvidenceHit(
@@ -74,6 +76,136 @@ Future<List<Map<String, Object?>>> _run(
 }
 
 void main() {
+  EvidenceHit answerHit(
+    String answer,
+    String approach,
+    String feedback, {
+    String? snippet,
+    int? offset,
+  }) {
+    final text = answerText(answer, approach, feedback);
+    return EvidenceHit(
+      kind: EvidenceKind.answer,
+      identity: EvidenceId.attempt('a').value,
+      title: '一次已提交作答',
+      questionFields: answerFields(answer, approach, feedback),
+      snippet: snippet ?? text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+      text: text,
+      matchedText: '',
+      literal: offset != null,
+      score: Score.one,
+      location: EvidenceLocation(
+        questionId: 'q',
+        attemptId: 'a',
+        offset: offset,
+      ),
+    );
+  }
+
+  test('用户和搭子写过相同的话，按原文区间核对归属，不拿首处重名文字当作反馈', () async {
+    final hit = answerHit('我先移项。\n检查符号', '检查符号', '检查符号');
+    final context = _context((_, _) async => [hit], evidence: [hit]);
+    for (final displayed in [
+      buildBuddySystemPrompt(context),
+      (await _run(BuddyTurnTools(context), '检查符号')).single['excerpt']!
+          as String,
+    ]) {
+      expect(displayed, contains('【用户作答】我先移项。'));
+      expect(displayed, contains('【搭子反馈】检查符号'));
+      expect('【搭子反馈】'.allMatches(displayed), hasLength(1));
+    }
+    final onlyFeedback = answerHit('', '', '先设未知数');
+    final feedback = await _run(
+      BuddyTurnTools(_context((_, _) async => [onlyFeedback])),
+      '未知数',
+    );
+    expect(feedback.single['excerpt'], '【搭子反馈】先设未知数');
+    final ambiguous = answerHit(
+      '用户写了检查符号。',
+      '',
+      '搭子也写了检查符号。',
+      snippet: '…检查符号…',
+    );
+    final prompt = buildBuddySystemPrompt(
+      _context(null, evidence: [ambiguous]),
+    );
+    expect(prompt, contains('【归属未核实】…检查符号…'));
+    expect(prompt, isNot(contains('【用户作答】检查符号')));
+    expect(prompt, isNot(contains('【搭子反馈】检查符号')));
+
+    const entered = '😀 用户写了检查符号。';
+    const reply = '搭子也写了检查符号。';
+    final located = answerHit(
+      entered,
+      '',
+      reply,
+      snippet: '…检查符号…',
+      offset: entered.length + 2 + reply.indexOf('检查符号'),
+    );
+    final resolved = buildBuddySystemPrompt(
+      _context(null, evidence: [located]),
+    );
+    expect(resolved, contains('…【搭子反馈】检查符号…'));
+    expect(resolved, isNot(contains('【用户作答】检查符号')));
+  });
+
+  test('摘要跨越字段时只交付已选的文字，补搜的偏移按原始码位，标记也占用读取预算', () async {
+    final hit = answerHit(
+      '不得带入的作答${'😀' * 300}我写了分母',
+      '',
+      '搭子提醒非零\n${'注' * 300}不得带入的结尾',
+      snippet: '…写了分母 搭子提醒…',
+    );
+    final prompt = buildBuddySystemPrompt(_context(null, evidence: [hit]));
+    expect(prompt, contains('…【用户作答】写了分母\n【搭子反馈】搭子提醒…'));
+    expect(prompt, isNot(contains('搭子提醒非零')));
+    expect(prompt, isNot(contains('不得带入')));
+
+    Future<AgentToolResult> search(AgentReadBudget budget) async {
+      final registry = AgentToolSet([
+        searchSourcesReader(
+          (_, _) async => [hit],
+          budget: budget,
+          providedSources: [],
+          pages: {},
+        ),
+      ]);
+      final request = LlmRequestBudget(timeout: const Duration(seconds: 5));
+      final calls = registry.prepare([
+        LlmToolCall(
+          id: 'a',
+          name: searchSourcesTool,
+          arguments: '{"query":"提醒"}',
+        ),
+      ], request);
+      final batch = await registry.execute(
+        calls,
+        request,
+        extraResultTokens: 0,
+      );
+      return batch.outcomes.single.result;
+    }
+
+    final budget = AgentReadBudget(250);
+    final content = (await search(budget)).content as Map;
+    final item = (content['results'] as List).single as Map;
+    final excerpt = item['excerpt'] as String;
+    expect(item['source'], hit.identity);
+    expect(excerpt, contains('【搭子反馈】搭子提醒非零'));
+    expect(excerpt, isNot(contains('不得带入')));
+    final start = item['offset'] as int;
+    final end = item['end_offset'] as int;
+    expect(end - start, 200);
+    final source = String.fromCharCodes(
+      hit.text.runes.skip(start).take(end - start),
+    );
+    expect(excerpt.replaceAll(RegExp(r'【[^】]+】'), ''), '…$source…');
+    expect(budget.remaining, 250 - excerpt.runes.length);
+    final small = AgentReadBudget(excerpt.runes.length - 1);
+    expect((await search(small)).errorCode, 'read_limit');
+    expect(small.remaining, excerpt.runes.length - 1);
+  });
+
   test('补搜讨论保留说话人和时间，缺失时不猜测，原话不混入说明', () async {
     EvidenceHit message(String id, String content, {MessageRole? role}) =>
         EvidenceHit(
