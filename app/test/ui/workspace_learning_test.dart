@@ -389,7 +389,7 @@ void main() {
     final question = (await tester.runAsync(
       () => scope!.testing.questions.byId(questionId),
     ))!;
-    expect(question.mastery, QuestionMastery.basic);
+    expect(question.mastery, QuestionMastery.unrated);
     expect(question.intervalDays, 6);
     expect(question.nextReviewAt, now.add(const Duration(days: 6)));
     expect(find.text('完成'), findsOneWidget);
@@ -762,7 +762,7 @@ void main() {
     await settle(tester);
     expect(find.text('我的作答'), findsOneWidget);
     expect(find.text('未启用自动批改，请手动判定。'), findsNothing);
-    expect(find.text('选择对错，或直接确认按未判定记录。'), findsOneWidget);
+    expect(find.text('对错可以留空。'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('learning-confirm-button')),
       findsOneWidget,
@@ -797,7 +797,7 @@ void main() {
     expect(find.text('我的作答'), findsOneWidget);
     expect(find.textContaining('先写出 P(A|B)=P(AB)/P(B)'), findsWidgets);
     expect(find.byKey(const ValueKey('learning-receipt')), findsOneWidget);
-    expect(find.text('已更新掌握度与复习日期'), findsOneWidget);
+    expect(find.text('已记录这次作答'), findsOneWidget);
     expect(find.text('完成'), findsOneWidget);
 
     // 撤销：本次提交撤回，订正表单与开放草稿回来。
@@ -819,7 +819,7 @@ void main() {
     expect(undone.openAttempt, isNotNull);
     expect(undone.openAttempt!.submitted, isFalse);
     expect(undone.openAttempt!.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
-    expect(undone.question.mastery, QuestionMastery.unmastered);
+    expect(undone.question.mastery, QuestionMastery.unrated);
     expect(tester.takeException(), isNull);
   });
 
@@ -859,6 +859,7 @@ void main() {
         attemptId: attempt.id,
         answerText: '设 P(A|B)=P(AB)/P(B)',
         isCorrect: true,
+        masteryOverride: QuestionMastery.basic,
       );
       await scope!.testing.attempts.setModelAssessment(
         attempt.id,

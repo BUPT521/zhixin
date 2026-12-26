@@ -78,7 +78,7 @@ class QuestionRepository {
     );
   }
 
-  /// 今日待复习的到期队列：未掌握且已到下次复习时间，按到期时间升序。
+  /// 今日待复习的到期队列：已到建议复习时间且未标记为已掌握，按到期时间升序。
   Future<List<Question>> due(DateTime now) async {
     final rows = await _db.selectGenerated(
       (db) => db.dueQuestionsQueue(formatDateTime(now)).get(),
@@ -96,8 +96,9 @@ class QuestionRepository {
     );
     final counts = <String, Map<QuestionMastery, int>>{};
     for (final row in rows) {
-      (counts[row.tagId] ??= {})[QuestionMastery.fromValue(row.mastery)] =
-          row.total;
+      final levels = counts[row.tagId] ??= {};
+      final level = QuestionMastery.fromValue(row.mastery);
+      levels[level] = (levels[level] ?? 0) + row.total;
     }
     return counts;
   }
@@ -209,7 +210,7 @@ class QuestionRepository {
     List<String> imageHashes = const [],
     String referenceSolution = '',
     List<String> tags = const [],
-    QuestionMastery mastery = QuestionMastery.unmastered,
+    QuestionMastery mastery = QuestionMastery.unrated,
     int intervalDays = 0,
     DateTime? nextReviewAt,
     WriteTransaction? transaction,
@@ -234,7 +235,9 @@ class QuestionRepository {
           QuestionText.encode(title, stem.trim()),
           jsonEncode(images),
           referenceSolution,
-          mastery.value,
+          mastery == QuestionMastery.unknown
+              ? QuestionMastery.unrated.value
+              : mastery.value,
           intervalDays,
           nextReviewAt == null ? null : formatDateTime(nextReviewAt),
           txn.stamp,

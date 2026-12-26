@@ -42,6 +42,7 @@ const List<String> questionMasteries = [
   'vague',
   'basic',
   'mastered',
+  'unrated',
 ];
 const List<String> messageRoles = ['user', 'assistant'];
 const List<String> messageHelpKinds = ['hint', 'explain', 'grade'];

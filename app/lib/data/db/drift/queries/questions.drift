@@ -123,6 +123,7 @@ WHERE q.deleted_at IS NULL
   AND q.id IN (SELECT value FROM json_each(:questionIds));
 
 scheduleQuestion:
-UPDATE question SET mastery = :mastery, interval_days = :intervalDays,
+-- 客户端读到未知掌握度时不改写原始值，仍可更新复习日期。
+UPDATE question SET mastery = COALESCE(NULLIF(:mastery, ''), mastery), interval_days = :intervalDays,
   next_review_at = :nextReviewAt, updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;

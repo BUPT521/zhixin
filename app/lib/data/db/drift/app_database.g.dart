@@ -7648,7 +7648,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     String id,
   ) {
     return customUpdate(
-      'UPDATE question SET mastery = ?1, interval_days = ?2, next_review_at = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
+      'UPDATE question SET mastery = COALESCE(NULLIF(?1, \'\'), mastery), interval_days = ?2, next_review_at = ?3, updated_at = ?4 WHERE id = ?5 AND deleted_at IS NULL',
       variables: [
         Variable<String>(mastery),
         Variable<int>(intervalDays),

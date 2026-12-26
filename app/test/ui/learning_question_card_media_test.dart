@@ -190,7 +190,6 @@ void main() {
           plan: plan,
           now: now,
           confirmed: false,
-          applied: null,
           enabled: true,
           onSelectVerdict: (_) {},
           onSelectMastery: (_) {},
@@ -209,7 +208,7 @@ void main() {
       lessThan(tester.getTopLeft(find.text('我的作答')).dy),
       reason: '这一页的提示排在内容最上面',
     );
-    expect(find.text('第一次做'), findsOneWidget, reason: '还没有历次作答');
+    expect(find.text('历次作答'), findsNothing, reason: '没有历史作答时省略这一栏');
     expect(find.text('未启用自动批改，请手动判定。'), findsNothing);
     expect(
       find.byKey(const ValueKey('learning-verdict-correct')),

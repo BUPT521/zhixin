@@ -20,6 +20,8 @@ import 'package:zhixin/data/db/guarded_database.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/sync_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/application/sync_service.dart' show SyncDatabaseReplaced;
 import 'package:zhixin/domain/models/server_models.dart';
@@ -113,6 +115,39 @@ void main() {
   Future<void> insert() => writes.run(
     (txn) => txn.insertValues(table, {'id': 'a', 'name': 'first'}),
   );
+
+  test('两端同步后仍能区分未评价与未掌握，不产生回传记录', () async {
+    final source = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(source.close);
+    final questions = QuestionRepository(source);
+    final newId = await questions.create(stem: '新收的题');
+    final ratedId = await questions.create(
+      stem: '已经评价的题',
+      mastery: QuestionMastery.unmastered,
+    );
+    final sent = await SyncRepository(source).snapshot();
+    expect(sent, hasLength(2));
+    expect(
+      sent.singleWhere((e) => e.rowId == newId).payload!['mastery'],
+      'unrated',
+    );
+    final incoming = [
+      for (final (index, item) in sent.indexed)
+        SyncRowData.fromJson({...item.toJson(), 'server_seq': index + 1}),
+    ];
+    await apply(0, incoming);
+    final received = QuestionRepository(raw);
+    expect(
+      (await received.list(mastery: QuestionMastery.unrated)).single.id,
+      newId,
+    );
+    expect(
+      (await received.list(mastery: QuestionMastery.unmastered)).single.id,
+      ratedId,
+    );
+    expect(await repo.pendingCount(), 0);
+  });
+
   test('同毫秒连续写入和时钟回拨时，只有提交才推进水位', () async {
     Future<String> stamp(WriteTransactions tx) =>
         tx.run((txn) async => txn.stamp);

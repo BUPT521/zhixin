@@ -275,11 +275,11 @@ void main() {
     expect(keptRow, findsOneWidget);
     expect(filteredRow, findsOneWidget);
 
-    // 题目页签的行内“掌握度”筛选：选中“未掌握”之后面板收起并立即生效。
+    // 题目页签的行内“掌握度”筛选可区分新题和已经评过的题。
     await tester.tap(find.byKey(const ValueKey('records-filter-mastery')));
     await settle(tester);
     await tester.tap(
-      find.byKey(const ValueKey('records-filter-mastery-unmastered')),
+      find.byKey(const ValueKey('records-filter-mastery-unrated')),
     );
     await settle(tester);
     expect(keptRow, findsOneWidget);
@@ -287,7 +287,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('records-filter-mastery')),
-        matching: find.text(QuestionMastery.unmastered.label),
+        matching: find.text(QuestionMastery.unrated.label),
       ),
       findsOneWidget,
     );
@@ -308,7 +308,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('records-filter-mastery')),
-        matching: find.text(QuestionMastery.unmastered.label),
+        matching: find.text(QuestionMastery.unrated.label),
       ),
       findsOneWidget,
     );

@@ -514,7 +514,7 @@ void main() {
       final second = await learning.openAttempt(id);
       await learning.submit(
         attemptId: second.id,
-        answerText: '第二次独立完成',
+        answerText: '第二次参考了课本',
         isCorrect: true,
       );
       return id;
@@ -556,15 +556,17 @@ void main() {
       findsNothing,
     );
 
-    // 历次作答默认折叠，展开之后逐次列出当时的对错与掌握度。
+    // 历次作答只陈述当时记录的事实，保留原文。
     await tester.ensureVisible(find.text('历次作答'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('历次作答'));
     await tester.pumpAndSettle();
-    expect(find.text('当时掌握度'), findsNWidgets(2));
+    expect(find.text('当时掌握度'), findsNothing);
     expect(find.text('有误'), findsOneWidget);
     expect(find.text('答对'), findsOneWidget);
-    expect(find.text('基本掌握'), findsWidgets);
+    expect(find.text('第二次参考了课本'), findsOneWidget);
+    expect(find.text('独立完成'), findsNothing);
+    expect(find.text('基本掌握'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

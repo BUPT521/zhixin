@@ -178,7 +178,6 @@ class _LearningPageState extends State<LearningPage>
   String? _receiptId;
   bool? _verdict;
   QuestionMastery? _manualMastery;
-  MasteryTransition? _appliedTransition;
   ({bool? verdict, QuestionMastery? manualMastery})? _formBeforeConfirm;
   int _gradeToken = 0;
 
@@ -613,7 +612,7 @@ class _LearningPageState extends State<LearningPage>
   bool _helpNeedsModel(AnswerOutcome? outcome) =>
       outcome != null && (!outcome.fromModel || _helpFailed(outcome));
 
-  /// 要提示：请求一次简要提示；是否用到提示由服务按实际交付记入 used_hint。
+  /// 请求简要提示。服务仅在实际交付有效正文后才标记 used_hint。
   Future<void> _onHintButton() async {
     if (_busy || _submittedView) return;
     await _askHelp(BuddyMode.hint);
@@ -801,6 +800,7 @@ class _LearningPageState extends State<LearningPage>
         masteryBefore: revealed.question.mastery,
         intervalBefore: revealed.question.intervalDays,
         history: prior,
+        reviewBefore: revealed.question.nextReviewAt,
         referenceSolution: revealed.question.referenceSolution.trim(),
         conversationId: _originConversationId,
       );
@@ -813,7 +813,6 @@ class _LearningPageState extends State<LearningPage>
         _verdict = selfVerdict;
         _busy = false;
         _manualMastery = null;
-        _appliedTransition = null;
         _formBeforeConfirm = null;
       });
       if (selfRated) {
@@ -865,6 +864,7 @@ class _LearningPageState extends State<LearningPage>
       form.gradeAttempted = true;
       form.graded = false;
       form.modelResult = null;
+      form.suggestedMastery = null;
       form.gradeText = '';
       form.gradeFeedback = '';
       form.modelBasis = '';
@@ -916,16 +916,11 @@ class _LearningPageState extends State<LearningPage>
           quotaReason: outcome.quotaReason,
         );
         if (outcome.omittedImages.isNotEmpty) {
-          form.gradeNotice = '${notice ?? '有图片没有发送。'}本次未批改，可以重试或自行判定。';
+          form.gradeNotice = '${notice ?? '有图片没有发送。'}本次未批改，可以重试或直接保存作答。';
         } else {
           form.gradeNotice = grade == null
-              ? notice ?? '未能生成批改，请手动判定或重试。'
+              ? notice ?? '批改未完成。可以重试，或直接保存作答。'
               : notice;
-        }
-        // 重试仍没有批改结论时，保留用户已经选好的对错与掌握度。
-        if (grade != null) {
-          _verdict = initialVerdict(grade.modelResult);
-          _manualMastery = null;
         }
         _busy = false;
       });
@@ -982,19 +977,20 @@ class _LearningPageState extends State<LearningPage>
     );
   }
 
-  /// 用户直接改判对错：模型判对判错都只是预选，点另一项即覆盖。
+  /// 再次点按可取消判定。对错与掌握度各自独立。
   void _onSelectVerdict(bool verdict) {
     if (_busy || _confirmed || _form?.grading == true) return;
     setState(() {
-      _verdict = verdict;
-      _manualMastery = null;
+      _verdict = _verdict == verdict ? null : verdict;
     });
   }
 
   void _onSelectMastery(QuestionMastery mastery) {
     if (_busy || _confirmed || _form?.grading == true) return;
     if (mastery == QuestionMastery.unknown) return;
-    setState(() => _manualMastery = mastery);
+    setState(() {
+      _manualMastery = mastery == _form?.masteryBefore ? null : mastery;
+    });
   }
 
   void _onClearMasteryOverride() {
@@ -1003,17 +999,12 @@ class _LearningPageState extends State<LearningPage>
   }
 
   /// 确认提交：把改判的对错与手改档位一起交给 submit，成功后出现回执与“撤销”。
-  Future<void> _confirmSubmit() async {
+  Future<void> _confirmSubmit({bool? adoptVerdict}) async {
     final form = _form;
     if (_busy || form == null || _confirmed || _submittedView == false) return;
     final scope = AppScope.of(context);
-    final now = scope.timePolicy.now;
-    final plan = form.masteryPlan(
-      verdict: _verdict,
-      manualOverride: _manualMastery,
-      now: now,
-    );
     setState(() {
+      if (adoptVerdict != null) _verdict = adoptVerdict;
       _confirming = true;
       _busy = true;
       _failure = null;
@@ -1036,7 +1027,6 @@ class _LearningPageState extends State<LearningPage>
         _confirmed = true;
         _confirming = false;
         _receiptId = result.receiptId;
-        _appliedTransition = plan.transition;
         _formBeforeConfirm = (verdict: _verdict, manualMastery: _manualMastery);
         _busy = false;
         _lastHelpOutcome = null;
@@ -1089,7 +1079,6 @@ class _LearningPageState extends State<LearningPage>
         setState(() {
           _confirmed = false;
           _receiptId = null;
-          _appliedTransition = null;
           _failure = null;
           _failureIsHelp = false;
           _failureRetry = null;
@@ -1127,7 +1116,6 @@ class _LearningPageState extends State<LearningPage>
       _form = null;
       _verdict = null;
       _manualMastery = null;
-      _appliedTransition = null;
       _formBeforeConfirm = null;
       _busy = false;
       _failure = null;
@@ -1379,9 +1367,8 @@ class _LearningPageState extends State<LearningPage>
     BuildContext context,
     QuestionView view, {
     required List<String> images,
-    Attempt? lastAttempt,
+    List<Attempt> history = const [],
     required bool showReference,
-    bool showLastAttempt = true,
   }) => QuizQuestionCard(
     question: view.question,
     imagePaths: images,
@@ -1390,9 +1377,8 @@ class _LearningPageState extends State<LearningPage>
     originDeleted: view.originDeleted,
     helpThreadId: view.helpThreadId,
     onOpenHelpThread: () => unawaited(_openHelpThread()),
-    lastAttempt: lastAttempt,
+    history: history,
     showReference: showReference,
-    showLastAttempt: showLastAttempt,
     similar: view.similar,
     onOpenDiscussion: () => unawaited(_openDiscussion()),
     onEditTags: () => unawaited(_editTags(view.question)),
@@ -1696,7 +1682,7 @@ class _LearningPageState extends State<LearningPage>
         showToast(context, result.skippedReason ?? '已更新掌握度');
         return;
       }
-      showUndoToast(context, '已更新掌握度', id);
+      showUndoToast(context, picked!.isRated ? '已更新掌握度' : '已清除掌握度', id);
     } catch (error, stack) {
       if (mounted) {
         showToast(
@@ -1725,7 +1711,7 @@ class _LearningPageState extends State<LearningPage>
       ),
       if (!_submittedView || _confirmed)
         ZhixinMenuItem(
-          label: '调整掌握度',
+          label: _view?.question.mastery.isRated == true ? '调整掌握度' : '添加掌握度',
           enabled: !_busy,
           onSelected: () => unawaited(_adjustMastery()),
         ),
@@ -1762,15 +1748,14 @@ class _LearningPageState extends State<LearningPage>
     final study = <Widget>[];
     final work = <Widget>[];
     if (editing) {
-      final lastAttempt = view.attempts
-          .where((attempt) => attempt.submitted)
-          .firstOrNull;
       card.add(
         _questionCardTags(
           context,
           view,
           images: images,
-          lastAttempt: lastAttempt,
+          history: view.attempts
+              .where((attempt) => attempt.submitted)
+              .toList(growable: false),
           showReference: true,
         ),
       );
@@ -1827,13 +1812,7 @@ class _LearningPageState extends State<LearningPage>
       study.add(const SizedBox(height: 16));
     } else {
       card.add(
-        _questionCardTags(
-          context,
-          view,
-          images: images,
-          showReference: false,
-          showLastAttempt: false,
-        ),
+        _questionCardTags(context, view, images: images, showReference: false),
       );
       work.add(_correctionBody(context, view));
       work.add(const SizedBox(height: 24));
@@ -2013,7 +1992,6 @@ class _LearningPageState extends State<LearningPage>
       plan: plan,
       now: now,
       confirmed: _confirmed,
-      applied: _appliedTransition,
       enabled: !_busy,
       onSelectVerdict: _onSelectVerdict,
       onSelectMastery: _onSelectMastery,
@@ -2205,17 +2183,7 @@ class _LearningPageState extends State<LearningPage>
         expand: true,
       );
     } else {
-      final grading = _form?.grading ?? false;
-      bar = quizButton(
-        key: const ValueKey('learning-confirm-button'),
-        label: _confirming
-            ? '正在确认'
-            : !grading && _verdict == null
-            ? '按未判定记录'
-            : '确认',
-        onPress: _busy || grading ? null : () => unawaited(_confirmSubmit()),
-        expand: true,
-      );
+      bar = _confirmActions(context);
     }
     // 操作条排在正文下方、不压在内容上，不再套一层玻璃底座：按钮自己就是
     // 实底，外面再包一圈玻璃只是多一道框。左右边距由两种排法各自给，
@@ -2227,6 +2195,57 @@ class _LearningPageState extends State<LearningPage>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [...children, bar],
       ),
+    );
+  }
+
+  /// 明确采纳批改结论时一次提交；模型结论、对错与掌握度均可分别保留。
+  Widget _confirmActions(BuildContext context) {
+    final form = _form!;
+    final disabled = _busy || form.grading;
+    String label(bool? verdict) => switch (verdict) {
+      true => '按正确记录',
+      false => '按错误记录',
+      null => '按未判定记录',
+    };
+    final confirm = quizButton(
+      key: const ValueKey('learning-confirm-button'),
+      label: _confirming ? '正在确认' : label(_verdict),
+      onPress: disabled ? null : () => unawaited(_confirmSubmit()),
+      expand: true,
+    );
+    if (!form.graded || _verdict != null) return confirm;
+    final suggested = switch (form.modelResult) {
+      AttemptModelResult.correct => true,
+      AttemptModelResult.wrong => false,
+      _ => null,
+    };
+    if (suggested == null) return confirm;
+    final adopt = quizButton(
+      key: const ValueKey('learning-adopt-verdict'),
+      label: label(suggested),
+      onPress: disabled
+          ? null
+          : () => unawaited(_confirmSubmit(adoptVerdict: suggested)),
+      expand: true,
+    );
+    final labelSize = MediaQuery.textScalerOf(context).scale(14);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 2 * (6 * labelSize + 40) + 8) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [adopt, const SizedBox(height: 8), confirm],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: adopt),
+            const SizedBox(width: 8),
+            Expanded(child: confirm),
+          ],
+        );
+      },
     );
   }
 

@@ -65,10 +65,6 @@ class AnswerDraft {
 /// 草稿自动保存的状态：没有草稿时为 idle，输入后先 saving，落库后 saved。
 enum DraftSaveStatus { idle, saving, saved, failed }
 
-/// 只有批改正确时预选“做对了”，其余情况由用户选择或按未判定确认。
-bool? initialVerdict(AttemptModelResult? result) =>
-    result == AttemptModelResult.correct ? true : null;
-
 /// 模型结论在界面上的说法：`uncertain` 写“待核实”，其余与模型标签一致。
 String verdictLabel(AttemptModelResult result) => switch (result) {
   AttemptModelResult.correct => '正确',
@@ -78,17 +74,10 @@ String verdictLabel(AttemptModelResult result) => switch (result) {
   AttemptModelResult.unknown => '待核实',
 };
 
-/// 掌握度文案：`unknown` 在界面上按未掌握显示。
-String masteryLabel(QuestionMastery mastery) =>
-    mastery == QuestionMastery.unknown
-    ? QuestionMastery.unmastered.label
-    : mastery.label;
-
 /// 作答结果与应用内的提示记录分开表达，未记录提示不代表独立完成。
 String attemptSummary(Attempt attempt) {
-  if (attempt.isCorrect == false) return '有误';
-  if (attempt.isCorrect == null) return '未判定';
-  return attempt.usedHint ? '答对，有提示或讲解记录' : attempt.judgmentLabel;
+  final result = attempt.isCorrect == null ? '未判定' : attempt.judgmentLabel;
+  return attempt.usedHint ? '$result，有提示或讲解记录' : result;
 }
 
 /// 订正视图要展示的一份固定快照。
@@ -105,6 +94,7 @@ class CorrectionForm {
     this.selfRated = false,
     required this.usedHint,
     required this.masteryBefore,
+    this.reviewBefore,
     required this.intervalBefore,
     required this.history,
     required this.referenceSolution,
@@ -121,12 +111,13 @@ class CorrectionForm {
   /// 本次作答的图片，确认时与答案、思路一起写进 `attempt.image_hashes_json`。
   final List<String> images;
 
-  /// 本次作答是否借助过提示或讲解（01 `attempt.used_hint`）。
+  /// 应用是否为本次作答交付过有效的提示或讲解（01 `attempt.used_hint`）。
   final bool usedHint;
 
-  /// 订正前的掌握度与调度，历史行的“当时掌握度”和本轮建议都用这一份。
+  /// 订正前的掌握度与间隔，用于预览本次提交后的复习建议。
   final QuestionMastery masteryBefore;
   final int intervalBefore;
+  final DateTime? reviewBefore;
 
   /// 本次作答之前的已提交尝试，按时间从新到旧；为空表示第一次做。
   final List<Attempt> history;
@@ -150,17 +141,6 @@ class CorrectionForm {
   bool graded = false;
   bool grading = false;
 
-  /// 历次作答每一行的“当时掌握度”。
-  ///
-  /// 按现行规则从首次作答依次推导每次作答后的掌握度；推导结果与订正前的掌握度、
-  /// 掌握度与间隔完全一致时才逐行展示，对不上（手动改档、旧数据或规则变化）
-  /// 时统一退回 [masteryBefore]。
-  late final List<QuestionMastery> historyMasteries = deriveHistoryMasteries(
-    history: history,
-    masteryBefore: masteryBefore,
-    intervalBefore: intervalBefore,
-  );
-
   List<String> get answerLines => answer.split(RegExp(r'\r?\n'));
 
   /// 首个错行下标（从 0 起）；优先使用结构化 `errorLine`，超出范围或为空时退回文本定位。
@@ -181,107 +161,25 @@ class CorrectionForm {
     return feedback;
   }
 
-  /// 按用户改判的对错与手动改档算建议掌握度与下次复习日期。
-  ///
-  /// [verdict] 是用户确认或改判的对错，为空表示未判定，此时结算保持原档与原
-  /// 间隔，与 `LearningService.submit` 的口径一致；手动改档直接走
-  /// `manualMasteryOverride`。模型判分与掌握度建议只作展示，不替用户决定。
-  MasteryPlan masteryPlan({
+  /// 仅预览用户的选择，模型建议不参与调度。
+  MasteryTransition masteryPlan({
     required bool? verdict,
     required QuestionMastery? manualOverride,
     required DateTime now,
-  }) {
-    if (manualOverride != null && manualOverride != QuestionMastery.unknown) {
-      return MasteryPlan(
-        manual: true,
-        transition: manualMasteryOverride(
-          targetMastery: manualOverride,
-          currentIntervalDays: intervalBefore,
-          now: now,
-        ),
-      );
-    }
-    return MasteryPlan(
-      manual: false,
-      transition: nextMasteryTransition(
-        currentMastery: masteryBefore,
-        currentIntervalDays: intervalBefore,
-        isCorrect: verdict,
-        memory: reviewMemory(history),
-        usedHint: usedHint,
-        now: now,
-      ),
-    );
-  }
+  }) => nextMasteryTransition(
+    currentMastery: masteryBefore,
+    currentIntervalDays: intervalBefore,
+    currentNextReviewAt: reviewBefore,
+    masteryOverride: manualOverride,
+    isCorrect: verdict,
+    memory: reviewMemory(history),
+    usedHint: usedHint,
+    now: now,
+  );
 }
 
-/// 一次建议的结果，以及它是否来自手动改档。
-class MasteryPlan {
-  const MasteryPlan({required this.transition, required this.manual});
-
-  final MasteryTransition transition;
-  final bool manual;
-
-  QuestionMastery get mastery => transition.mastery;
-  DateTime? get nextReviewAt => transition.nextReviewAt;
-}
-
-/// 从首次作答按现行掌握度规则重放到本轮之前，得到每次作答之后的掌握度。
-///
-/// [history] 按时间从新到旧传入，结果按同一顺序返回。重放后的掌握度与间隔与订正前的题目状态完全一致，说明历史里没有被手动改档跳过或漏掉的
-/// 推进，可以按每次作答后的掌握度逐行展示；对不上（手动改档、旧数据或规则
-/// 变化）时统一退回 [masteryBefore]，不用推导值冒充历史快照。
-List<QuestionMastery> deriveHistoryMasteries({
-  required List<Attempt> history,
-  required QuestionMastery masteryBefore,
-  required int intervalBefore,
-}) {
-  if (history.isEmpty) return const [];
-  final ordered = [...history]
-    ..sort((left, right) {
-      final leftAt =
-          left.submittedAt ??
-          left.createdAt ??
-          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-      final rightAt =
-          right.submittedAt ??
-          right.createdAt ??
-          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-      final order = leftAt.compareTo(rightAt);
-      return order == 0 ? left.id.compareTo(right.id) : order;
-    });
-  final byAttempt = <String, QuestionMastery>{};
-  var mastery = QuestionMastery.unmastered;
-  var intervalDays = 0;
-  var memory = const Sm2State();
-  for (final attempt in ordered) {
-    final transition = nextMasteryTransition(
-      currentMastery: mastery,
-      memory: memory,
-      currentIntervalDays: intervalDays,
-      isCorrect: attempt.isCorrect,
-      usedHint: attempt.usedHint,
-      now:
-          attempt.submittedAt ??
-          attempt.createdAt ??
-          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-    );
-    memory = memory.record(attempt.isCorrect, attempt.usedHint);
-    mastery = transition.mastery;
-    intervalDays = transition.intervalDays;
-    byAttempt[attempt.id] = mastery;
-  }
-  if (mastery != masteryBefore || intervalDays != intervalBefore) {
-    return [for (final _ in history) masteryBefore];
-  }
-  return [
-    for (final attempt in history) byAttempt[attempt.id] ?? masteryBefore,
-  ];
-}
-
-/// 下次复习的说法：有日期时写“12月20日（3 天后）”，已掌握写退出每日复习。
-String nextReviewText(DateTime? next, DateTime now) {
-  if (next == null) return '不再自动复习（可在学习库里抽查）';
+/// 下次复习按本地日历日显示。
+String nextReviewText(DateTime next, DateTime now) {
   final localNext = next.toLocal();
   final localNow = now.toLocal();
   final days = DateTime.utc(localNext.year, localNext.month, localNext.day)

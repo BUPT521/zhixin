@@ -204,8 +204,9 @@ void main() {
       final submittedAttempt = submitted.attempts.single;
       expect(submittedAttempt.isCorrect, isNull);
       expect(submittedAttempt.modelResult, AttemptModelResult.wrong);
-      expect(submitted.question.mastery, QuestionMastery.unmastered);
-      expect(submitted.question.intervalDays, 1);
+      expect(submitted.question.mastery, QuestionMastery.unrated);
+      expect(submitted.question.intervalDays, 0);
+      expect(submitted.question.nextReviewAt, isNull);
       // 提交之后再次批改，仍然针对同一条已提交作答。
       await scope!.chat.learning.help(
         questionId: questionId,
@@ -226,7 +227,7 @@ void main() {
     expect(checked.$2, 1);
     expect(checked.$3, isNull, reason: '模型批改不写入用户改判字段');
     expect(checked.$4, AttemptModelResult.wrong);
-    expect(checked.$5, QuestionMastery.unmastered);
+    expect(checked.$5, QuestionMastery.unrated);
   });
 
   testWidgets('正式批改只拿到正文时不写模型结论，也不留批改回执', (tester) async {
@@ -259,7 +260,7 @@ void main() {
     expect(checked.$3, isNull);
     expect(checked.$4, isFalse);
     expect(checked.$5, isEmpty);
-    expect(checked.$6, QuestionMastery.unmastered);
+    expect(checked.$6, QuestionMastery.unrated);
   });
 
   testWidgets('纯图题在题图未发送时不计提示，也不写批改结论', (tester) async {

@@ -683,9 +683,8 @@ class _RecordsPageState extends State<RecordsPage>
                     '暂无题目'
                   else
                     for (final level in QuestionMastery.values)
-                      if (level != QuestionMastery.unknown ||
-                          counts[tag.id]!.containsKey(level))
-                        '${level.label} ${counts[tag.id]![level] ?? 0}',
+                      if (counts[tag.id]?[level] case final count?)
+                        '${level.label} $count',
                 ].join('  '),
                 onPress: () => Navigator.of(sheet).pop(tag.id),
               ),
@@ -940,24 +939,20 @@ class _RecordsPageState extends State<RecordsPage>
     },
   );
 
-  /// 下次复习日期与状态按自然日口径写成一句，放在题目行的辅助行里。
-  (String, Color?) _reviewStatus(Question question, ZhixinTheme theme) {
+  /// 复习时间是系统建议，不表示用户安排了这一天的待办。
+  String? _reviewStatus(Question question) {
     final next = question.nextReviewAt;
-    if (next == null) {
-      return (
-        question.mastery == QuestionMastery.mastered ? '不再自动复习' : '尚未安排复习',
-        null,
-      );
-    }
+    if (next == null) return null;
     final policy = AppScope.of(context).timePolicy;
     final days = policy
         .naturalDate(next)
         .difference(policy.naturalDate(policy.now))
         .inDays;
-    if (days < 0) return ('已逾期', theme.colors.error);
-    if (days == 0) return ('今天复习', theme.colors.primary);
-    if (days == 1) return ('明天复习', null);
-    return ('${monthDay(next)}复习', null);
+    return switch (days) {
+      0 => '建议今天复习',
+      1 => '建议明天复习',
+      _ => '建议${monthDay(next)}复习',
+    };
   }
 
   @override
@@ -1416,11 +1411,11 @@ class _RecordsPageState extends State<RecordsPage>
             draft.imageHashes.isNotEmpty);
     final canRedo = draft == null && question.lastAttempt?.submitted == true;
     final tags = libraryTags(question.tagNames);
-    final (review, reviewColor) = _reviewStatus(question, theme);
+    final review = _reviewStatus(question);
     final muted = planMetaStyle(theme);
     final meta = [
       if (hasDraft) '作答已保存',
-      review,
+      ?review,
       if (tags.isNotEmpty) tags,
     ].join(' · ');
     return _paneSelected(
@@ -1429,7 +1424,7 @@ class _RecordsPageState extends State<RecordsPage>
       ZhixinInteractiveRow(
         rowKey: ValueKey('question-row-${question.id}'),
         previewTitle: question.displayTitle,
-        previewSubtitle: meta,
+        previewSubtitle: meta.isEmpty ? null : meta,
         clipRadius: BorderRadius.zero,
         leadingSwipe: canRedo
             ? ZhixinSwipeAction(
@@ -1484,50 +1479,51 @@ class _RecordsPageState extends State<RecordsPage>
             label: '题目更多操作，${question.displayTitle}',
           ),
           onTap: () => _openLearning(question.id),
-          footer: Wrap(
-            spacing: 10,
-            runSpacing: 5,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  if (hasDraft)
-                    Text(
-                      '作答已保存',
-                      style: muted.copyWith(
-                        color: theme.colors.attention,
-                        fontWeight: FontWeight.w600,
+          footer: meta.isEmpty && !question.mastery.isRated
+              ? null
+              : Wrap(
+                  spacing: 10,
+                  runSpacing: 5,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (meta.isNotEmpty)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          if (hasDraft)
+                            Text(
+                              '作答已保存',
+                              style: muted.copyWith(
+                                color: theme.colors.attention,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          if (review != null) Text(review, style: muted),
+                          if (tags.isNotEmpty)
+                            Text(
+                              tags,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: muted,
+                            ),
+                        ],
                       ),
-                    ),
-                  Text(
-                    review,
-                    style: muted.copyWith(
-                      color: reviewColor,
-                      fontWeight: reviewColor == null ? null : FontWeight.w600,
-                    ),
-                  ),
-                  if (tags.isNotEmpty)
-                    Text(
-                      tags,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: muted,
-                    ),
-                ],
-              ),
-              Wrap(
-                spacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  ZhixinMasteryTicks(mastery: question.mastery, compact: true),
-                  Text(question.mastery.label, style: muted),
-                ],
-              ),
-            ],
-          ),
+                    if (question.mastery.isRated)
+                      Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ZhixinMasteryTicks(
+                            mastery: question.mastery,
+                            compact: true,
+                          ),
+                          Text(question.mastery.label, style: muted),
+                        ],
+                      ),
+                  ],
+                ),
         ),
       ),
     );

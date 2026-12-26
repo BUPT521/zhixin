@@ -680,9 +680,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                       GroupRow(
                         icon: FLucideIcons.circleDot,
                         title: q.displayTitle,
-                        subtitle: q.mastery.value.isEmpty
-                            ? null
-                            : q.mastery.label,
+                        subtitle: q.mastery.isRated ? q.mastery.label : null,
                         onPress: () => Navigator.pop(sheet, q.id),
                       ),
                   ],

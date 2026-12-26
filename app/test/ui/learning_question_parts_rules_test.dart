@@ -2,29 +2,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/learning_question_parts.dart';
 
-/// 题目页的值对象与纯规则：草稿、预选判定、掌握度建议、订正快照与错行定位。
+/// 题目页的值对象与纯规则：草稿、掌握度建议、订正快照与错行定位。
 void main() {
-  Attempt attempt(
-    String id,
-    DateTime? at, {
-    DateTime? createdAt,
-    bool? correct,
-    bool usedHint = false,
-  }) => Attempt(
-    id: id,
-    questionId: 'question-1',
-    isCorrect: correct,
-    usedHint: usedHint,
-    submittedAt: at,
-    createdAt: createdAt,
-  );
+  Attempt attempt(String id, DateTime? at) =>
+      Attempt(id: id, questionId: 'question-1', submittedAt: at);
 
   CorrectionForm form({
     String answer = '第一行\n第二行\n第三行',
     String approach = '',
     List<String> images = const [],
     bool usedHint = false,
-    QuestionMastery masteryBefore = QuestionMastery.unmastered,
+    QuestionMastery masteryBefore = QuestionMastery.unrated,
     int intervalBefore = 1,
     List<Attempt> history = const [],
     String referenceSolution = '',
@@ -75,23 +63,15 @@ void main() {
     expect(const AnswerDraft(images: ['a']), const AnswerDraft(images: ['a']));
   });
 
-  test('只有模型判为正确时预选做对了，其余结论由用户判定', () {
-    expect(initialVerdict(AttemptModelResult.correct), isTrue);
-    expect(initialVerdict(AttemptModelResult.wrong), isNull);
-    expect(initialVerdict(AttemptModelResult.partial), isNull);
-    expect(initialVerdict(AttemptModelResult.uncertain), isNull);
-    expect(initialVerdict(AttemptModelResult.unknown), isNull);
-    expect(initialVerdict(null), isNull);
-  });
-
   test('模型结论与掌握度的界面说法', () {
     expect(verdictLabel(AttemptModelResult.correct), '正确');
     expect(verdictLabel(AttemptModelResult.partial), '部分正确');
     expect(verdictLabel(AttemptModelResult.wrong), '有误');
     expect(verdictLabel(AttemptModelResult.uncertain), '待核实');
     expect(verdictLabel(AttemptModelResult.unknown), '待核实');
-    expect(masteryLabel(QuestionMastery.unknown), '未掌握');
-    expect(masteryLabel(QuestionMastery.vague), '模糊');
+    expect(QuestionMastery.unknown.isRated, isFalse);
+    expect(QuestionMastery.unrated.isRated, isFalse);
+    expect(QuestionMastery.unmastered.isRated, isTrue);
   });
 
   test('“错在哪”优先用首个出错点，没有再取与说明不重复的纠错反馈', () {
@@ -112,14 +92,7 @@ void main() {
     expect(form().wrongWhereText, isNull);
   });
 
-  test('一次作答的一句话摘要与编辑题目的结果', () {
-    expect(attemptSummary(attempt('a1', now, correct: false)), '有误');
-    expect(attemptSummary(attempt('a2', now, correct: null)), '未判定');
-    expect(
-      attemptSummary(attempt('a3', now, correct: true, usedHint: true)),
-      '答对，有提示或讲解记录',
-    );
-    expect(attemptSummary(attempt('a4', now, correct: true)), '答对');
+  test('编辑题目保留题干与参考解法', () {
     const edited = QuestionEditResult(stem: '新题干', referenceSolution: '新解法');
     expect(edited.stem, '新题干');
     expect(edited.referenceSolution, '新解法');
@@ -163,7 +136,7 @@ void main() {
     expect(firstErrorLineIndex('第 3 行', const []), isNull);
   });
 
-  test('没选对错时按原档与原间隔建议，手动改档直接走覆盖规则', () {
+  test('没选对错时不安排新日期，手动改档直接走覆盖规则', () {
     final keeping = form(
       masteryBefore: QuestionMastery.basic,
       intervalBefore: 6,
@@ -173,73 +146,27 @@ void main() {
       manualOverride: null,
       now: now,
     );
-    expect(kept.manual, isFalse);
     expect(kept.mastery, QuestionMastery.basic);
-    expect(kept.nextReviewAt, now.add(const Duration(days: 6)));
+    expect(kept.nextReviewAt, isNull);
 
     final overridden = keeping.masteryPlan(
       verdict: true,
       manualOverride: QuestionMastery.mastered,
       now: now,
     );
-    expect(overridden.manual, isTrue);
     expect(overridden.mastery, QuestionMastery.mastered);
     expect(overridden.nextReviewAt, isNull);
 
-    final downgraded = keeping.masteryPlan(
+    final wrong = keeping.masteryPlan(
       verdict: false,
       manualOverride: null,
       now: now,
     );
-    expect(downgraded.manual, isFalse);
-    expect(downgraded.mastery, QuestionMastery.unmastered);
-    expect(downgraded.nextReviewAt, now.add(const Duration(days: 1)));
+    expect(wrong.mastery, QuestionMastery.basic);
+    expect(wrong.nextReviewAt, now.add(const Duration(days: 1)));
   });
 
-  test('历次作答缺提交时刻时按创建时刻排序重放，缺两个时刻按最早处理', () {
-    final firstDay = DateTime.utc(2026, 12, 1, 8);
-    final wrong = attempt('a1', null, createdAt: firstDay, correct: false);
-    final helped = attempt(
-      'a2',
-      null,
-      createdAt: firstDay.add(const Duration(days: 1)),
-      correct: true,
-      usedHint: true,
-    );
-    // 表单按从新到旧传入；重放先排好先后再对回原顺序。
-    expect(
-      deriveHistoryMasteries(
-        history: [helped, wrong],
-        masteryBefore: QuestionMastery.vague,
-        intervalBefore: 1,
-      ),
-      [QuestionMastery.vague, QuestionMastery.unmastered],
-    );
-    // 两个时刻都缺时按 1970 年处理，仍能给出重放结果。
-    expect(
-      deriveHistoryMasteries(
-        history: [attempt('a1', null, correct: true)],
-        masteryBefore: QuestionMastery.basic,
-        intervalBefore: 1,
-      ),
-      [QuestionMastery.basic],
-    );
-    // 重放结果与订正前的掌握度对不上时退回同一档，不用推导值冒充历史。
-    expect(
-      deriveHistoryMasteries(
-        history: [
-          attempt('a1', null, correct: false),
-          attempt('a2', null, correct: true),
-        ],
-        masteryBefore: QuestionMastery.mastered,
-        intervalBefore: 7,
-      ),
-      [QuestionMastery.mastered, QuestionMastery.mastered],
-    );
-  });
-
-  test('下次复习的说法：无日期、今天与多天', () {
-    expect(nextReviewText(null, now), '不再自动复习（可在学习库里抽查）');
+  test('下次复习的说法：今天与多天', () {
     expect(nextReviewText(DateTime(2026, 12, 17, 20), now), '12月17日（今天）');
     expect(nextReviewText(DateTime(2026, 12, 20), now), '12月20日（3 天后）');
   });
