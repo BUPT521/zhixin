@@ -78,6 +78,8 @@ void main() {
 
   testWidgets('账号卡显示冲突条数，面板列出记录并可用忽略清空', (tester) async {
     await openMineWithConflict(tester, truncated: true);
+    expect(find.text('已同步'), findsNothing);
+    expect(find.text('有冲突'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('mine-sync-conflicts')));
     await waitFor(tester, find.text('重试全部'), rounds: 150);
@@ -92,6 +94,7 @@ void main() {
     await tester.tap(find.text('忽略全部'));
     await waitForGone(tester, find.text('1 条同步冲突待处理'), rounds: 300);
     await settle(tester);
+    expect(find.text('已同步'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     final summary = await tester.runAsync(

@@ -419,6 +419,37 @@ void main() {
     expect(updates.last.completed, 2);
     expect(await sync.repo.pendingAssets(), isEmpty);
   });
+  test('长时间限流立即结束本轮并保留待下载原件，不占用手动同步', () async {
+    final other = await openTestRig();
+    addTearDown(other.close);
+    final peer = await device(other);
+    final hash = await doc('chapter', 20);
+    await sync.syncNow();
+    var requests = 0;
+    server.onBlobDownload = (_) async {
+      requests++;
+      throw const ServerProblem(
+        code: 'unavailable',
+        status: 503,
+        retryAfterSeconds: 120,
+      );
+    };
+    await expectLater(
+      peer.syncNow().timeout(const Duration(seconds: 5)),
+      throwsA(
+        isA<ServerProblem>().having(
+          (e) => e.retryAfterSeconds,
+          'retryAfter',
+          120,
+        ),
+      ),
+    );
+    expect(requests, 1);
+    expect(peer.syncing, isFalse);
+    expect(await peer.repo.pendingAssets(), {hash});
+    expect(await other.assets.verify(other.db, hash), isFalse);
+  });
+
   test('下载限流只重试失败的文件，等待 Retry-After 后恢复，优先处理正在阅读的材料', () async {
     final hashes = <String>[];
     for (var i = 1; i <= 7; i++) {

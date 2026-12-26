@@ -65,6 +65,9 @@ class ServerProblem implements Exception {
       status == 408 || (code == 'offline' && extra['reason'] == 'timeout');
   bool get isCancelled => code == 'cancelled';
 
+  /// 较长的等待交给同步调度，文件和附件队列都不占用当前同步任务。
+  bool get deferTransferRetry => (retryAfterSeconds ?? 0) > 30;
+
   /// 云端数据世代已重置（如另一台设备执行了备份恢复 rebaseline）：需要拉取对齐新世代。
   bool get isGenerationMismatch =>
       isConflict &&
