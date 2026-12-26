@@ -1,7 +1,9 @@
 package syncsvc
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -154,6 +156,10 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 	pos := httpx.Deref(params.AfterSeq, 0)
 	gen := httpx.Deref(params.Generation, 0)
 	page, err := h.svc.Pull(r.Context(), p.UserID, params.AfterSeq, params.Generation, params.Limit)
+	var body []byte
+	if err == nil {
+		body, err = encodePullPage(&page, h.svc.maxPullBytes)
+	}
 	h.metrics.IncSyncOperation("pull", syncMetricOutcome(err))
 	if err != nil {
 		extra := map[string]any{}
@@ -177,32 +183,54 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 		}
 		h.recordDevice(r.Context(), p.UserID, deviceID, recordSeq, version)
 	}
-	rows := make([]api.SyncRow, len(page.Rows))
-	for i, row := range page.Rows {
-		out := api.SyncRow{
-			TableName: row.TableName,
-			RowId:     row.RowID,
-			ServerSeq: row.ServerSeq,
-			UpdatedAt: row.UpdatedAt,
-		}
-		if row.DeletedAt != nil {
-			d := *row.DeletedAt
-			out.DeletedAt = &d
-		}
-		if row.Payload != nil {
-			payload := row.Payload
-			out.Payload = &payload
-		}
-		rows[i] = out
-	}
 	h.metrics.AddSyncRows("pull", len(page.Rows))
-	httpx.WriteJSON(w, http.StatusOK, api.SyncPullPage{
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
+}
+
+// 数据库按存储字节预选整行，响应还包含游标、时间戳与转义后的主键。
+// 在写响应头和扣下载额度前核对完整 JSON，超限时只保留前缀，余行留给下一页。
+func encodePullPage(page *PullPage, limit int64) ([]byte, error) {
+	out := api.SyncPullPage{
 		Head:          page.Head,
 		Generation:    page.Generation,
 		ResetRequired: page.ResetRequired,
 		HasMore:       page.HasMore,
-		Rows:          rows,
-	})
+		Rows:          make([]api.SyncRow, len(page.Rows)),
+	}
+	for i := range page.Rows {
+		row := &page.Rows[i]
+		out.Rows[i] = api.SyncRow{
+			TableName: row.TableName,
+			RowId:     row.RowID,
+			ServerSeq: row.ServerSeq,
+			UpdatedAt: row.UpdatedAt,
+			DeletedAt: row.DeletedAt,
+		}
+		if row.Payload != nil {
+			out.Rows[i].Payload = &row.Payload
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	// 独立的 JSON 响应无需将公式和代码里的 <、>、& 展开为六字节转义。
+	enc.SetEscapeHTML(false)
+	for {
+		if err := enc.Encode(out); err != nil {
+			return nil, err
+		}
+		if int64(buf.Len()) <= limit {
+			page.Rows = page.Rows[:len(out.Rows)]
+			page.HasMore = out.HasMore
+			return buf.Bytes(), nil
+		}
+		if len(out.Rows) <= 1 {
+			return nil, ErrPullTooLarge
+		}
+		out.Rows = out.Rows[:len(out.Rows)/2]
+		out.HasMore = true
+		buf.Reset()
+	}
 }
 
 func (h *Handler) Rebaseline(w http.ResponseWriter, r *http.Request, params api.PostV2SyncRebaselineParams) {

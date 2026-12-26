@@ -254,6 +254,46 @@ func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 	}
 }
 
+func TestHandlerPullLimitsEncodedJSON(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	payload := json.RawMessage(`{"text":"` + strings.Repeat("x<y&&y>z", 100) + `"}`)
+	row := Row{TableName: api.Material, RowID: "m", ServerSeq: 1, UpdatedAt: now, Payload: payload}
+	second := Row{TableName: api.Tag, RowID: strings.Repeat("\x01", 90), ServerSeq: 3, UpdatedAt: now, DeletedAt: &now}
+	store := &stubStore{pullPage: PullPage{Head: 3, Generation: 2, Rows: []Row{row, second}}}
+	c, h, _ := newStubSyncClient(t, store)
+	// 存储估算两行都能放下，但第二行主键的 JSON 转义会使整页超限。
+	h.svc.maxPullBytes = 1300
+	pull := func(path string) api.SyncPullPage {
+		t.Helper()
+		resp := c.Do(http.MethodGet, path, "token", nil, nil)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK || int64(len(body)) > h.svc.maxPullBytes {
+			t.Fatalf("pull status=%d bytes=%d err=%v", resp.StatusCode, len(body), err)
+		}
+		var page api.SyncPullPage
+		if err := json.Unmarshal(body, &page); err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	page := pull("/v2/sync/pull?generation=2")
+	if page.Head != 3 || page.Generation != 2 || !page.HasMore || len(page.Rows) != 1 ||
+		page.Rows[0].ServerSeq != 1 || page.Rows[0].Payload == nil || string(*page.Rows[0].Payload) != string(payload) {
+		t.Fatalf("first page: %+v", page)
+	}
+	store.pullPage.Rows = []Row{second}
+	page = pull("/v2/sync/pull?generation=2&after_seq=1")
+	if page.HasMore || len(page.Rows) != 1 || page.Rows[0].RowId != second.RowID || page.Rows[0].DeletedAt == nil {
+		t.Fatalf("last page: %+v", page)
+	}
+	h.svc.maxPullBytes = 300
+	resp := c.Do(http.MethodGet, "/v2/sync/pull?generation=2&after_seq=1", "token", nil, nil)
+	if problem := testutil.ReadProblem(t, resp); problem.Status != 413 || problem.Code != "payload_too_large" {
+		t.Fatalf("oversized first row: %+v", problem)
+	}
+}
+
 func TestHandlerPullSkipsIntermediateRosterWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
