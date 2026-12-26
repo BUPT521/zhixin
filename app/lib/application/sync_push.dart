@@ -79,7 +79,7 @@ class _PushRound {
         while (i < rows.length) {
           final bytes = utf8.encode(jsonEncode(rows[i].toJson()));
           if (size + bytes.length + 1 > 16 << 20) {
-            if (batch.isEmpty) throw StateError('记录超过同步大小限制');
+            if (batch.isEmpty) throw _SyncStateError('记录超过同步大小限制');
             break;
           }
           size += bytes.length + 1;

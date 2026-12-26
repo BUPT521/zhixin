@@ -160,7 +160,7 @@ void main() {
         (await scope!.accountServices.account.snapshot()).session!.userId,
       );
     });
-    server.onPull = () => Future<void>.error(Exception('网络中断'));
+    server.onPull = () => Future<void>.error(Exception('网络中断，内部请求详情'));
     await openMinePage(tester);
     await waitFor(tester, find.text('立即同步'), rounds: 150);
     await tester.tap(find.widgetWithText(forui.FButton, '立即同步'));
@@ -168,9 +168,16 @@ void main() {
     server.onPull = null;
 
     expect(find.text('同步失败'), findsOneWidget);
+    const notice = '同步没有完成，已接收的记录仍可使用。请重试。';
+    expect(find.text(notice), findsOneWidget);
+    expect(find.textContaining('Exception'), findsNothing);
+    expect(find.textContaining('内部请求详情'), findsNothing);
     await openAccountPage(tester);
     await waitFor(tester, find.text('上次失败'), rounds: 150);
     expect(find.text('上次失败'), findsOneWidget);
+    expect(find.text(notice), findsOneWidget);
+    expect(find.textContaining('Exception'), findsNothing);
+    expect(find.textContaining('内部请求详情'), findsNothing);
 
     // 从页面外重试成功，两张卡都应清除上次失败的状态，原页不再显示旧的重试提示。
     await tester.runAsync(() => scope!.accountServices.sync.syncNow());

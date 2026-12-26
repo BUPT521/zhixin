@@ -329,6 +329,12 @@ void main() {
     // 清除全部数据：密码留空时留在对话框里，填对之后清云端并重建当前空间。
     await tapRow(tester, '清除全部数据');
     expect(find.textContaining('会清空当前本机空间的记录'), findsOneWidget);
+    expect(find.textContaining('全部云端备份'), findsOneWidget);
+    expect(find.textContaining('账号与登录状态保留'), findsOneWidget);
+    expect(find.textContaining('其他设备上的本地记录会保留'), findsOneWidget);
+    expect(find.textContaining('暂停自动同步'), findsOneWidget);
+    expect(find.textContaining('重新上传它们的记录'), findsNothing);
+    expect(server.cloudClearRequests, 0);
     await tester.tap(find.widgetWithText(forui.FButton, '清除'));
     await tester.pumpAndSettle();
     expect(find.text('请输入当前密码'), findsOneWidget);

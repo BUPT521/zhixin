@@ -328,7 +328,7 @@ extension _AssetTransfers on SyncService {
           }
         });
         if (!done) {
-          if (pullOnly) throw StateError('接收云端数据需要所有原件，请检查传输设置与网络');
+          if (pullOnly) throw _SyncStateError('接收云端数据需要所有原件，请检查传输设置与网络');
           return;
         }
         _downloadWindow.sample(bytes, timer.elapsed);
@@ -378,7 +378,7 @@ extension _AssetTransfers on SyncService {
       final done = await transfers._run(hash, cancel, (token, track) async {
         final file = await assets.fileFor(database, hash);
         if (attempt == 0 && !await assets.verify(database, hash)) {
-          throw StateError('本机附件缺失或损坏');
+          throw _SyncStateError('本机附件缺失或损坏');
         }
         check();
         await account.ensureBlobUploaded(

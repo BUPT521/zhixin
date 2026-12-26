@@ -308,6 +308,24 @@ void main() {
     expect(synced.lastError, isNull);
   });
 
+  test('同步异常原样抛给调用方，状态不保留底层异常细节', () async {
+    await signIn();
+    final sync = await openSync();
+    await sync.syncNow(confirmBaseline: true);
+    server.putSyncedTag((await account.snapshot()).session!.userId);
+    for (final error in [
+      StateError('数据库查询失败，内部查询参数'),
+      const FormatException('同步字段异常', '原始记录内容'),
+    ]) {
+      server.onPull = () => Future<void>.error(error);
+      await expectLater(sync.syncNow(), throwsA(same(error)));
+      expect((await sync.status()).lastError, '同步没有完成，已接收的记录仍可使用。请重试。');
+    }
+    server.onPull = null;
+    await sync.syncNow();
+    expect((await sync.status()).lastError, isNull);
+  });
+
   test('设备名册读取失败时，普通读取抛出，摘要读取记诊断后继续', () async {
     await signIn();
     final failures = <({Object error, String kind})>[];

@@ -17,6 +17,7 @@ import '../domain/models/server_models.dart';
 import '../domain/rules/schema_version.dart';
 import '../domain/rules/time_policy.dart';
 import 'account_service.dart';
+import 'failure_notice.dart';
 
 export '../domain/rules/account_scope.dart' show syncScopeFor;
 
@@ -37,6 +38,11 @@ typedef SyncTimerFactory = Timer Function(
   Duration delay,
   void Function() callback,
 );
+
+/// 同步流程主动给出的操作说明。底层库抛出的普通 StateError 可能包含路径或记录内容。
+final class _SyncStateError extends StateError {
+  _SyncStateError(super.message);
+}
 
 class SyncSchemaMismatch implements Exception {
   const SyncSchemaMismatch({
@@ -834,7 +840,7 @@ class SyncService {
   ) async {
     final generation = before.generation + 1;
     void require(bool matches) {
-      if (!matches) throw StateError('未能核实云端重建结果，请核对云端记录后再操作');
+      if (!matches) throw _SyncStateError('未能核实云端重建结果，请核对云端记录后再操作');
     }
 
     // 重建请求可能已经在服务端提交，只是回执在网络上丢失；服务端提交事务与
@@ -844,7 +850,7 @@ class SyncService {
         final current = await state();
         if (current.generation == generation) return;
         if (attempt >= 4) {
-          throw StateError('未能核实云端重建结果，请核对云端记录后再操作');
+          throw _SyncStateError('未能核实云端重建结果，请核对云端记录后再操作');
         }
         await Future<void>.delayed(const Duration(milliseconds: 400));
       }
@@ -907,14 +913,14 @@ class SyncService {
     ServerSyncState state,
   ) {
     if (rows.length > 50000) {
-      throw StateError('整库共 ${rows.length} 行，超过 50000 行限制');
+      throw _SyncStateError('整库共 ${rows.length} 行，超过 50000 行限制');
     }
     final encoded = <Uint8List>[];
     var size = utf8.encode(jsonEncode(state.rebaselineBody(const []))).length;
     for (final row in rows) {
       final payloadBytes = utf8.encode(jsonEncode(row.payload));
       if (payloadBytes.length > 2 << 20) {
-        throw StateError('单行数据 ${payloadBytes.length} 字节，超过 2 MiB 限制');
+        throw _SyncStateError('单行数据 ${payloadBytes.length} 字节，超过 2 MiB 限制');
       }
       final rowBytes = Uint8List.fromList(
         utf8.encode(jsonEncode(row.toJson())),
@@ -924,7 +930,7 @@ class SyncService {
     }
     if (rows.isNotEmpty) size += rows.length - 1;
     if (size > 32 << 20) {
-      throw StateError('整库请求 $size 字节，超过 32 MiB 限制');
+      throw _SyncStateError('整库请求 $size 字节，超过 32 MiB 限制');
     }
     return encoded;
   }
@@ -1131,13 +1137,13 @@ class SyncService {
       _checkSyncVersions(state);
       _offline = false;
       if (restore != await repo.needsRebaseline()) {
-        throw StateError('恢复后请先确认重建云端');
+        throw _SyncStateError('恢复后请先确认重建云端');
       }
       if (restore &&
           (expected == null ||
               expected.head != state.head ||
               expected.generation != state.generation)) {
-        throw StateError('确认后云端数据已变化，请重新核对');
+        throw _SyncStateError('确认后云端数据已变化，请重新核对');
       }
       final cursor = await repo.cursor();
       final generation = state.generation;
@@ -1169,7 +1175,7 @@ class SyncService {
             SyncGenerationCause.cloudRowsOnFreshInstall,
           );
         }
-        if (!confirmed) throw StateError('请先确认首次同步');
+        if (!confirmed) throw _SyncStateError('请先确认首次同步');
         await repo.queueBaseline(check);
       }
       final rows = restore
@@ -1179,10 +1185,10 @@ class SyncService {
           cursor.generation == 0 &&
           rows.isNotEmpty &&
           (!confirmed || (state.head > 0 && !baselinePushStarted))) {
-        throw StateError('本机记录已变化，请重新确认首次同步');
+        throw _SyncStateError('本机记录已变化，请重新确认首次同步');
       }
       if (pullOnly && (restore || rows.isNotEmpty)) {
-        throw StateError('接收库不能上传数据');
+        throw _SyncStateError('接收库不能上传数据');
       }
       final encodedRebaseline = restore
           ? _validateAndEncodeRebaseline(rows, state)
@@ -1228,7 +1234,7 @@ class SyncService {
           if (restore) {
             transferQueue.throwIfFailed();
             if (!round.ready.containsAll(missing)) {
-              throw StateError('还有附件暂停或等待网络，请在传输管理中继续后再确认恢复');
+              throw _SyncStateError('还有附件暂停或等待网络，请在传输管理中继续后再确认恢复');
             }
           } else {
             check();
@@ -1245,7 +1251,7 @@ class SyncService {
         );
         _checkSyncVersions(latest);
         if (latest.generation != generation || latest.head != state.head) {
-          throw StateError('确认后云端数据已变化，请重新核对');
+          throw _SyncStateError('确认后云端数据已变化，请重新核对');
         }
         ServerSyncRebaselineResult result;
         try {
@@ -1300,7 +1306,7 @@ class SyncService {
         if (cursor.generation == 0 && !round.sent) {
           transferQueue?.throwIfFailed();
           if (rows.isNotEmpty && await repo.pendingCount() > 0) {
-            throw StateError('首次同步还有原件等待传输，请在传输管理中继续');
+            throw _SyncStateError('首次同步还有原件等待传输，请在传输管理中继续');
           }
         }
         var after = (await repo.cursor()).lastSeq;
@@ -1394,7 +1400,22 @@ class SyncService {
       _error = e.userMessage;
       rethrow;
     } catch (e) {
-      _error = e.toString();
+      _error = switch (e) {
+        _SyncStateError(:final message) => message,
+        // 这些失败已有明确处理步骤，例如世代变化后先备份再核对云端。
+        SyncGenerationChanged() ||
+        SyncSchemaMismatch() ||
+        SyncIdentityChanged() ||
+        SyncNetworkDisabled() ||
+        AccountSignedOut() ||
+        AccountConfigException() => failureNotice(e, action: '同步'),
+        _ => failureNotice(
+          e,
+          action: '同步',
+          kept: '已接收的记录仍可使用',
+          next: retryInline,
+        ),
+      };
       rethrow;
     } finally {
       try {
