@@ -150,9 +150,21 @@ void main() {
     final first = await repo.historyPage(id, limit: 2);
     expect(first.messages.map((m) => m.id), ['c', 'd']);
     expect(first.hasOlder, isTrue);
+    final located = await repo.historyPage(id, throughMessageId: 'b', limit: 2);
+    expect(located.messages.map((m) => m.id), ['z', 'a', 'b', 'c', 'd']);
+    expect(located.hasOlder, isFalse);
     final anchor = first.messages.first.id;
     await repo.deleteMessage(anchor);
     expect(await repo.messageById(anchor), isNull);
+    for (final invalid in [anchor, 'other', 'missing']) {
+      final page = await repo.historyPage(
+        id,
+        throughMessageId: invalid,
+        limit: 2,
+      );
+      expect(page.messages.map((m) => m.id), ['b', 'd']);
+      expect(page.hasOlder, isTrue);
+    }
     final next = await repo.historyPage(id, beforeMessageId: anchor, limit: 2);
     expect(next.messages.map((m) => m.id), ['a', 'b']);
     expect(next.hasOlder, isTrue);

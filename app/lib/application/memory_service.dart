@@ -2,15 +2,29 @@ import '../data/db/write_transactions.dart';
 import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/memory_repository.dart';
+import '../domain/models/chat_message.dart' show MessageRole;
 import '../domain/models/memory.dart';
+import '../domain/models/question.dart' show QuestionText;
 import '../domain/models/write_result.dart';
+import '../domain/models/zhixin_link.dart';
 import '../domain/rules/search_terms.dart';
+import '../domain/rules/text.dart' show truncateCodePoints;
 import '../domain/rules/time_format.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'paged_result.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'user_failure.dart';
+
+/// 只供回看用的出处。失效时保留关联标识和说明，不提供旧正文或跳转目标。
+typedef MemoryOrigin = ({
+  String id,
+  String label,
+  ZhixinLink? target,
+  int? pageNo,
+  String? attemptId,
+});
+typedef MemoryOrigins = Map<String, List<MemoryOrigin>>;
 
 /// 记忆查找条件（ADR-0153）：正文关键词、是否仅置顶常驻与是否已删除。
 class MemorySearchQuery {
@@ -53,6 +67,89 @@ class MemoryService {
 
   Stream<List<Memory>> watchMemories() =>
       runtime.watch(tables: ScreenTables.memoryPage, read: list);
+
+  Stream<MemoryOrigins> watchOrigins(Set<String> ids) => runtime.watch(
+    tables: ScreenTables.memoryOrigins,
+    read: () => origins(ids),
+  );
+
+  Future<MemoryOrigins> origins(Set<String> ids) async {
+    final result = <String, List<MemoryOrigin>>{};
+    if (ids.isEmpty) return result;
+    final rows = await repository.origins(ids);
+    final now = runtime.policy.now;
+    String brief(String? value) => truncateCodePoints(
+      (value ?? '').replaceAll(RegExp(r'\s+'), ' ').trim(),
+      36,
+    );
+    for (final row in rows) {
+      ZhixinLink? target;
+      String? attemptId;
+      var label = '来源已删除';
+      switch (row.targetTable) {
+        case 'message':
+        case 'conversation':
+          final id = row.conversationId;
+          if (id == null) break;
+          final title = brief(row.conversationTitle);
+          final isMessage = row.targetTable == 'message';
+          target = ZhixinLink.conversation(
+            id,
+            messageId: isMessage ? row.targetId : null,
+          );
+          if (!isMessage) {
+            label = title.isEmpty ? '未命名讨论' : '讨论 · $title';
+            break;
+          }
+          final role = MessageRole.fromValue(row.messageRole);
+          final at = optionalDateTime(row.messageCreatedAt);
+          final excerpt = brief(row.messageExcerpt);
+          label = [
+            role == MessageRole.user ? '你的原话' : '搭子的回答',
+            if (at != null) sourceTime(at, now: now),
+            if (title.isNotEmpty) title,
+            if (excerpt.isNotEmpty && excerpt != title) excerpt,
+          ].join(' · ');
+        case 'question':
+        case 'attempt':
+          final id = row.questionId;
+          if (id == null) break;
+          final body = QuestionText.decode(row.questionStem ?? '');
+          final title = brief(body.title.isEmpty ? body.stem : body.title);
+          if (row.targetTable == 'attempt') {
+            final at = optionalDateTime(row.submittedAt);
+            if (at == null) {
+              label = '这次作答尚未提交';
+              break;
+            }
+            attemptId = row.targetId;
+            label = '作答 · ${sourceTime(at, now: now)}';
+          } else {
+            label = '题目';
+          }
+          if (title.isNotEmpty) label = '$label · $title';
+          target = ZhixinLink(kind: ZhixinLinkKind.question, id: id);
+        case 'material_page':
+        case 'material':
+          final id = row.materialId;
+          if (id == null) break;
+          final title = brief(row.materialTitle);
+          label = title.isEmpty ? '未命名材料' : title;
+          if (row.pageNo != null) label = '$label · 第 ${row.pageNo} 页';
+          target = ZhixinLink(kind: ZhixinLinkKind.material, id: id);
+        default:
+          label = '来源暂时无法打开';
+      }
+      (result[row.sourceId] ??= []).add((
+        id: row.linkId,
+        label: label,
+        target: target,
+        pageNo: target == null ? null : row.pageNo,
+        attemptId: attemptId,
+      ));
+    }
+    return result;
+  }
 
   Future<List<Memory>> list({bool includeDeleted = false}) =>
       repository.list(includeDeleted: includeDeleted);

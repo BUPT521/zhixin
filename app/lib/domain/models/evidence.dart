@@ -1,6 +1,7 @@
 import '../rules/coded_enum.dart';
 import '../rules/content_identity.dart';
 import '../rules/embedding.dart';
+import 'chat_message.dart';
 import 'score.dart';
 
 /// 检索命中的来源种类；界面分组、回答引用与范围核对都按它区分。
@@ -181,6 +182,7 @@ class EvidenceHit {
     this.sourceVersion,
     this.createdAt,
     this.conversationTitle,
+    this.messageRole,
     this.sourceRef,
     this.materialTitle,
     this.text = '',
@@ -207,6 +209,9 @@ class EvidenceHit {
   final String? sourceVersion;
   final DateTime? createdAt;
   final String? conversationTitle;
+
+  /// 消息原文的说话人。其他来源或没有证据时留空。
+  final MessageRole? messageRole;
   final String? sourceRef;
 
   /// 材料页命中所属材料的标题；其他来源为空。标题与页码的展示形式由 [title]
@@ -245,6 +250,7 @@ class EvidenceHit {
       sourceVersion: sourceVersion ?? this.sourceVersion,
       createdAt: createdAt,
       conversationTitle: conversationTitle,
+      messageRole: messageRole,
       sourceRef: sourceRef,
       materialTitle: materialTitle,
       text: text,

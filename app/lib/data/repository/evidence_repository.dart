@@ -1,6 +1,6 @@
 import 'dart:convert' show jsonEncode;
 
-import 'package:drift/drift.dart' show Variable;
+import 'package:drift/drift.dart' show Constant, Variable;
 
 import '../db/raw_executor.dart';
 import '../db/drift/app_database.dart';
@@ -9,6 +9,8 @@ import 'answer_text.dart';
 import 'attempt_mapping.dart';
 import 'literal_match.dart';
 
+import '../../domain/models/chat_message.dart';
+import '../../domain/models/conversation.dart';
 import '../../domain/models/evidence.dart';
 import '../../domain/models/evidence_id.dart';
 import '../../domain/models/material.dart';
@@ -533,7 +535,9 @@ class EvidenceRepository {
     return EvidenceHit(
       kind: EvidenceKind.message,
       identity: hit.identity,
-      title: hit.title,
+      title: row.title.trim().isEmpty ? hit.title : row.title,
+      conversationTitle: row.title,
+      messageRole: MessageRole.fromValue(row.role),
       snippet: hit.snippet,
       matchedText: hit.matchedText,
       literal: hit.literal,
@@ -1631,6 +1635,33 @@ class EvidenceRepository {
     return (hits: hits, keys: keys);
   }
 
+  /// 只有标题命中时可以打开整条讨论，但不能用一条无关的消息代替用户原话。
+  Future<List<ConversationRecord>> discussionTitles(
+    String text, {
+    required EvidenceScope scope,
+    required int limit,
+  }) async {
+    if (!scope.isUserSearch || text.trim().isEmpty) return const [];
+    final rows = await _db.selectGenerated((db) {
+      final rule = EvidenceScopeRule(db, scope);
+      return db
+          .evidenceDiscussionTitles(
+            literalGlobPattern(text),
+            (c, m) => rule.message(c, m) ?? const Constant(false),
+            limit,
+          )
+          .get();
+    });
+    return [
+      for (final row in rows)
+        ConversationRecord(
+          id: row.id,
+          title: row.title,
+          updatedAt: optionalDateTime(row.updatedAt),
+        ),
+    ];
+  }
+
   Future<({List<EvidenceHit> hits, List<String> keys})> _messages(
     String text,
     EvidenceScope scope, {
@@ -1672,7 +1703,7 @@ class EvidenceRepository {
       ];
       return db
           .customSelect(
-            'SELECT m.id, m.conversation_id, m.content, m.created_at, c.title '
+            'SELECT m.id, m.conversation_id, m.role, m.content, m.created_at, c.title '
             'FROM message m JOIN conversation c ON c.id = m.conversation_id '
             'WHERE ${where.join(' AND ')} '
             'ORDER BY $_messageOrder LIMIT ?',
@@ -1696,7 +1727,9 @@ class EvidenceRepository {
         EvidenceHit(
           kind: EvidenceKind.message,
           identity: EvidenceId.message(messageId).value,
+          messageRole: MessageRole.fromValue(row.read<String>('role')),
           title: row.readNullable<String>('title') ?? '一次讨论',
+          conversationTitle: row.readNullable<String>('title'),
           snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),

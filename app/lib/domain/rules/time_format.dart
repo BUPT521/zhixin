@@ -89,6 +89,13 @@ String shortTime(DateTime time, {DateTime? now}) {
   return '${monthDay(local)} $clock';
 }
 
+/// 查找结果和记忆出处可能跨年，显示原消息或作答发生的时间。
+String sourceTime(DateTime time, {required DateTime now}) {
+  final text = shortTime(time, now: now);
+  final year = time.toLocal().year;
+  return year == now.toLocal().year ? text : '$year年$text';
+}
+
 /// 备份可能跨年或在同一分钟内生成多份，列表和恢复确认都显示本地日期与秒。
 String backupTimeText(DateTime? time) {
   if (time == null) return '时间未知';

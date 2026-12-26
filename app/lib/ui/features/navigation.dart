@@ -191,9 +191,14 @@ Future<void> openDiscussion(
   BuildContext context,
   String conversationId, {
   String? planItemId,
+  String? initialMessageId,
 }) => _pushConversation(
   context,
-  (_) => DiscussionPage(conversationId: conversationId, planItemId: planItemId),
+  (_) => DiscussionPage(
+    conversationId: conversationId,
+    planItemId: planItemId,
+    initialMessageId: initialMessageId,
+  ),
 );
 
 /// 从首页或外部入口带着文字与图片开一条新讨论；首条消息写进记录后回调调用方清草稿。
@@ -230,6 +235,7 @@ Future<void> openMaterial(
   int? pageFrom,
   int? pageTo,
   String? stepTitle,
+  String? searchText,
   String? planItemId,
   String? citationQuote,
   bool? citationVerified,
@@ -240,6 +246,7 @@ Future<void> openMaterial(
     pageFrom: pageFrom ?? pageNo,
     pageTo: pageTo ?? pageNo,
     stepTitle: stepTitle,
+    searchText: searchText,
     planItemId: planItemId,
     citationQuote: citationQuote,
     citationVerified: citationVerified,
@@ -374,6 +381,8 @@ Future<void> openSearchPage(
     initialGoal: initialGoal,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
+    onOpenMessage: (id, messageId) =>
+        openDiscussion(route, id, initialMessageId: messageId),
     onOpenFreshAttempt:
         onOpenFreshAttempt ?? (id) => openFreshAttempt(route, id),
   ),

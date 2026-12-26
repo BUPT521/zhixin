@@ -162,6 +162,205 @@ void main() {
     expect(terms.last, '空间');
   });
 
+  test('原话与解释分别保留说话人、位置和时间，不借用讨论末尾的内容', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    var now = DateTime.utc(2026, 6, 18, 9);
+    final conversations = ConversationRepository(db, clock: () => now);
+    final repository = EvidenceRepository(db);
+    final search = SearchService(
+      evidence: EvidenceService(repository: repository),
+    );
+    final id = await conversations.create();
+    final original = await conversations.append(
+      id,
+      role: MessageRole.user,
+      content: '我当时认为互斥的事件一定不独立。',
+    );
+    now = now.add(const Duration(minutes: 5));
+    final explanation = await conversations.append(
+      id,
+      role: MessageRole.assistant,
+      content: '这里还需要两个事件的概率都大于零。',
+    );
+    now = now.add(const Duration(days: 3));
+    await conversations.append(id, role: MessageRole.user, content: '明白了。');
+    for (final (word, message) in [
+      ('一定不独立', original),
+      ('都大于零', explanation),
+    ]) {
+      final page = await search.searchGroupPage(
+        word,
+        kind: RecordSearchKind.discussion,
+      );
+      final hit = page.items.single.hits.single;
+      expect(hit.snippet, message.content);
+      expect(hit.location.conversationId, id);
+      expect(hit.location.messageId, message.id);
+      expect(hit.messageRole, message.role);
+      expect(hit.createdAt, message.createdAt);
+      final checked = await repository.currentByIdentity(hit.identity);
+      expect(checked?.copyWith(semantic: true).messageRole, message.role);
+    }
+    await conversations.deleteMessage(original.id);
+    expect(
+      (await search.searchGroupPage(
+        '一定不独立',
+        kind: RecordSearchKind.discussion,
+      )).items,
+      isEmpty,
+    );
+    expect(
+      await repository.currentByIdentity('message/${original.id}'),
+      isNull,
+    );
+  });
+
+  test('讨论标题只在用户查找范围内命中，标题和正文同时命中仍定位消息', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final conversations = ConversationRepository(db);
+    final tasks = TaskRepository(db);
+    final tag = await tasks.createGoal(title: '测度论');
+    final material = await MaterialRepository(db).create(title: '第三讲');
+    final repository = EvidenceRepository(db);
+    final search = SearchService(
+      evidence: EvidenceService(repository: repository),
+    );
+    final titleOnly = await conversations.create(
+      title: '例 3-2 的推广 A*B',
+      goalId: tag,
+      materialId: material,
+    );
+    final msg = await conversations.append(
+      titleOnly,
+      role: MessageRole.user,
+      content: '原题怎样推导？',
+    );
+    final both = await conversations.create(title: '例 3-2');
+    final also = await conversations.append(
+      both,
+      role: MessageRole.assistant,
+      content: '例 3-2 用反证法。',
+    );
+    final close = await conversations.create(title: '例 3-20 ACB');
+    await conversations.append(close, role: MessageRole.user, content: '另一道题');
+    await conversations.create(title: '例 3-2 空讨论');
+    final all = await search.searchGroupPage(
+      '例 3-2',
+      kind: RecordSearchKind.discussion,
+      countAll: true,
+    );
+    expect(all.total, 2);
+    expect(all.items.first.hits.single.location.messageId, also.id);
+    expect(all.items.last.hits, isEmpty);
+    expect(all.items.last.titleMatch?.id, titleOnly);
+    final escaped = await repository.discussionTitles(
+      'a*b',
+      scope: const EvidenceScope.userAll(),
+      limit: 10,
+    );
+    expect(escaped.single.id, titleOnly);
+    final related = (await repository.currentByIdentity('message/${msg.id}'))!;
+    final fused = await search.searchGroupPage(
+      '例 3-2',
+      kind: RecordSearchKind.discussion,
+      semanticHits: [related.copyWith(semantic: true, literal: false)],
+    );
+    expect(fused.total, 2);
+    expect(fused.items.first.hits.single.location.messageId, also.id);
+    expect(fused.items.last.titleMatch?.id, titleOnly);
+    expect(fused.items.last.hits, isEmpty);
+    for (final scope in [
+      EvidenceScope.userGoal(tag),
+      EvidenceScope.userMaterial(material),
+    ]) {
+      final selected = await search.searchGroupPage(
+        '例 3-2',
+        kind: RecordSearchKind.discussion,
+        scope: scope,
+      );
+      expect(selected.items.single.titleMatch?.id, titleOnly);
+    }
+    final excluded = await repository.discussionTitles(
+      '例 3-2',
+      scope: EvidenceScope.answer(conversationId: titleOnly),
+      limit: 10,
+    );
+    expect(excluded, isEmpty);
+    final selected = EvidenceScope.userGoal(tag);
+    final original = (await search.searchGroupPage(
+      '原题怎样推导',
+      kind: RecordSearchKind.discussion,
+      scope: selected,
+    )).items.single.hits.single;
+    expect(await search.isCurrent(original, scope: selected), isTrue);
+    await conversations.setGoal(titleOnly, null);
+    expect(await search.isCurrent(original, scope: selected), isFalse);
+    expect(
+      await search.isCurrent(original, scope: const EvidenceScope.userAll()),
+      isTrue,
+    );
+    await conversations.deleteMessage(msg.id);
+    await conversations.delete(both);
+    expect(
+      (await search.searchGroupPage(
+        '例 3-2',
+        kind: RecordSearchKind.discussion,
+      )).items,
+      isEmpty,
+    );
+  });
+
+  test('长讨论占满首批候选时，先找出更早的原话，再列仅按标题找到的讨论', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final conversations = ConversationRepository(db);
+    final search = SearchService(
+      evidence: EvidenceService(repository: EvidenceRepository(db)),
+    );
+    final old = await conversations.create(title: '当时的问题');
+    await conversations.append(
+      old,
+      role: MessageRole.user,
+      content: '条件概率怎么算？',
+    );
+    final recent = await conversations.create(title: '最近的例子');
+    final stamp = formatDateTime(DateTime(2026, 12, 20));
+    await db.transaction((txn) async {
+      for (var n = 1; n <= 801; n++) {
+        await insertRow(txn, 'message', {
+          'id': 'recent-$n',
+          'conversation_id': recent,
+          'role': 'user',
+          'content': '条件概率第 $n 例。',
+          'created_at': stamp,
+          'updated_at': stamp,
+        });
+      }
+    });
+    for (final title in ['条件概率 第一课', '条件概率 第二课']) {
+      final id = await conversations.create(title: title);
+      await conversations.append(id, role: MessageRole.user, content: '读教材。');
+    }
+    Future<PagedResult<SearchEntry>> read(int offset) => search.searchGroupPage(
+      '条件概率',
+      kind: RecordSearchKind.discussion,
+      pageSize: 2,
+      offset: offset,
+    );
+    final first = await read(0);
+    expect(
+      first.items.map((item) => item.key),
+      unorderedEquals([_conversationKey(old), _conversationKey(recent)]),
+    );
+    expect(first.hasMore, isTrue);
+    final second = await read(first.nextOffset);
+    expect(second.items, hasLength(2));
+    expect(second.items.every((entry) => entry.titleMatch != null), isTrue);
+    expect(second.hasMore, isFalse);
+  });
+
   test('记录检索返回全部命中的讨论与材料页，不再每组只取六条', () async {
     final db = await openTestDb();
     addTearDown(db.close);

@@ -221,20 +221,26 @@ class DiscussionService {
   Stream<ConversationView> watchConversation(
     String id, {
     List<ChatMessage> olderMessages = const [],
+    String? throughMessageId,
   }) => runtime.watch(
     tables: ScreenTables.conversation,
-    read: () => conversationView(id, olderMessages: olderMessages),
+    read: () => conversationView(
+      id,
+      olderMessages: olderMessages,
+      throughMessageId: throughMessageId,
+    ),
   );
 
   Future<ConversationView> conversationView(
     String id, {
     List<ChatMessage> olderMessages = const [],
+    String? throughMessageId,
   }) async {
     final questionsRepo = questions;
     final (record, goals, page, linkedQuestions) = await (
       conversations.byId(id),
       tasks.activeGoals(),
-      conversations.historyPage(id),
+      conversations.historyPage(id, throughMessageId: throughMessageId),
       questionsRepo == null
           ? Future<List<Question>>.value(const <Question>[])
           : questionsRepo.ofConversation(id),

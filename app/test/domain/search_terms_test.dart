@@ -86,6 +86,13 @@ void main() {
       expect(literalMatchIndex('例 3-2', '例 3-2'), 0);
     });
 
+    test('全库定位和材料内查找沿用各自的题号边界', () {
+      const text = '例 3-20，见例 3-2';
+      expect(literalOccurrences(text, '例 3-2'), [0, 8]);
+      expect(literalOccurrences(text, '例 3-2', requireBoundary: true), [8]);
+      expect(literalOccurrences('aaaa', 'aa', requireBoundary: true), [2]);
+    });
+
     test('大小写按同一条规则忽略，空白查询不命中', () {
       expect(literalMatchIndex('值 A_B', 'a_b'), 2);
       expect(literalMatchIndex('a_b', '  '), -1);
