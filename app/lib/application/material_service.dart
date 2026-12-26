@@ -16,6 +16,7 @@ import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/link_repository.dart' show putLink;
 import '../data/repository/material_repository.dart';
+import '../domain/models/chat_message.dart' show MessageRole;
 import '../domain/models/material.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/study.dart' show Tag;
@@ -31,6 +32,7 @@ import 'pdf_parse_cache.dart';
 import 'pptx_import.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
+import 'text_import.dart';
 import 'user_failure.dart';
 
 part 'pdf_range_job.dart';
@@ -79,6 +81,7 @@ class NoteOrigin {
     this.pageNo,
     this.materialId,
     this.conversationId,
+    this.messageRole,
     this.deleted = false,
   });
 
@@ -88,6 +91,7 @@ class NoteOrigin {
   final String id;
   final String title;
   final String detail;
+  final MessageRole? messageRole;
 
   /// `material_page` 来源的页码。
   final int? pageNo;
@@ -424,6 +428,11 @@ class MaterialService {
     });
   }
 
+  Stream<List<NoteOrigin>> watchNoteOrigins(String materialId) => runtime.watch(
+    tables: ScreenTables.noteOrigins,
+    read: () => noteOrigins(materialId),
+  );
+
   /// 这份笔记的全部来源，按建立时间从早到晚；已删除的来源标成“来源已删除”。
   ///
   /// 读取只按 `link`、消息、题目、材料页与讨论这几张表取展示需要的字段，不
@@ -441,12 +450,16 @@ class MaterialService {
           final deleted =
               row.messageDeletedAt != null ||
               conversationId == null ||
+              row.messageConversationTitle == null ||
               row.messageConversationDeletedAt != null;
           return NoteOrigin(
             table: table,
             id: id,
             title: title,
-            detail: '讨论里的一条回答',
+            detail: deleted ? '' : trimOriginTitle(row.messageExcerpt ?? ''),
+            messageRole: deleted
+                ? null
+                : MessageRole.fromValue(row.messageRole),
             conversationId: conversationId,
             deleted: deleted,
           );
@@ -456,9 +469,9 @@ class MaterialService {
           return NoteOrigin(
             table: table,
             id: id,
-            title: trimOriginTitle(stem),
+            title: stem.isEmpty ? '题目' : trimOriginTitle(stem),
             detail: '题目',
-            deleted: stem.isEmpty || row.questionDeletedAt != null,
+            deleted: row.questionStem == null || row.questionDeletedAt != null,
           );
         case 'material_page':
           final materialId = row.pageMaterialId;
@@ -485,7 +498,9 @@ class MaterialService {
             title: title,
             detail: '讨论',
             conversationId: id,
-            deleted: title.isEmpty || row.conversationDeletedAt != null,
+            deleted:
+                row.conversationTitle == null ||
+                row.conversationDeletedAt != null,
           );
         default:
           return NoteOrigin(table: table, id: id, deleted: true);
@@ -496,8 +511,8 @@ class MaterialService {
   /// 来源标题：题干按一行显示，过长的部分截断；换行折成空格。
   static String trimOriginTitle(String text) {
     final line = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (line.codeUnits.length <= 40) return line;
-    return '${String.fromCharCodes(line.codeUnits.take(39))}…';
+    if (line.runes.take(41).length <= 40) return line;
+    return '${String.fromCharCodes(line.runes.take(39))}…';
   }
 
   Future<String> importMaterial({
@@ -518,6 +533,33 @@ class MaterialService {
         kind: kind,
         sourceRef: sourceRef,
         goalId: goalId,
+        transaction: txn,
+      );
+    });
+  }
+
+  /// 只有用户选定的文本文件有原件。直接分享的文字仍按普通材料保存。
+  Future<String> importTextFile({
+    required TextImport document,
+    required String title,
+    required int expectedEpoch,
+    String? goalId,
+  }) {
+    return transactions.run((txn) {
+      if (runtime.dataEpoch != expectedEpoch) {
+        throw const UserFailure('数据版本已变更，请重新选择文本文件');
+      }
+      return materials.createWithPages(
+        title: title,
+        kind: document.sourceKind,
+        sourceRef: document.fileName,
+        goalId: goalId,
+        pages: document.pages,
+        sourceFile: (
+          name: document.fileName,
+          hash: document.hash,
+          bytes: document.bytes,
+        ),
         transaction: txn,
       );
     });

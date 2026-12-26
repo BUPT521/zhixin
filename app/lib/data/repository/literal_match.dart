@@ -17,7 +17,7 @@
 ) {
   final needle = text.trim();
   if (needle.isEmpty) return (sql: '0', values: const <Object>[]);
-  final pattern = '*${_globLiteral(needle)}';
+  final pattern = literalGlobPattern(needle);
   return (
     sql:
         "(lower($column) GLOB lower(?) OR "
@@ -25,6 +25,9 @@
     values: <Object>[pattern, pattern],
   );
 }
+
+/// 固定的 Drift 查询和动态检索共用同一份字面模式，用户输入的通配符按原文查找。
+String literalGlobPattern(String text) => '*${_globLiteral(text.trim())}';
 
 /// 多列任一命中：各列的条件用 OR 连接，整体加括号。
 ///

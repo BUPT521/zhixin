@@ -12,6 +12,7 @@ import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/application/pdf_import.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/domain/rules/content_identity.dart';
 import 'package:zhixin/ui/design/zhixin_sheet_options.dart';
 import 'package:zhixin/ui/features/attachment_entry.dart';
 import 'package:zhixin/ui/features/discussion_card_actions.dart';
@@ -265,8 +266,9 @@ void main() {
     await pumpPage(tester);
 
     // 纯文本：按扩展名认成材料，文件名去掉扩展名作标题。
+    final original = _utf8('\uFEFF今天复习了条件概率。\r\n');
     FilePickerPlatform.instance = _FixedFilePicker([
-      _FakePickedFile(name: '课堂笔记.txt', bytes: _utf8('今天复习了条件概率。')),
+      _FakePickedFile(name: '课堂笔记.txt', bytes: original),
     ]);
     String? importedId;
     await tester.runAsync(() async {
@@ -281,6 +283,13 @@ void main() {
     );
     expect(textMaterial!.sourceKind, MaterialSourceKind.text);
     expect(textMaterial.sourceFileName, '课堂笔记.txt');
+    expect(textMaterial.sourceFileHash, contentHash(original));
+    expect(
+      await tester.runAsync(
+        () => scope!.testing.materials.sourceFileBytes(importedId!),
+      ),
+      orderedEquals(original),
+    );
     await clearToasts(tester);
 
     FilePickerPlatform.instance = _FixedFilePicker([
@@ -294,6 +303,10 @@ void main() {
     );
     expect(markdownMaterial!.sourceKind, MaterialSourceKind.markdown);
     expect(markdownMaterial.sourceFileName, '课堂讲义.md');
+    expect(
+      markdownMaterial.sourceFileHash,
+      contentHash(_utf8('# 复习\n**条件概率**的定义')),
+    );
     await clearToasts(tester);
 
     // Word：片段随导入写入，标题仍取文件名。

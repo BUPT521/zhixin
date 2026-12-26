@@ -277,10 +277,12 @@ void main() {
     expect(find.text('p.41'), findsNothing);
     expect(find.textContaining('泰勒公式'), findsWidgets);
 
-    // 讨论行：日期、关联题数与最后消息摘要。
-    await pumpUntil(tester, find.text('今天 · 1 道题'));
-    expect(find.text('今天 · 1 道题'), findsOneWidget);
+    // 讨论行显示命中原话的说话人、时间和关联题数。
+    final who = find.textContaining(RegExp(r'^你 · .*\d{2}:\d{2} · 1 道题$'));
+    await pumpUntil(tester, who);
+    expect(who, findsOneWidget);
     expect(find.textContaining('余项写成佩亚诺余项够不够'), findsOneWidget);
+    expect(find.text('泰勒展开的余项为什么要这样写'), findsNothing);
 
     // 记忆行：正文与来源降级说明。
     expect(find.text('泰勒展开到几阶容易拿不准，喜欢先看一个反例'), findsOneWidget);
@@ -442,6 +444,7 @@ void main() {
         materialId: material,
         pageNo: 2,
         content: '第一章正文。',
+        label: '向量空间',
       );
       await scope!.testing.materials.addPage(
         materialId: material,
@@ -455,6 +458,13 @@ void main() {
     await pumpUntil(tester, find.text('线性代数讲义 · 第 1 页'));
     expect(find.textContaining('线性代数讲义 · 第'), findsOneWidget);
     expect(find.text('线性代数讲义 · 第 2 页'), findsNothing);
+    expect(find.text('按标题找到'), findsOneWidget);
+    expect(find.text('导言。'), findsNothing);
+
+    await searchIn(tester, SearchRange.materials, '向量空间');
+    await pumpUntil(tester, find.text('按页标签找到'));
+    expect(find.text('线性代数讲义 · 第 2 页'), findsOneWidget);
+    expect(find.text('第一章正文。'), findsNothing);
 
     // 正文命中仍然逐页返回，不受标题去重影响。
     await searchIn(tester, SearchRange.materials, '正文');

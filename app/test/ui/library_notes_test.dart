@@ -202,6 +202,7 @@ void main() {
     late String noteId;
     late String questionId;
     late String conversationId;
+    late String messageId;
     await tester.runAsync(() async {
       questionId = await scope!.testing.questions.create(stem: '来源题目：求函数的极限');
       conversationId = await scope!.chat.discussion.createConversation(
@@ -211,6 +212,12 @@ void main() {
         conversationId,
         role: MessageRole.assistant,
         content: '极限先看左右极限是否相等。',
+      );
+      messageId = message.id;
+      await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.user,
+        content: '后面再看单侧极限。',
       );
       final note = await scope!.library.material.writeNote(
         title: '极限笔记',
@@ -233,9 +240,12 @@ void main() {
     await pumpUntil(tester, find.textContaining('第一段：先看定义。'));
 
     // 笔记详情列出全部来源：题目与讨论各一行，按建立时间从早到晚。
-    expect(find.text('来源'), findsOneWidget);
+    await pumpUntil(tester, find.text('来源'));
     expect(find.textContaining('来源题目：求函数的极限'), findsOneWidget);
-    expect(find.textContaining('讨论《极限讨论》'), findsOneWidget);
+    final source = find.text('搭子的回答 · 极限讨论');
+    expect(source, findsOneWidget);
+    expect(find.text('极限先看左右极限是否相等。'), findsOneWidget);
+    expect(find.text('后面再看单侧极限。'), findsNothing);
 
     // 点按题目来源进入题目页。
     await tester.tap(find.byKey(ValueKey('note-origin-question-$questionId')));
@@ -245,10 +255,14 @@ void main() {
     await settle(tester);
     await pumpUntil(tester, find.text('来源'));
 
-    // 点按消息来源回到它所在的讨论。
-    await tester.tap(find.textContaining('讨论《极限讨论》'));
+    // 点按跳回原消息，后来追加的提问不改变落点。
+    await tester.tap(source);
     await settle(tester);
-    expect(find.byType(DiscussionPage), findsOneWidget);
+    final discussion = tester.widget<DiscussionPage>(
+      find.byType(DiscussionPage),
+    );
+    expect(discussion.conversationId, conversationId);
+    expect(discussion.initialMessageId, messageId);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });
@@ -275,7 +289,7 @@ void main() {
     await tester.tap(find.text(noteTitle));
     await pumpUntil(tester, find.textContaining('正文还在，来源已经删掉。'));
 
-    expect(find.text('来源已删除'), findsOneWidget);
+    await pumpUntil(tester, find.text('来源已删除'));
     expect(find.textContaining('要删掉的来源题目'), findsNothing);
     expect(find.byType(LearningPage), findsNothing);
     expect(tester.takeException(), isNull);

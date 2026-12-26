@@ -1,8 +1,11 @@
 import '../application/evidence_service.dart';
 import '../data/repository/material_repository.dart';
+import '../domain/models/conversation.dart';
 import '../domain/models/evidence.dart';
+import '../domain/models/evidence_id.dart';
 import '../domain/models/material.dart';
 import '../domain/models/search.dart';
+import '../domain/rules/query_shape.dart';
 import '../domain/rules/search_fusion.dart';
 import '../domain/rules/search_terms.dart';
 import 'paged_result.dart';
@@ -14,7 +17,7 @@ enum MaterialMatchKind { title, source, pageLabel, pageContent }
 ///
 /// 检索仍走原来的 [SearchService] 口径：原样、关键词与语义三路融合后，再按来源
 /// 拆开。题目把同一道题的题目与作答命中并到一行；材料按材料页各占一行；讨论按
-/// 会话各占一行，只有消息命中才算讨论结果。
+/// 会话各占一行，正文命中时保留与原消息的关联。
 enum RecordSearchKind { question, material, discussion }
 
 /// 一条材料命中：哪一份材料、因为什么命中，页码与摘要只在页内命中时有值。
@@ -52,6 +55,53 @@ class SearchService {
   /// 带索引命中时字面候选的固定窗口；超过这个条数的更早记录不进入本次融合。
   static const int fusionWindow = 2000;
 
+  // 本地查询从 800 条开始，两次按四倍扩展。到达上限后不再提供空的下一页。
+  static const _initialWindow = 800;
+  static const _largestWindow = _initialWindow * 4 * 4;
+
+  /// 一题可能命中多次提交。整组只读一次，并核对原文归属，避免相同文字从作答
+  /// 移到反馈后，查找页仍然署名为用户。
+  Future<bool> questionSourcesCurrent(
+    SearchEntry entry, {
+    required EvidenceScope scope,
+  }) async {
+    final hits = entry.hits;
+    if (hits.isEmpty) return false;
+    final current = await evidence.repository.verify(
+      hits,
+      scope: scope,
+      limit: hits.length,
+    );
+    if (current.hits.length != hits.length) return false;
+    for (final (index, hit) in hits.indexed) {
+      final fresh = current.hits[index];
+      if (hit.location.questionId != fresh.location.questionId ||
+          hit.location.attemptId != fresh.location.attemptId ||
+          hit.questionFields.length != fresh.questionFields.length ||
+          hit.questionFields.entries.any(
+            (field) => fresh.questionFields[field.key] != field.value,
+          )) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// 读完原文返回查找页时，核对刚刚打开的摘录与出处是否仍然有效。
+  Future<bool> isCurrent(
+    EvidenceHit hit, {
+    required EvidenceScope scope,
+  }) async {
+    final current = await evidence.repository.current(hit);
+    return current != null &&
+        current.sourceVersion == hit.sourceVersion &&
+        current.materialTitle == hit.materialTitle &&
+        current.conversationTitle == hit.conversationTitle &&
+        current.messageRole == hit.messageRole &&
+        (scope.kind == EvidenceScopeKind.all ||
+            await evidence.repository.inScope(current, scope));
+  }
+
   /// 记录页与全库检索：取去重后的第 [offset] 条学习记录起的一页。
   Future<PagedResult<SearchEntry>> searchPage(
     String query, {
@@ -77,7 +127,7 @@ class SearchService {
         nextOffset: offset + page.length,
       );
     }
-    var maxHits = 800;
+    var maxHits = _initialWindow;
     while (true) {
       final window = await evidence.userSearchWindow(
         trimmed,
@@ -86,11 +136,11 @@ class SearchService {
       );
       final entries = _entries(window.hits);
       final filled = entries.length > offset + pageSize;
-      if (filled || !window.more || maxHits >= 6400) {
+      if (filled || !window.more || maxHits >= _largestWindow) {
         final page = entries.skip(offset).take(pageSize).toList();
         return PagedResult(
           items: page,
-          hasMore: filled || window.more,
+          hasMore: filled,
           nextOffset: offset + page.length,
         );
       }
@@ -101,9 +151,8 @@ class SearchService {
   /// 按来源拆开的记录类查找：题目、材料与讨论各自一页，条数与翻页只算这一组。
   ///
   /// 字面、关键词与语义三路仍走 [searchPage] 使用的同一批候选与 [fuseSearch]
-  /// 排序，只在融合之后按 [kind] 过滤与合并：题目把同一道题的题目、作答命中
-  /// 合成一条，材料按材料页，讨论只取有消息命中的会话。因此切换范围不会换一套
-  /// 检索口径，只是把同一份命中拆到对应的范围里。
+  /// 排序。题目按题目合并题干、作答命中，材料按材料页列出。讨论只用原消息
+  /// 参加融合，另列仅标题命中的讨论。
   ///
   /// [countAll] 为真时一直读到候选穷尽再给总数，供“全部”里的组名写条数；单范围
   /// 翻页只在凑够这一页或候选到头时返回，命中很多时不提前读完整个窗口。
@@ -120,6 +169,27 @@ class SearchService {
     if (trimmed.isEmpty || pageSize <= 0) {
       return const PagedResult<SearchEntry>();
     }
+    final titles = kind == RecordSearchKind.discussion
+        ? await evidence.repository.discussionTitles(
+            shapeQuery(trimmed).text,
+            scope: scope,
+            limit: semanticHits.isEmpty ? _largestWindow : fusionWindow,
+          )
+        : const <ConversationRecord>[];
+    List<SearchEntry> grouped(List<EvidenceHit> hits) {
+      // 题目和讨论可能有相同的会话键。只在讨论组里先筛选消息，避免由题目
+      // 代替这条原话参加排序、打开或加入下一次回答。
+      Iterable<EvidenceHit> selected(Iterable<EvidenceHit> values) =>
+          kind == RecordSearchKind.discussion
+          ? values.where((hit) => hit.kind == EvidenceKind.message)
+          : values;
+      final entries = _entries(selected(hits));
+      final fused = semanticHits.isEmpty
+          ? entries
+          : fuseSearch(entries, selected(semanticHits).toList());
+      return _groupEntries(fused, kind, titles);
+    }
+
     if (semanticHits.isNotEmpty) {
       final window = await evidence.userSearchWindow(
         trimmed,
@@ -127,10 +197,7 @@ class SearchService {
         maxHits: fusionWindow,
         includeIndex: false,
       );
-      final all = _groupEntries(
-        fuseSearch(_entries(window.hits), semanticHits),
-        kind,
-      );
+      final all = grouped(window.hits);
       final page = all.skip(offset).take(pageSize).toList(growable: false);
       return PagedResult(
         items: page,
@@ -139,21 +206,26 @@ class SearchService {
         total: all.length,
       );
     }
-    var maxHits = 800;
+    var maxHits = _initialWindow;
     while (true) {
       final window = await evidence.userSearchWindow(
         trimmed,
         scope: scope,
         maxHits: maxHits,
       );
-      final all = _groupEntries(_entries(window.hits), kind);
+      final all = grouped(window.hits);
       final enough = all.length > offset + pageSize;
-      final exhausted = !window.more || maxHits >= 6400;
-      if (exhausted || (enough && !countAll)) {
+      final exhausted = !window.more || maxHits >= _largestWindow;
+      // 一条长讨论可以占满第一批候选。若本页已用标题补位，继续查更早的原话，
+      // 避免翻页时新读到的消息挤到已经看过的位置。
+      final usesTitle =
+          titles.isNotEmpty &&
+          all.take(offset + pageSize).any((entry) => entry.titleMatch != null);
+      if (exhausted || (enough && !countAll && !usesTitle)) {
         final page = all.skip(offset).take(pageSize).toList(growable: false);
         return PagedResult(
           items: page,
-          hasMore: enough || window.more,
+          hasMore: enough,
           nextOffset: offset + page.length,
           total: exhausted ? all.length : null,
         );
@@ -218,7 +290,7 @@ class SearchService {
   }
 
   /// 按学习记录去重：同一条记录的题目、消息与作答只占一个位置。
-  static List<SearchEntry> _entries(List<EvidenceHit> hits) {
+  static List<SearchEntry> _entries(Iterable<EvidenceHit> hits) {
     final index = <String, SearchEntry>{};
     final order = <String>[];
     for (final hit in hits) {
@@ -246,6 +318,7 @@ class SearchService {
   static List<SearchEntry> _groupEntries(
     List<SearchEntry> entries,
     RecordSearchKind kind,
+    List<ConversationRecord> titles,
   ) {
     switch (kind) {
       case RecordSearchKind.material:
@@ -255,11 +328,23 @@ class SearchService {
               entry,
         ];
       case RecordSearchKind.discussion:
-        return [
+        // 同一条讨论只列一次。原话优先，其次是完整标题命中，最后才是相近内容。
+        final discussions = <String, SearchEntry>{
           for (final entry in entries)
-            if (entry.hits.any((hit) => hit.kind == EvidenceKind.message))
-              entry,
-        ];
+            if (entry.hasLiteral) entry.key: entry,
+        };
+        for (final title in titles) {
+          final key = EvidenceId.conversation(title.id).value;
+          discussions[key] ??= SearchEntry(
+            key: key,
+            titleMatch: title,
+            hits: const [],
+          );
+        }
+        for (final entry in entries) {
+          discussions[entry.key] ??= entry;
+        }
+        return discussions.values.toList(growable: false);
       case RecordSearchKind.question:
         // 一条会话命中可能同时带题目、作答与消息；题目范围里每道题只占一行，
         // 同一道题的作答并到那一行里，题目的题干命中排在作答前面。

@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func spoolRequest(body string) (*httptest.ResponseRecorder, *http.Request) {
@@ -179,6 +180,15 @@ func TestSpoolVerifiedReportsBodyReadError(t *testing.T) {
 		t.Fatalf("status %d, want 400", rec.Code)
 	}
 	assertProblemCode(t, rec, CodeInvalidRequest, "could not read body")
+}
+
+func TestSpoolVerifiedReadTimeout(t *testing.T) {
+	body := io.MultiReader(strings.NewReader("ab"), iotest.ErrReader(os.ErrDeadlineExceeded))
+	rec, spool, ok := spoolRecorder(t, body, 10, "", "", "")
+	if ok || spool != nil || rec.Code != http.StatusRequestTimeout {
+		t.Fatalf("timed out upload: accepted=%v status=%d %s", ok, rec.Code, rec.Body)
+	}
+	assertProblemCode(t, rec, CodeUnavailable, "request body read timed out")
 }
 
 // failingReader 模拟读到一半连接断掉。

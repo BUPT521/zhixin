@@ -24,7 +24,7 @@ type Spool struct {
 var (
 	// ErrBodyTooLarge 报告请求体超过上限，调用方应返回 413。
 	ErrBodyTooLarge = errors.New("httpx: 请求体超过上限")
-	// ErrBodyRead 报告读请求体失败（连接中断等），调用方应返回 400。
+	// ErrBodyRead 保留读取错误，供调用方区分读超时和其他请求体错误。
 	ErrBodyRead = errors.New("httpx: 读取请求体失败")
 	// ErrSpoolWrite 报告写临时文件失败（磁盘满、I/O 错误等）。它属于服务端故障，
 	// 不是客户端请求体有问题，调用方应返回 500 并记日志。
@@ -66,7 +66,7 @@ func spoolError(err error) error {
 	case errors.Is(err, ErrSpoolWrite):
 		return err
 	default:
-		return fmt.Errorf("%w: %v", ErrBodyRead, err)
+		return fmt.Errorf("%w: %w", ErrBodyRead, err)
 	}
 }
 
@@ -90,8 +90,7 @@ type SpoolCheck struct {
 }
 
 // SpoolVerified 把请求体落进临时文件，核对大小与哈希，并把失败写成 problem
-// 响应：超限 413 payload_too_large、哈希不符 400 invalid_request、读不出来
-// 400 invalid_request，其余错误 500。
+// 响应：超限返回 413，读超时返回 408，哈希不符或其他读取失败返回 400，落盘失败返回 500。
 //
 // 备份与附件原来各写一遍 ContentLength 预检、ErrBodyTooLarge 与 ErrBodyRead
 // 分支、哈希比对与文案；收在这里之后，两个处理器只声明自己的约定。
@@ -102,9 +101,7 @@ func SpoolVerified(w http.ResponseWriter, r *http.Request, log *slog.Logger, che
 		case errors.Is(err, ErrBodyTooLarge):
 			WriteProblem(w, r, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, check.TooLarge)
 		case errors.Is(err, ErrBodyRead):
-			WriteProblem(w, r, http.StatusBadRequest, CodeInvalidRequest, "could not read body")
-		case errors.Is(err, ErrSpoolWrite):
-			WriteInternal(w, r, log, err)
+			WriteBodyReadProblem(w, r, err, "could not read body")
 		default:
 			WriteInternal(w, r, log, err)
 		}

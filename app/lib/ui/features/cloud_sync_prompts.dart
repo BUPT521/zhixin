@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../application/sync_service.dart';
 import '../../platform/data_package_export.dart';
+import '../design/haptics.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
 
@@ -12,9 +13,15 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
   final epoch = sync.account.identityEpoch;
   final info = await sync.status();
   if (!context.mounted) return null;
+  void checkAccount() {
+    if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
+  }
+
+  checkAccount();
   if (info.restoreNeedsConfirmation) {
     final confirmation = await sync.prepareRebaseline();
     if (!context.mounted) return null;
+    checkAccount();
     final confirmed = await confirmZhixin(
       context: context,
       title: '以恢复后的数据重建云端',
@@ -22,83 +29,129 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
       confirmLabel: '替换云端记录',
     );
     if (!confirmed) return null;
-    if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
+    checkAccount();
     return sync.confirmRestore(confirmation);
   }
-  final cursor = await sync.repo.cursor();
-  if (info.baselineNeedsConfirmation || cursor.generation > 0) {
-    final confirmation = await sync.prepareRebaseline();
+
+  Future<SyncResult?> receiveCloud(RebaselineConfirmation confirmation) async {
+    checkAccount();
     if (!context.mounted) return null;
-    if (epoch != confirmation.epoch) throw const SyncIdentityChanged();
-    final state = confirmation.state;
-    // 首推回执丢失时云端也会有行：只有这些行确实来自本机待推快照时才算
-    // “上次首推没有完成”，否则与云端已有另一台设备的整库同样处理。
-    final foreignFirstPush =
-        info.firstPushInterrupted &&
-        state.head > 0 &&
-        !await sync.firstPushMatchesCloud(state);
-    if ((cursor.generation == 0 &&
-            state.head > 0 &&
-            (!info.firstPushInterrupted || foreignFirstPush)) ||
-        (cursor.generation > 0 && state.generation > cursor.generation)) {
-      await sync.account.setAutoSync(false);
-      if (!context.mounted) return null;
-      final receive = sync.receiveCloud;
-      if (receive == null) throw const SyncGenerationChanged();
-      final confirmed = await confirmZhixin(
-        context: context,
-        title: '备份本机并接收云端记录',
-        content: Text('先备份本机数据，再以云端记录替换本机。未上传记录不会合并，撤销记录会清除；取消则暂停自动同步。'),
-        confirmLabel: '备份并接收',
-      );
-      if (!confirmed) return null;
-      final result = await receive(
-        confirmation,
-        (packagePath) async =>
-            await saveExistingDataPackage(
-              path: packagePath,
-              fileName: 'zhixin-before-sync.zhixin.zip',
-            ) !=
-            null,
-      );
-      // 接收是用户主动完成的对齐，原先开着的自动同步在成功之后恢复。
-      if (result != null && info.autoSync) {
-        await sync.account.setAutoSync(true);
-        unawaited(sync.schedule(delay: const Duration(seconds: 1)));
-      }
-      return result;
-    }
-  }
-  if (!context.mounted) return null;
-  if (info.baselineNeedsConfirmation) {
-    final String content;
-    if (info.firstPushInterrupted) {
-      content = '上次首次同步未完成，是否继续上传全部记录？冲突以较晚修改为准。取消则暂停自动同步。';
-    } else if (info.pendingCommits > 0) {
-      content =
-          '本机有 ${info.pendingCommits} 条待上传记录，是否上传并同步？冲突以较晚修改为准。取消则暂停自动同步。';
-    } else {
-      content = '云端为空，是否上传本机全部记录？冲突以较晚修改为准。取消则暂停自动同步。';
-    }
+    final receive = sync.receiveCloud;
+    if (receive == null) throw const SyncGenerationChanged();
     final confirmed = await confirmZhixin(
       context: context,
-      title: info.firstPushInterrupted ? '继续首次同步' : '首次同步',
-      content: Text(content),
-      confirmLabel: '上传并同步',
+      title: '备份本机并接收云端记录',
+      content: const Text('先备份本机数据，再以云端记录替换本机。未上传记录不会合并，撤销记录会清除；取消则暂停自动同步。'),
+      confirmLabel: '备份并接收',
     );
-    if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
-    if (!confirmed) {
-      await sync.account.setAutoSync(false);
-      return null;
+    if (!confirmed) return null;
+    checkAccount();
+    final result = await receive(
+      confirmation,
+      (packagePath) async =>
+          await saveExistingDataPackage(
+            path: packagePath,
+            fileName: 'zhixin-before-sync.zhixin.zip',
+          ) !=
+          null,
+    );
+    checkAccount();
+    if (result != null && info.autoSync) {
+      await sync.account.setAutoSync(true);
+      unawaited(sync.schedule(delay: const Duration(seconds: 1)));
+    }
+    return result;
+  }
+
+  // 普通同步由服务一次核对云端位置并记录失败。只有它已暂停自动同步，
+  // 且重新核对后确实发现云端重建，才允许用户选择备份并接收。
+  if (!info.baselineNeedsConfirmation) {
+    try {
+      return await sync.syncNow();
+    } on SyncGenerationChanged catch (error) {
+      if (error.cause != SyncGenerationCause.generationMismatch &&
+          error.cause != SyncGenerationCause.resetRequired) {
+        rethrow;
+      }
+      checkAccount();
+      if (!context.mounted) return null;
+      final cursor = await sync.repo.cursor();
+      checkAccount();
+      final confirmation = await sync.prepareRebaseline();
+      if (cursor.generation == 0 ||
+          confirmation.state.generation <= cursor.generation) {
+        rethrow;
+      }
+      return receiveCloud(confirmation);
     }
   }
-  if (epoch != sync.account.identityEpoch) throw const SyncIdentityChanged();
-  return sync.syncNow(confirmBaseline: info.baselineNeedsConfirmation);
+
+  final confirmation = await sync.prepareRebaseline();
+  if (!context.mounted) return null;
+  if (epoch != confirmation.epoch) throw const SyncIdentityChanged();
+  final state = confirmation.state;
+  // 首推回执丢失时云端也会有行：只有这些行确实来自本机待推快照时才算
+  // “上次首推没有完成”，否则与云端已有另一台设备的整库同样处理。
+  final needsBackup =
+      state.head > 0 &&
+      (!info.firstPushInterrupted || !await sync.firstPushMatchesCloud(state));
+  checkAccount();
+  if (needsBackup) {
+    await sync.account.setAutoSync(false);
+    return receiveCloud(confirmation);
+  }
+  if (!context.mounted) return null;
+  final String content;
+  if (info.firstPushInterrupted) {
+    content = '上次首次同步未完成，是否继续上传全部记录？冲突以较晚修改为准。取消则暂停自动同步。';
+  } else if (info.pendingCommits > 0) {
+    content = '本机有 ${info.pendingCommits} 条待上传记录，是否上传并同步？冲突以较晚修改为准。取消则暂停自动同步。';
+  } else {
+    content = '云端为空，是否上传本机全部记录？冲突以较晚修改为准。取消则暂停自动同步。';
+  }
+  final confirmed = await confirmZhixin(
+    context: context,
+    title: info.firstPushInterrupted ? '继续首次同步' : '首次同步',
+    content: Text(content),
+    confirmLabel: '上传并同步',
+  );
+  checkAccount();
+  if (!confirmed) {
+    await sync.account.setAutoSync(false);
+    return null;
+  }
+  return sync.syncNow(confirmBaseline: true);
 }
 
-String syncResultNotice(SyncResult? result) => result == null
-    ? '已取消同步'
-    : '同步完成：拉取 ${result.pulledCommits} 条、推送 ${result.pushedCommits} 条，上传附件 ${result.uploadedAssets} 个、下载 ${result.downloadedAssets} 个。';
+/// 用户主动同步时才读取剩余工作，自动同步不额外查询本机队列。
+Future<String> runCloudSyncNotice(
+  BuildContext context,
+  SyncService sync,
+) async {
+  final result = await runCloudSync(context, sync);
+  if (result == null) return syncResultNotice(null);
+  final SyncStatus status;
+  try {
+    status = await sync.status();
+  } catch (error, stack) {
+    sync.recordFailure(error, stack, kind: 'sync_status');
+    return '本轮同步已结束，暂时无法核对剩余记录。';
+  }
+  final pending = [
+    if (status.pendingCommits > 0) '${status.pendingCommits} 条记录待上传',
+    if (status.pendingAssets > 0) '${status.pendingAssets} 个附件待下载',
+    if (status.conflictCount > 0) '${status.conflictCount} 条同步冲突待处理',
+  ];
+  if (pending.isNotEmpty) return '还有 ${pending.join('，')}。';
+  if (context.mounted) ZhixinHaptics.medium();
+  return syncResultNotice(result);
+}
+
+String syncResultNotice(SyncResult? result) {
+  if (result == null) return '已取消同步';
+  if (!result.changed) return '没有需要同步的更改。';
+  return '同步完成：拉取 ${result.pulledCommits} 条、推送 ${result.pushedCommits} 条，上传附件 ${result.uploadedAssets} 个、下载 ${result.downloadedAssets} 个。';
+}
 
 Future<bool> confirmEnableAutoSync(
   BuildContext context, {

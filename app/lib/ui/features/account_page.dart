@@ -27,7 +27,6 @@ import 'cloud_sync_prompts.dart';
 import 'sync_progress.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
-import '../design/haptics.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_icon_button.dart';
 import '../design/zhixin_sheet.dart';
@@ -505,13 +504,12 @@ class _AccountPageState extends State<AccountPage>
   });
 
   Future<void> _syncNow() => _run(AccountAction.sync, () async {
-    final result = await runCloudSync(
+    final notice = await runCloudSyncNotice(
       context,
       AppScope.of(context).accountServices.sync,
     );
     if (!mounted) return null;
-    ZhixinHaptics.medium();
-    return AccountActionResult.ok(syncResultNotice(result), reload: true);
+    return AccountActionResult.ok(notice, reload: true);
   }, retry: _syncNow);
 
   Future<void> _logout() async {

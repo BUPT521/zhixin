@@ -1,3 +1,4 @@
+import 'conversation.dart';
 import 'evidence.dart';
 import 'score.dart';
 
@@ -14,6 +15,7 @@ class SearchEntry {
   const SearchEntry({
     required this.key,
     required this.hits,
+    this.titleMatch,
     this.localRank,
     this.semanticRank,
   });
@@ -21,10 +23,13 @@ class SearchEntry {
   /// `conversation/<主键>` 或 `material_page/<页主键>`；同一条学习记录只占一个键。
   final String key;
   final List<EvidenceHit> hits;
+
+  /// 只命中讨论标题时没有可带入回答的消息，打开时从整条讨论开始。
+  final ConversationRecord? titleMatch;
   final int? localRank;
   final int? semanticRank;
 
-  bool get hasLiteral => hits.any((hit) => hit.literal);
+  bool get hasLiteral => titleMatch != null || hits.any((hit) => hit.literal);
 
   SearchReason get reason {
     if (hasLiteral) return SearchReason.literal;
@@ -43,6 +48,7 @@ class SearchEntry {
   SearchEntry withLocalRank(int rank) => SearchEntry(
     key: key,
     hits: hits,
+    titleMatch: titleMatch,
     localRank: rank,
     semanticRank: semanticRank,
   );
@@ -50,6 +56,7 @@ class SearchEntry {
   SearchEntry withSemanticRank(int rank) => SearchEntry(
     key: key,
     hits: hits,
+    titleMatch: titleMatch,
     localRank: localRank,
     semanticRank: rank,
   );

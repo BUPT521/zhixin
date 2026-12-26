@@ -148,6 +148,7 @@ void main() {
     await tester.runAsync(() async {
       final list = await scope!.services.library.material.list();
       expect(list.single.sourceKind, MaterialSourceKind.text);
+      expect(list.single.sourceFileHash, isNull);
       titles = [for (final m in list) m.title];
     });
     expect(titles, contains('泰勒公式带佩亚诺余项展开条件'));
@@ -484,11 +485,15 @@ void main() {
     expect(materials, isEmpty);
   });
 
-  testWidgets('Markdown 文件流拖拽先按纯文本预览并按章节保存为材料', (tester) async {
+  testWidgets('Markdown 拖拽预览和保存均沿用分享文件名，缓存副本可以用短后缀', (tester) async {
+    const sharedName = '高数讲义.MarkDown';
     final mdFile = File(
       '${directory.path}${Platform.pathSeparator}dropped-notes.md',
     );
-    mdFile.writeAsBytesSync(utf8.encode('# 第一章\n微积分基本定理\n\n## 第二节\n牛顿-莱布尼茨公式'));
+    final original = utf8.encode(
+      '\uFEFF# 第一章\r\n微积分基本定理\r\n\r\n## 第二节\r\n牛顿-莱布尼茨公式\r\n',
+    );
+    mdFile.writeAsBytesSync(original);
     await pumpShell(tester);
     await waitFor(tester, find.byType(HomeShell));
 
@@ -499,7 +504,7 @@ void main() {
         'text': '不应当覆盖纯文本预览的额外文案',
         'file': {
           'path': mdFile.path,
-          'name': '高数讲义.md',
+          'name': sharedName,
           'mimeType': 'text/markdown',
         },
       }),
@@ -507,7 +512,8 @@ void main() {
     await waitFor(tester, find.text('分享到知新'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('拖入文本文件'), findsOneWidget);
-    expect(find.text('高数讲义.md'), findsOneWidget);
+    expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
+    expect(find.text(sharedName), findsOneWidget);
     expect(find.text('2 个片段'), findsOneWidget);
     expect(find.textContaining('# 第一章\n微积分基本定理'), findsOneWidget);
     expect(mdFile.existsSync(), isFalse);
@@ -537,6 +543,13 @@ void main() {
     );
     expect(materials!.single.title, '高数讲义');
     expect(materials.single.sourceKind, MaterialSourceKind.markdown);
+    expect(materials.single.sourceFileName, sharedName);
+    expect(
+      await tester.runAsync(
+        () => scope!.testing.materials.sourceFileBytes(materials.single.id),
+      ),
+      orderedEquals(original),
+    );
     expect(materials.single.pageCount, 2);
   });
 

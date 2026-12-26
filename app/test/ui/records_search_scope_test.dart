@@ -361,6 +361,15 @@ void main() {
         pageNo: 1,
         content: '题在乙材料里。',
       );
+      final discussions = scope!.testing.conversations;
+      final a = await discussions.create(goalId: goalA);
+      final b = await discussions.create(goalId: goalB);
+      await discussions.append(a, role: MessageRole.user, content: '甲题要先列方程吗？');
+      await discussions.append(
+        b,
+        role: MessageRole.assistant,
+        content: '乙题的第一步是画图。',
+      );
       return (goalA: goalA, goalB: goalB);
     });
 
@@ -386,18 +395,27 @@ void main() {
     await pumpUntil(tester, find.text('甲目标的题'));
     await pumpUntil(tester, find.text('乙目标的题'));
 
-    // 在题目范围选一门标签；切到“全部”后，题目与材料两组都沿用这个范围。
+    // 从题目页选定标签，回到“全部”后，讨论、材料和题目都沿用这个范围。
     await chooseScope(ValueKey('records-search-filter-goal-${goals!.goalA}'));
     await pumpUntil(tester, find.text('标签：甲目标'));
     await pumpUntilGone(tester, find.text('乙目标的题'));
     await tapRange(SearchRange.all);
     await pumpUntil(tester, find.text('题目 · 1'));
     await pumpUntil(tester, find.text('材料 · 1'));
+    await pumpUntil(tester, find.text('讨论 · 1'));
+    expect(find.text('甲题要先列方程吗？'), findsOneWidget);
+    expect(find.text('乙题的第一步是画图。'), findsNothing);
     expect(find.text('标签：甲目标'), findsOneWidget);
     expect(find.text('甲目标的题'), findsOneWidget);
     expect(find.text('乙目标的题'), findsNothing);
     expect(find.textContaining('题在甲材料里'), findsOneWidget);
     expect(find.textContaining('题在乙材料里'), findsNothing);
+
+    await tapRange(SearchRange.discussions);
+    await pumpUntil(tester, find.text('甲题要先列方程吗？'));
+    expect(find.textContaining('你 · '), findsOneWidget);
+    expect(find.text('乙题的第一步是画图。'), findsNothing);
+    expect(find.text('标签：甲目标'), findsOneWidget);
 
     // 再切到材料范围：关键词与标签筛选都还在，不是从头查本机全部记录。
     await tapRange(SearchRange.materials);
@@ -440,6 +458,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('all-search-clear-records')));
     await pumpUntil(tester, find.text('题目 · 2'));
     await pumpUntil(tester, find.text('材料 · 2'));
+    await pumpUntil(tester, find.text('讨论 · 2'));
+    expect(find.text('乙题的第一步是画图。'), findsOneWidget);
+    expect(find.textContaining('搭子 · '), findsOneWidget);
     expect(find.text('标签：甲目标'), findsNothing);
     expect(find.text('记忆：仅置顶常驻'), findsOneWidget);
     expect(

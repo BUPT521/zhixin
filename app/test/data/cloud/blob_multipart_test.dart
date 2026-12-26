@@ -178,6 +178,26 @@ void main() {
     expect(attempts, 3);
   });
 
+  test('分片上传收到 408 后重新核对偏移，只补传未确认的字节', () async {
+    final calls = <String>[];
+    final client = ServerClient(
+      baseUrl: 'https://app.test',
+      httpClient: MockClient.streaming((req, body) async {
+        calls.add(req.method);
+        if (req.method == 'POST') {
+          return _json(201, {'upload_id': _id, 'offset': _length - 3});
+        }
+        expect(req.headers['upload-offset'], '${_length - 3}');
+        expect((await body.toBytes()).length, 3);
+        return calls.length == 2
+            ? _json(408, {'code': 'unavailable'})
+            : _json(201);
+      }),
+    );
+    await client.blobUploadFile('tok', _hash, await _file(dir));
+    expect(calls, ['POST', 'PATCH', 'POST', 'PATCH']);
+  });
+
   test('暂停直传不删除会话，取消后等待断点清除只影响所选附件', () async {
     final cancel = RequestCancelToken();
     final calls = <String>[];
@@ -302,6 +322,154 @@ void main() {
     );
     expect([direct, failed, proxy], [2, 2, 1]);
   });
+
+  test('下载提前结束时只续传缺少的字节', () async {
+    final hash = sha256.convert([1, 2, 3]).toString();
+    final ranges = <String?>[];
+    final client = ServerClient(
+      baseUrl: 'https://app.test',
+      httpClient: MockClient.streaming((req, _) async {
+        final range = req.headers['range'];
+        ranges.add(range);
+        if (range == null) {
+          return http.StreamedResponse(
+            Stream.value([1]),
+            200,
+            contentLength: 3,
+            headers: {'accept-ranges': 'bytes', 'etag': '"v1"'},
+          );
+        }
+        expect(req.headers['if-range'], '"v1"');
+        return http.StreamedResponse(
+          Stream.value([2, 3]),
+          206,
+          headers: {'content-range': 'bytes 1-2/3', 'etag': '"v1"'},
+        );
+      }),
+    );
+    final target = File('${dir.path}/out');
+    await client.blobDownloadFile('tok', hash, target);
+    expect(ranges, [null, 'bytes=1-']);
+    expect(await target.readAsBytes(), [1, 2, 3]);
+  });
+
+  test('续传收到长时间的 Retry-After 时保留断点并交回等待时长', () async {
+    final hash = sha256.convert([1, 2]).toString();
+    final ranges = <String?>[];
+    final client = ServerClient(
+      baseUrl: 'https://app.test',
+      httpClient: MockClient.streaming((req, _) async {
+        final range = req.headers['range'];
+        ranges.add(range);
+        if (range != null) {
+          return http.StreamedResponse(
+            const Stream.empty(),
+            503,
+            headers: {'retry-after': '120'},
+          );
+        }
+        return http.StreamedResponse(
+          Stream<List<int>>.multi((c) {
+            c.add([1]);
+            c.addError(const SocketException('interrupted'));
+            c.close();
+          }),
+          200,
+          contentLength: 2,
+          headers: {'accept-ranges': 'bytes', 'etag': '"v1"'},
+        );
+      }),
+    );
+    final target = File('${dir.path}/out');
+    await expectLater(
+      client.blobDownloadFile('tok', hash, target, resumeDirectory: dir),
+      throwsA(
+        isA<ServerProblem>()
+            .having((e) => e.status, 'status', 503)
+            .having((e) => e.retryAfterSeconds, 'retryAfter', 120)
+            .having(
+              (e) => e.extra['transfer_retry_exhausted'],
+              'exhausted',
+              true,
+            ),
+      ),
+    );
+    expect(ranges, [null, 'bytes=1-']);
+    expect(await File('${dir.path}/$hash.part').readAsBytes(), [1]);
+    expect(await target.exists(), isFalse);
+  });
+
+  for (final pause in [false, true]) {
+    test(pause ? '并行下载在首段落盘后暂停时不再写后段' : '并行下载的后一区间中断时不重复下载前一区间', () async {
+      const size = 8 * _mib + 1;
+      final bytes = Uint8List(size)..last = 1;
+      final hash = sha256.convert(bytes).toString();
+      final ranges = <String>[];
+      final client = ServerClient(
+        baseUrl: 'https://app.test',
+        httpClient: MockClient.streaming((req, _) async {
+          final range = req.headers['range']!;
+          ranges.add(range);
+          final [start, end] = range
+              .substring(6)
+              .split('-')
+              .map(int.parse)
+              .toList();
+          return http.StreamedResponse(
+            !pause && ranges.length == 2
+                ? Stream.error(const SocketException('interrupted'))
+                : Stream.value(Uint8List.sublistView(bytes, start, end + 1)),
+            206,
+            contentLength: end - start + 1,
+            headers: {
+              'content-range': 'bytes $start-$end/$size',
+              'etag': '"$hash"',
+              'accept-ranges': 'bytes',
+            },
+          );
+        }),
+      );
+      final cancel = RequestCancelToken();
+      final download = client.backupDownloadTo(
+        'tok',
+        'backup',
+        File('${dir.path}/out'),
+        expected: ServerBackup(
+          id: 'backup',
+          sha256: hash,
+          size: size,
+          schemaVersion: 43,
+          deviceName: 'test',
+        ),
+        resumeDir: dir,
+        cancelToken: cancel,
+        onProgress: pause ? (_, _) => cancel.pause() : null,
+      );
+      if (pause) {
+        await expectLater(
+          download,
+          throwsA(
+            isA<ServerProblem>().having(
+              (e) => e.isCancelled,
+              'cancelled',
+              true,
+            ),
+          ),
+        );
+        final part = await dir.list().single;
+        expect(part.path, endsWith('.part'));
+        expect((await part.stat()).size, size - 1);
+        return;
+      }
+      final result = await download;
+      expect(result.sha256, hash);
+      expect(ranges, [
+        'bytes=0-${size - 2}',
+        'bytes=${size - 1}-${size - 1}',
+        'bytes=${size - 1}-${size - 1}',
+      ]);
+    });
+  }
 
   test('32 MiB 备份并行范围下载检查区间，落盘后校验摘要与大小', () async {
     const size = 32 * _mib;

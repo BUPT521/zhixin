@@ -216,6 +216,9 @@ void main() {
           .selected,
       RecordsTab.materials,
     );
+    expect(find.byKey(const ValueKey('material-import-paste')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
     expect(find.text(emptyMaterials), findsOneWidget);
 
     await tester.tap(bottomTab(tabDialogue));

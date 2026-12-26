@@ -12,6 +12,7 @@ class DiscussionPage extends StatelessWidget {
   const DiscussionPage({
     super.key,
     this.conversationId,
+    this.initialMessageId,
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
@@ -25,6 +26,7 @@ class DiscussionPage extends StatelessWidget {
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
+  final String? initialMessageId;
   final String? planItemId;
   final bool startNew;
 
@@ -47,6 +49,7 @@ class DiscussionPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return DiscussionChat(
       conversationId: conversationId,
+      initialMessageId: initialMessageId,
       planItemId: planItemId,
       startNew: startNew,
       initialText: initialText,

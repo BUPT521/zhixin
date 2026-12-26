@@ -123,6 +123,7 @@ class DiscussionController extends ChangeNotifier {
   ConversationView? _view;
   List<ChatMessage> _olderMessages = const [];
   List<ChatMessage> _draftMessages = const [];
+  String? _initialMessageId;
 
   bool _readFailed = false;
   bool _loadingOlder = false;
@@ -202,8 +203,9 @@ class DiscussionController extends ChangeNotifier {
       ? false
       : (!_reachedStart && (_view?.hasOlder ?? false));
 
-  /// 查找命中的当前一条；查找关闭或没有命中时为空。
-  String? get highlightedMessageId => _search?.highlightedId;
+  /// 讨论内查找优先，关闭后恢复进入讨论时定位的原消息。
+  String? get highlightedMessageId =>
+      (_search?.open ?? false) ? _search?.highlightedId : _initialMessageId;
 
   /// 首读中：讨论已经打开，订阅还没有回填结果，页面也没有已经拿到的消息。
   bool get firstLoad =>
@@ -284,6 +286,7 @@ class DiscussionController extends ChangeNotifier {
   void initialize(
     BuildContext context, {
     required String? conversationId,
+    String? initialMessageId,
     required String initialText,
     String? initialDocumentId,
     required List<XFile> initialImages,
@@ -314,6 +317,7 @@ class DiscussionController extends ChangeNotifier {
     }
     _context = context;
     _conversationId = conversationId;
+    _initialMessageId = initialMessageId;
     _materialId = initialMaterialId ?? homeDraft?.materialId ?? _materialId;
     _pageNo = initialPageNo ?? homeDraft?.pageNo ?? _pageNo;
 
@@ -366,8 +370,11 @@ class DiscussionController extends ChangeNotifier {
   Stream<ConversationView> _createStream(BuildContext context) {
     final id = _conversationId;
     if (id == null) throw StateError('还没有打开任何讨论');
-    return AppScope.of(context).chat.discussion
-        .watchConversation(id, olderMessages: _olderMessages);
+    return AppScope.of(context).chat.discussion.watchConversation(
+      id,
+      olderMessages: _olderMessages,
+      throughMessageId: _initialMessageId,
+    );
   }
 
   /// 读一次当前材料的标题；读不到时输入条不显示上下文行，不打断讨论。
@@ -464,6 +471,15 @@ class DiscussionController extends ChangeNotifier {
       reply.receivedAnswer(immediate: reduceMotion());
     }
     final latestId = view.messages.lastOrNull?.id;
+    if (firstResult && _initialMessageId != null) {
+      if (current != null && ids.contains(_initialMessageId)) {
+        onRevealSearchHit();
+      } else {
+        _initialMessageId = null;
+        showResult(current == null ? '这条讨论已删除' : '没有找到原消息，已打开这条讨论');
+      }
+      return;
+    }
     if ((firstResult && currentScrollOffset() > 0.5) ||
         (!firstResult &&
             !reply.streaming &&

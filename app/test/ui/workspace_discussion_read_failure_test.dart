@@ -35,12 +35,17 @@ class _FlakyWatchDiscussion extends DiscussionService {
   Stream<ConversationView> watchConversation(
     String id, {
     List<ChatMessage> olderMessages = const [],
+    String? throughMessageId,
   }) {
     watches++;
     if (watches == 1) {
       return Stream<ConversationView>.error(StateError('测试注入：读取讨论失败'));
     }
-    return super.watchConversation(id, olderMessages: olderMessages);
+    return super.watchConversation(
+      id,
+      olderMessages: olderMessages,
+      throughMessageId: throughMessageId,
+    );
   }
 }
 

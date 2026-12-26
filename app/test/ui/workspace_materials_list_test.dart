@@ -606,14 +606,16 @@ void main() {
         await openApp(tester, size: const Size(390, 1200));
         await openMaterialsTab(tester);
         const content = '# 复习\n**条件概率**的定义';
+        final original = utf8.encode('\uFEFF# 复习\r\n**条件概率**的定义\r\n');
         FilePickerPlatform.instance = _FixedFilePicker([
-          _FakePickedFile(name: '课堂讲义.$extension', bytes: utf8.encode(content)),
+          _FakePickedFile(name: '课堂讲义.$extension', bytes: original),
         ]);
         await tester.tap(find.byKey(const ValueKey('records-add-entry')));
         await finishTransition(tester);
         await tester.tap(find.byKey(const ValueKey('material-import-text')));
         await pumpUntil(tester, find.text('导入文本材料'));
         await finishTransition(tester);
+        expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
         await tester.tap(find.text('无归属'));
         final markdown = extension == 'MD';
         final body = markdown
@@ -624,6 +626,13 @@ void main() {
           () => scope!.library.material.list(),
         );
         expect(materials!.single.title, '课堂讲义');
+        expect(materials.single.sourceFileName, '课堂讲义.$extension');
+        expect(
+          await tester.runAsync(
+            () => scope!.testing.materials.sourceFileBytes(materials.single.id),
+          ),
+          orderedEquals(original),
+        );
         expect(
           materials.single.sourceKind,
           markdown ? MaterialSourceKind.markdown : MaterialSourceKind.text,

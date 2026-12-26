@@ -46,6 +46,7 @@ class DiscussionChat extends StatefulWidget {
   const DiscussionChat({
     super.key,
     this.conversationId,
+    this.initialMessageId,
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
@@ -59,6 +60,7 @@ class DiscussionChat extends StatefulWidget {
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
+  final String? initialMessageId;
   final String? planItemId;
   final bool startNew;
 
@@ -126,6 +128,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
     _controller.initialize(
       context,
       conversationId: widget.conversationId,
+      initialMessageId: widget.initialMessageId,
       initialText: widget.initialText,
       initialDocumentId: widget.initialDocumentId,
       initialImages: widget.initialImages,
@@ -312,8 +315,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       if (!mounted ||
           (byPage
               ? _pageHit != id || _controller.search.open
-              : !_controller.search.open ||
-                    _controller.highlightedMessageId != id)) {
+              : _controller.highlightedMessageId != id)) {
         return;
       }
       final target = _messageKeys[id]?.currentContext;

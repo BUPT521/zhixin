@@ -160,6 +160,15 @@ void main() {
     expect(shortTime(DateTime(2026, 12, 22, 9, 5).toUtc(), now: now), '09:05');
   });
 
+  test('查找和记忆出处用当时的时间，跨年时补全年份', () {
+    final now = DateTime(2026, 1, 1, 8);
+    expect(
+      sourceTime(DateTime(2025, 12, 31, 23, 56).toUtc(), now: now),
+      '2025年12月31日 23:56',
+    );
+    expect(sourceTime(DateTime(2026, 1, 1, 7, 30), now: now), '07:30');
+  });
+
   test('没有时间时写时间未知，有值按短时间写', () {
     final now = DateTime(2026, 12, 22, 10, 30);
     expect(timeText(null), '时间未知');

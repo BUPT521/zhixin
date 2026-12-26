@@ -207,12 +207,12 @@ void showMemoryReceipt(
   showUndoToast(context, message, receiptId, reload: reload);
 }
 
-/// 记忆页和查找结果共用同一份操作与状态，只在查找时显示高亮摘录和来源详情。
+/// 记忆页和查找结果共用来源入口，点正文仍可编辑。
 Widget memoryRow(
   BuildContext context,
   Memory memory, {
   Widget? searchTitle,
-  String? sourceLine,
+  Widget? sourceLine,
   Future<void> Function()? reload,
 }) {
   final theme = context.zhixin;
@@ -236,24 +236,19 @@ Widget memoryRow(
   final subtitle = Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      TagRow(
-        children: [
-          if (memory.isPinned)
-            const StatusTag('置顶', tone: TagTone.accent, animated: false),
-          StatusTag(
-            memory.sourceLabel,
-            tone: memory.hasLink ? TagTone.attention : TagTone.neutral,
-          ),
-          if (memory.deleted)
-            const StatusTag('已删除', tone: TagTone.muted, animated: false)
-          else if (expired)
-            const StatusTag('已过期', tone: TagTone.muted, animated: false),
-        ],
-      ),
-      if (sourceLine != null && sourceLine.isNotEmpty) ...[
-        SizedBox(height: theme.space.xs),
-        Text(sourceLine, style: muted),
-      ],
+      if (memory.isPinned || !memory.hasLink || memory.deleted || expired)
+        TagRow(
+          children: [
+            if (memory.isPinned)
+              const StatusTag('置顶', tone: TagTone.accent, animated: false),
+            if (!memory.hasLink) const StatusTag('手动整理', tone: TagTone.neutral),
+            if (memory.deleted)
+              const StatusTag('已删除', tone: TagTone.muted, animated: false)
+            else if (expired)
+              const StatusTag('已过期', tone: TagTone.muted, animated: false),
+          ],
+        ),
+      ?sourceLine,
       SizedBox(height: theme.space.xs),
       Text(validLine, style: muted),
     ],
