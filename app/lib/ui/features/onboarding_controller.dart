@@ -95,6 +95,9 @@ class OnboardingController extends ChangeNotifier {
   /// 联网功能是否可用：同意过当前版本之后才会启动匿名上报与更新检查。
   bool get networkAllowed => _record.consentCurrent;
 
+  /// 尚未回答当前版本时要先询问，包括升级后从外观页继续引导的设备。
+  bool get needsTermsAnswer => _record.termsVersion < kTermsVersion;
+
   /// 同意对话框里匿名使用统计与崩溃上报共用开关的初始值；默认关闭，
   /// 内测包与公开包同一口径（ADR-0154 决定 4）。
   bool get reportingEnabled => _reportingEnabled;

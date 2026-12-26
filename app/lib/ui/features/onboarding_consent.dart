@@ -54,7 +54,9 @@ Future<bool> ensureOnboardingConsent(
   final scope = AppScope.of(context);
   final choice = await showOnboardingConsent(
     context,
-    update: controller.record.completed,
+    update:
+        controller.record.completed ||
+        (controller.needsTermsAnswer && controller.record.termsVersion > 0),
     reportingEnabled: controller.reportingEnabled,
   );
   if (choice == null) return false;

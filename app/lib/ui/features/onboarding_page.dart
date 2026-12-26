@@ -43,6 +43,7 @@ class OnboardingPage extends StatefulWidget {
 class _OnboardingPageState extends State<OnboardingPage> {
   /// 有没有一步主操作正在进行；进行中时不接新的操作，也不划到别的步骤。
   bool _busy = false;
+  Future<bool>? _entryConsent;
 
   /// 进行中是否已经显示在底栏上。写盘一抬手就结束，按钮立刻换成“正在保存…”
   /// 并变灰再变回来，看起来只是闪了一下；过了 [_busyDisplayDelay] 才换。
@@ -159,6 +160,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
       setState(() => _busyShown = true);
     });
     try {
+      // 对话框收起后仍可能在写同意记录，等它写完再执行用户紧接着点的操作。
+      final pending = _entryConsent;
+      if (pending != null && (!await pending || !mounted)) return;
       await action();
     } catch (error, stack) {
       if (!mounted) return;
@@ -262,11 +266,15 @@ class _OnboardingPageState extends State<OnboardingPage> {
     }
   }
 
-  /// 进入应用时的这一次同意：已经同意过就什么都不做。
+  /// 旧版登录后可能停在外观页，恢复引导时同样要询问新版须知。
   Future<void> _askConsentOnEntry() async {
-    if (!mounted || _controller.stage != OnboardingStage.login) return;
-    if (_controller.record.consentCurrent) return;
-    await _ensureConsent();
+    if (!mounted || !_controller.needsTermsAnswer) return;
+    _entryConsent = _ensureConsent();
+    try {
+      await _entryConsent;
+    } finally {
+      _entryConsent = null;
+    }
   }
 
   /// 登录、注册与找回密码之前的同意；同意过当前版本就直接放行。
@@ -275,6 +283,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// 应用，拿到的假值只是让这次动作停下。
   Future<bool> _ensureConsent() async {
     if (_controller.record.consentCurrent) return true;
+    if (_entryConsent case final pending?) return pending;
     try {
       return await ensureOnboardingConsent(context, controller: _controller);
     } catch (error, stack) {
@@ -286,7 +295,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
           stack,
           action: '保存同意状态',
           kind: 'onboarding_consent',
-          next: '请再点一次登录',
+          next: _controller.stage == OnboardingStage.appearance
+              ? '请再点一次完成'
+              : '请再点一次登录',
         );
       });
       return false;
@@ -305,7 +316,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
     await _controller.useLocally();
   });
 
-  Future<void> _finish() => _run(_controller.finish);
+  Future<void> _finish() => _run(() async {
+    if (_controller.needsTermsAnswer && !await _ensureConsent()) return;
+    if (mounted) await _controller.finish();
+  });
 
   /// 找回密码：直接打开账号页的找回密码形态，不再让用户进去之后再点一次。
   ///

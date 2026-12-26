@@ -126,6 +126,72 @@ void main() {
     fail('等待条件超时：$reason');
   }
 
+  testWidgets('已登录停在外观时升级须知，同意后可直接完成引导并恢复同步', (tester) async {
+    final store = OnboardingStore(directory.path);
+    await tester.runAsync(() async {
+      await disableTelemetryForTests(directory.path);
+      await seedSignedInAutoSync();
+      await store.write(
+        const OnboardingRecord(
+          termsVersion: kTermsVersion - 1,
+          agreed: true,
+          stage: OnboardingStage.appearance,
+        ),
+      );
+      await tester.pumpWidget(
+        ZhixinApp(
+          signedIn: true,
+          onboardingStore: store,
+          onboardingRecord: await store.read(),
+          updates: countingUpdates(),
+          serverClientFactory: (base) =>
+              ServerClient(baseUrl: base, httpClient: recording),
+        ),
+      );
+      scope = tester.state<AppScopeState>(find.byType(AppScope));
+      await scope!.ready;
+    });
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('用户须知与隐私政策已更新'), findsOneWidget);
+    expect(scope!.networkAllowed, isFalse);
+    expect(recording.requests, isEmpty);
+    expect(updateChecks, 0);
+
+    await tester.tap(find.text('本人已阅读并同意《用户须知》与《隐私政策》'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(forui.FButton, '同意并继续'));
+    await pumpUntilCondition(
+      tester,
+      () => scope!.networkAllowed && find.text('选择外观').evaluate().isNotEmpty,
+      reason: '同意新版须知后应在外观页继续',
+    );
+    await tester.runAsync(() async {
+      final record = await store.read();
+      expect(record.consentCurrent, isTrue);
+      expect(record.completed, isFalse);
+      expect(
+        (await scope!.accountServices.account.snapshot()).signedIn,
+        isTrue,
+      );
+    });
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.widgetWithText(forui.FButton, '完成'));
+    await pumpUntilCondition(
+      tester,
+      () =>
+          find.byType(HomeShell).evaluate().isNotEmpty &&
+          recording.requests.contains('GET /v2/sync/state'),
+      reason: '完成引导后应使用原有会话恢复同步，无需重启',
+    );
+    expect(recording.requests, isNot(contains('POST /v1/auth/login')));
+    await tester.runAsync(() async {
+      final record = await store.read();
+      expect(record.completed, isTrue);
+      expect(record.consentCurrent, isTrue);
+    });
+  });
+
   testWidgets('已登录且开启自动同步的旧账号在条款更新后离线写入，补同意前零请求，补同意后同步一次', (tester) async {
     await tester.runAsync(() async {
       await disableTelemetryForTests(directory.path);
