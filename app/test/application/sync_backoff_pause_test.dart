@@ -68,8 +68,10 @@ void main() {
   late List<_ManualTimer> timers;
   late List<Object> failures;
   late SyncService sync;
+  late DateTime now;
 
   setUp(() async {
+    now = systemClock();
     server = FakeServer();
     final counting = _CountingClient(server.client);
     final dir = await Directory.systemTemp.createTemp('zhixin_backoff_');
@@ -109,7 +111,7 @@ void main() {
       database: rig.db,
       assets: rig.assets,
       cache: AttachmentCache(filesDir: () => dir.path),
-      clock: systemClock,
+      clock: () => now,
       recordFailure: (error, _, {required kind}) => failures.add(error),
       timerFactory: timerFactory,
     );
@@ -123,6 +125,60 @@ void main() {
     await rig.transactions.run(
       (txn) => txn.insertValues('tag', {'id': 'retry', 'name': '重试'}),
     );
+  });
+
+  test('编辑和重新联网不能提前触发服务端要求等待的重试', () async {
+    var pushes = 0;
+    server.onPush = () async {
+      if (++pushes == 1) {
+        throw const ServerProblem(
+          code: 'rate_limited',
+          status: 429,
+          retryAfterSeconds: 40,
+        );
+      }
+    };
+    await sync.schedule();
+    _activeTimers(timers).single.fire();
+    final retry = await _waitActive(
+      timers,
+      const Duration(seconds: 40),
+      reason: '服务端限流',
+    );
+    now = now.add(const Duration(seconds: 10));
+    await sync.scheduleEdit();
+    await sync.refreshIfStale(online: true);
+    expect(_activeTimers(timers).single, same(retry));
+    expect(pushes, 1);
+    now = now.add(const Duration(seconds: 30));
+    final done = sync.progressEvents.firstWhere((event) => event == null);
+    retry.fire();
+    await done.timeout(const Duration(seconds: 5));
+    expect(pushes, 2);
+    expect(await sync.repo.pendingCount(), 0);
+  });
+
+  test('每日额度恢复前不因前台通知或网络切换重复请求，待推记录保留', () async {
+    server.onPush = () async => throw const ServerProblem(
+      code: 'rate_limited',
+      status: 429,
+      retryAfterSeconds: 600,
+      extra: {'reason': 'transfer_daily_limit', 'resource': 'upload'},
+    );
+    await expectLater(sync.syncNow(), throwsA(isA<ServerProblem>()));
+    await sync.onCloudChange(generation: 1, head: 5);
+    await sync.refreshIfStale(online: true);
+    await sync.scheduleEdit();
+    expect(_activeTimers(timers), isEmpty);
+    expect(await sync.repo.pendingCount(), 1);
+    server.onPush = null;
+    now = now.add(const Duration(seconds: 600));
+    await sync.refreshIfStale(online: true);
+    final done = sync.progressEvents.firstWhere((event) => event == null);
+    _activeTimers(timers).single.fire();
+    await done.timeout(const Duration(seconds: 5));
+    expect(await sync.repo.pendingCount(), 0);
+    expect((await sync.status()).lastError, isNull);
   });
 
   test('推送已出队但拉取中断时，暂停恢复后仍按原档位拉取', () async {

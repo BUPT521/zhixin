@@ -512,8 +512,16 @@ class ServerClient {
     return ServerDevice.fromJson(json);
   }
 
-  Future<List<ServerBackup>> backupList(String accessToken) async {
-    final json = await _json('GET', '/v1/backups', accessToken: accessToken);
+  Future<List<ServerBackup>> backupList(
+    String accessToken, {
+    RequestCancelToken? cancelToken,
+  }) async {
+    final json = await _json(
+      'GET',
+      '/v1/backups',
+      accessToken: accessToken,
+      cancelToken: cancelToken,
+    );
     return [
       for (final item in (json['backups'] as List? ?? const []))
         if (item is Map) ServerBackup.fromJson(item.cast<String, Object?>()),
@@ -536,6 +544,18 @@ class ServerClient {
   }) async {
     final length = await file.length();
     if (length > resumableUploadThreshold) {
+      Future<ServerBackup?> receipt() async {
+        final list = await backupList(accessToken, cancelToken: cancelToken);
+        for (final item in list) {
+          if (item.sha256 == sha256 &&
+              item.size == length &&
+              item.schemaVersion == schemaVersion) {
+            return item;
+          }
+        }
+        return null;
+      }
+
       try {
         await _blobUploadResumable(
           accessToken,
@@ -548,25 +568,12 @@ class ServerClient {
           cancelToken: cancelToken,
         );
       } on ServerProblem catch (e) {
-        if (e.status != 404 && e.status != 0) rethrow;
-        final list = await backupList(accessToken);
-        for (final item in list) {
-          if (item.sha256 == sha256 &&
-              item.size == length &&
-              item.schemaVersion == schemaVersion) {
-            return item;
-          }
-        }
+        if (e.isCancelled || (e.status != 404 && e.status != 0)) rethrow;
+        final saved = await receipt();
+        if (saved != null) return saved;
         rethrow;
       }
-      final list = await backupList(accessToken);
-      return list.firstWhere(
-        (b) =>
-            b.sha256 == sha256 &&
-            b.size == length &&
-            b.schemaVersion == schemaVersion,
-        orElse: () => throw const FormatException('未找到校验一致的备份回执'),
-      );
+      return await receipt() ?? (throw const FormatException('未找到校验一致的备份回执'));
     }
     final response = await _sendFile(
       'POST',

@@ -176,26 +176,19 @@ func (g *gzipResponseWriter) commitRaw() error {
 		g.wroteHeader = true
 	}
 	g.ResponseWriter.WriteHeader(g.status)
-	if g.buf.Len() > 0 {
-		_, err := g.ResponseWriter.Write(g.buf.Bytes())
-		g.buf.Reset()
-		return err
-	}
-	return nil
+	_, err := g.buf.WriteTo(g.ResponseWriter)
+	return err
 }
 
 func (g *gzipResponseWriter) Flush() { _ = g.FlushError() }
 
-// ResponseController 优先调用 FlushError，让通知流能在首次刷新失败时释放订阅。
 func (g *gzipResponseWriter) FlushError() error {
-	if !g.decided {
-		if err := g.commitRaw(); err != nil {
-			return err
-		}
-	} else if g.gz != nil {
+	if g.gz != nil {
 		if err := g.gz.Flush(); err != nil {
 			return err
 		}
+	} else if err := g.commitRaw(); err != nil {
+		return err
 	}
 	return http.NewResponseController(g.ResponseWriter).Flush()
 }
