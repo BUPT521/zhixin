@@ -229,7 +229,7 @@ func TestDSMLNativeAndIncomplete(t *testing.T) {
 }
 
 func TestDSMLStreamTermination(t *testing.T) {
-	for _, end := range []string{"response.failed", "response.incomplete", "response.completed", "[DONE]"} {
+	for _, end := range []string{"response.failed", "error", "response.error", "response.incomplete", "response.completed", "[DONE]"} {
 		t.Run(end, func(t *testing.T) {
 			a := testDSML("")
 			var progress streamProgress

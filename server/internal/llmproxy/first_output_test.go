@@ -38,19 +38,13 @@ func TestRequestFailureClassifiesHeaderTimeout(t *testing.T) {
 			if outcome.sourceReached != tc.connected {
 				t.Fatalf("sourceReached 应随连接状态为 %v，得到 %v", tc.connected, outcome.sourceReached)
 			}
-			if reached := sourceWasReached(err); reached != tc.connected {
-				t.Fatalf("sourceWasReached 应为 %v，得到 %v", tc.connected, reached)
-			}
 		})
 	}
 
-	// 真正的连接失败仍然是来源级故障，并按没有到达来源结算。
+	// 真正的连接失败仍然是来源级故障。
 	connErr := sourceConnectionError{errors.New("dial failed")}
 	if outcome := requestFailure(context.Background(), connErr); outcome.scope != sourceFailure || outcome.sourceReached {
 		t.Fatalf("连接失败应按来源故障处理，得到 %+v", outcome)
-	}
-	if sourceWasReached(connErr) {
-		t.Fatal("连接失败不应算到达来源")
 	}
 }
 

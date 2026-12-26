@@ -100,7 +100,7 @@ func TestTouchDeviceUpdatesLastSeenWithoutAdvancingSeq(t *testing.T) {
 	if err := createAccount(ctx, st, auth.User{ID: "u-touch", PasswordHash: "h"}, "touch@b.cn"); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
-	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0, syncsvc.ClientSchemaVersion); err != nil {
+	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0, 0, syncsvc.ClientSchemaVersion); err != nil {
 		t.Fatalf("initial touch: %v", err)
 	}
 	oldTime := time.Now().UTC().Add(-10 * time.Minute)
@@ -110,7 +110,7 @@ func TestTouchDeviceUpdatesLastSeenWithoutAdvancingSeq(t *testing.T) {
 		t.Fatalf("backdate last_seen: %v", err)
 	}
 	// Repeat touch with same synced_seq (0) must still refresh last_seen.
-	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0, syncsvc.ClientSchemaVersion); err != nil {
+	if err := st.TouchDevice(ctx, "u-touch", "dev-1", 0, 0, syncsvc.ClientSchemaVersion); err != nil {
 		t.Fatalf("repeat touch: %v", err)
 	}
 	devices, err := st.Devices(ctx, "u-touch", 10)
@@ -148,7 +148,7 @@ func TestTouchDeviceFastPath(t *testing.T) {
 	if _, err := st.Push(ctx, user, 1, []syncsvc.RowInput{row}, "phone"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.TouchDevice(ctx, user, "phone", 1, 43); err != nil {
+	if err := st.TouchDevice(ctx, user, "phone", 1, 1, 43); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := st.pool.Begin(ctx)
@@ -163,14 +163,14 @@ func TestTouchDeviceFastPath(t *testing.T) {
 	quick, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	for _, seq := range []int64{1, 0, 2} {
-		if err := st.TouchDevice(quick, user, "phone", seq, 43); err != nil {
+		if err := st.TouchDevice(quick, user, "phone", seq, 1, 43); err != nil {
 			t.Fatalf("seq=%d: %v", seq, err)
 		}
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.TouchDevice(ctx, user, "phone", 1, 44); err != nil {
+	if err := st.TouchDevice(ctx, user, "phone", 1, 1, 44); err != nil {
 		t.Fatal(err)
 	}
 	devices, err := st.Devices(ctx, user, 10)

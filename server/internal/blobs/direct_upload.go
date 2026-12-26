@@ -23,7 +23,7 @@ func (m *UploadManager) SetDirectUpload(signer objectstore.UploadSigner, reserve
 }
 
 func (s *uploadSession) stagingKey() string {
-	return objectstore.UploadStagingPrefix + s.userID + "/" + s.id
+	return objectstore.UserUploadStagingPrefix(s.userID) + s.id
 }
 
 // 每个会话最多计费一次，到期时间固定。客户端若丢失 PUT 回执，再次创建时先核对暂存键。
@@ -141,10 +141,12 @@ func verifySnapshot(ctx context.Context, objects objectstore.Store, key string, 
 	return nil
 }
 
-func (m *UploadManager) removeDirect(s *uploadSession) {
+func (m *UploadManager) removeDirect(s *uploadSession) error {
+	if err := m.forgetDirect(s); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
 	defer cancel()
-	m.forgetDirect(s)
 	if s.multipartID != "" && m.multipart != nil && !s.merged {
 		if err := m.multipart.AbortParts(ctx, s.stagingKey()+".part", s.multipartID); err != nil {
 			m.log.Warn("could not abort staged multipart upload")
@@ -159,6 +161,7 @@ func (m *UploadManager) removeDirect(s *uploadSession) {
 			m.log.Warn("could not remove direct upload; scheduled for cleanup")
 		}
 	}
+	return nil
 }
 
 // 只回收本服务暂存前缀内超过最长会话期限的对象，包括进程异常退出和旧地址重传的残留。

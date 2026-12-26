@@ -190,6 +190,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, sha string, direct
 				}
 				rng, present, valid := httpx.ParseByteRange(rangeHeader, total)
 				if present && !valid {
+					w.Header().Set("Accept-Ranges", "bytes")
+					w.Header().Set("ETag", etag)
 					w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", total))
 					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 					return
@@ -468,6 +470,17 @@ func (h *Handler) PatchUpload(w http.ResponseWriter, r *http.Request, uploadID s
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// PurgeBackupUploads 在账号独占清空全部备份时调用，清理未完成时允许重试。
+func (h *Handler) PurgeBackupUploads(w http.ResponseWriter, r *http.Request) bool {
+	if h.uploads != nil {
+		if err := h.uploads.purgeUser(auth.MustPrincipal(r.Context()).UserID, true); err != nil {
+			httpx.WriteInternal(w, r, h.log, err)
+			return false
+		}
+	}
+	return true
 }
 
 // DeleteUpload cancels an active upload session and deletes its temporary file.

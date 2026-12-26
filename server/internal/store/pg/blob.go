@@ -322,7 +322,10 @@ func (b *BlobStore) DeleteUser(ctx context.Context, userID string) error {
 	if err := b.store.q.DeleteAttachments(ctx, userID); err != nil {
 		return err
 	}
-	return b.store.objects.RemovePrefix(ctx, objectstore.AttachmentPrefix(userID))
+	if err := b.store.objects.RemovePrefix(ctx, objectstore.AttachmentPrefix(userID)); err != nil {
+		return err
+	}
+	return b.store.objects.RemovePrefix(ctx, objectstore.UserUploadStagingPrefix(userID))
 }
 
 func mapObjectErr(err error) error {

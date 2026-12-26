@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"time"
@@ -86,6 +87,31 @@ func (s *Service) Upload(
 
 func (s *Service) List(ctx context.Context, userID string) ([]Meta, error) {
 	return s.store.List(ctx, userID)
+}
+
+// HasSnapshot 供分片续传和提交重试查重。只有元数据和对象大小都符合时，
+// 才能告诉客户端这份备份已保存。
+func (s *Service) HasSnapshot(ctx context.Context, userID, sha string, size int64, schema int) (bool, error) {
+	items, err := s.List(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	for _, item := range items {
+		if item.SHA256 != sha || item.Size != size || item.SchemaVersion != schema {
+			continue
+		}
+		info, err := s.objects.Stat(ctx, objectstore.BackupKey(userID, item.ID))
+		if errors.Is(err, objectstore.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Size == size {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Open 返回一份备份的元数据与字节。id 形状不对时按“没有这份备份”处理，不把

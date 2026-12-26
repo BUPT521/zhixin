@@ -51,6 +51,30 @@ func TestBackupPutRollback(t *testing.T) {
 	}
 }
 
+type backupProbeReader struct {
+	io.Reader
+	closed bool
+}
+
+func (r *backupProbeReader) Close() error {
+	r.closed = true
+	return nil
+}
+
+func TestBackupReaderClosesOnFailure(t *testing.T) {
+	for _, cause := range []error{nil, objectstore.ErrNotFound, context.DeadlineExceeded} {
+		rc := &backupProbeReader{}
+		got, err := checkedBackupReader(10, rc, objectstore.Info{Size: 5}, cause)
+		if got != nil || err == nil || !rc.closed {
+			t.Fatalf("cause=%v got=%v err=%v closed=%v", cause, got, err, rc.closed)
+		}
+		if errors.Is(err, backup.ErrNotFound) != (cause == objectstore.ErrNotFound) ||
+			errors.Is(err, context.DeadlineExceeded) != (cause == context.DeadlineExceeded) {
+			t.Fatalf("cause=%v mapped to %v", cause, err)
+		}
+	}
+}
+
 // TestBackupOpenAndDeleteMissing 核对缺失路径：元数据没有的备份在打开时返回
 // backup.ErrNotFound 而不是对象存储的错误；删除不存在的备份同样返回
 // ErrNotFound，且不会按调用方给的编号去碰别的账号的对象。

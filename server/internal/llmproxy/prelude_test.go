@@ -57,6 +57,17 @@ func streamReply(text string) http.Handler {
 	})
 }
 
+func checkChatPoints(t *testing.T, env *testEnv, token string, want int64) {
+	t.Helper()
+	var quota struct {
+		Used int64 `json:"used_points"`
+	}
+	code := env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
+	if code != http.StatusOK || quota.Used != want {
+		t.Fatalf("预期消耗 %d 积分，得到 HTTP %d，已用 %d", want, code, quota.Used)
+	}
+}
+
 // TestStreamPreludeReasoningBeforeOutput 核对正文之前的思考增量不会被当成
 // “首字前的事件太多”而整次换来源。思考型模型在正文之前会连续输出 reasoning
 // 增量，开启思考的第三方客户端因此会在每条路由上都撞上旧的 64 KiB 上限。
@@ -109,6 +120,7 @@ func TestStreamSwitchesAfterOpeningEvents(t *testing.T) {
 	if strings.Contains(string(body), "response.created") {
 		t.Fatalf("首条候选的开场事件不应转给客户端，得到 %q", body)
 	}
+	checkChatPoints(t, env, token, 5)
 	if primaryHits.Load() != 1 || backupHits.Load() != 1 {
 		t.Fatalf("每个来源应各尝试一次，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
 	}
@@ -139,6 +151,7 @@ func TestStreamSwitchesBeforeCompleteOutput(t *testing.T) {
 			if primaryHits.Load() != 1 || backupHits.Load() != 1 {
 				t.Fatalf("每条来源应尝试一次，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
 			}
+			checkChatPoints(t, env, token, tc.used+5)
 			if tc.used > 0 {
 				records := env.log.routeUsage(t)
 				if len(records) != 2 {
@@ -244,6 +257,7 @@ func TestStreamPreludeTimeoutSwitches(t *testing.T) {
 	if backupHits.Load() != 1 {
 		t.Fatalf("备用来源应被调用一次，实际 %d 次", backupHits.Load())
 	}
+	checkChatPoints(t, env, token, 5)
 }
 
 // TestCandidatesExhaustedProblem 核对没有任何来源交付有效输出时的返回：502
@@ -272,6 +286,7 @@ func TestCandidatesExhaustedProblem(t *testing.T) {
 	if primaryHits.Load() != 1 || backupHits.Load() != 1 {
 		t.Fatalf("两条候选都应被试过，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
 	}
+	checkChatPoints(t, env, token, 0)
 }
 
 // TestStreamPreludeIsBoundedByBytes 核对开场事件达到暂存上限时换到备用来源。

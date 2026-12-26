@@ -66,7 +66,12 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any)
 func invalidJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, err error) bool {
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		WriteProblem(w, r, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, fmt.Sprintf("body exceeds %d bytes", maxBytes))
+		var extra map[string]any
+		// 客户端按 resource 区分同步记录和文件，解码与业务校验超限时应给出相同提示。
+		if strings.HasPrefix(r.Pattern, "POST /v2/sync/") {
+			extra = map[string]any{"resource": "sync"}
+		}
+		WriteProblemExtra(w, r, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, fmt.Sprintf("body exceeds %d bytes", maxBytes), extra)
 		return false
 	}
 	// 读超时发生在业务处理之前，客户端可以重试，不能按永久的格式错误处理。

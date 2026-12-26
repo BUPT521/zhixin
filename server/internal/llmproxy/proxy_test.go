@@ -791,6 +791,41 @@ func TestChatPaymentRequiredSkipsSourceRoutes(t *testing.T) {
 	}
 }
 
+func TestChatErrorMediaTypePreservesSourceFailureAndRetryAfter(t *testing.T) {
+	var primaryHits atomic.Int64
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		primaryHits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusPaymentRequired)
+	}))
+	defer primary.Close()
+	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.Header().Set("Retry-After", "9")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer backup.Close()
+	cfg := baseConfig()
+	cfg.MaxAttempts = 2
+	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
+		putProvider(t, c, box, "primary", primary.URL, "k1")
+		putProvider(t, c, box, "backup", backup.URL, "k2")
+		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
+			{ProviderID: "primary", UpstreamModel: "a"},
+			{ProviderID: "primary", UpstreamModel: "b"},
+			{ProviderID: "backup", UpstreamModel: "c", Priority: 1},
+		}})
+	})
+	token := signIn(t, env.authSvc, "error-type@example.test")
+	resp := env.c.Do(http.MethodPost, "/v1/llm/responses", token, bytes.NewReader(chatBody(false)), nil)
+	problem := testutil.ReadProblem(t, resp)
+	if primaryHits.Load() != 1 || resp.StatusCode != http.StatusTooManyRequests ||
+		problem.Code != string(httpx.CodeRateLimited) || resp.Header.Get("Retry-After") != "9" {
+		t.Fatalf("402 后应跳过同来源路由并保留备用来源的限流信息，实际尝试 %d 次，HTTP %d %v %+v",
+			primaryHits.Load(), resp.StatusCode, resp.Header, problem)
+	}
+}
+
 func TestHTTPFailureScopes(t *testing.T) {
 	cases := []struct {
 		status int

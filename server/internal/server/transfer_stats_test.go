@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/BUPT521/zhixin/server/internal/blobs"
 )
 
 func TestTransferStatsPrepaid(t *testing.T) {
@@ -69,5 +73,77 @@ func TestTransferStatsIncompleteDownload(t *testing.T) {
 	handler.ServeHTTP(httptest.NewRecorder(), transferRequest("GET /v1/blobs/{sha256}", ""))
 	if g := cfg.stats.requests["download"]; g == nil || g.Failed != 1 || g.Bytes != 5 {
 		t.Fatal("incomplete response was not recorded")
+	}
+}
+
+type partialDownloadStore struct{ blobs.Store }
+
+func (partialDownloadStore) Stat(context.Context, string, string) (int64, error) {
+	return 8, nil
+}
+
+func (partialDownloadStore) Open(context.Context, string, string) (io.ReadCloser, int64, error) {
+	return io.NopCloser(strings.NewReader("data")), 8, nil
+}
+
+func (partialDownloadStore) PresignGet(context.Context, string, string) (string, string, bool, error) {
+	return "https://example.test/file", "", true, nil
+}
+
+func TestTransferStatsFallbackDownload(t *testing.T) {
+	cfg := testTransferConfig()
+	cfg.stats = newTransferStats()
+	store := partialDownloadStore{}
+	h := blobs.NewHandler(store, nil, nil)
+	h.SetTransferObserver(cfg.stats.recordEvent)
+	h.SetDirectDownload(store, func(context.Context, string, int64) (int64, bool, error) {
+		return 0, true, nil
+	})
+	const pattern = "GET /v1/blobs/{sha256}"
+	const ticket = "X-Zhixin-Download-Ticket"
+	handler := transferLimits(&recordedTransfers{}, cfg, transferIP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.Get(w, r, strings.Repeat("a", 64), r.Header.Get(ticket) == "")
+	}))
+	direct := httptest.NewRecorder()
+	handler.ServeHTTP(direct, transferRequest(pattern, ""))
+	if direct.Code != http.StatusTemporaryRedirect || direct.Header().Get(ticket) == "" {
+		t.Fatalf("download ticket missing, status=%d", direct.Code)
+	}
+	req := transferRequest(pattern, "")
+	req.Header.Set(ticket, direct.Header().Get(ticket))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	if g := cfg.stats.events["direct_download"]; g == nil || g.Count != 1 || g.Bytes != 8 {
+		t.Fatal("direct download must count the signed size")
+	}
+	if g := cfg.stats.events["fallback_download"]; g == nil || g.Count != 1 || g.Bytes != 4 || rr.Body.String() != "data" {
+		t.Fatal("fallback download must count only the bytes written")
+	}
+	if g := cfg.stats.requests["download"]; g == nil || g.Count != 1 || g.Failed != 1 || g.Bytes != 4 {
+		t.Fatal("incomplete fallback should count as one failed download")
+	}
+}
+
+func TestTransferStatsSkipHeadAndRejectedRange(t *testing.T) {
+	cfg := testTransferConfig()
+	cfg.stats = newTransferStats()
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/backups/{id}", transferLimits(&recordedTransfers{}, cfg, transferIP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "9")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = io.WriteString(w, "123456789")
+	})))
+	head := httptest.NewRecorder()
+	mux.ServeHTTP(head, transferRequest("HEAD /v1/backups/one", ""))
+	if head.Code != http.StatusPartialContent || len(cfg.stats.requests) != 0 || len(cfg.stats.events) != 0 {
+		t.Error("HEAD should not count as a download")
+	}
+	get := httptest.NewRecorder()
+	mux.ServeHTTP(get, transferRequest("GET /v1/backups/one", ""))
+	if get.Code != http.StatusTooManyRequests || cfg.stats.events["range_download"] != nil {
+		t.Error("a rejected range was recorded as a partial transfer")
+	}
+	if g := cfg.stats.requests["download"]; g == nil || g.Count != 1 || g.Failed != 1 || g.Bytes != 0 {
+		t.Fatal("only the rejected GET should count as a failed download")
 	}
 }

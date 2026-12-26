@@ -218,7 +218,7 @@ func rowInputBytes(raw api.SyncRowInput, parsed RowInput) int64 {
 	return n
 }
 
-func (s *Service) TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error {
+func (s *Service) TouchDevice(ctx context.Context, userID, deviceID string, position, generation int64, schemaVersion int) error {
 	deviceID, ok := ValidateDeviceID(&deviceID)
 	if !ok {
 		return ErrInvalid
@@ -226,10 +226,10 @@ func (s *Service) TouchDevice(ctx context.Context, userID, deviceID string, posi
 	if position < 0 {
 		position = 0
 	}
-	if schemaVersion != s.clientSchemaVersion {
+	if schemaVersion != s.clientSchemaVersion || generation < 0 || (position > 0 && generation == 0) {
 		return ErrInvalid
 	}
-	return s.store.TouchDevice(ctx, userID, deviceID, position, schemaVersion)
+	return s.store.TouchDevice(ctx, userID, deviceID, position, generation, schemaVersion)
 }
 
 func (s *Service) Devices(ctx context.Context, userID string) ([]Device, error) {

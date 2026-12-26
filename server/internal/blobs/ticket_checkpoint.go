@@ -73,6 +73,22 @@ func (h *Handler) RestoreTickets(dir string) error {
 	return nil
 }
 
+// 持锁核对并登记票据，释放锁后再响应客户端，避免慢连接阻塞其他账号的下载。
+func (t *downloadTickets) claim(id, user, sha string, total, n int64) (bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	item, ok := t.index[id]
+	if !ok || item.user != user || item.sha != sha || item.size != total || item.remaining < n || n <= 0 || !time.Now().Before(item.expires) {
+		return false, nil
+	}
+	item.remaining -= n
+	if err := t.save(id, item); err != nil {
+		return false, err
+	}
+	t.index[id] = item
+	return true, nil
+}
+
 // 直连失败后仅允许使用同一票据中转一份原件。先登记已领取的额度，连接中断后
 // 只释放还未写出的字节。响应头发出前就拒绝失效或重复的票据，避免静默二次扣量。
 func (h *Handler) proxyCredit(w http.ResponseWriter, r *http.Request, user, sha string, total, n int64) (func(int64), bool) {
@@ -81,19 +97,15 @@ func (h *Handler) proxyCredit(w http.ResponseWriter, r *http.Request, user, sha 
 		return func(int64) {}, true
 	}
 	t := &h.tickets
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	item, ok := t.index[id]
-	if !ok || item.user != user || item.sha != sha || item.size != total || item.remaining < n || n <= 0 || !time.Now().Before(item.expires) {
-		httpx.WriteProblemExtra(w, r, 409, httpx.CodeConflict, "download ticket expired or unavailable", map[string]any{"reason": "download_ticket_invalid"})
-		return nil, false
-	}
-	item.remaining -= n
-	if err := t.save(id, item); err != nil {
+	ok, err := t.claim(id, user, sha, total, n)
+	if err != nil {
 		httpx.WriteProblem(w, r, 503, httpx.CodeUnavailable, "download ticket unavailable")
 		return nil, false
 	}
-	t.index[id] = item
+	if !ok {
+		httpx.WriteProblemExtra(w, r, 409, httpx.CodeConflict, "download ticket expired or unavailable", map[string]any{"reason": "download_ticket_invalid"})
+		return nil, false
+	}
 	if meter, ok := w.(interface{ UsePrepaid(int64) }); ok {
 		meter.UsePrepaid(n)
 	}

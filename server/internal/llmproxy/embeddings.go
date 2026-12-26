@@ -103,6 +103,18 @@ func parseEmbedding(raw json.RawMessage) ([]float32, error) {
 		}
 		return v, nil
 	}
+	b, err := decodeEmbeddingBase64(t)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]float32, len(b)/4)
+	for i := range out {
+		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
+	}
+	return out, nil
+}
+
+func decodeEmbeddingBase64(t []byte) ([]byte, error) {
 	var s string
 	if err := json.Unmarshal(t, &s); err != nil {
 		return nil, errors.New("llmproxy: 向量既不是浮点数组也不是 base64 字符串")
@@ -117,11 +129,13 @@ func parseEmbedding(raw json.RawMessage) ([]float32, error) {
 	if len(b) == 0 || len(b)%4 != 0 {
 		return nil, errors.New("llmproxy: base64 向量的长度不是 FP32 的整数倍")
 	}
-	out := make([]float32, len(b)/4)
-	for i := range out {
-		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
+	for i := 0; i < len(b); i += 4 {
+		v := float64(math.Float32frombits(binary.LittleEndian.Uint32(b[i:])))
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, errors.New("llmproxy: 向量含有非有限数值")
+		}
 	}
-	return out, nil
+	return b, nil
 }
 
 // embeddingOptions 区分两扇门的嵌入请求（ADR-0156 决定 3）：应用门要求 purpose
@@ -515,18 +529,23 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 	}
 
 	var merged []json.RawMessage
-	dims := 0
+	// 未固定维度的模型仍需遵守本次请求的维度。两者都未指定时，
+	// 第一条向量决定后续所有批次的维度。
+	dims := m.Dimensions
+	if dims == 0 {
+		dims, _, _ = parseEmbeddingDimensions(fields["dimensions"])
+	}
 	protocol := rt.Provider.Protocol
 	encodingFormat, _ := parseEmbeddingEncodingFormat(fields["encoding_format"])
 	for i, o := range outs {
-		vecs, err := parseEmbedChunkByProtocol(protocol, o.resp.body, len(chunks[i]), m.Dimensions)
+		vecs, err := parseEmbedChunkByProtocol(protocol, o.resp.body, len(chunks[i]), dims)
 		if err != nil {
 			res.usage.unbilled = true
 			res.err, res.status = err, o.resp.status
 			return res, true
 		}
 		if dims == 0 && len(vecs) > 0 {
-			dims = arrayLen(vecs[0])
+			dims = embeddingWidth(vecs[0], protocol)
 		}
 		// 百炼原生接口只返回浮点数组。客户端显式要求 base64 时由服务端按 OpenAI
 		// 兼容接口的编码方式转换，客户端看到的响应形状因此保持一致。
@@ -719,17 +738,8 @@ func parseDashScopeEmbedChunk(body []byte, want, dims int) ([]json.RawMessage, e
 			out[*index] = d.Embedding
 		}
 	}
-	for _, v := range out {
-		if len(v) == 0 || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
-			return nil, fmt.Errorf("%w: missing embedding", errBadUpstream)
-		}
-		n := arrayLen(v)
-		if n < 0 {
-			return nil, fmt.Errorf("%w: embedding is not a dense float array", errBadUpstream)
-		}
-		if dims > 0 && n != dims {
-			return nil, fmt.Errorf("%w: got %d dimensions, configured %d", errBadUpstream, n, dims)
-		}
+	if err := validateEmbeddingBatch(out, dims, ProviderProtocolDashScope); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -852,39 +862,57 @@ func parseEmbedChunk(body []byte, want, dims int) ([]json.RawMessage, error) {
 			out[*d.Index] = d.Embedding
 		}
 	}
-	for _, v := range out {
-		if len(v) == 0 || bytes.Equal(v, []byte("null")) {
-			return nil, fmt.Errorf("%w: missing embedding", errBadUpstream)
-		}
-		if dims > 0 {
-			n := arrayLen(v)
-			if n < 0 {
-				var b64 string
-				if json.Unmarshal(v, &b64) == nil {
-					if decoded, err := base64.StdEncoding.DecodeString(b64); err == nil && len(decoded)%4 == 0 {
-						n = len(decoded) / 4
-					}
-				}
-			}
-			if n != dims {
-				return nil, fmt.Errorf("%w: got %d dimensions, configured %d", errBadUpstream, n, dims)
-			}
-		}
+	if err := validateEmbeddingBatch(out, dims, ProviderProtocolOpenAI); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
-// arrayLen 数一个浮点数组的元素个数；不是数组（例如 base64 字符串）时返回 -1。
-// 数组里只有数字，逗号数加一就是长度，不需要逐个解析浮点数。
+func validateEmbeddingBatch(vecs []json.RawMessage, dims int, protocol ProviderProtocol) error {
+	for _, v := range vecs {
+		n := embeddingWidth(v, protocol)
+		if n <= 0 {
+			return fmt.Errorf("%w: expected a non-empty vector of finite numbers", errBadUpstream)
+		}
+		if dims == 0 {
+			dims = n
+		} else if n != dims {
+			return fmt.Errorf("%w: got %d dimensions, expected %d", errBadUpstream, n, dims)
+		}
+	}
+	return nil
+}
+
+func embeddingWidth(raw json.RawMessage, protocol ProviderProtocol) int {
+	if protocol == ProviderProtocolOpenAI && len(raw) > 0 && raw[0] == '"' {
+		decoded, err := decodeEmbeddingBase64(raw)
+		if err != nil {
+			return -1
+		}
+		return len(decoded) / 4
+	}
+	return arrayLen(raw)
+}
+
+// 外层 JSON 已由解码器校验。逐项核对有限 FP32 数值，不为整批向量再分配浮点数组。
 func arrayLen(raw json.RawMessage) int {
 	t := bytes.TrimSpace(raw)
-	if len(t) < 2 || t[0] != '[' {
+	if len(t) < 2 || t[0] != '[' || t[len(t)-1] != ']' {
 		return -1
 	}
-	if len(bytes.TrimSpace(t[1:len(t)-1])) == 0 {
+	t = bytes.TrimSpace(t[1 : len(t)-1])
+	if len(t) == 0 {
 		return 0
 	}
-	return bytes.Count(t, []byte(",")) + 1
+	n := 0
+	for field := range bytes.SplitSeq(t, []byte(",")) {
+		v, err := strconv.ParseFloat(string(bytes.TrimSpace(field)), 32)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return -1
+		}
+		n++
+	}
+	return n
 }
 
 func renderEmbeddings(model string, vecs []json.RawMessage, tokens int64) []byte {

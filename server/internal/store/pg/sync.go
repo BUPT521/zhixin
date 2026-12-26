@@ -503,12 +503,15 @@ func (s *Store) RebaselineChunk(ctx context.Context, userID, sessionID string, r
 	if !session.ExpiresAt.Time.After(now) {
 		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineSessionExpired
 	}
-	stats, err := q.RebaselineStagingStats(ctx, db.RebaselineStagingStatsParams{
+	lastPosition, err := q.RebaselineLastPosition(ctx, db.RebaselineLastPositionParams{
 		UserID:    userID,
 		SessionID: id,
 	})
 	if err != nil {
 		return syncsvc.RebaselineChunk{}, err
+	}
+	if lastPosition+int64(len(rows)) > syncsvc.MaxRebaselineRows {
+		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineTooLarge
 	}
 	writes := make([]db.InsertRebaselineStagingRowsParams, len(rows))
 	for i, in := range rows {
@@ -519,7 +522,7 @@ func (s *Store) RebaselineChunk(ctx context.Context, userID, sessionID string, r
 		write := db.InsertRebaselineStagingRowsParams{
 			UserID:    userID,
 			SessionID: id,
-			Position:  stats.MaxPosition + int64(i) + 1,
+			Position:  lastPosition + int64(i) + 1,
 			TableName: string(in.TableName),
 			RowID:     in.RowID,
 			UpdatedAt: updated,
@@ -537,7 +540,7 @@ func (s *Store) RebaselineChunk(ctx context.Context, userID, sessionID string, r
 	if err := q.InsertRebaselineStagingRows(ctx, writes).Close(); err != nil {
 		return syncsvc.RebaselineChunk{}, err
 	}
-	stats, err = q.RebaselineStagingStats(ctx, db.RebaselineStagingStatsParams{
+	stats, err := q.RebaselineStagingStats(ctx, db.RebaselineStagingStatsParams{
 		UserID:    userID,
 		SessionID: id,
 	})
@@ -546,6 +549,9 @@ func (s *Store) RebaselineChunk(ctx context.Context, userID, sessionID string, r
 	}
 	if stats.RowCount > syncsvc.MaxRebaselineRows || stats.Bytes > syncsvc.MaxRebaselineBytes {
 		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineTooLarge
+	}
+	if stats.MaxPayloadBytes > syncsvc.MaxRowBytes {
+		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineChunkTooLarge
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return syncsvc.RebaselineChunk{}, err
@@ -597,7 +603,11 @@ func (s *Store) RebaselineCommit(ctx context.Context, userID, sessionID, deviceI
 	if err != nil {
 		return syncsvc.RebaselineResult{}, err
 	}
-	if stats.RowCount > syncsvc.MaxRebaselineRows || stats.Bytes > syncsvc.MaxRebaselineBytes {
+	// 空库重建须通过单步接口明确提交 rows=[]，不能用尚未收到分块的会话覆盖原库。
+	if stats.RowCount == 0 {
+		return syncsvc.RebaselineResult{}, syncsvc.ErrInvalid
+	}
+	if stats.RowCount > syncsvc.MaxRebaselineRows || stats.Bytes > syncsvc.MaxRebaselineBytes || stats.MaxPayloadBytes > syncsvc.MaxRowBytes {
 		return syncsvc.RebaselineResult{}, syncsvc.ErrRebaselineTooLarge
 	}
 	staged, err := q.ListRebaselineStagingRows(ctx, db.ListRebaselineStagingRowsParams{
@@ -798,7 +808,7 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 	return tx.Commit(ctx)
 }
 
-func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error {
+func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, position, generation int64, schemaVersion int) error {
 	// 一次快照确认无需写入。其余情况仍在账号锁内按最新游标和设备数重新判断。
 	current, err := s.q.SyncDeviceCurrent(ctx, db.SyncDeviceCurrentParams{
 		UserID: userID, DeviceID: deviceID, SyncedSeq: position, SchemaVersion: int32(schemaVersion),
@@ -819,6 +829,11 @@ func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, positi
 	locked, err := q.LockSyncAccount(ctx, userID)
 	if err != nil {
 		return err
+	}
+	// 读取状态或拉取分页之后可能发生重建或清除，旧快照不能覆盖新世代的设备记录。
+	// 单独查询名册不读取同步快照，传入的世代与位置均为零。
+	if generation != 0 && generation != int64(locked.Generation) {
+		return nil
 	}
 	if err := q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
 		UserID:        userID,

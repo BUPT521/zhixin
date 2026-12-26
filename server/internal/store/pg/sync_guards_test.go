@@ -52,7 +52,7 @@ func TestSyncGuardsAndResetNewAccount(t *testing.T) {
 		t.Fatalf("不存在的设备重命名应返回 ErrDeviceNotFound，得到 %v", err)
 	}
 	// 不存在的账号 TouchDevice 应因外键失败。
-	if err := st.TouchDevice(ctx, "no-such-user", "dev1", 0, 43); err == nil {
+	if err := st.TouchDevice(ctx, "no-such-user", "dev1", 0, 0, 43); err == nil {
 		t.Fatal("未知账号 TouchDevice 应报外键错误")
 	}
 }

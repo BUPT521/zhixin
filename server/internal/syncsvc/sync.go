@@ -162,7 +162,7 @@ type Store interface {
 	RebaselineCommit(ctx context.Context, userID, sessionID, deviceID string, now time.Time) (RebaselineResult, error)
 	DeleteExpiredRebaselineSessions(ctx context.Context, now time.Time) (int64, error)
 	Reset(ctx context.Context, userID string) error
-	TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error
+	TouchDevice(ctx context.Context, userID, deviceID string, position, generation int64, schemaVersion int) error
 	Devices(ctx context.Context, userID string, limit int) ([]Device, error)
 	RenameDevice(ctx context.Context, userID, deviceID, alias string) (Device, error)
 	UnreferencedAttachmentsBefore(ctx context.Context, before time.Time, limit int) ([]OrphanedAttachment, error)

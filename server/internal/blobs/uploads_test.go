@@ -153,8 +153,9 @@ func TestResumableUploadAndRangeDownload(t *testing.T) {
 	resp = client.Do(http.MethodGet, "/v1/blobs/"+sha, tok, nil, map[string]string{
 		"Range": "bytes=999999-",
 	})
-	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
-		t.Fatalf("bad range GET = %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable || resp.Header.Get("Content-Range") != "bytes */"+strconv.Itoa(len(payload)) ||
+		resp.Header.Get("Accept-Ranges") != "bytes" || resp.Header.Get("ETag") != `"`+sha+`"` {
+		t.Fatalf("bad range GET = %d headers=%v", resp.StatusCode, resp.Header)
 	}
 }
 

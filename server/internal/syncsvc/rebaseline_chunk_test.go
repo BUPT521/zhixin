@@ -55,6 +55,16 @@ func TestHandlerRebaselineChunkedFlow(t *testing.T) {
 	}
 	sessionID := started.SessionId.String()
 
+	// 首个分块尚未到达时不能清空原基线，同一会话随后仍可继续上传。
+	if code := c.JSON(http.MethodPost, rebaselineCommitPath(sessionID), tok, nil, nil); code != http.StatusBadRequest {
+		t.Fatalf("空会话提交应返回 400，得到 %d", code)
+	}
+	var page api.SyncPullPage
+	if code := c.JSON(http.MethodGet, "/v2/sync/pull", tok, nil, &page); code != http.StatusOK ||
+		page.Generation != 1 || page.Head != 1 || len(page.Rows) != 1 || page.Rows[0].RowId != "old" {
+		t.Fatalf("空会话提交后应保留原基线：%d %+v", code, page)
+	}
+
 	var chunk1 api.SyncRebaselineChunkResult
 	if code := c.JSON(http.MethodPost, rebaselineChunkPath(sessionID), tok, map[string]any{
 		"rows": []map[string]any{
@@ -148,6 +158,17 @@ func TestHandlerRebaselineStartMismatchAndChunkLimits(t *testing.T) {
 		t.Fatalf("单块超过 16 MiB 应 413：%+v", problem)
 	}
 
+	// 原文正好 2 MiB，转成 JSONB 文本后冒号后多一个空格，整个分块都应回滚。
+	expanded := strings.Repeat("x", MaxRowBytes-len(`{"content":""}`))
+	if code := c.JSON(http.MethodPost, rebaselineChunkPath(started.SessionId.String()), tok, map[string]any{
+		"rows": []map[string]any{
+			{"table_name": "memory", "row_id": "first", "updated_at": updated, "payload": map[string]any{}},
+			{"table_name": "memory", "row_id": "large", "updated_at": updated, "payload": map[string]any{"content": expanded}},
+		},
+	}, nil); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("JSONB 单行超过 2 MiB 应返回 413，得到 %d", code)
+	}
+
 	var chunk api.SyncRebaselineChunkResult
 	if code := c.JSON(http.MethodPost, rebaselineChunkPath(started.SessionId.String()), tok, map[string]any{
 		"rows": []map[string]any{{"table_name": "memory", "row_id": "m1", "updated_at": updated, "payload": map[string]any{}}},
@@ -168,6 +189,39 @@ func TestHandlerRebaselineStartMismatchAndChunkLimits(t *testing.T) {
 	problem = testutil.ReadProblem(t, resp)
 	if problem.Status != http.StatusNotFound || problem.Code != string(httpx.CodeNotFound) {
 		t.Fatalf("过期提交应 404 not_found：%+v", problem)
+	}
+}
+
+func TestPushBodyLimitAndRetry(t *testing.T) {
+	c, h, _ := newStubSyncClient(t, OpenTestStore(t, "user-1"))
+	h.maxBytes = 256
+	const path = "/v2/sync/push"
+	const prefix = `{"generation":1,"rows":[{"table_name":"tag","row_id":"t","updated_at":"2026-12-20T00:00:00.000Z","payload":{"id":"t","name":"`
+	const suffix = `"}}]}`
+	large := prefix + strings.Repeat("a", 256) + suffix
+	var zipped bytes.Buffer
+	z := gzip.NewWriter(&zipped)
+	if _, err := z.Write([]byte(large)); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for encoding, body := range map[string]string{"identity": large, "gzip": zipped.String()} {
+		resp := c.Do(http.MethodPost, path, "token", strings.NewReader(body), map[string]string{
+			"Content-Type": "application/json", "Content-Encoding": encoding,
+		})
+		p := testutil.ReadProblem(t, resp)
+		if p.Status != http.StatusRequestEntityTooLarge || p.Code != string(httpx.CodePayloadTooLarge) || p.Extra["resource"] != "sync" {
+			t.Errorf("%s: %+v", encoding, p)
+		}
+	}
+	// 用同一行和时间重新提交较小的正文，首次分配游标说明此前没有部分写入。
+	resp := c.Do(http.MethodPost, path, "token", strings.NewReader(prefix+"ok"+suffix), map[string]string{"Content-Type": "application/json"})
+	var ack api.SyncPushResult
+	if err := json.Unmarshal(testutil.ReadBody(t, resp), &ack); err != nil || resp.StatusCode != http.StatusOK ||
+		ack.Head != 1 || len(ack.Results) != 1 || !ack.Results[0].Applied {
+		t.Fatalf("缩小请求后重试：%d %+v %v", resp.StatusCode, ack, err)
 	}
 }
 
