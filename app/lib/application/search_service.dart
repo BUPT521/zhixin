@@ -59,6 +59,34 @@ class SearchService {
   static const _initialWindow = 800;
   static const _largestWindow = _initialWindow * 4 * 4;
 
+  /// 一题可能命中多次提交。整组只读一次，并核对原文归属，避免相同文字从作答
+  /// 移到反馈后，查找页仍然署名为用户。
+  Future<bool> questionSourcesCurrent(
+    SearchEntry entry, {
+    required EvidenceScope scope,
+  }) async {
+    final hits = entry.hits;
+    if (hits.isEmpty) return false;
+    final current = await evidence.repository.verify(
+      hits,
+      scope: scope,
+      limit: hits.length,
+    );
+    if (current.hits.length != hits.length) return false;
+    for (final (index, hit) in hits.indexed) {
+      final fresh = current.hits[index];
+      if (hit.location.questionId != fresh.location.questionId ||
+          hit.location.attemptId != fresh.location.attemptId ||
+          hit.questionFields.length != fresh.questionFields.length ||
+          hit.questionFields.entries.any(
+            (field) => fresh.questionFields[field.key] != field.value,
+          )) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// 读完原文返回查找页时，核对刚刚打开的摘录与出处是否仍然有效。
   Future<bool> isCurrent(
     EvidenceHit hit, {

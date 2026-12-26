@@ -19,6 +19,7 @@ import '../../domain/models/score.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../../domain/rules/content_identity.dart';
 import '../../domain/rules/embedding.dart';
+import '../../domain/rules/question_search.dart';
 import '../../domain/rules/search_terms.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/score_weights.dart';
@@ -564,6 +565,7 @@ class EvidenceRepository {
       kind: EvidenceKind.question,
       identity: hit.identity,
       title: _questionTitle(row.stem, row.imageHashesJson),
+      questionFields: questionFields(row.stem, row.referenceSolution),
       snippet: hit.snippet,
       matchedText: hit.matchedText,
       literal: hit.literal,
@@ -593,6 +595,7 @@ class EvidenceRepository {
       kind: EvidenceKind.answer,
       identity: hit.identity,
       title: _answerTitle(row.id),
+      questionFields: answerFields(row.answerText, row.approach, row.feedback),
       snippet: hit.snippet,
       text: text,
       matchedText: hit.matchedText,
@@ -1814,6 +1817,7 @@ class EvidenceRepository {
           kind: EvidenceKind.question,
           identity: EvidenceId.question(id).value,
           title: _questionTitle(stem, imageHashesJson),
+          questionFields: questionFields(stem, solution),
           snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),
@@ -1914,11 +1918,10 @@ class EvidenceRepository {
     final hits = <EvidenceHit>[];
     final keys = <AnswerSortKey>[];
     for (final row in rows) {
-      final content = answerText(
-        row.read<String>('answer_text'),
-        row.read<String>('approach'),
-        row.read<String>('feedback'),
-      );
+      final answer = row.read<String>('answer_text');
+      final approach = row.read<String>('approach');
+      final feedback = row.read<String>('feedback');
+      final content = answerText(answer, approach, feedback);
       final offset = _literalOffset(content, null, text);
       final attemptId = row.read<String>('id');
       final submittedAtText = row.read<String>('submitted_at');
@@ -1929,6 +1932,7 @@ class EvidenceRepository {
           kind: EvidenceKind.answer,
           identity: EvidenceId.attempt(attemptId).value,
           title: _answerTitle(attemptId),
+          questionFields: answerFields(answer, approach, feedback),
           snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),

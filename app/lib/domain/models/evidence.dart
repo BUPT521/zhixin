@@ -163,6 +163,19 @@ class EvidenceLocation {
   final int? offset;
 }
 
+/// 一道题和历次作答中的原文位置。作答、思路来自用户，反馈来自搭子。
+enum QuestionField {
+  title('题名'),
+  stem('题干'),
+  referenceSolution('参考解法'),
+  answer('你的作答'),
+  approach('你的思路'),
+  feedback('搭子反馈');
+
+  const QuestionField(this.label);
+  final String label;
+}
+
 /// 一条可核对的检索命中。
 ///
 /// [identity] 是来源标识：同一个业务记录无论由哪条检索路径命中，都得到同一个
@@ -187,6 +200,7 @@ class EvidenceHit {
     this.materialTitle,
     this.text = '',
     this.semanticBlocks,
+    this.questionFields = const {},
   });
 
   final EvidenceKind kind;
@@ -224,6 +238,9 @@ class EvidenceHit {
   /// 材料页解析器保留的页内语义块；摘要定位与实际切片使用同一份边界。
   final List<SemanticBlock>? semanticBlocks;
 
+  /// 题目与作答的各段原文。索引正文可以拼接，展示摘录时不能把反馈算作作答。
+  final Map<QuestionField, String> questionFields;
+
   bool get opensDiscussion =>
       location.conversationId != null &&
       (kind == EvidenceKind.message || kind == EvidenceKind.question);
@@ -255,6 +272,7 @@ class EvidenceHit {
       materialTitle: materialTitle,
       text: text,
       semanticBlocks: semanticBlocks,
+      questionFields: questionFields,
     );
   }
 }
