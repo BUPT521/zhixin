@@ -190,6 +190,29 @@ type cancelOnWrite struct {
 	cancel context.CancelFunc
 }
 
+func TestStreamBillingAtFirstDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name, event string
+		unbilled    bool
+	}{
+		{"opening", `{"type":"response.created"}`, true},
+		{"partial arguments", `{"type":"response.function_call_arguments.delta","delta":"{"}`, true},
+		{"text", `{"type":"response.output_text.delta","delta":"答"}`, false},
+		{"tool call", `{"type":"response.output_item.done","item":{"type":"function_call","name":"read","arguments":"{}"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			writer := cancelOnWrite{httptest.NewRecorder(), cancel}
+			input := sseEvent(tc.event) + sseEvent(`{"type":"response.output_text.delta","delta":"迟"}`)
+			result, _, err, _ := (&Proxy{}).copyStreamContext(ctx, writer, strings.NewReader(input), nil, time.Time{})
+			if err != context.Canceled || result.unbilled != tc.unbilled || writer.Body.String() != sseEvent(tc.event) {
+				t.Fatalf("首条事件写完即取消，结算结果不符：%+v err=%v body=%s", result, err, writer.Body)
+			}
+		})
+	}
+}
+
 func (w cancelOnWrite) Write(b []byte) (int, error) {
 	defer w.cancel()
 	return w.ResponseRecorder.Write(b)

@@ -108,6 +108,7 @@ func TestStreamAttemptSwitchesBeforeFirstOutput(t *testing.T) {
 	if slowHits.Load() != 1 || fastHits.Load() != 1 {
 		t.Fatalf("每个来源应各尝试一次，得到 slow=%d fast=%d", slowHits.Load(), fastHits.Load())
 	}
+	checkChatPoints(t, env, token, 5)
 
 	records := env.log.routeUsage(t)
 	if len(records) != 2 {
@@ -163,6 +164,7 @@ func TestRoundBudgetExpiryReturnsGatewayTimeout(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("预算用完应立即结束这一轮，实际用了 %v", elapsed)
 	}
+	checkChatPoints(t, env, token, 0)
 }
 
 // TestNonStreamHonoursRoundBudget 核对非流式请求也按本轮预算结束，不再向来源发

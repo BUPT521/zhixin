@@ -46,6 +46,21 @@ func TestHandlerDoesNotBillSourceRejections(t *testing.T) {
 	}
 }
 
+func TestHandlerDoesNotBillFailedResponseWithoutOutput(t *testing.T) {
+	failed := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"object":"response","status":"failed","output":[]}`)
+	})
+	env, _, backupHits := newPreludeTestServer(t, time.Second, failed, failed)
+	token := signIn(t, env.authSvc, "failed-response@example.test")
+	resp := env.c.Do(http.MethodPost, "/v1/llm/responses", token, bytes.NewReader(chatBody(false)), nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway || backupHits.Load() != 1 {
+		t.Fatalf("两条来源都失败时应返回 502，得到 %d，备用尝试 %d 次", resp.StatusCode, backupHits.Load())
+	}
+	checkChatPoints(t, env, token, 0)
+}
+
 // TestHandlerBillsForwardedOutputWhenStreamBreaks 核对流式回答中断、没有拿到
 // usage 时按输入估算与已经转出的输出估算结合路由单价结算，而不是按预留量扣：
 // 输入“hi”估 49，输出“你好”估 2，按每百万 1,000,000 微元单价计为 51 微元。

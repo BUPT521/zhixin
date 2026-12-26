@@ -1022,14 +1022,8 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 				p.finishAttemptStopped(plan, attempt, 0, Usage{}, true, roundBudgetHealth)
 				return reply, errRoundExpired
 			}
-			// 连接都没有建立时上游不可能计费，记 0；已经连上之后超时或被取消
-			// 的尝试按输入估算结算，见 billedTokens。
-			outcome := requestFailure(ctx, err)
-			if sourceWasReached(err) {
-				p.finishAttemptFailed(plan, attempt, 0, Usage{}, 0, outcome)
-			} else {
-				p.finishAttemptUnbilled(plan, attempt, 0, Usage{}, outcome)
-			}
+			// 响应头之前中断的尝试没有可交付内容，建立连接本身不计费。
+			p.finishAttemptUnbilled(plan, attempt, 0, Usage{}, requestFailure(ctx, err))
 			if ctx.Err() != nil {
 				return reply, ctx.Err()
 			}
@@ -1038,15 +1032,12 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 		}
 		reply.status = resp.StatusCode
 		mediaType, _, mediaErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-		// 来源在 2xx 或可重试状态码下回一份页面或 problem+json 错误时换下一个来源；
-		// 非可重试 4xx（400/404/422）直接走下面的拒绝分支，避免把请求错误记成来源故障。
-		if !stream && ((reply.status >= 200 && reply.status < 300) || (reply.status != http.StatusUnauthorized && retryable(reply.status))) &&
+		// 只在 2xx 时根据错误页识别无效响应。其他状态交给拒绝分支，
+		// 以免响应格式覆盖来源级故障或丢失上游限流的等待时间。
+		if !stream && reply.status >= 200 && reply.status < 300 &&
 			(mediaType == "text/html" || mediaType == "application/problem+json") {
 			resp.Body.Close()
-			outcome := httpFailure(reply.status, resp.Header.Get("Retry-After"))
-			outcome.reason, outcome.scope = "响应类型不可用", routeFailure
-			// 页面与 problem 里没有可核对的上游用量，来源多半没有计费，按没有产生
-			// 上游费用记 0；非 2xx 是明确拒绝，同样记 0（ADR-0070）。
+			outcome := healthOutcome{reason: "响应类型不可用", scope: routeFailure, sourceReached: true}
 			p.finishAttemptUnbilled(plan, attempt, reply.status, Usage{}, outcome)
 			lastErr = errors.New("provider did not return a usable response")
 			continue
@@ -1109,7 +1100,7 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 					p.finishAttemptStopped(plan, attempt, reply.status, Usage{}, true, roundBudgetHealth)
 					return reply, errRoundExpired
 				}
-				p.finishAttemptFailed(plan, attempt, reply.status, Usage{}, 0,
+				p.finishAttemptUnbilled(plan, attempt, reply.status, Usage{},
 					healthOutcome{reason: "首个有效输出超时", scope: routeFailure, sourceReached: true})
 				lastErr = errors.New("model source did not deliver output in time")
 				continue
@@ -1131,7 +1122,7 @@ func (p *Proxy) dispatch(ctx context.Context, plan *attemptPlan, fields map[stri
 					reason = errReasoningPreludeTooLarge.Error()
 					scope = noHealthFailure
 				}
-				p.finishAttemptFailed(plan, attempt, reply.status, Usage{}, 0,
+				p.finishAttemptUnbilled(plan, attempt, reply.status, Usage{},
 					healthOutcome{reason: reason, scope: scope, sourceReached: true})
 				lastErr = gate.err
 				continue
@@ -1251,18 +1242,18 @@ func (p *Proxy) finishAttemptFailed(plan *attemptPlan, attempt routeAttempt, sta
 	p.finishAttempt(plan, attempt, attemptResult{usage: usage, outputEstimate: outputEstimate}, status, outcome)
 }
 
-// finishAttemptStopped 结束一次被取消或本轮预算用完的尝试。预算用完计入取消数，
-// 请求 context 结束不计入，clientCanceled 沿用原来的判定。
+// finishAttemptStopped 只在交付前调用。取消或预算用完时，未取得实际用量的尝试记 0。
 func (p *Proxy) finishAttemptStopped(plan *attemptPlan, attempt routeAttempt, status int, usage Usage, clientCanceled bool, outcome healthOutcome) {
-	p.finishAttempt(plan, attempt, attemptResult{usage: usage, clientCanceled: clientCanceled}, status, outcome)
+	p.finishAttempt(plan, attempt, attemptResult{usage: usage, unbilled: usage.Total() <= 0, clientCanceled: clientCanceled}, status, outcome)
 }
 
 // finishAttemptCompleted 结束一次拿到完整响应对象的尝试：success 与 outputLimited
-// 来自响应状态，用量按来源报告的 usage 结算，没有 usage 时按正文估算输出。
+// 来自响应状态。失败且没有正文和用量时记 0，其余按上游用量或正文估算结算。
 func (p *Proxy) finishAttemptCompleted(plan *attemptPlan, attempt routeAttempt, status int, usage Usage, outputEstimate int64, success, outputLimited bool, outcome healthOutcome) {
 	p.finishAttempt(plan, attempt, attemptResult{
 		usage:          usage,
 		outputEstimate: outputEstimate,
+		unbilled:       !success && !outputLimited && outputEstimate <= 0 && usage.Total() <= 0,
 		success:        success, outputLimited: outputLimited,
 	}, status, outcome)
 }
@@ -1347,7 +1338,7 @@ func (p *Proxy) attempt(ctx context.Context, prov *liveProvider, path string, bo
 	resp, err := p.sendToProvider(req, prov)
 	if timer != nil && !timer.Stop() {
 		// 期限在 Do 返回前后到点：响应体已经被取消，当作超时。连接是否已经建立
-		// 要单独记下，健康归类与是否产生上游费用的判断都靠它。
+		// 要单独记下，供来源健康判定使用。
 		if err == nil {
 			resp.Body.Close()
 		}
@@ -1587,8 +1578,7 @@ var errFirstOutputTimeout = errors.New("llmproxy: 首个有效输出超时")
 
 // firstOutputTimeoutError 是等待响应头超时的具体错误，带一个“连接是否已经建立”
 // 的标记。两种情况都按路由故障归类：时限本身是代理设的，连接没建起来也不能证明
-// 整个来源不可用，不能因此跳过同一来源下的其他路由；只有结算与 sourceReached
-// 按连接状态区分，没连上时不记上游费用。
+// 整个来源不可用，不能因此跳过同一来源下的其他路由。sourceReached 按连接状态区分。
 type firstOutputTimeoutError struct {
 	timeout   time.Duration
 	connected bool
@@ -1599,21 +1589,6 @@ func (e *firstOutputTimeoutError) Error() string {
 }
 
 func (e *firstOutputTimeoutError) Unwrap() error { return errFirstOutputTimeout }
-
-// sourceWasReached 报告这次尝试有没有把请求送到来源：连接都没有建立，以及等待
-// 响应头超时但没有连上时，来源不可能计费，按 0 结算；其余错误发生时请求已经在
-// 来源侧，按输入估算结算（ADR-0070）。
-func sourceWasReached(err error) bool {
-	var connection sourceConnectionError
-	if errors.As(err, &connection) {
-		return false
-	}
-	var timeout *firstOutputTimeoutError
-	if errors.As(err, &timeout) {
-		return timeout.connected
-	}
-	return true
-}
 
 // errResponseTooLarge 表示上游响应超过配置的字节上限。非流式响应在写响应头之前
 // 发现，调用方按 upstream_failed 回 problem，而不是把半截响应交给客户端；流式
@@ -2010,7 +1985,11 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 	}
 	var delivered streamProgress
 	var deliveredBytes int64
+	var deliveredOutput bool
 	defer func() {
+		// 读端可能已经收到正文，写端却只交付了开场事件或部分工具参数。
+		// 没有实际用量时，只有首个有效输出写回成功后才按估算结算。
+		result.unbilled = !deliveredOutput && result.usage.Total() <= 0
 		if clientWriteFailed {
 			return
 		}
@@ -2087,6 +2066,14 @@ func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body i
 			resetHeartbeat()
 			delivered = ev.progress
 			deliveredBytes += int64(ev.bytes)
+			if !deliveredOutput {
+				for _, block := range ev.lines {
+					if ready, _ := firstOutputStreamEvent(streamEventData(block)); ready {
+						deliveredOutput = true
+						break
+					}
+				}
+			}
 			end = max(end, ev.completion)
 			result.outputEstimate += ev.outputEstimate
 			if ev.usage.Total() > 0 {
