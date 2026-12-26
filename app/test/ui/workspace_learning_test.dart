@@ -286,7 +286,7 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
     expect(find.text('参考解法'), findsOneWidget);
-    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
+    expect(find.textContaining('上次作答：答对'), findsOneWidget);
 
     // 学习库“重做（先不看上次）”的入口直接带着 startFreshAttempt 打开学习页。
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
@@ -300,7 +300,7 @@ void main() {
     // 重新开始只清空本次草稿，不防剧透也不隐藏参考解法与历次作答。
     expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('参考：先换元再代入'), findsNothing);
-    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
+    expect(find.textContaining('上次作答：答对'), findsOneWidget);
     expect(find.textContaining('旧的答案'), findsNothing);
     expect(find.text('添加作答'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -326,7 +326,7 @@ void main() {
       return (id, first.id, draft.id);
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
-    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
+    expect(find.textContaining('上次作答：答对'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
@@ -920,7 +920,7 @@ void main() {
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
     expect(find.text('参考解法'), findsNothing, reason: '这道题没有参考解法');
-    expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
+    expect(find.textContaining('上次作答：答对'), findsOneWidget);
     expect(find.textContaining('上次写下的答案'), findsNothing);
     expect(tester.takeException(), isNull);
   });

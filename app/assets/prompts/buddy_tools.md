@@ -16,7 +16,7 @@
 
 ## tool.get_attempts
 
-读取指定题目最近几次已提交的历史作答记录，以及当时是否借助过提示，用于定位持续性薄弱环节。image_count 仅表示当时的作答图片数量，历史图片不随查询返回。
+读取指定题目最近几次已提交的作答。used_hint 只说明应用内是否交付过提示或讲解，不能判断用户是否独立完成。image_count 仅表示当时的作答图片数量，历史图片不随查询返回。
 
 ## tool.get_attempts.question_id
 
@@ -65,7 +65,7 @@ items 每项是一道完整大题。纯题干字符串和带 stem 的对象可�
 
 ## tool.grade_attempt
 
-对本轮上下文中的当前作答给出结构化批改结论、错行号、首个出错点、简短依据与掌握度建议；完整讲解写在回答正文中。
+对当前作答给出结构化批改结论，按实际情况填写错行号、首个出错点、简短依据与可选的掌握度建议。需要展开的解释写在回答正文中。
 
 ## tool.grade_attempt.model_result
 
@@ -85,7 +85,7 @@ items 每项是一道完整大题。纯题干字符串和带 stem 的对象可�
 
 ## tool.grade_attempt.suggested_mastery
 
-建议调整的掌握度：unmastered、vague、basic 或 mastered
+可选建议：unmastered、vague、basic 或 mastered。证据不足时省略或填 null，不能用 unmastered 表示未知。
 
 ## tool.grade_attempt.suggested_tags
 
@@ -125,7 +125,7 @@ items 每项是一道完整大题。纯题干字符串和带 stem 的对象可�
 
 ## tool.update_memory.content
 
-记忆正文（不超过 {{limit}} 字），用于 add 或 edit
+用于 add 或 edit 的记忆正文（不超过 {{limit}} 字），写明有依据的事实及已知的适用范围和时间，保留用户原意。
 
 ## tool.update_memory.is_pinned
 

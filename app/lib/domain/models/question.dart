@@ -367,7 +367,7 @@ class Attempt {
 
   String get judgmentLabel => switch (isCorrect) {
     null => '未判分',
-    true => usedHint ? '提示下做对' : '独立做对',
+    true => '答对',
     false => '有误',
   };
 
@@ -400,7 +400,7 @@ class Attempt {
 
 /// 题目与最近作答组合，用于今日待复习、错题本与模型上下文。
 /// 一次已提交作答与它的题目；[helpKinds] 是这次作答收到的帮助消息档位，
-/// 按时间先后排列，用来区分独立做对与提示下做对。
+/// 按时间先后排列，用于核对作答判定和应用内的求助记录。
 class AttemptWithQuestion {
   const AttemptWithQuestion({
     required this.attempt,

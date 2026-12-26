@@ -81,7 +81,7 @@ void main() {
       attempts.first['submitted_at'],
       formatDateTime(DateTime(2026, 11, 5, 20, 30)),
     );
-    expect(attempts.first['judgment'], '提示下做对');
+    expect(attempts.first['judgment'], '答对');
     expect(attempts.first['used_hint'], isTrue);
     expect(attempts.first['answer'], 'x = 1');
     expect(attempts.first['feedback'], '移项之后符号要相反');

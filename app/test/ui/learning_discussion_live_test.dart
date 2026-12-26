@@ -131,7 +131,7 @@ void main() {
         isCorrect: true,
       );
     });
-    await pumpUntil(tester, find.textContaining('上次作答：独立完成'));
+    await pumpUntil(tester, find.textContaining('上次作答：答对'));
     await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
     await settle(tester);
     final field = tester.widget<EditableText>(

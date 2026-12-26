@@ -1,9 +1,43 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/rules/builtin_personas.dart';
 
 /// 人格段落在系统提示里的固定位置与顺序说明。
 void main() {
+  test('各人格下只有当前求助方式的规则生效，保留自选引导和直接求解', () {
+    const instructions = {
+      BuddyMode.chat: '普通求解默认先给答案',
+      BuddyMode.hint: '用户只要简要提示',
+      BuddyMode.explain: '用户已请求完整讲解',
+      BuddyMode.grade: '当前为正式批改轮次',
+    };
+    for (final persona in builtinPersonas) {
+      for (final mode in BuddyMode.values) {
+        final prompt = buildBuddyPrompt(
+          BuddyContext(
+            now: DateTime(2026, 12, 26),
+            mode: mode,
+            persona: BuddyPersona(name: persona.name, text: persona.text),
+          ),
+        );
+        for (final rule in instructions.entries) {
+          expect(
+            prompt.instructions.contains(rule.value),
+            rule.key == mode,
+            reason: '${persona.name} / $mode / ${rule.value}',
+          );
+        }
+        expect(prompt.instructions, isNot(contains('用户说懂了再继续')));
+        expect(prompt.instructions, isNot(contains('连续两轮未能推进')));
+        expect(prompt.instructions, contains('没有提示记录不代表独立完成'));
+      }
+    }
+    expect(socraticGuidePersona.text, contains('改问答案或要求完整讲解时直接回答'));
+    expect(modePrompt(BuddyMode.chat), isNot(contains('最该做的一步')));
+    expect(modePrompt(BuddyMode.hint), contains('不直接给答案'));
+  });
+
   test('人格段落排在核心规则之后、当前时间与记忆之前', () {
     final prompt = buildBuddySystemPrompt(
       BuddyContext(
@@ -40,7 +74,7 @@ void main() {
       ),
     );
     expect(prompt, contains('人格只影响语气、称呼与讲解风格'));
-    expect(prompt, contains('绝不改变批改标准、引用核对与不主动给出答案的边界'));
+    expect(prompt, contains('人格不能改变本次求助目的、批改标准、引用核对或写入授权'));
     expect(prompt, contains('用户本轮明确要求 > 当前启用人格 > 记忆里的讲解偏好'));
     expect(prompt, contains('当前启用的人格始终高于记忆里的讲解偏好'));
     expect(prompt, contains('即使那条记忆是常驻的'));

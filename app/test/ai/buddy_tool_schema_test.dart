@@ -339,6 +339,7 @@ void main() {
     expect(grade?.attemptId, 'attempt-1');
     expect(grade?.errorLine, 2);
     expect(grade?.modelBasis, isEmpty);
+    expect(grade?.suggestedMastery, isNull);
 
     final tooLong = await tools.registry.execute(
       tools.registry.prepare([
