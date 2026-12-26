@@ -3,6 +3,7 @@ library;
 
 import '../rules/search_terms.dart';
 import '../rules/text.dart';
+import 'chat_message.dart';
 import 'study.dart' show Tag, orderedTags;
 
 /// 一次连续讨论工作区（01 `conversation`）。
@@ -97,6 +98,8 @@ class RelatedRecord {
   const RelatedRecord({
     required this.conversationId,
     required this.content,
+    this.messageId,
+    this.messageRole,
     this.title,
     this.createdAt,
     this.snippetText,
@@ -104,6 +107,8 @@ class RelatedRecord {
 
   final String conversationId;
   final String content;
+  final String? messageId;
+  final MessageRole? messageRole;
   final String? title;
   final DateTime? createdAt;
   final String? snippetText;

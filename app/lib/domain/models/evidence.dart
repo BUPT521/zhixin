@@ -1,6 +1,7 @@
 import '../rules/coded_enum.dart';
 import '../rules/content_identity.dart';
 import '../rules/embedding.dart';
+import 'chat_message.dart';
 import 'score.dart';
 
 /// 检索命中的来源种类；界面分组、回答引用与范围核对都按它区分。
@@ -55,6 +56,7 @@ class EvidenceScope {
     required this.origin,
     required this.kind,
     this.goalId,
+    this.questionId,
     this.materialId,
     this.pageNo,
     this.conversationId,
@@ -66,6 +68,7 @@ class EvidenceScope {
     : origin = EvidenceOrigin.user,
       kind = EvidenceScopeKind.all,
       goalId = null,
+      questionId = null,
       materialId = null,
       pageNo = null,
       conversationId = null,
@@ -76,6 +79,7 @@ class EvidenceScope {
     : origin = EvidenceOrigin.user,
       kind = EvidenceScopeKind.goal,
       goalId = id,
+      questionId = null,
       materialId = null,
       pageNo = null,
       conversationId = null,
@@ -86,6 +90,7 @@ class EvidenceScope {
     : origin = EvidenceOrigin.user,
       kind = EvidenceScopeKind.material,
       goalId = null,
+      questionId = null,
       materialId = id,
       pageNo = null,
       conversationId = null,
@@ -98,6 +103,7 @@ class EvidenceScope {
   /// 这一次回答有效，由调用方逐轮传入，不写进讨论或记录。
   const EvidenceScope.answer({
     this.goalId,
+    this.questionId,
     this.materialId,
     this.pageNo,
     this.conversationId,
@@ -109,6 +115,9 @@ class EvidenceScope {
   final EvidenceScopeKind kind;
   final String? goalId;
   final String? materialId;
+
+  /// 题目页求助限定本题及其作答和求助线程，材料仍按原范围检索。
+  final String? questionId;
 
   /// 当前材料页码；跨次综合沿“这份材料页”找作答时使用。
   final int? pageNo;
@@ -124,9 +133,9 @@ class EvidenceScope {
   bool get isAnswerContext => origin == EvidenceOrigin.answer;
   bool get limitsToAll => kind == EvidenceScopeKind.all && isUserSearch;
 
-  /// 没有标签归属的求助：只读当前讨论与本轮带入的来源。有标签时仍按“同标签
-  /// 或无归属”取候选，另外放行本轮带入的来源。
-  bool get restrictsToCurrentRecord => isAnswerContext && goalId == null;
+  /// 题目求助只追溯本题。无标签讨论只追溯当前记录，均保留显式带入的来源。
+  bool get restrictsToCurrentRecord =>
+      isAnswerContext && (questionId != null || goalId == null);
 
   /// 界面上的一句话说明，避免用户以为回答会自动使用全部记录。
   String get label {
@@ -181,6 +190,7 @@ class EvidenceHit {
     this.sourceVersion,
     this.createdAt,
     this.conversationTitle,
+    this.messageRole,
     this.sourceRef,
     this.materialTitle,
     this.text = '',
@@ -207,6 +217,9 @@ class EvidenceHit {
   final String? sourceVersion;
   final DateTime? createdAt;
   final String? conversationTitle;
+
+  /// 消息原文的说话人。其他来源或没有证据时留空。
+  final MessageRole? messageRole;
   final String? sourceRef;
 
   /// 材料页命中所属材料的标题；其他来源为空。标题与页码的展示形式由 [title]
@@ -245,6 +258,7 @@ class EvidenceHit {
       sourceVersion: sourceVersion ?? this.sourceVersion,
       createdAt: createdAt,
       conversationTitle: conversationTitle,
+      messageRole: messageRole,
       sourceRef: sourceRef,
       materialTitle: materialTitle,
       text: text,

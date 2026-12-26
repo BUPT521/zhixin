@@ -64,6 +64,7 @@ class ContextService {
     final question = request.question;
     final attempt = request.attempt;
     final mode = request.mode;
+    final discussion = mode == BuddyMode.chat;
     final goalId = request.goalId ?? question?.goalId;
     final materialId = request.materialId ?? question?.materialId;
     final pageNo = request.pageNo ?? question?.pageNo;
@@ -74,9 +75,11 @@ class ContextService {
     final current = runtime.policy;
     final now = current.now;
 
-    final goals = await tasks.activeGoals();
+    final goals = discussion ? await tasks.activeGoals() : const <Tag>[];
     final goal = goalId == null ? null : await tasks.goalById(goalId);
-    final availableTags = await _availableTags();
+    final availableTags = discussion
+        ? await _availableTags()
+        : const <String>[];
 
     // 待办只服务“先做什么、什么时候做”这类问题：普通提问不读，避免每轮多
     // 一次查询，也避免整份待办占掉提示词预算。没读时 `openItems` 为 null，
@@ -132,6 +135,7 @@ class ContextService {
     final evidenceService = evidence;
     final answerScope = EvidenceScope.answer(
       goalId: goalId,
+      questionId: discussion ? null : question?.id ?? attempt?.questionId,
       materialId: materialId,
       pageNo: pageNo,
       conversationId: conversationId,
@@ -153,7 +157,7 @@ class ContextService {
         excludeAttemptId: attempt?.id,
       );
       final materialHitsFound = <MaterialHit>[];
-      final relatedFound = <(String, RelatedRecord)>[];
+      final relatedFound = <RelatedRecord>[];
       final relatedSeen = <String>{};
       final otherHits = <EvidenceHit>[];
       var chosen = 0;
@@ -177,20 +181,20 @@ class ContextService {
             chosen++;
           case EvidenceKind.message:
             final hitConversationId = hit.location.conversationId;
-            if (hitConversationId == null ||
-                !relatedSeen.add(hitConversationId)) {
+            if (hitConversationId == null || !relatedSeen.add(hit.identity)) {
               break;
             }
-            relatedFound.add((
-              hitConversationId,
+            relatedFound.add(
               RelatedRecord(
                 conversationId: hitConversationId,
+                messageId: hit.location.messageId,
+                messageRole: hit.messageRole,
                 title: hit.title,
                 content: hit.text,
                 createdAt: hit.createdAt,
                 snippetText: hit.snippet,
               ),
-            ));
+            );
             chosen++;
           case EvidenceKind.question || EvidenceKind.answer:
             otherHits.add(hit);
@@ -204,7 +208,6 @@ class ContextService {
           .toList(growable: false);
       related = relatedFound
           .take(maxContextRelatedRecords)
-          .map((entry) => entry.$2)
           .toList(growable: false);
       evidenceHits = otherHits.toList(growable: false);
     }
@@ -283,11 +286,16 @@ class ContextService {
               );
               return bundle.hits;
             },
-      memorySearch: (query, limit) =>
-          recallService.search(now: now, query: query, limit: limit),
+      memorySearch: (query, limit) => recallService.search(
+        now: runtime.policy.now,
+        query: query,
+        limit: limit,
+      ),
       memoryLookup: (id) async {
         final memory = await memories.byId(id);
-        if (memory == null || !memory.isValidAt(now)) return null;
+        if (memory == null || !memory.isValidAt(runtime.policy.now)) {
+          return null;
+        }
         return memory;
       },
       materialPageLookup: (lookupMaterialId, lookupPageNo) async {
@@ -311,7 +319,9 @@ class ContextService {
       },
       questionAttemptsLookup: (targetQuestionId, {int limit = 5}) async {
         final id = targetQuestionId.trim();
-        if (id.isEmpty) return const [];
+        if (id.isEmpty || (!discussion && id != answerScope.questionId)) {
+          return const [];
+        }
         final allowed = await _canReadQuestionAttempts(
           id,
           currentQuestionId: question?.id ?? attempt?.questionId,

@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 
 import '../domain/models/buddy_protocol.dart';
+import '../domain/models/chat_message.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/search_terms.dart';
+import '../domain/rules/time_format.dart';
 import 'agent_tools.dart';
 import 'llm_client.dart';
 import 'prompt_text.dart';
@@ -102,6 +104,11 @@ class _SourceReader {
         'source': hit.identity,
         'kind': hit.kind.value,
         'title': hit.title,
+        if (hit.kind == EvidenceKind.message &&
+            hit.messageRole != null &&
+            hit.messageRole != MessageRole.unknown)
+          'role': hit.messageRole!.value,
+        if (hit.createdAt case final at?) 'created_at': formatDateTime(at),
         'excerpt': excerpt.text,
         'offset': excerpt.start,
         'end_offset': excerpt.end,

@@ -61,7 +61,7 @@ class BuddyContext {
     this.recentAttempts = const [],
     this.memories = const [],
     this.question,
-    this.attempt,
+    this._attempt,
     this.mode = BuddyMode.chat,
     this.material,
     this.materialPage,
@@ -94,6 +94,7 @@ class BuddyContext {
   Iterable<Memory> get promptMemories sync* {
     var remaining = memoryPromptBudgetChars;
     for (final memory in identity.uniqueById(memories, (memory) => memory.id)) {
+      if (!memory.isValidAt(now)) continue;
       final length = memory.content.trim().runes.length;
       if (length == 0) continue;
       if (length > remaining) break;
@@ -103,7 +104,15 @@ class BuddyContext {
   }
 
   final Question? question;
-  final Attempt? attempt;
+  final Attempt? _attempt;
+
+  /// 提示词和批改工具只能引用仍在当前题目下的作答。
+  Attempt? get attempt {
+    final value = _attempt;
+    if (value == null || value.deleted) return null;
+    if (question != null && value.questionId != question!.id) return null;
+    return value;
+  }
 
   final BuddyMode mode;
   final Material? material;
@@ -122,8 +131,17 @@ class BuddyContext {
   final String? conversationId;
 
   /// 本轮用户消息自带的图片哈希列表（按消息顶层 `image_hashes_json` 顺序）。
-  /// 供 `propose_question` 按 `image_indices` 索引归属到具体题目。
+  /// 供 `propose_questions` 按 `image_indices` 索引归属到具体题目。
   final List<String> currentTurnImageHashes;
+
+  /// 图片可能缺失或被去重，提案和提示词共用模型实际收到的图片顺序。
+  /// 追问时随请求重发的旧图不属于本轮消息。
+  List<String> visibleTurnImages(List<String>? attachedImageHashes) =>
+      attachedImageHashes == null
+      ? currentTurnImageHashes
+      : attachedImageHashes
+            .where(currentTurnImageHashes.contains)
+            .toList(growable: false);
 
   Iterable<MaterialHit> get additionalMaterialHits sync* {
     final included = <(String, int)>{
@@ -137,7 +155,7 @@ class BuddyContext {
   bool get hasMaterial => materialPage != null;
 }
 
-/// 由 `propose_question` 提取的独立题目提案。
+/// 由 `propose_questions` 提取的独立题目提案。
 class QuestionProposalDraft {
   const QuestionProposalDraft({
     required this.stem,

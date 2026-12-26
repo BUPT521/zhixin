@@ -70,12 +70,14 @@ class _Corpus {
     required this.materialProbability,
     required this.materialLinear,
     required this.entropyPage,
+    required this.questionId,
   });
 
   final String goalProbability;
   final String goalLinear;
   final String materialProbability;
   final String materialLinear;
+  final String questionId;
 
   /// 熵那一页的行标识，用于直接改写内容模拟更正。
   final String entropyPage;
@@ -164,6 +166,7 @@ Future<_Corpus> _seed(RawDatabase db) async {
     materialProbability: materialProbability,
     materialLinear: materialLinear,
     entropyPage: entropyPage,
+    questionId: qId,
   );
 }
 
@@ -341,6 +344,25 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  test('只有题号时索引能找回本题作答，命中的其他讨论和材料不进入本轮', () async {
+    for (final nativeHybrid in [false, true]) {
+      final rig = await _rig(nativeHybrid: nativeHybrid);
+      addTearDown(rig.db.close);
+      addTearDown(rig.index.close);
+      await rig.service.refresh();
+      final id = rig.corpus.questionId;
+      final result = await rig.service.search(
+        _answerProbability,
+        scope: EvidenceScope.answer(questionId: id),
+      );
+      expect(result.usable, isTrue);
+      expect(result.hits.map((hit) => hit.kind), contains(EvidenceKind.answer));
+      for (final hit in result.hits) {
+        expect(hit.location.questionId, id);
+      }
+    }
   });
 
   test('索引按来源版本增量更新，重复执行不重复写入', () async {

@@ -441,6 +441,7 @@ class SearchIndexService {
     }
     if (scope.isAnswerContext &&
         scope.goalId == null &&
+        scope.questionId == null &&
         scope.conversationId == null &&
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();
@@ -826,6 +827,7 @@ class SearchIndexService {
     }
     if (scope.isAnswerContext &&
         scope.goalId == null &&
+        scope.questionId == null &&
         scope.conversationId == null &&
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();

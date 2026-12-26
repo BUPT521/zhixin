@@ -51,6 +51,7 @@ List<ChatMessage> selectBuddyHistory(
   int charBudget = buddyHistoryCharBudget,
 }) {
   bool usableMessage(ChatMessage message) {
+    if (message.deleted) return false;
     if (message.role != MessageRole.user &&
         message.role != MessageRole.assistant) {
       return false;
@@ -159,7 +160,6 @@ class AiChatService implements BuddyAi {
       throw const LlmException(LlmFailure.notConfigured, '还没有登录知新服务');
     }
     final client = _client(current);
-    final tools = BuddyTurnTools(context, userMessage: text);
     // 稳定前缀进 instructions，本轮的时间、检索、记忆与题目随最后一条用户消息
     // 一起发：同一讨论的 history 与 instructions 因此能和上一轮逐字相同，上游
     // 按前缀复用时只需要重新处理这一轮新增的内容（ADR-0061）。
@@ -167,9 +167,15 @@ class AiChatService implements BuddyAi {
       images,
       (image) => image.id,
     ).toList(growable: false);
+    final attachedImageHashes = [for (final image in attachments) image.id];
+    final tools = BuddyTurnTools(
+      context,
+      userMessage: text,
+      attachedImageHashes: attachedImageHashes,
+    );
     final prompt = buildBuddyPrompt(
       context,
-      attachedImageHashes: [for (final image in attachments) image.id],
+      attachedImageHashes: attachedImageHashes,
     );
     final system = prompt.instructions;
     final messages = _messages(
@@ -264,7 +270,9 @@ class AiChatService implements BuddyAi {
   /// 模型读到的顺序与之前把整段放进 instructions 时相同，只是它不再属于稳定前缀。
   String _turnContent(String turn, String text) {
     final body = text.trim().isEmpty ? '[我发了一张图片]' : text.trim();
-    return turn.isEmpty ? body : '$turn\n\n$body';
+    return turn.isEmpty
+        ? body
+        : '$turn\n\n${PromptText.instance['system.request']}\n$body';
   }
 
   /// 讨论历史里的消息只有用户与回答两种正文：工具交换属于当轮进程内的

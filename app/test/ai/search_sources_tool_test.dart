@@ -5,6 +5,7 @@ import 'package:zhixin/ai/agent_tools.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/search_sources_tool.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/material.dart';
@@ -73,6 +74,39 @@ Future<List<Map<String, Object?>>> _run(
 }
 
 void main() {
+  test('补搜讨论保留说话人和时间，缺失时不猜测，原话不混入说明', () async {
+    EvidenceHit message(String id, String content, {MessageRole? role}) =>
+        EvidenceHit(
+          kind: EvidenceKind.message,
+          identity: EvidenceId.message(id).value,
+          title: '同一讨论',
+          messageRole: role,
+          createdAt: role == null ? null : DateTime.utc(2026, 12, 5),
+          snippet: content,
+          text: content,
+          matchedText: content,
+          literal: true,
+          score: Score.one,
+          location: EvidenceLocation(conversationId: 'c', messageId: id),
+        );
+    final tools = BuddyTurnTools(
+      _context(
+        (query, limit) async => [
+          message('a', '我当时省略了条件。', role: MessageRole.user),
+          message('b', '要补充非零条件。', role: MessageRole.assistant),
+          message('c', '条件仍待核对。'),
+        ],
+      ),
+    );
+    final hits = await _run(tools, '条件');
+    expect(hits.first['role'], 'user');
+    expect(hits.first['created_at'], '2026-12-05T00:00:00.000Z');
+    expect(hits.first['excerpt'], '我当时省略了条件。');
+    expect(hits[1]['role'], 'assistant');
+    expect(hits.last.containsKey('role'), isFalse);
+    expect(hits.last.containsKey('created_at'), isFalse);
+  });
+
   test('首轮证据不足时开放补搜，每次最多五条，摘录约两百字', () async {
     final hits = [
       for (var page = 1; page <= 7; page++)
