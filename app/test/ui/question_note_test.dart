@@ -11,12 +11,12 @@ import 'package:zhixin/ui/features/note_actions.dart';
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
-/// 题目页“存为笔记”：题干、最近一次作答、思路与批改要点整理成笔记，写
+/// 题目页“存为笔记”：题干、最近一次作答与批改要点整理成笔记，写
 /// `origin` 指向这道题，并给 72 小时内可撤销的回执（清单 B18、B4）。
 void main() {
   registerWorkspaceTests();
 
-  testWidgets('存为笔记写入题干、作答、思路与批改要点，来源指向题目并支持撤销', (tester) async {
+  testWidgets('存为笔记将旧思路写入作答并保留批改要点，来源指向题目并支持撤销', (tester) async {
     await openApp(tester);
     late String questionId;
     await tester.runAsync(() async {
@@ -70,10 +70,8 @@ void main() {
     final content = stored.page!.content;
     expect(content, contains('题干'));
     expect(content, contains('并说明左右极限'));
-    expect(content, contains('我的作答'));
-    expect(content, contains('答案：左右极限都等于 1。'));
-    expect(content, contains('思路'));
-    expect(content, contains('先看左右极限是否相等。'));
+    expect(content, contains('我的作答\n答案：左右极限都等于 1。\n先看左右极限是否相等。'));
+    expect(content, isNot(contains('\n思路\n')));
     expect(content, contains('批改要点'));
     expect(content, contains('判定：有误'));
     expect(content, contains('模型批改：部分正确'));

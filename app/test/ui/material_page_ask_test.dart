@@ -396,6 +396,8 @@ void main() {
         );
     await settle(tester);
     await pumpUntil(tester, find.text('2 / 3 页'));
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     final draft = find.descendant(
       of: find.byKey(const ValueKey('learning-answer-draft')),
       matching: find.byType(EditableText),

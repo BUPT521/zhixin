@@ -94,6 +94,9 @@ void main() {
       () => scope!.chat.learning.capture(stem: '刷新失败时的题目'),
     ))!;
     await pushPage(tester, LearningPage(questionId: id));
+    await pumpUntil(tester, find.text('添加作答'));
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     final draft = find.byKey(const ValueKey('learning-answer-draft'));
     await pumpUntil(tester, draft);
     final before = tester.getRect(draft);
@@ -116,7 +119,7 @@ void main() {
       () => scope!.chat.learning.capture(stem: '订阅里的题目'),
     ))!;
     await pushPage(tester, LearningPage(questionId: questionId));
-    await pumpUntil(tester, find.text('我的草稿'));
+    await pumpUntil(tester, find.text('添加作答'));
     expect(find.textContaining('上次作答：'), findsNothing);
 
     // 页面之外提交这次作答：题卡上的上次作答与草稿由订阅重读，页面不自己重新读取。
@@ -129,6 +132,8 @@ void main() {
       );
     });
     await pumpUntil(tester, find.textContaining('上次作答：独立完成'));
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     final field = tester.widget<EditableText>(
       find.descendant(
         of: find.byKey(const ValueKey('learning-answer-draft')),

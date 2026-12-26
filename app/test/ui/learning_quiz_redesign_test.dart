@@ -6,7 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
-import 'package:image_picker/image_picker.dart' show XFile;
+import 'package:image_picker/image_picker.dart' show ImageSource, XFile;
 import 'package:material_ui/material_ui.dart'
     show InteractiveViewer, MaterialPageRoute;
 import 'package:zhixin/ai/ai_chat_service.dart';
@@ -244,49 +244,89 @@ void main() {
     expect(attempt.usedHint, isTrue);
     expect(find.text('要提示'), findsOneWidget);
     expect(find.textContaining('检查第'), findsNothing);
-    expect(find.textContaining('做对了'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('learning-verdict-correct')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('草稿自动保存，聚焦时出现符号栏并在光标处插入', (tester) async {
-    await openApp(tester, size: const Size(390, 1400));
+  Future<void> expandAnswer(WidgetTester tester) async {
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-answer-toggle')),
+    );
+  }
+
+  /// 等登录状态读回后再按明确的按钮，避免手动订正与请求模型混用。
+  Future<void> reviewAnswer(
+    WidgetTester tester, {
+    bool withModel = false,
+  }) async {
+    final action = find.descendant(
+      of: find.byKey(const ValueKey('learning-submit-button')),
+      matching: find.text(withModel ? '请 AI 批改' : '手动订正'),
+    );
+    await waitForFinder(tester, action.hitTestable());
+    expect(action.hitTestable(), findsOneWidget);
+    await tester.tap(action);
+  }
+
+  testWidgets('展开作答后照片在文字框之前，长短内容均能自动保存与重开', (tester) async {
+    await openApp(tester);
     final questionId = (await tester.runAsync(
-      () => scope!.chat.learning.capture(stem: '在草稿里写积分'),
+      () => scope!.chat.learning.capture(stem: '选择结果并说明理由'),
     ))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
-
-    expect(find.text('我的草稿'), findsOneWidget);
-    expect(find.text('在这里写步骤'), findsOneWidget);
-
-    await tester.enterText(draftField(), '第一行');
+    expect(find.text('添加作答'), findsOneWidget);
+    expect(find.text('我的草稿'), findsNothing);
+    expect(find.byKey(const ValueKey('learning-notes-toggle')), findsNothing);
+    expect(draftText(), findsNothing);
+    await expandAnswer(tester);
+    expect(find.text('收起作答'), findsOneWidget);
+    expect(find.text('写下答案或解题过程'), findsOneWidget);
+    final photos = find.byKey(const ValueKey('learning-draft-photos'));
+    for (final label in ['拍照', '相册']) {
+      expect(
+        find.descendant(of: photos, matching: find.text(label)).hitTestable(),
+        findsOneWidget,
+      );
+    }
+    final answer = find.byKey(const ValueKey('learning-answer-draft'));
+    expect(
+      tester.getBottomRight(photos).dy,
+      lessThan(tester.getTopLeft(answer).dy),
+    );
+    final shortHeight = tester.getSize(answer).height;
+    await tester.enterText(draftField(), 'B');
     await tester.pump();
     expect(find.text('保存中…'), findsOneWidget);
-    // 聚焦草稿时出现数学符号栏。
-    expect(find.byKey(const ValueKey('learning-symbol-∫')), findsOneWidget);
-
     await tester.pump(const Duration(milliseconds: 700));
     await settle(tester);
     expect(find.text('已自动保存'), findsOneWidget);
-    var draft = (await tester.runAsync(
+    final draft = (await tester.runAsync(
       () => scope!.testing.attempts.forQuestion(questionId),
     ))!.single;
-    expect(draft.answerText, '第一行');
+    expect(draft.answerText, 'B');
     expect(draft.submitted, isFalse);
-
-    // 把光标放到“第一”之后，点 ∫ 插到光标处而不是末尾。
-    final controller = tester.widget<EditableText>(draftText()).controller;
-    controller.selection = const TextSelection.collapsed(offset: 2);
+    final long = List.generate(15, (n) => '第 $n 步，代入验证').join('\n');
+    await tester.enterText(draftField(), long);
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-symbol-∫')));
-    await tester.pump();
-    expect(controller.text, '第一∫行');
-    expect(controller.selection.baseOffset, 3);
+    expect(tester.getSize(answer).height, greaterThan(shortHeight));
+    expect(find.byKey(const ValueKey('learning-solution-draft')), findsNothing);
     await tester.pump(const Duration(milliseconds: 700));
     await settle(tester);
-    draft = (await tester.runAsync(
-      () => scope!.testing.attempts.forQuestion(questionId),
-    ))!.single;
-    expect(draft.answerText, '第一∫行');
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    await pushLearning(tester, LearningPage(questionId: questionId));
+    expect(tester.widget<EditableText>(draftText()).controller.text, long);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-answer-toggle')),
+    );
+    expect(draftText(), findsNothing);
+    await expandAnswer(tester);
+    expect(tester.widget<EditableText>(draftText()).controller.text, long);
     expect(tester.takeException(), isNull);
   });
 
@@ -350,6 +390,7 @@ void main() {
     ))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '还在这里的草稿');
     await tester.pump();
     await tester.tap(find.text('要提示'));
@@ -433,9 +474,11 @@ void main() {
     await pushLearning(tester, LearningPage(questionId: questionId));
 
     const answer = '设 u = x，dv = eˣ dx\n原式 = x·eˣ − ∫ eˣ dx\n= e − (e⁰ − e¹)';
+    await expandAnswer(tester);
     await tester.enterText(draftField(), answer);
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    expect(ai.contexts, isEmpty);
+    await reviewAnswer(tester, withModel: true);
     await waitForFinder(tester, find.text('部分正确'));
     await settle(tester);
 
@@ -624,9 +667,10 @@ void main() {
     ))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), 'x + 1 = 2\nx = 2 + 1');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await reviewAnswer(tester, withModel: true);
     await waitForFinder(tester, find.text('有误'));
     await settle(tester);
 
@@ -636,6 +680,7 @@ void main() {
     expect(find.text('移项之后符号应当相反。'), findsOneWidget);
     expect(find.text('没有发现错误'), findsNothing);
     expect(find.text('批改结果「有误」，请手动选择对错，或直接确认按未判定记录。'), findsOneWidget);
+    expect(find.text('按未判定记录'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
     await settle(tester);
@@ -655,6 +700,140 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('已配置模型也可以空白直判，撤销恢复原复习日期并可重新判错', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final server = FakeServer();
+    final ai = _QuizAi((context, call) => const BuddyReply(text: '不应请求批改'));
+    await openApp(
+      tester,
+      ai: ai,
+      clock: () => now,
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: server.client),
+    );
+    await loginForModel(tester);
+    final id = (await tester.runAsync(
+      () =>
+          scope!.testing.questions.create(stem: '在纸上完成的练习', nextReviewAt: now),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: id));
+    final correct = find.byKey(const ValueKey('learning-verdict-correct'));
+    final wrong = find.byKey(const ValueKey('learning-verdict-wrong'));
+    final receipt = find.byKey(const ValueKey('learning-receipt'));
+    final confirm = find.byKey(const ValueKey('learning-confirm-button'));
+    expect(find.text('做对了').hitTestable(), findsOneWidget);
+    expect(find.text('做错了').hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('learning-submit-button')), findsNothing);
+    expect(draftText(), findsNothing);
+    await tester.tap(correct);
+    await tester.tap(correct);
+    await waitForFinder(tester, receipt);
+    await settle(tester);
+    expect(confirm, findsNothing);
+    expect(find.text('我的作答'), findsNothing);
+    final first = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!.single;
+    expect(first.submitted, isTrue);
+    expect(first.isCorrect, isTrue);
+    expect(first.answerText, isEmpty);
+    expect(first.imageHashes, isEmpty);
+    expect(first.modelResult, isNull);
+    expect((await readQuestion(tester, id)).nextReviewAt!.isAfter(now), isTrue);
+    expect(ai.contexts, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
+    await waitForFinder(tester, wrong.hitTestable());
+    await settle(tester);
+    expect(receipt, findsNothing);
+    expect(confirm, findsNothing);
+    final restored = await readQuestion(tester, id);
+    expect(restored.nextReviewAt!.isAtSameMomentAs(now), isTrue);
+    expect(restored.mastery, QuestionMastery.unmastered);
+    await tester.tap(wrong);
+    await waitForFinder(tester, receipt);
+    await settle(tester);
+    final second = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!.single;
+    expect(second.id, first.id);
+    expect(second.submitted, isTrue);
+    expect(second.isCorrect, isFalse);
+    expect(second.modelResult, isNull);
+    expect(ai.contexts, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('图文作答收起后仍可直接判错，撤销后内容完整且模型没有收到照片', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final server = FakeServer();
+    final ai = _QuizAi((context, call) => const BuddyReply(text: '不应请求批改'));
+    await openApp(
+      tester,
+      ai: ai,
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: server.client),
+    );
+    await loginForModel(tester);
+    final photo = File('${directory.path}/self-rated.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 11)));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '核对自己写的证明'),
+    ))!;
+    await pushLearning(
+      tester,
+      LearningPage(
+        questionId: id,
+        answerImagePicker: (_, _) async => XFile(photo.path),
+      ),
+    );
+    await expandAnswer(tester);
+    await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
+    final image = find.byKey(const ValueKey('learning-draft-image-0'));
+    await waitForFinder(tester, image);
+    await settle(tester);
+    await tester.enterText(draftField(), '最后一步漏了负号');
+    await tester.pump();
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-answer-toggle')),
+    );
+    expect(draftText(), findsNothing);
+    await waitForFinder(tester, find.text('请 AI 批改'));
+    expect(find.text('请 AI 批改'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('learning-verdict-wrong')));
+    await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+    final attempt = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!.single;
+    expect(attempt.submitted, isTrue);
+    expect(attempt.isCorrect, isFalse);
+    expect(attempt.answerText, '最后一步漏了负号');
+    expect(attempt.imageHashes, hasLength(1));
+    expect(attempt.modelResult, isNull);
+    expect(ai.contexts, isEmpty);
+    expect(ai.sentImages, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-answer-toggle')),
+    );
+    await settle(tester);
+    if (draftText().evaluate().isEmpty) await expandAnswer(tester);
+    expect(
+      tester.widget<EditableText>(draftText()).controller.text,
+      attempt.answerText,
+    );
+    expect(image, findsOneWidget);
+    final restored = (await tester.runAsync(
+      () => scope!.testing.attempts.byId(attempt.id),
+    ))!;
+    expect(restored.submitted, isFalse);
+    expect(restored.imageHashes, attempt.imageHashes);
+    expect(ai.contexts, isEmpty);
+  });
+
   testWidgets('无模型时没有批改段与预选，自己判定后确认照常可用', (tester) async {
     await openApp(tester, size: const Size(390, 1400), clock: () => now);
     final questionId = (await tester.runAsync(
@@ -662,6 +841,7 @@ void main() {
     ))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '没有模型的答案');
     await tester.pump();
     // 没有模型时求助不记用到提示、不丢输入，并给出恢复入口。
@@ -676,11 +856,14 @@ void main() {
     ))!.single;
     expect(attempt.usedHint, isFalse);
 
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
+    await reviewAnswer(tester);
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
     await settle(tester);
     // 无批改段、无预选；第一次做写“第一次做”；判定与控制照常。
-    expect(find.text('未启用自动批改，请手动判定。'), findsOneWidget);
+    expect(find.text('未启用自动批改，请手动判定。'), findsNothing);
     expect(find.text('部分正确'), findsNothing);
     expect(find.text('有误'), findsNothing);
     expect(find.text('选择对错，或直接确认按未判定记录。'), findsOneWidget);
@@ -748,10 +931,14 @@ void main() {
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '写到这里');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
+    await reviewAnswer(tester);
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
     await settle(tester);
     await tapVisible(
       tester,
@@ -814,9 +1001,10 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '我的作答');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await reviewAnswer(tester, withModel: true);
     await waitForFinder(tester, find.text('正确'));
     await settle(tester);
     expect(ai.contexts.last.mode, BuddyMode.grade);
@@ -982,10 +1170,14 @@ void main() {
     await settle(tester);
     page = tester.widget<LearningPage>(find.byType(LearningPage));
     expect(page.fromDiscussion, isTrue);
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '从讨论里写下的答案');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
+    await reviewAnswer(tester);
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
     await settle(tester);
     await tapVisible(
       tester,
@@ -1073,10 +1265,14 @@ void main() {
     await waitForFinder(tester, find.textContaining('来自讨论：带帮助消息的来源题'));
     expect(find.textContaining('来自讨论：带帮助消息的来源题'), findsOneWidget);
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '学习库重开后的答案');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
+    await reviewAnswer(tester);
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
     await settle(tester);
     await tapVisible(
       tester,
@@ -1119,10 +1315,14 @@ void main() {
     await waitForFinder(tester, find.textContaining('来自讨论：复习来源讨论'));
     expect(find.textContaining('来自讨论：复习来源讨论'), findsOneWidget);
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '复习里写下的答案');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
+    await reviewAnswer(tester);
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
     await settle(tester);
     await waitForFinder(tester, find.textContaining('来自讨论：复习来源讨论'));
     expect(find.textContaining('来自讨论：复习来源讨论'), findsOneWidget);
@@ -1320,10 +1520,14 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '做完这道题');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitForFinder(tester, find.text('未启用自动批改，请手动判定。'));
+    await reviewAnswer(tester);
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
     await settle(tester);
     await tapVisible(
       tester,
@@ -1426,9 +1630,10 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '移项得到 x = 2');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await reviewAnswer(tester, withModel: true);
     // 批改跑完但没有结构化结论：出现说明与“重试批改”。
     await waitForFinder(tester, find.textContaining('未能生成批改，请手动判定或重试。'));
     await settle(tester);
@@ -1498,6 +1703,81 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
+  testWidgets('纸上作答拍照后可预览，旋转屏幕后只提交照片也能手动订正', (tester) async {
+    await openApp(tester);
+    final photo = File('${directory.path}/paper.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 24, height: 32)));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '将证明过程写在纸上'),
+    ))!;
+    final sources = <ImageSource>[];
+    await pushLearning(
+      tester,
+      LearningPage(
+        questionId: id,
+        answerImagePicker: (_, source) async {
+          sources.add(source);
+          return XFile(photo.path);
+        },
+      ),
+    );
+    await expandAnswer(tester);
+    await tester.tap(find.byKey(const ValueKey('learning-draft-camera')));
+    final draftImage = find.byKey(const ValueKey('learning-draft-image-0'));
+    await waitForFinder(tester, draftImage);
+    await settle(tester);
+    expect(sources, [ImageSource.camera]);
+    expect(
+      tester.getBottomRight(draftImage).dy,
+      lessThan(tester.getTopLeft(draftField()).dy),
+    );
+    await tester.tap(draftImage);
+    await settle(tester);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await settle(tester);
+    expect(find.byType(InteractiveViewer), findsNothing);
+    tester.view.physicalSize = const Size(844, 390);
+    await settle(tester);
+    expect(draftImage, findsOneWidget);
+    tester.view.physicalSize = const Size(390, 844);
+    await settle(tester);
+    expect(draftImage, findsOneWidget);
+    expect(tester.widget<EditableText>(draftText()).controller.text, isEmpty);
+    await reviewAnswer(tester);
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
+    await settle(tester);
+    expect(
+      find.byKey(const ValueKey('learning-answer-image-0')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('learning-answer-line-1')), findsNothing);
+    final confirm = find.byKey(const ValueKey('learning-confirm-button'));
+    expect(
+      find.descendant(of: confirm, matching: find.text('按未判定记录')),
+      findsOneWidget,
+    );
+    await tapVisible(tester, find.text('做对了'));
+    expect(
+      find.descendant(of: confirm, matching: find.text('确认')),
+      findsOneWidget,
+    );
+    await tester.tap(confirm);
+    await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+    final saved = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!.single;
+    expect(saved.answerText, isEmpty);
+    expect(saved.imageHashes, hasLength(1));
+    expect(saved.isCorrect, isTrue);
+    expect(saved.submitted, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('草稿拍照加入作答图片，缩略图随草稿保存、可移除，提交后写进作答', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final first = File('${directory.path}/answer-1.jpg')
@@ -1519,6 +1799,7 @@ void main() {
       ),
     );
 
+    await expandAnswer(tester);
     expect(find.text('拍照'), findsOneWidget);
     expect(find.text('相册'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('learning-draft-camera')));
@@ -1560,7 +1841,7 @@ void main() {
     // 提交时把图片写进作答；撤销回到提交前，草稿里的图片还在。
     await tester.enterText(draftField(), '画在纸上再拍下来');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await reviewAnswer(tester);
     await waitForFinder(
       tester,
       find.byKey(const ValueKey('learning-confirm-button')),
@@ -1602,6 +1883,7 @@ void main() {
       await learning.submit(
         attemptId: attempt.id,
         answerText: '上一次的答案',
+        approach: '上一次先做变量替换',
         imageHashes: hashes,
         isCorrect: false,
       );
@@ -1610,9 +1892,10 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '这一次的答案');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await reviewAnswer(tester);
     await waitForFinder(
       tester,
       find.byKey(const ValueKey('learning-confirm-button')),
@@ -1620,6 +1903,11 @@ void main() {
     await settle(tester);
 
     await tapVisible(tester, find.text('历次作答'));
+    expect(
+      find.textContaining('上一次先做变量替换', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.text('思路'), findsNothing);
     final thumbnail = find.byKey(const ValueKey('learning-answer-image-0'));
     expect(thumbnail, findsOneWidget);
     await tester.tap(thumbnail);
@@ -1644,7 +1932,16 @@ void main() {
       }
       return const BuddyReply(text: '提示正文');
     });
-    await openApp(tester, ai: ai, size: const Size(390, 1400));
+    FlutterSecureStorage.setMockInitialValues({});
+    final server = FakeServer();
+    await openApp(
+      tester,
+      ai: ai,
+      size: const Size(390, 1400),
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: server.client),
+    );
+    await loginForModel(tester);
     final questionId = (await tester.runAsync(() async {
       final learning = scope!.chat.learning;
       String photo(int size) {
@@ -1674,21 +1971,28 @@ void main() {
       return id;
     }))!;
 
-    final checked = (await tester.runAsync(() async {
-      final learning = scope!.chat.learning;
-      final hint = await learning.help(
-        questionId: questionId,
-        mode: BuddyMode.hint,
-      );
-      final grade = await learning.help(
-        questionId: questionId,
-        mode: BuddyMode.grade,
-      );
-      return (hint: hint, grade: grade);
-    }))!;
-
-    expect(checked.hint.usedHint, isTrue);
-    expect(checked.grade.gradeResult, isNotNull);
+    await pushLearning(tester, LearningPage(questionId: questionId));
+    expect(ai.contexts, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('learning-hint-button')));
+    await waitForFinder(
+      tester,
+      find.textContaining('提示正文', findRichText: true),
+    );
+    await settle(tester);
+    expect(ai.contexts.map((c) => c.mode), [BuddyMode.hint]);
+    await reviewAnswer(tester, withModel: true);
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
+    await settle(tester);
+    expect(ai.contexts.map((c) => c.mode), [BuddyMode.hint, BuddyMode.grade]);
+    final attempt = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(questionId),
+    ))!.single;
+    expect(attempt.usedHint, isTrue);
+    expect(attempt.modelResult, AttemptModelResult.correct);
+    expect(attempt.submitted, isFalse);
     expect(ai.sentImages, hasLength(2));
     expect(ai.sentImages[0], hasLength(6), reason: '题图与作答图片一起发送');
     expect(ai.sentImages[1], hasLength(6));
@@ -1891,9 +2195,10 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await expandAnswer(tester);
     await tester.enterText(draftField(), '1 + 1 = 2');
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    await reviewAnswer(tester, withModel: true);
     await waitForFinder(
       tester,
       find.byKey(const ValueKey('learning-tag-proposal-dismiss')),

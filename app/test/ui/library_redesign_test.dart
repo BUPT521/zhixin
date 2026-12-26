@@ -308,7 +308,7 @@ void main() {
     await settle(tester);
     expect(find.text('求极限'), findsOneWidget);
     expect(find.text('矩阵的秩'), findsNothing);
-    expect(find.text('草稿未提交'), findsNothing);
+    expect(find.text('作答已保存'), findsNothing);
     expect(find.text('高等数学、极限'), findsWidgets);
     expect(find.text('尚未安排复习'), findsWidgets);
     expect(find.byType(ZhixinMasteryTicks), findsWidgets);
@@ -572,7 +572,7 @@ void main() {
     expect(find.text('以后才复习的一道'), findsOneWidget);
     expect(find.text('已经掌握的一道'), findsOneWidget);
     // 标签按对象上的标签列表写进辅助行与筛选面板，常用标签排在前面。
-    expect(find.text('草稿未提交'), findsOneWidget);
+    expect(find.text('作答已保存'), findsOneWidget);
     expect(find.text('极限'), findsNWidgets(2));
     expect(find.text('积分'), findsOneWidget);
     expect(find.text('已逾期'), findsOneWidget);

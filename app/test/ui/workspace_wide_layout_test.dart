@@ -385,7 +385,7 @@ void main() {
     for (final saved in [false, true]) {
       final entry = redo ? '重做' : '普通作答';
       final timing = saved ? '自动保存后' : '自动保存前';
-      testWidgets('右栏$entry在$timing缩窄，整页保留原作答和思路', (tester) async {
+      testWidgets('右栏$entry在$timing缩窄，整页保留完整的多行作答', (tester) async {
         await openApp(tester, size: tablet);
         const stem = '计算定积分 ∫0^1 x dx';
         final id = (await tester.runAsync(() async {
@@ -417,15 +417,13 @@ void main() {
           matching: editableFields(),
         );
         final answer = field('learning-answer-draft');
-        final notes = field('learning-solution-draft');
-        await pumpUntil(tester, inPane(answer));
+        final toggle = find.byKey(const ValueKey('learning-answer-toggle'));
+        await pumpUntil(tester, inPane(toggle));
         await settle(tester);
-        await tester.tap(find.byKey(const ValueKey('learning-notes-toggle')));
+        await tester.tap(toggle);
         await tester.pump();
-        const draft = '先求原函数，结果等于 1/2';
-        const approach = '代入上下限';
+        const draft = '先求原函数，代入上下限\n结果等于 1/2';
         await tester.enterText(answer, draft);
-        await tester.enterText(notes, approach);
         await tester.pump();
         if (saved) {
           await pumpUntil(tester, find.text('已自动保存'));
@@ -442,7 +440,7 @@ void main() {
         await pumpUntil(tester, answer);
         expect(find.byType(LibraryDetailPane), findsNothing);
         expect(tester.widget<EditableText>(answer).controller.text, draft);
-        expect(tester.widget<EditableText>(notes).controller.text, approach);
+        expect(field('learning-solution-draft'), findsNothing);
         await pumpUntil(tester, find.text('已自动保存'));
         await settle(tester);
         final attempts = (await tester.runAsync(
@@ -452,7 +450,7 @@ void main() {
         final open = attempts.where((a) => a.isOpen).single;
         if (before != null) expect(open.id, before.id);
         expect(open.answerText, draft);
-        expect(open.approach, approach);
+        expect(open.approach, isEmpty);
         expect(tester.takeException(), isNull);
       });
     }

@@ -9,7 +9,7 @@ import '../shared/failure_feedback.dart';
 import '../shared/undo_feedback.dart';
 import '../design/zhixin_toast.dart';
 
-/// 题目页的“存为笔记”：把题干、最近一次作答、思路与批改要点整理成一份笔记。
+/// 题目页的“存为笔记”：将题干、最近一次作答与批改要点整理成一份笔记。
 ///
 /// 写入一份 `source_kind=note` 的材料与正文所在的第 1 页，并写一条 `origin`
 /// 关联指向这道题（清单 B18、B4）；回执 72 小时内可撤销，撤销之后这份笔记进入
@@ -105,7 +105,7 @@ String questionNoteTitle(Question question) {
   return truncateCodePoints('题目笔记 ${date.trim()}'.trim(), 60);
 }
 
-/// 笔记正文：题干、最近一次作答、思路与批改要点。
+/// 笔记正文：题干、最近一次作答与批改要点，旧记录的思路保留在作答正文里。
 ///
 /// 没有作答时只写题干，并说明这份笔记记的是题目本身；作答里的判定按用户改判
 /// 后的结论写，批改要点只取模型给出的首个错点、依据与建议掌握度，空着的项目
@@ -119,15 +119,15 @@ String questionNoteContent(Question question, Attempt? attempt) {
     buffer.write('\n\n这份笔记记的是题目本身，还没有提交过作答。');
     return buffer.toString();
   }
-  final answer = attempt.answerText.trim();
-  buffer.write(attempt.submitted ? '\n\n我的作答\n' : '\n\n作答草稿\n');
-  buffer.write(
-    answer.isEmpty && attempt.imageHashes.isNotEmpty ? '（见附图）' : answer,
-  );
-  final approach = attempt.approach.trim();
-  if (approach.isNotEmpty) {
-    buffer.write('\n\n思路\n');
-    buffer.write(approach);
+  final answer = attempt.fullAnswerText;
+  final parts = [
+    if (attempt.answerText.trim().isEmpty && attempt.imageHashes.isNotEmpty)
+      '（见附图）',
+    if (answer.isNotEmpty) answer,
+  ];
+  if (parts.isNotEmpty) {
+    buffer.write('\n\n我的作答\n');
+    buffer.write(parts.join('\n'));
   }
   if (!attempt.submitted) return buffer.toString();
   final points = <String>[];

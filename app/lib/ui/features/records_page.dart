@@ -1419,7 +1419,7 @@ class _RecordsPageState extends State<RecordsPage>
     final (review, reviewColor) = _reviewStatus(question, theme);
     final muted = planMetaStyle(theme);
     final meta = [
-      if (hasDraft) '草稿未提交',
+      if (hasDraft) '作答已保存',
       review,
       if (tags.isNotEmpty) tags,
     ].join(' · ');
@@ -1496,7 +1496,7 @@ class _RecordsPageState extends State<RecordsPage>
                 children: [
                   if (hasDraft)
                     Text(
-                      '草稿未提交',
+                      '作答已保存',
                       style: muted.copyWith(
                         color: theme.colors.attention,
                         fontWeight: FontWeight.w600,

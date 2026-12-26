@@ -59,8 +59,60 @@ void main() {
     await waitFor(tester, find.text('补建的题目'));
     await settle(tester);
     expect(find.textContaining('未找到这道题'), findsNothing);
-    expect(find.text('我的草稿'), findsOneWidget);
+    expect(find.text('添加作答'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     expect(draftField(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('直接判定写入失败时保留作答，重试沿用原选择且只结算一次', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '写完之后直接判错'),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: id));
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
+    await tester.enterText(draftField(), '我把正负号弄反了');
+    await tester.pump(const Duration(milliseconds: 700));
+    await settle(tester);
+    await tester.runAsync(
+      () => scope!.testing.db.execute('''
+      CREATE TRIGGER fail_self_rating BEFORE UPDATE ON attempt
+      WHEN NEW.submitted_at IS NOT NULL
+      BEGIN
+        SELECT RAISE(ABORT, '模拟判定失败');
+      END;
+    '''),
+    );
+    await tester.tap(find.byKey(const ValueKey('learning-verdict-wrong')));
+    await waitFor(tester, find.text('重试记录'));
+    await settle(tester);
+    expect(find.textContaining('记录这次作答没有完成'), findsOneWidget);
+    expect(find.byKey(const ValueKey('learning-confirm-button')), findsNothing);
+    expect(
+      tester.widget<EditableText>(draftField()).controller.text,
+      '我把正负号弄反了',
+    );
+    final previous = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!.single;
+    expect(previous.submitted, isFalse);
+    await tester.runAsync(
+      () => scope!.testing.db.execute('DROP TRIGGER fail_self_rating;'),
+    );
+    await tester.tap(find.text('重试记录'));
+    await waitFor(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+    expect(find.textContaining('记录这次作答没有完成'), findsNothing);
+    final saved = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!.single;
+    expect(saved.id, previous.id);
+    expect(saved.submitted, isTrue);
+    expect(saved.answerText, previous.answerText);
+    expect(saved.isCorrect, isFalse);
     expect(tester.takeException(), isNull);
   });
 
@@ -71,10 +123,15 @@ void main() {
     ))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     await tester.enterText(draftField(), '写完了准备提交');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
+    await waitFor(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
     await settle(tester);
 
     // 写库失败：答案留在订正页上，说明旁边给重试确认，不回到草稿。
@@ -121,7 +178,10 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pump();
       expect(find.text('我的作答'), findsOneWidget);
-      expect(find.text('我的草稿'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('learning-answer-toggle')),
+        findsNothing,
+      );
     } finally {
       release.complete();
       await tester.runAsync(() => lock);

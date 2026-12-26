@@ -159,10 +159,16 @@ void main() {
       approach: '先画图',
       imageHashes: ['img-1'],
     );
-    expect(
-      questionNoteContent(dated, draft),
-      '题干\n（见附图）\n\n作答草稿\n（见附图）\n\n思路\n先画图',
+    expect(questionNoteContent(dated, draft), '题干\n（见附图）\n\n我的作答\n（见附图）\n先画图');
+    final judged = Attempt(
+      id: 'a2',
+      questionId: 'q1',
+      answerText: '',
+      isCorrect: true,
+      submittedAt: DateTime(2026, 12, 5),
     );
+    expect(questionNoteContent(dated, judged), isNot(contains('我的作答')));
+    expect(questionNoteContent(dated, judged), contains('判定：'));
   });
 
   testWidgets('存为笔记覆盖读取失败、写入失败、无回执提示与草稿优先', (tester) async {
@@ -215,7 +221,7 @@ void main() {
       final list = await scope!.testing.materials.list();
       return scope!.testing.materials.page(list.single.id, 1);
     }))!;
-    expect(saved.content, contains('作答草稿'));
+    expect(saved.content, contains('我的作答'));
     expect(saved.content, contains('草稿答案 2x'));
     await clearToasts(tester);
     expect(tester.takeException(), isNull);

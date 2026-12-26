@@ -210,7 +210,11 @@ void main() {
       reason: '这一页的提示排在内容最上面',
     );
     expect(find.text('第一次做'), findsOneWidget, reason: '还没有历次作答');
-    expect(find.text('未启用自动批改，请手动判定。'), findsOneWidget);
+    expect(find.text('未启用自动批改，请手动判定。'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('learning-verdict-correct')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

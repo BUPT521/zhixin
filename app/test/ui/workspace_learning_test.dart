@@ -302,7 +302,7 @@ void main() {
     expect(find.textContaining('参考：先换元再代入'), findsNothing);
     expect(find.textContaining('上次作答：独立完成'), findsOneWidget);
     expect(find.textContaining('旧的答案'), findsNothing);
-    expect(find.text('我的草稿'), findsOneWidget);
+    expect(find.text('添加作答'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -334,10 +334,12 @@ void main() {
       tester,
       LearningPage(questionId: questionId, startFreshAttempt: true),
     );
-    await waitFor(tester, find.text('我的草稿'));
+    await waitFor(tester, find.text('添加作答'));
     await settle(tester);
 
     expect(find.textContaining('参考：原来的做法'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     expect(tester.widget<EditableText>(draftField()).controller.text, isEmpty);
     expect(find.textContaining('还没写完的旧草稿'), findsNothing);
     var attempts = (await tester.runAsync(
@@ -360,8 +362,12 @@ void main() {
 
     await tester.enterText(draftField(), '重做时写下的答案');
     await tester.pump();
+    await waitFor(tester, find.text('手动订正'));
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
+    await waitFor(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
     await settle(tester);
     await tester.ensureVisible(
       find.byKey(const ValueKey('learning-verdict-correct')),
@@ -428,6 +434,8 @@ void main() {
     expect(redoOpen!.id, draftId);
     expect(redoOpen.answerText, isEmpty);
     expect(redoOpen.usedHint, isFalse);
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     expect(tester.widget<EditableText>(draftField()).controller.text, isEmpty);
     expect(find.textContaining('旧草稿还会显示'), findsNothing);
     expect(find.text('题目'), findsOneWidget);
@@ -556,6 +564,8 @@ void main() {
     );
     expect(popScope().canPop, isTrue);
 
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     await tester.enterText(draftField(), '还没保存下来的草稿');
     await tester.pump();
     expect(popScope().canPop, isFalse);
@@ -572,7 +582,7 @@ void main() {
     await settle(tester);
 
     expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.textContaining('保存草稿没有完成'), findsOneWidget);
+    expect(find.textContaining('保存作答没有完成'), findsOneWidget);
     expect(find.text('重试保存'), findsOneWidget);
     expect(find.text('未保存'), findsOneWidget);
 
@@ -581,7 +591,7 @@ void main() {
     await tester.pump();
     expect(popScope().canPop, isTrue);
     expect(find.text('未保存'), findsNothing);
-    expect(find.textContaining('保存草稿没有完成'), findsNothing);
+    expect(find.textContaining('保存作答没有完成'), findsNothing);
     expect(find.text('重试保存'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -595,6 +605,8 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     await tester.enterText(draftField(), '第一次没有保存下来的草稿');
     await tester.runAsync(() async {
       await scope!.testing.db.execute('''
@@ -608,7 +620,7 @@ void main() {
     // 输入停顿之后自动保存落库，失败说明出现在草稿下方。
     await tester.pump(const Duration(milliseconds: 700));
     await settle(tester);
-    expect(find.textContaining('保存草稿没有完成'), findsOneWidget);
+    expect(find.textContaining('保存作答没有完成'), findsOneWidget);
 
     // 故障解除之后再保存一次：成功之后不能继续顶着上一次的失败说明。
     await tester.runAsync(() async {
@@ -617,7 +629,7 @@ void main() {
     await tester.ensureVisible(find.text('重试保存'));
     await tester.tap(find.text('重试保存'));
     await settle(tester);
-    expect(find.textContaining('保存草稿没有完成'), findsNothing);
+    expect(find.textContaining('保存作答没有完成'), findsNothing);
     expect(find.text('已自动保存'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -638,7 +650,9 @@ void main() {
     await pushLearning(tester, LearningPage(questionId: questionId));
 
     // 重新开始把开放草稿清空，重开页面时草稿与旧答案都不再出现。
-    expect(find.text('我的草稿'), findsOneWidget);
+    expect(find.text('添加作答'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
     expect(tester.widget<EditableText>(draftField()).controller.text, isEmpty);
     expect(find.textContaining('上一次的答案'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -712,8 +726,8 @@ void main() {
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
 
-    expect(find.text('我的草稿'), findsOneWidget);
-    expect(find.text('在这里写步骤'), findsOneWidget);
+    expect(tester.widget<EditableText>(draftField()).controller.text, '旧思路');
+    expect(find.byKey(const ValueKey('learning-notes-toggle')), findsNothing);
 
     await tester.enterText(draftField(), '先写出 P(A|B)=P(AB)/P(B)');
     await tester.pump();
@@ -725,7 +739,7 @@ void main() {
       () => scope!.chat.learning.loadQuestion(questionId),
     ))!.openAttempt!;
     expect(draft.answerText, '先写出 P(A|B)=P(AB)/P(B)');
-    expect(draft.approach, '旧思路');
+    expect(draft.approach, isEmpty);
     expect(draft.submitted, isFalse);
 
     // 草稿里的换行原样保存。
@@ -738,12 +752,16 @@ void main() {
     expect(savedDraft.openAttempt!.submitted, isFalse);
     expect(savedDraft.openAttempt!.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
 
-    // 点提交作答先进入订正视图：无模型时没有批改段，判定不预选。
+    // 手动订正时不预选判定结果。
+    await waitFor(tester, find.text('手动订正'));
     await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
-    await waitFor(tester, find.text('未启用自动批改，请手动判定。'));
+    await waitFor(
+      tester,
+      find.byKey(const ValueKey('learning-confirm-button')),
+    );
     await settle(tester);
     expect(find.text('我的作答'), findsOneWidget);
-    expect(find.text('未启用自动批改，请手动判定。'), findsOneWidget);
+    expect(find.text('未启用自动批改，请手动判定。'), findsNothing);
     expect(find.text('选择对错，或直接确认按未判定记录。'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('learning-confirm-button')),
@@ -768,7 +786,7 @@ void main() {
     expect(submitted.isCorrect, isFalse);
     expect(submitted.feedback, '模型批改反馈');
     expect(submitted.modelResult, AttemptModelResult.wrong);
-    expect(submitted.approach, '旧思路');
+    expect(submitted.approach, isEmpty);
     expect(
       (await tester.runAsync(
         () => scope!.chat.learning.loadQuestion(questionId),
@@ -880,7 +898,7 @@ void main() {
     await tester.tap(find.text('记录复查题目').first);
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.text('我的草稿'), findsOneWidget);
+    expect(find.text('添加作答'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
@@ -953,15 +971,10 @@ void main() {
     ))!;
     await pushLearning(tester, LearningPage(questionId: id));
 
-    await tester.enterText(draftField(), '还没提交的答案草稿');
-    await tester.tap(find.byKey(const ValueKey('learning-notes-toggle')));
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
     await settle(tester);
-    final fields = find.descendant(
-      of: find.byType(LearningPage),
-      matching: editableFields(),
-    );
-    expect(fields, findsNWidgets(2));
-    await tester.enterText(fields.at(1), '还没提交的思路草稿');
+    const answer = '先画出函数图像\n再代入边界值';
+    await tester.enterText(draftField(), answer);
     await tester.pump();
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -976,13 +989,13 @@ void main() {
     final saved = await tester.runAsync(
       () => scope!.testing.attempts.forQuestion(id),
     );
-    expect(saved!.single.answerText, '还没提交的答案草稿');
-    expect(saved.single.approach, '还没提交的思路草稿');
+    expect(saved!.single.answerText, answer);
+    expect(saved.single.approach, isEmpty);
     expect(saved.single.submitted, isFalse);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('思路文案统一为“思路”，草稿里的作答图片重开页面仍显示', (tester) async {
+  testWidgets('旧答案、思路与照片自动展开，合并编辑后重开不重复', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final (questionId, attemptId) = (await tester.runAsync(() async {
       final learning = scope!.chat.learning;
@@ -1006,23 +1019,29 @@ void main() {
       find.byKey(const ValueKey('learning-draft-image-0')),
       findsOneWidget,
     );
-    expect(find.text('思路（可选）'), findsOneWidget);
-    expect(find.textContaining('思路笔记'), findsNothing);
-    expect(find.textContaining('思路与笔记'), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('learning-notes-toggle')));
-    await settle(tester);
-    expect(find.text('收起思路'), findsOneWidget);
-    final solution = find.descendant(
-      of: find.byKey(const ValueKey('learning-solution-draft')),
-      matching: find.byType(EditableText),
+    expect(find.byKey(const ValueKey('learning-notes-toggle')), findsNothing);
+    expect(find.byKey(const ValueKey('learning-solution-draft')), findsNothing);
+    expect(
+      tester.widget<EditableText>(draftField()).controller.text,
+      '草稿正文\n草稿思路',
     );
-    expect(tester.widget<EditableText>(solution).controller.text, '草稿思路');
+    const merged = '草稿正文\n草稿思路\n补一行验算';
+    await tester.enterText(draftField(), merged);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
     final saved = (await tester.runAsync(
       () => scope!.testing.attempts.byId(attemptId),
     ))!;
     expect(saved.imageHashes, hasLength(1));
-    expect(saved.approach, '草稿思路');
+    expect(saved.answerText, merged);
+    expect(saved.approach, isEmpty);
+    await pushLearning(tester, LearningPage(questionId: questionId));
+    expect(tester.widget<EditableText>(draftField()).controller.text, merged);
+    expect(
+      find.byKey(const ValueKey('learning-draft-image-0')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

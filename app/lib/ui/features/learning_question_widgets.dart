@@ -1,4 +1,4 @@
-/// 题目页的展示部件：题卡、草稿与符号栏、提示卡、订正视图与编辑对话框。
+/// 题目页的展示部件：题卡、作答草稿、提示卡、订正视图与编辑对话框。
 ///
 /// 页面只负责取数、保存、请求与状态切换；这里不读写数据，所有颜色、字号与圆角
 /// 都从 `context.zhixin` 取，深浅色、主题色与大字号因此共用同一份口径。
@@ -848,7 +848,7 @@ class _AnswerImageTile extends StatelessWidget {
   }
 }
 
-/// 我的草稿：自动保存状态、多行编辑区、作答图片与可选的思路。
+/// 可选作答，纸面照片和文字可以同时保存。
 class QuizDraftEditor extends StatelessWidget {
   const QuizDraftEditor({
     super.key,
@@ -856,9 +856,9 @@ class QuizDraftEditor extends StatelessWidget {
     required this.focusNode,
     required this.enabled,
     required this.status,
-    required this.showNotes,
-    required this.onToggleNotes,
-    required this.solutionController,
+    required this.expanded,
+    required this.onToggle,
+    this.addingImage = false,
     this.images = const [],
     this.onRemoveImage,
     this.onCamera,
@@ -866,18 +866,18 @@ class QuizDraftEditor extends StatelessWidget {
   });
 
   final TextEditingController controller;
+  final bool addingImage;
   final FocusNode focusNode;
   final bool enabled;
   final DraftSaveStatus status;
-  final bool showNotes;
-  final VoidCallback onToggleNotes;
-  final TextEditingController solutionController;
+  final bool expanded;
+  final VoidCallback onToggle;
 
   /// 作答图片的本机路径；为空时不画缩略图。
   final List<String> images;
   final ValueChanged<int>? onRemoveImage;
 
-  /// 拍照与相册入口；为空时不显示（例如提交之后只读的草稿）。
+  /// 拍照与相册入口。
   final VoidCallback? onCamera;
   final VoidCallback? onGallery;
 
@@ -887,79 +887,96 @@ class QuizDraftEditor extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: theme.space.sm,
           children: [
-            Expanded(child: Text('我的草稿', style: theme.text.sectionTitle)),
+            quizButton(
+              key: const ValueKey('learning-answer-toggle'),
+              variant: forui.FButtonVariant.secondary,
+              prefix: Icon(
+                expanded ? FLucideIcons.chevronUp : FLucideIcons.plus,
+                size: 18,
+              ),
+              label: expanded ? '收起作答' : '添加作答',
+              onPress: enabled ? onToggle : null,
+            ),
             _SaveStatus(status: status),
           ],
         ),
-        const SizedBox(height: 8),
-        forui.FTextField(
-          key: const ValueKey('learning-answer-draft'),
-          control: .managed(controller: controller),
-          focusNode: focusNode,
-          enabled: enabled,
-          minLines: 5,
-          maxLines: 12,
-          keyboardType: TextInputType.multiline,
-          textInputAction: TextInputAction.newline,
-          hint: '在这里写步骤',
-        ),
-        if (images.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          QuizDraftImages(
-            paths: images,
-            onRemove: enabled ? onRemoveImage : null,
-          ),
-        ],
-        const SizedBox(height: 4),
-        if (onCamera != null || onGallery != null)
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              forui.FButton(
-                key: const ValueKey('learning-draft-camera'),
-                variant: forui.FButtonVariant.ghost,
-                size: forui.FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: enabled ? onCamera : null,
-                prefix: const Icon(FLucideIcons.camera, size: 16),
-                child: const Text('拍照'),
+        if (expanded) ...[
+          SizedBox(height: theme.space.sm),
+          if (onCamera != null || onGallery != null || images.isNotEmpty) ...[
+            DecoratedBox(
+              key: const ValueKey('learning-draft-photos'),
+              decoration: ShapeDecoration(
+                color: theme.colors.card,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: theme.radius.card,
+                ),
               ),
-              forui.FButton(
-                key: const ValueKey('learning-draft-gallery'),
-                variant: forui.FButtonVariant.ghost,
-                size: forui.FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: enabled ? onGallery : null,
-                prefix: const Icon(FLucideIcons.images, size: 16),
-                child: const Text('相册'),
+              child: Padding(
+                padding: EdgeInsets.all(theme.space.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        if (onCamera != null)
+                          Expanded(
+                            child: quizButton(
+                              key: const ValueKey('learning-draft-camera'),
+                              variant: forui.FButtonVariant.secondary,
+                              label: '拍照',
+                              prefix: const Icon(FLucideIcons.camera, size: 20),
+                              onPress: enabled && !addingImage
+                                  ? onCamera
+                                  : null,
+                              expand: true,
+                            ),
+                          ),
+                        if (onCamera != null && onGallery != null)
+                          SizedBox(width: theme.space.sm),
+                        if (onGallery != null)
+                          Expanded(
+                            child: quizButton(
+                              key: const ValueKey('learning-draft-gallery'),
+                              variant: forui.FButtonVariant.ghost,
+                              label: '相册',
+                              prefix: const Icon(FLucideIcons.images, size: 20),
+                              onPress: enabled && !addingImage
+                                  ? onGallery
+                                  : null,
+                              expand: true,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (images.isNotEmpty) ...[
+                      SizedBox(height: theme.space.sm),
+                      QuizDraftImages(
+                        paths: images,
+                        size: 90,
+                        onRemove: enabled ? onRemoveImage : null,
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ],
-          ),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: forui.FButton(
-            key: const ValueKey('learning-notes-toggle'),
-            variant: forui.FButtonVariant.ghost,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: enabled ? onToggleNotes : null,
-            child: Text(showNotes ? '收起思路' : '思路（可选）'),
-          ),
-        ),
-        if (showNotes) ...[
-          const SizedBox(height: 4),
+            ),
+            SizedBox(height: theme.space.md),
+          ],
           forui.FTextField(
-            key: const ValueKey('learning-solution-draft'),
-            control: .managed(controller: solutionController),
+            key: const ValueKey('learning-answer-draft'),
+            control: .managed(controller: controller),
+            focusNode: focusNode,
             enabled: enabled,
-            minLines: 2,
-            maxLines: 5,
+            minLines: 1,
+            maxLines: 12,
             keyboardType: TextInputType.multiline,
-            hint: '记录思路或卡点（可选）',
+            textInputAction: TextInputAction.newline,
+            hint: '写下答案或解题过程',
           ),
         ],
       ],
@@ -988,60 +1005,6 @@ class _SaveStatus extends StatelessWidget {
           style: _noteStyle(theme).copyWith(color: theme.colors.attention),
         );
     }
-  }
-}
-
-/// 草稿聚焦时出现的数学符号栏，点按把符号插到光标处。
-class QuizSymbolBar extends StatelessWidget {
-  const QuizSymbolBar({super.key, required this.onSymbol});
-
-  final ValueChanged<String> onSymbol;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return SizedBox(
-      height: 48,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        itemCount: quizMathSymbols.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (context, index) {
-          final symbol = quizMathSymbols[index];
-          return Semantics(
-            button: true,
-            label: '插入 $symbol',
-            child: GestureDetector(
-              key: ValueKey('learning-symbol-$symbol'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onSymbol(symbol),
-              child: PressFeedback.scale(
-                child: Container(
-                  width: 48,
-                  height: 48,
-                  alignment: Alignment.center,
-                  decoration: ShapeDecoration(
-                    color: theme.colors.primarySoft,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: theme.radius.control,
-                    ),
-                  ),
-                  child: Text(
-                    symbol,
-                    style: theme.text.bodyLarge.copyWith(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w500,
-                      color: theme.colors.primary,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
   }
 }
 
@@ -1318,8 +1281,9 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
     final transition = confirmed
         ? (applied ?? plan.transition)
         : plan.transition;
-    final lines = form.answerLines;
-    final errorIndex = hasVerdict && result != AttemptModelResult.correct
+    final hasText = form.answer.trim().isNotEmpty;
+    final errorIndex =
+        hasText && hasVerdict && result != AttemptModelResult.correct
         ? form.errorLineIndex
         : null;
     final correctVerdict = hasVerdict && result == AttemptModelResult.correct;
@@ -1363,63 +1327,69 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
             const SizedBox(height: 8),
             gradeActions,
           ],
-        ] else ...[
-          Text('未启用自动批改，请手动判定。', style: _noteStyle(theme)),
-        ],
-        const SizedBox(height: 22),
-        Row(
-          children: [
-            Expanded(child: Text('我的作答', style: theme.text.sectionTitle)),
-            if (errorIndex != null)
-              Semantics(
-                container: true,
-                button: true,
-                label: '定位到第 ${errorIndex + 1} 行有误',
-                excludeSemantics: true,
-                onTap: _scrollToErrorLine,
-                child: GestureDetector(
-                  key: const ValueKey('learning-error-line-jump'),
-                  behavior: HitTestBehavior.opaque,
+        ] else if (form.selfRated && confirmed)
+          Text(
+            verdict == true ? '做对了' : '做错了',
+            style: theme.text.headlineSmall,
+          ),
+        if (hasText || form.images.isNotEmpty) ...[
+          if (form.gradeAttempted || form.selfRated) const SizedBox(height: 22),
+          Row(
+            children: [
+              Expanded(child: Text('我的作答', style: theme.text.sectionTitle)),
+              if (errorIndex != null)
+                Semantics(
+                  container: true,
+                  button: true,
+                  label: '定位到第 ${errorIndex + 1} 行有误',
+                  excludeSemantics: true,
                   onTap: _scrollToErrorLine,
-                  child: PressFeedback.dim(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 4,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '第 ${errorIndex + 1} 行有误',
-                            style: theme.text.labelMedium.copyWith(
-                              color: theme.colors.attention,
-                              fontWeight: FontWeight.w600,
+                  child: GestureDetector(
+                    key: const ValueKey('learning-error-line-jump'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _scrollToErrorLine,
+                    child: PressFeedback.dim(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '第 ${errorIndex + 1} 行有误',
+                              style: theme.text.labelMedium.copyWith(
+                                color: theme.colors.attention,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            FLucideIcons.locateFixed,
-                            size: 13,
-                            color: theme.colors.attention,
-                          ),
-                        ],
+                            const SizedBox(width: 2),
+                            Icon(
+                              FLucideIcons.locateFixed,
+                              size: 13,
+                              color: theme.colors.attention,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
+            ],
+          ),
+          if (form.images.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            QuizAttemptImages(hashes: form.images, size: 90),
           ],
-        ),
-        const SizedBox(height: 8),
-        _AnswerLines(
-          lines: lines,
-          errorIndex: errorIndex,
-          errorLineKey: _errorLineKey,
-        ),
-        if (form.images.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          QuizAttemptImages(hashes: form.images),
+          if (hasText) ...[
+            const SizedBox(height: 8),
+            _AnswerLines(
+              lines: form.answerLines,
+              errorIndex: errorIndex,
+              errorLineKey: _errorLineKey,
+            ),
+          ],
         ],
         if (hasVerdict) ...[
           const SizedBox(height: 14),
@@ -1463,29 +1433,31 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
               ],
             ),
           ),
-        const SizedBox(height: 16),
-        Text('判定', style: theme.text.sectionTitle),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _VerdictPill(
-              key: const ValueKey('learning-verdict-correct'),
-              label: '做对了',
-              selected: verdict == true,
-              enabled: editable,
-              onPressed: () => onSelectVerdict(true),
-            ),
-            _VerdictPill(
-              key: const ValueKey('learning-verdict-wrong'),
-              label: '做错了',
-              selected: verdict == false,
-              enabled: editable,
-              onPressed: () => onSelectVerdict(false),
-            ),
-          ],
-        ),
+        if (!form.selfRated) ...[
+          const SizedBox(height: 16),
+          Text('判定', style: theme.text.sectionTitle),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _VerdictPill(
+                key: const ValueKey('learning-verdict-correct'),
+                label: '做对了',
+                selected: verdict == true,
+                enabled: editable,
+                onPressed: () => onSelectVerdict(true),
+              ),
+              _VerdictPill(
+                key: const ValueKey('learning-verdict-wrong'),
+                label: '做错了',
+                selected: verdict == false,
+                enabled: editable,
+                onPressed: () => onSelectVerdict(false),
+              ),
+            ],
+          ),
+        ],
         if (!confirmed && !form.grading) ...[
           const SizedBox(height: 8),
           Text(
@@ -1816,6 +1788,11 @@ class _HistoryAttemptRow extends StatelessWidget {
               ],
             ),
           ),
+          if (attempt.fullAnswerText.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 76, top: 6),
+              child: Text(attempt.fullAnswerText, style: theme.text.bodyMedium),
+            ),
           if (attempt.imageHashes.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: 76, top: 6),

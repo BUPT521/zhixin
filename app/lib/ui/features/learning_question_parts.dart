@@ -25,6 +25,12 @@ class AnswerDraft {
     );
   }
 
+  /// 旧作答两栏只在读回时合并。此后每次保存只写统一文本，避免重复追加。
+  factory AnswerDraft.forEditing(Attempt? attempt) => AnswerDraft(
+    answer: attempt?.fullAnswerText ?? '',
+    images: attempt?.imageHashes ?? const [],
+  );
+
   final String answer;
   final String solution;
 
@@ -96,6 +102,7 @@ class CorrectionForm {
     required this.answer,
     required this.approach,
     this.images = const [],
+    this.selfRated = false,
     required this.usedHint,
     required this.masteryBefore,
     required this.intervalBefore,
@@ -103,6 +110,9 @@ class CorrectionForm {
     required this.referenceSolution,
     required this.conversationId,
   });
+
+  /// 直接判定的作答撤销后回到题目，允许重新选择对错。
+  final bool selfRated;
 
   final String attemptId;
   final String answer;
@@ -355,20 +365,3 @@ class QuestionEditResult {
   final String stem;
   final String referenceSolution;
 }
-
-/// 画在草稿上的数学符号栏；顺序固定，点按插入到光标处。
-const List<String> quizMathSymbols = [
-  '∫',
-  '√',
-  '²',
-  'ⁿ',
-  'π',
-  '∞',
-  '≤',
-  '≥',
-  '≠',
-  '→',
-  '±',
-  '×',
-  '∑',
-];

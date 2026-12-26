@@ -503,7 +503,15 @@ void main() {
     await tester.tap(find.text('求极限 lim sin3x/2x，x 趋于 0').first);
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.text('提交作答'), findsOneWidget);
+    expect(find.text('添加作答'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('learning-verdict-correct')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('learning-verdict-wrong')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     tester.platformDispatcher.textScaleFactorTestValue = 1.4;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
