@@ -176,10 +176,6 @@ class QuestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final mastery = this.mastery;
-    final label = mastery == QuestionMastery.unknown
-        ? QuestionMastery.unmastered.label
-        : mastery.label;
     final hasMenu = onCreateItem != null;
     return _CardSurface(
       margin: margin,
@@ -222,20 +218,22 @@ class QuestionCard extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                ZhixinMasteryTicks(
-                  mastery: mastery,
-                  compact: true,
-                  width: 8,
-                  height: 6,
-                  gap: 3,
-                ),
-                SizedBox(width: theme.space.tight),
-                Text(
-                  label,
-                  style: theme.text.bodySmall.copyWith(
-                    color: colors.onSurfaceVariant,
+                if (mastery.isRated) ...[
+                  ZhixinMasteryTicks(
+                    mastery: mastery,
+                    compact: true,
+                    width: 8,
+                    height: 6,
+                    gap: 3,
                   ),
-                ),
+                  SizedBox(width: theme.space.tight),
+                  Text(
+                    mastery.label,
+                    style: theme.text.bodySmall.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ],
             ),
             SizedBox(height: theme.space.xs),

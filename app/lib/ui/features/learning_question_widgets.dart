@@ -23,6 +23,7 @@ import '../shared/question_body.dart';
 import '../shared/streaming_reply.dart';
 import '../shared/workspace_widgets.dart';
 import 'learning_question_parts.dart';
+import 'records_filter_sheet.dart' show showRecordsMasterySheet;
 import 'source_panes.dart';
 import 'navigation.dart';
 
@@ -144,10 +145,9 @@ class QuizQuestionCard extends StatelessWidget {
     this.originDeleted = false,
     this.helpThreadId,
     this.onOpenHelpThread,
-    this.lastAttempt,
+    this.history = const [],
     this.showReference = false,
     this.showOrigin = true,
-    this.showLastAttempt = true,
     this.similar = const [],
     this.onOpenDiscussion,
     this.onEditTags,
@@ -169,10 +169,9 @@ class QuizQuestionCard extends StatelessWidget {
   /// 最近一次作答的求助线程；为空表示还没有发起过提示、讲解或批改。
   final String? helpThreadId;
   final VoidCallback? onOpenHelpThread;
-  final Attempt? lastAttempt;
+  final List<Attempt> history;
   final bool showReference;
   final bool showOrigin;
-  final bool showLastAttempt;
   final List<SimilarQuestion> similar;
   final VoidCallback? onOpenDiscussion;
 
@@ -195,7 +194,7 @@ class QuizQuestionCard extends StatelessWidget {
     final body = QuestionBody(title: question.title, stem: stem);
     final reference = question.referenceSolution.trim();
     final origin = originConversationId;
-    final attempt = lastAttempt;
+    final attempt = history.firstOrNull;
     return Container(
       key: const ValueKey('learning-question-card'),
       decoration: theme.cardDecoration,
@@ -328,15 +327,6 @@ class QuizQuestionCard extends StatelessWidget {
                         ),
                       ),
                   ],
-              if (question.tags.isEmpty &&
-                  !suggestedTagProposals.any(
-                    (p) =>
-                        p.pending &&
-                        p.tags.any(
-                          (tag) => !question.tags.any((t) => t.title == tag),
-                        ),
-                  ))
-                Text('未加标签', style: _noteStyle(theme)),
               if (onEditTags != null)
                 GestureDetector(
                   key: const ValueKey('learning-add-tag'),
@@ -368,24 +358,28 @@ class QuizQuestionCard extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 4),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              ZhixinMasteryTicks(mastery: question.mastery),
-              Text(
-                masteryLabel(question.mastery),
-                style: theme.text.labelLarge.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              if (question.nextReviewAt case final due?)
-                Text('${monthDay(due)}复习', style: _noteStyle(theme)),
-            ],
-          ),
-          if (showLastAttempt && attempt != null && attempt.submitted) ...[
+          if (question.mastery.isRated || question.nextReviewAt != null) ...[
+            const SizedBox(height: 4),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (question.mastery.isRated) ...[
+                  ZhixinMasteryTicks(mastery: question.mastery),
+                  Text(
+                    question.mastery.label,
+                    style: theme.text.labelLarge.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                if (question.nextReviewAt case final due?)
+                  Text('建议${monthDay(due)}复习', style: _noteStyle(theme)),
+              ],
+            ),
+          ],
+          if (attempt != null) ...[
             const SizedBox(height: 8),
             Text(
               '上次作答：${attemptSummary(attempt)}'
@@ -421,6 +415,7 @@ class QuizQuestionCard extends StatelessWidget {
               child: MarkdownText(reference, large: false),
             ),
           ],
+          if (history.isNotEmpty) _AttemptHistory(history: history),
           if (similar.isNotEmpty) ...[
             const SizedBox(height: 4),
             QuizFold(
@@ -529,8 +524,10 @@ class _SimilarQuestionRow extends StatelessWidget {
             runSpacing: 4,
             children: [
               Text(item.reason, style: _noteStyle(theme)),
-              ZhixinMasteryTicks(mastery: question.mastery),
-              Text(masteryLabel(question.mastery), style: _noteStyle(theme)),
+              if (question.mastery.isRated) ...[
+                ZhixinMasteryTicks(mastery: question.mastery),
+                Text(question.mastery.label, style: _noteStyle(theme)),
+              ],
             ],
           ),
         ],
@@ -1164,7 +1161,7 @@ class QuizReceiptBar extends StatelessWidget {
     super.key,
     required this.onUndo,
     this.enabled = true,
-    this.message = '已更新掌握度与复习日期',
+    this.message = '已记录这次作答',
   });
 
   final VoidCallback onUndo;
@@ -1209,7 +1206,6 @@ class QuizCorrectionView extends StatefulWidget {
     required this.plan,
     required this.now,
     required this.confirmed,
-    required this.applied,
     required this.enabled,
     required this.onSelectVerdict,
     required this.onSelectMastery,
@@ -1225,10 +1221,9 @@ class QuizCorrectionView extends StatefulWidget {
   /// 用户选定的对错；为空表示未判定。
   final bool? verdict;
   final QuestionMastery? manualMastery;
-  final MasteryPlan plan;
+  final MasteryTransition plan;
   final DateTime now;
   final bool confirmed;
-  final MasteryTransition? applied;
   final bool enabled;
   final ValueChanged<bool> onSelectVerdict;
   final ValueChanged<QuestionMastery> onSelectMastery;
@@ -1266,7 +1261,6 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
     final plan = widget.plan;
     final now = widget.now;
     final confirmed = widget.confirmed;
-    final applied = widget.applied;
     final enabled = widget.enabled;
     final onSelectVerdict = widget.onSelectVerdict;
     final onSelectMastery = widget.onSelectMastery;
@@ -1278,9 +1272,6 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
     final result = form.modelResult;
     final hasVerdict =
         form.graded && result != null && result != AttemptModelResult.unknown;
-    final transition = confirmed
-        ? (applied ?? plan.transition)
-        : plan.transition;
     final hasText = form.answer.trim().isNotEmpty;
     final errorIndex =
         hasText && hasVerdict && result != AttemptModelResult.correct
@@ -1315,7 +1306,7 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
           ],
         ] else if (form.gradeAttempted) ...[
           InlineNotice(
-            message: form.gradeNotice ?? '未能生成批改，请手动判定或重试。',
+            message: form.gradeNotice ?? '批改未完成。可以重试，或直接保存作答。',
             tone: NoticeTone.failure,
             margin: EdgeInsets.zero,
           ),
@@ -1408,32 +1399,12 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
             title: '参考解法',
             child: MarkdownText(form.referenceSolution.trim(), large: false),
           ),
-        if (form.history.isEmpty)
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Row(
-              children: [
-                Expanded(child: Text('历次作答', style: theme.text.sectionTitle)),
-                Text('第一次做', style: _noteStyle(theme)),
-              ],
-            ),
-          )
-        else
-          QuizFold(
-            title: '历次作答',
-            trailing: '${form.history.length} 次',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (index, attempt) in form.history.indexed)
-                  _HistoryAttemptRow(
-                    attempt: attempt,
-                    mastery: form.historyMasteries[index],
-                  ),
-              ],
-            ),
-          ),
-        if (!form.selfRated) ...[
+        if (form.history.isNotEmpty) _AttemptHistory(history: form.history),
+        if (confirmed && !form.selfRated && verdict != null) ...[
+          const SizedBox(height: 16),
+          Text(verdict ? '我的判定：做对了' : '我的判定：做错了', style: theme.text.bodyMedium),
+        ],
+        if (!confirmed && !form.grading) ...[
           const SizedBox(height: 16),
           Text('判定', style: theme.text.sectionTitle),
           const SizedBox(height: 8),
@@ -1457,77 +1428,41 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
               ),
             ],
           ),
-        ],
-        if (!confirmed && !form.grading) ...[
           const SizedBox(height: 8),
           Text(
             _verdictHint(result, hasVerdict, verdict),
             style: _noteStyle(theme),
           ),
-        ],
-        const SizedBox(height: 20),
-        Text('掌握度', style: theme.text.sectionTitle),
-        const SizedBox(height: 8),
-        if (confirmed)
+          const SizedBox(height: 14),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 8,
-            runSpacing: 6,
+            runSpacing: 4,
             children: [
-              ZhixinMasteryTicks(mastery: transition.mastery),
-              Text(
-                masteryLabel(transition.mastery),
-                style: theme.text.labelLarge.copyWith(
-                  fontWeight: FontWeight.w600,
+              if (manualMastery != null)
+                Text(
+                  manualMastery.isRated
+                      ? '掌握度：${manualMastery.label}'
+                      : '将清除掌握度',
+                  style: theme.text.bodyMedium,
                 ),
+              forui.FButton(
+                key: const ValueKey('learning-select-mastery'),
+                variant: forui.FButtonVariant.ghost,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: !editable
+                    ? null
+                    : () => showRecordsMasterySheet(
+                        context,
+                        selected: plan.mastery,
+                        editing: true,
+                        onSelected: (value) {
+                          if (mounted && value != null) onSelectMastery(value);
+                        },
+                      ),
+                child: Text(plan.mastery.isRated ? '调整掌握度' : '添加掌握度'),
               ),
-            ],
-          )
-        else
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              ZhixinMasteryTicks(mastery: form.masteryBefore),
-              Text(
-                masteryLabel(form.masteryBefore),
-                style: theme.text.labelLarge.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Icon(
-                FLucideIcons.arrowRight,
-                size: 16,
-                color: theme.colors.onSurfaceVariant,
-              ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 48),
-                child: ZhixinMasteryTicks(
-                  mastery: plan.mastery,
-                  onChanged: editable ? onSelectMastery : null,
-                ),
-              ),
-              Text(
-                masteryLabel(plan.mastery),
-                style: theme.text.labelLarge.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: theme.colors.primary,
-                ),
-              ),
-            ],
-          ),
-        if (!confirmed) ...[
-          const SizedBox(height: 2),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
-            runSpacing: 2,
-            children: [
-              Text('点四格可以改档', style: _noteStyle(theme)),
-              if (form.suggestedMastery case final suggested?
-                  when suggested != QuestionMastery.unknown)
-                Text('建议：${masteryLabel(suggested)}', style: _noteStyle(theme)),
               if (manualMastery != null)
                 forui.FButton(
                   key: const ValueKey('learning-clear-mastery-override'),
@@ -1535,26 +1470,40 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
                   size: forui.FButtonSizeVariant.sm,
                   mainAxisSize: MainAxisSize.min,
                   onPress: editable ? onClearMasteryOverride : null,
-                  child: const Text('按建议掌握度'),
+                  child: const Text('取消更改'),
                 ),
             ],
           ),
-        ],
-        const SizedBox(height: 10),
-        Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            Text('下次复习', style: _noteStyle(theme)),
+          if (form.suggestedMastery case final suggested?
+              when suggested.isRated && suggested != plan.mastery)
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text('AI 建议：${suggested.label}', style: _noteStyle(theme)),
+                forui.FButton(
+                  key: const ValueKey('learning-adopt-mastery'),
+                  variant: forui.FButtonVariant.ghost,
+                  size: forui.FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: editable ? () => onSelectMastery(suggested) : null,
+                  child: const Text('采用'),
+                ),
+              ],
+            ),
+          if (manualMastery == QuestionMastery.mastered) ...[
+            const SizedBox(height: 8),
+            Text('不再自动复习（可在学习库里抽查）', style: _noteStyle(theme)),
+          ] else if (plan.nextReviewAt case final due?
+              when verdict != null || manualMastery?.isRated == true) ...[
+            const SizedBox(height: 8),
             Text(
-              nextReviewText(transition.nextReviewAt, now),
-              style: theme.text.bodyMedium.copyWith(
-                fontWeight: FontWeight.w500,
-              ),
+              '建议复习时间：${nextReviewText(due, now)}',
+              style: _noteStyle(theme),
             ),
           ],
-        ),
+        ],
         const SizedBox(height: 12),
         if (!confirmed)
           forui.FButton(
@@ -1577,11 +1526,11 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
   ) {
     if (hasVerdict) {
       final label = verdictLabel(result!);
-      if (verdict == null) return '批改结果「$label」，请手动选择对错，或直接确认按未判定记录。';
-      return '批改结果「$label」，可修改，确认后按所选结算。';
+      if (verdict == null) return '批改结果「$label」，对错可以留空。';
+      return '批改结果「$label」，可改判或再次点按取消选择。';
     }
-    if (verdict == null) return '选择对错，或直接确认按未判定记录。';
-    return '确认后按所选结算。';
+    if (verdict == null) return '对错可以留空。';
+    return '可改判或再次点按取消选择。';
   }
 }
 
@@ -1681,7 +1630,7 @@ class _LabeledBlock extends StatelessWidget {
   }
 }
 
-/// 判定二选一的一格：做对了与做错了；模型预选或用户改判都落在这里。
+/// 对错均由用户选择，再次点按已选中的选项可以取消判定。
 class _VerdictPill extends StatelessWidget {
   const _VerdictPill({
     super.key,
@@ -1740,11 +1689,28 @@ class _VerdictPill extends StatelessWidget {
   }
 }
 
+class _AttemptHistory extends StatelessWidget {
+  const _AttemptHistory({required this.history});
+
+  final List<Attempt> history;
+
+  @override
+  Widget build(BuildContext context) => QuizFold(
+    title: '历次作答',
+    trailing: '${history.length} 次',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final attempt in history) _HistoryAttemptRow(attempt: attempt),
+      ],
+    ),
+  );
+}
+
 class _HistoryAttemptRow extends StatelessWidget {
-  const _HistoryAttemptRow({required this.attempt, required this.mastery});
+  const _HistoryAttemptRow({required this.attempt});
 
   final Attempt attempt;
-  final QuestionMastery mastery;
 
   @override
   Widget build(BuildContext context) {
@@ -1773,20 +1739,6 @@ class _HistoryAttemptRow extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 4),
-          Padding(
-            padding: const EdgeInsets.only(left: 76),
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 6,
-              runSpacing: 2,
-              children: [
-                Text('当时掌握度', style: _noteStyle(theme)),
-                ZhixinMasteryTicks(mastery: mastery),
-                Text(masteryLabel(mastery), style: _noteStyle(theme)),
-              ],
-            ),
           ),
           if (attempt.fullAnswerText.isNotEmpty)
             Padding(

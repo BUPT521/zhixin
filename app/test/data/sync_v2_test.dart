@@ -20,6 +20,8 @@ import 'package:zhixin/data/db/guarded_database.dart';
 import 'package:zhixin/data/db/write_transactions.dart';
 import 'package:zhixin/data/repository/sync_repository.dart';
 import 'package:zhixin/data/repository/material_repository.dart';
+import 'package:zhixin/data/repository/question_repository.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/application/sync_service.dart' show SyncDatabaseReplaced;
 import 'package:zhixin/domain/models/server_models.dart';
@@ -113,6 +115,39 @@ void main() {
   Future<void> insert() => writes.run(
     (txn) => txn.insertValues(table, {'id': 'a', 'name': 'first'}),
   );
+
+  test('两端同步后仍能区分未评价与未掌握，不产生回传记录', () async {
+    final source = DriftRawDatabase(AppDatabase(NativeDatabase.memory()));
+    addTearDown(source.close);
+    final questions = QuestionRepository(source);
+    final newId = await questions.create(stem: '新收的题');
+    final ratedId = await questions.create(
+      stem: '已经评价的题',
+      mastery: QuestionMastery.unmastered,
+    );
+    final sent = await SyncRepository(source).snapshot();
+    expect(sent, hasLength(2));
+    expect(
+      sent.singleWhere((e) => e.rowId == newId).payload!['mastery'],
+      'unrated',
+    );
+    final incoming = [
+      for (final (index, item) in sent.indexed)
+        SyncRowData.fromJson({...item.toJson(), 'server_seq': index + 1}),
+    ];
+    await apply(0, incoming);
+    final received = QuestionRepository(raw);
+    expect(
+      (await received.list(mastery: QuestionMastery.unrated)).single.id,
+      newId,
+    );
+    expect(
+      (await received.list(mastery: QuestionMastery.unmastered)).single.id,
+      ratedId,
+    );
+    expect(await repo.pendingCount(), 0);
+  });
+
   test('同毫秒连续写入和时钟回拨时，只有提交才推进水位', () async {
     Future<String> stamp(WriteTransactions tx) =>
         tx.run((txn) async => txn.stamp);
@@ -574,6 +609,38 @@ void main() {
     expect(await repo.pendingCount(), 1);
     await expectLater(apply(0, [row(1)]), throwsStateError);
     expect((await repo.rowPayload(table, 'a'))!['name'], 'next');
+
+    // 服务端会省略时间末尾的零。只有本轮确认的原版本能跳过待推冲突。
+    final original = sent.single;
+    Future<int> pull(String updatedAt) => repo.applyPage(
+      ServerSyncPullResult(
+        head: 2,
+        generation: 1,
+        hasMore: false,
+        resetRequired: false,
+        rows: [
+          SyncRowData(
+            tableName: table,
+            rowId: 'a',
+            serverSeq: 1,
+            updatedAt: updatedAt,
+            payload: original.payload,
+          ),
+          row(2, id: 'b'),
+        ],
+      ),
+      after: 0,
+      generation: 1,
+      checkIdentity: check,
+      echoes: {
+        ack.rows.single.serverSeq: (table, 'a', original.updatedAt, null),
+      },
+    );
+    await expectLater(pull('2026-12-15T00:00:01Z'), throwsStateError);
+    expect((await repo.cursor()).lastSeq, 0);
+    expect(await pull('2026-12-15T00:00:00Z'), 2);
+    expect((await repo.rowPayload(table, 'b'))!['name'], 'remote');
+    expect((await repo.snapshot()).single.payload!['name'], 'next');
   });
   test('回执缺失保留待推送记录', () async {
     await insert();

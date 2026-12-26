@@ -58,9 +58,9 @@ const double learningMaxWidth = 1120;
 /// 和作答区的展开状态随页面交接，已发起的重做不能再执行一次。
 typedef QuestionPaneHandoff = ({
   AnswerDraft? pendingDraft,
+  Future<AnswerDraft> savedDraft,
   bool answerExpanded,
   bool freshStarted,
-  Future<void>? writing,
 });
 
 /// 可以直接记录做对或做错，也可以先添加文字和照片。
@@ -80,7 +80,7 @@ class LearningPage extends StatefulWidget {
   final String questionId;
   final String? planItemId;
 
-  /// 从学习库“重做”进入时先清掉旧草稿，开始一次新作答。
+  /// 从“重做”进入时，已有草稿就继续作答，没有草稿才新建。
   final bool startFreshAttempt;
 
   final ValueChanged<QuestionPaneHandoff>? onPaneHandoff;
@@ -161,10 +161,9 @@ class _LearningPageState extends State<LearningPage>
   BuddyMode? _lastHelpMode;
   String? _lastHelpNotice;
 
-  /// 从学习库“重做”进入时，第一次读取之后先清掉旧草稿。
+  /// 只在首次读到题目时处理“重做”，后续刷新不再自动新建草稿。
   bool _freshAttemptScheduled = false;
   Future<void>? _startingFreshAnswer;
-  AnswerDraft? _pendingPaneDraft;
 
   /// 来源讨论的标题；在题卡上显示“来自讨论：…”。
   String? _originConversationId;
@@ -178,14 +177,12 @@ class _LearningPageState extends State<LearningPage>
   String? _receiptId;
   bool? _verdict;
   QuestionMastery? _manualMastery;
-  MasteryTransition? _appliedTransition;
   ({bool? verdict, QuestionMastery? manualMastery})? _formBeforeConfirm;
   int _gradeToken = 0;
 
   @override
   void initState() {
     super.initState();
-    _pendingPaneDraft = widget.paneHandoff?.pendingDraft;
     _answerExpanded = widget.paneHandoff?.answerExpanded ?? false;
     WidgetsBinding.instance.addObserver(this);
     _answerDraft.addListener(_onDraftChanged);
@@ -196,9 +193,9 @@ class _LearningPageState extends State<LearningPage>
   void dispose() {
     widget.onPaneHandoff?.call((
       pendingDraft: !_submittedView && _hasPendingDraft ? _draft : null,
+      savedDraft: _savedAfterWrite(),
       answerExpanded: _answerExpanded,
       freshStarted: _startingFreshAnswer != null,
-      writing: _savingDraft ?? _startingFreshAnswer,
     ));
     WidgetsBinding.instance.removeObserver(this);
     _autoSaveTimer?.cancel();
@@ -234,10 +231,21 @@ class _LearningPageState extends State<LearningPage>
   Stream<QuestionView> _createQuestionStream() =>
       AppScope.of(context).chat.learning.watchQuestion(widget.questionId);
 
-  // 右栏可能正在创建作答或写入上一个快照，等这次写入结束后再读取整页的初值。
-  Stream<QuestionView> _afterPaneWrite(Future<void> writing) async* {
-    await writing;
-    if (mounted) yield* _createQuestionStream();
+  // 缩窄时上一份图文可能还在写入。等它结束后再核对下一次编辑的起点。
+  Future<AnswerDraft> _savedAfterWrite() async {
+    await (_savingDraft ?? _startingFreshAnswer);
+    return _lastSavedDraft;
+  }
+
+  Stream<QuestionView> _afterPaneWrite(QuestionPaneHandoff handoff) async* {
+    final saved = await handoff.savedDraft;
+    if (!mounted) return;
+    if (handoff.pendingDraft case final pending?) {
+      _lastSavedDraft = saved;
+      _fillDraft(pending);
+      _onDraftChanged();
+    }
+    yield* _createQuestionStream();
   }
 
   @override
@@ -245,10 +253,10 @@ class _LearningPageState extends State<LearningPage>
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    final writing = widget.paneHandoff?.writing;
-    _stream = writing == null
+    final handoff = widget.paneHandoff;
+    _stream = handoff == null
         ? _createQuestionStream()
-        : _afterPaneWrite(writing);
+        : _afterPaneWrite(handoff);
     _readConfigured();
   }
 
@@ -270,19 +278,16 @@ class _LearningPageState extends State<LearningPage>
     final open = view.openAttempt;
     if (!_submittedView) {
       _applyDraft(open);
-      if (_pendingPaneDraft case final pending?) {
-        _pendingPaneDraft = null;
-        _fillDraft(pending);
-        _onDraftChanged();
-      }
       _recoverLastHelp(view, open);
     }
     _loadOriginTitle(_originDiscussionOf(view));
     if (widget.startFreshAttempt && !_freshAttemptScheduled) {
-      if (open != null || view.hasSubmittedAttempt) {
-        _freshAttemptScheduled = true;
+      _freshAttemptScheduled = true;
+      if (open == null && view.hasSubmittedAttempt) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
+          if (!mounted || _view?.openAttempt != null || _hasPendingDraft) {
+            return;
+          }
           _startingFreshAnswer = _startFreshAnswer();
           unawaited(_startingFreshAnswer);
         });
@@ -324,14 +329,14 @@ class _LearningPageState extends State<LearningPage>
     });
   }
 
-  /// 把未提交的尝试读回草稿；同一条尝试上的修改不覆盖用户正在写的内容。
-  void _applyDraft(Attempt? attempt, {bool force = false}) {
-    if (!force && (attempt?.id == _draftAttemptId || _savingDraft != null)) {
-      return;
-    }
+  /// 用户有未保存的修改时保留输入，否则同一条草稿同步来的正文和照片也要显示。
+  void _applyDraft(Attempt? attempt) {
+    if (_hasPendingDraft) return;
+    final draft = AnswerDraft.forEditing(attempt);
+    if (attempt?.id == _draftAttemptId && draft == _lastSavedDraft) return;
     _autoSaveTimer?.cancel();
     _draftAttemptId = attempt?.id;
-    _lastSavedDraft = AnswerDraft.forEditing(attempt);
+    _lastSavedDraft = draft;
     _fillDraft(_lastSavedDraft);
     _markDraftSynced();
   }
@@ -494,11 +499,24 @@ class _LearningPageState extends State<LearningPage>
       // 写入期间用户仍可修改或清空草稿，按每次实际写入的快照核对最新内容。
       while (mounted && _draft != _lastSavedDraft) {
         final draft = _draft;
-        await service.saveDraft(
+        final conflict = await service.saveDraft(
+          expectedDraft: _lastSavedDraft,
           attemptId: attempt.id,
           draftText: draft.answer,
           imageHashes: draft.images,
         );
+        if (conflict != null) {
+          if (!mounted) return false;
+          setState(() {
+            _draftSaveState = DraftSaveStatus.failed;
+            _failureIsHelp = false;
+            _failure = '别处也修改了这次作答，这里的修改尚未保存。';
+            _draftSaveFailure = _failure;
+            _failureRetry = () => unawaited(_resolveDraft(conflict));
+            _failureRetryLabel = '核对两份作答';
+          });
+          return false;
+        }
         _lastSavedDraft = draft;
       }
       if (!mounted) return true;
@@ -526,6 +544,58 @@ class _LearningPageState extends State<LearningPage>
         _failureRetryLabel = '重试保存';
       });
       return false;
+    }
+  }
+
+  /// 只有两边都修改了作答才需要选择。取消时保留输入，再次保存仍会核对库内内容。
+  Future<void> _resolveDraft(AnswerDraft saved) async {
+    if (_busy || _submittedView || _savingDraft != null || _addingDraftImage) {
+      return;
+    }
+    _autoSaveTimer?.cancel();
+    final local = _draft;
+    final keepLocal = await showZhixinDialog<bool>(
+      context: context,
+      builder: (dialog) => ZhixinDialogLayout(
+        title: const Text('保留哪份作答？'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (name, draft) in [
+              ('这里的作答', local),
+              ('已保存的作答', saved),
+            ]) ...[
+              Text(name, style: context.zhixin.text.titleMedium),
+              if (!draft.hasContent) const Text('内容已清空'),
+              if (draft.answer.isNotEmpty) SelectableText(draft.answer),
+              if (draft.images.isNotEmpty)
+                QuizAttemptImages(hashes: draft.images),
+              SizedBox(height: context.zhixin.space.md),
+            ],
+          ],
+        ),
+        actions: [
+          cancelZhixinButton(dialog),
+          quizButton(
+            label: '用已保存的',
+            onPress: () => Navigator.of(dialog).pop(false),
+            variant: forui.FButtonVariant.secondary,
+          ),
+          quizButton(
+            label: '用这里的',
+            onPress: () => Navigator.of(dialog).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || keepLocal == null || local != _draft) return;
+    _lastSavedDraft = saved;
+    if (keepLocal) {
+      await _retrySave();
+    } else {
+      _fillDraft(saved);
+      _markDraftSynced();
+      _retryRead();
     }
   }
 
@@ -613,7 +683,7 @@ class _LearningPageState extends State<LearningPage>
   bool _helpNeedsModel(AnswerOutcome? outcome) =>
       outcome != null && (!outcome.fromModel || _helpFailed(outcome));
 
-  /// 要提示：请求一次简要提示；是否用到提示由服务按实际交付记入 used_hint。
+  /// 请求简要提示。服务仅在实际交付有效正文后才标记 used_hint。
   Future<void> _onHintButton() async {
     if (_busy || _submittedView) return;
     await _askHelp(BuddyMode.hint);
@@ -760,7 +830,8 @@ class _LearningPageState extends State<LearningPage>
   }) async {
     if (_busy || _submittedView || _addingDraftImage || _leaving) return;
     final selfRated = selfVerdict != null;
-    if (!selfRated && !_draft.hasContent) return;
+    final requested = _draft;
+    if (!selfRated && !requested.hasContent) return;
     _autoSaveTimer?.cancel();
     _draftFocus.unfocus();
     final scope = AppScope.of(context);
@@ -788,19 +859,30 @@ class _LearningPageState extends State<LearningPage>
       final attempt = await service.openAttempt(widget.questionId);
       final revealed = await service.loadQuestion(widget.questionId);
       if (!mounted) return;
+      if (revealed.openAttempt?.id != attempt.id ||
+          AnswerDraft.forEditing(revealed.openAttempt) != requested) {
+        setState(() {
+          _busy = false;
+          _confirming = false;
+        });
+        _retryRead();
+        showToast(context, '作答已更新，请核对后再确认');
+        return;
+      }
       final prior = revealed.attempts
           .where((item) => item.submitted && item.id != attempt.id)
           .toList(growable: false);
       final form = CorrectionForm(
         attemptId: attempt.id,
-        answer: _answerDraft.text.trim(),
+        answer: requested.answer.trim(),
         approach: '',
         selfRated: selfRated,
-        images: [..._draftImageHashes],
+        images: requested.images,
         usedHint: attempt.usedHint,
         masteryBefore: revealed.question.mastery,
         intervalBefore: revealed.question.intervalDays,
         history: prior,
+        reviewBefore: revealed.question.nextReviewAt,
         referenceSolution: revealed.question.referenceSolution.trim(),
         conversationId: _originConversationId,
       );
@@ -813,7 +895,6 @@ class _LearningPageState extends State<LearningPage>
         _verdict = selfVerdict;
         _busy = false;
         _manualMastery = null;
-        _appliedTransition = null;
         _formBeforeConfirm = null;
       });
       if (selfRated) {
@@ -865,6 +946,7 @@ class _LearningPageState extends State<LearningPage>
       form.gradeAttempted = true;
       form.graded = false;
       form.modelResult = null;
+      form.suggestedMastery = null;
       form.gradeText = '';
       form.gradeFeedback = '';
       form.modelBasis = '';
@@ -882,6 +964,7 @@ class _LearningPageState extends State<LearningPage>
         questionId: widget.questionId,
         mode: BuddyMode.grade,
         draftInput: form.answer,
+        expectedGrade: (id: form.attemptId, draft: form.draft),
         cancelToken: cancel,
         onText: (text) {
           if (!mounted || token != _gradeToken) return;
@@ -890,6 +973,13 @@ class _LearningPageState extends State<LearningPage>
       );
       if (!mounted || token != _gradeToken || _form != form) return;
       if (identical(_cancelToken, cancel)) _cancelToken = null;
+      if (result.attempt.submitted ||
+          result.attempt.id != form.attemptId ||
+          AnswerDraft.forEditing(result.attempt) != form.draft) {
+        _exitCorrection();
+        showToast(context, '作答已更新，未采用旧作答的批改结果');
+        return;
+      }
       _helpStream.requestSettle(immediate: context.reduceMotion);
       final grade = result.gradeResult;
       final outcome = result.outcome;
@@ -916,16 +1006,11 @@ class _LearningPageState extends State<LearningPage>
           quotaReason: outcome.quotaReason,
         );
         if (outcome.omittedImages.isNotEmpty) {
-          form.gradeNotice = '${notice ?? '有图片没有发送。'}本次未批改，可以重试或自行判定。';
+          form.gradeNotice = '${notice ?? '有图片没有发送。'}本次未批改，可以重试或直接保存作答。';
         } else {
           form.gradeNotice = grade == null
-              ? notice ?? '未能生成批改，请手动判定或重试。'
+              ? notice ?? '批改未完成。可以重试，或直接保存作答。'
               : notice;
-        }
-        // 重试仍没有批改结论时，保留用户已经选好的对错与掌握度。
-        if (grade != null) {
-          _verdict = initialVerdict(grade.modelResult);
-          _manualMastery = null;
         }
         _busy = false;
       });
@@ -982,19 +1067,20 @@ class _LearningPageState extends State<LearningPage>
     );
   }
 
-  /// 用户直接改判对错：模型判对判错都只是预选，点另一项即覆盖。
+  /// 再次点按可取消判定。对错与掌握度各自独立。
   void _onSelectVerdict(bool verdict) {
     if (_busy || _confirmed || _form?.grading == true) return;
     setState(() {
-      _verdict = verdict;
-      _manualMastery = null;
+      _verdict = _verdict == verdict ? null : verdict;
     });
   }
 
   void _onSelectMastery(QuestionMastery mastery) {
     if (_busy || _confirmed || _form?.grading == true) return;
     if (mastery == QuestionMastery.unknown) return;
-    setState(() => _manualMastery = mastery);
+    setState(() {
+      _manualMastery = mastery == _form?.masteryBefore ? null : mastery;
+    });
   }
 
   void _onClearMasteryOverride() {
@@ -1003,17 +1089,12 @@ class _LearningPageState extends State<LearningPage>
   }
 
   /// 确认提交：把改判的对错与手改档位一起交给 submit，成功后出现回执与“撤销”。
-  Future<void> _confirmSubmit() async {
+  Future<void> _confirmSubmit({bool? adoptVerdict}) async {
     final form = _form;
     if (_busy || form == null || _confirmed || _submittedView == false) return;
     final scope = AppScope.of(context);
-    final now = scope.timePolicy.now;
-    final plan = form.masteryPlan(
-      verdict: _verdict,
-      manualOverride: _manualMastery,
-      now: now,
-    );
     setState(() {
+      if (adoptVerdict != null) _verdict = adoptVerdict;
       _confirming = true;
       _busy = true;
       _failure = null;
@@ -1029,14 +1110,21 @@ class _LearningPageState extends State<LearningPage>
         imageHashes: form.images,
         isCorrect: _verdict,
         masteryOverride: _manualMastery,
+        expectedDraft: form.draft,
       );
+      if (!result.changed) {
+        if (!mounted) return;
+        _confirming = false;
+        _exitCorrection();
+        showToast(context, result.skippedReason ?? '作答已更新，请核对后再确认');
+        return;
+      }
       ZhixinHaptics.medium();
       if (!mounted) return;
       setState(() {
         _confirmed = true;
         _confirming = false;
         _receiptId = result.receiptId;
-        _appliedTransition = plan.transition;
         _formBeforeConfirm = (verdict: _verdict, manualMastery: _manualMastery);
         _busy = false;
         _lastHelpOutcome = null;
@@ -1089,7 +1177,6 @@ class _LearningPageState extends State<LearningPage>
         setState(() {
           _confirmed = false;
           _receiptId = null;
-          _appliedTransition = null;
           _failure = null;
           _failureIsHelp = false;
           _failureRetry = null;
@@ -1127,7 +1214,6 @@ class _LearningPageState extends State<LearningPage>
       _form = null;
       _verdict = null;
       _manualMastery = null;
-      _appliedTransition = null;
       _formBeforeConfirm = null;
       _busy = false;
       _failure = null;
@@ -1178,40 +1264,14 @@ class _LearningPageState extends State<LearningPage>
     );
   }
 
-  /// 新建一次作答：清掉已有开放草稿与旧批改（没有草稿时新建），从空白开始。
+  /// 打开菜单到实际写入之间可能已有别处保存的作答，事务内再查一次并沿用它。
   Future<void> _startFreshAnswer() async {
     if (_busy || _submittedView) return;
-    _autoSaveTimer?.cancel();
     final service = AppScope.of(context).chat.learning;
-    setState(() {
-      _busy = true;
-      _failure = null;
-      _failureIsHelp = false;
-      _failureRetry = null;
-      _failureRetryLabel = null;
-      _lastHelpOutcome = null;
-      _lastHelpMode = null;
-      _lastHelpNotice = null;
-    });
+    setState(() => _busy = true);
     try {
-      await service.openAttempt(widget.questionId, fresh: true);
-      if (!mounted) return;
-      _autoSaveTimer?.cancel();
-      _applyingDraft = true;
-      try {
-        _answerDraft.clear();
-        _answerExpanded = false;
-        _draftImageHashes = const [];
-      } finally {
-        _applyingDraft = false;
-      }
-      setState(() {
-        _draftAttemptId = null;
-        _lastSavedDraft = const AnswerDraft();
-        _markDraftSynced();
-        _draftFocus.unfocus();
-      });
-      _retryRead();
+      await service.openAttempt(widget.questionId);
+      if (mounted) _retryRead();
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -1379,9 +1439,8 @@ class _LearningPageState extends State<LearningPage>
     BuildContext context,
     QuestionView view, {
     required List<String> images,
-    Attempt? lastAttempt,
+    List<Attempt> history = const [],
     required bool showReference,
-    bool showLastAttempt = true,
   }) => QuizQuestionCard(
     question: view.question,
     imagePaths: images,
@@ -1390,9 +1449,8 @@ class _LearningPageState extends State<LearningPage>
     originDeleted: view.originDeleted,
     helpThreadId: view.helpThreadId,
     onOpenHelpThread: () => unawaited(_openHelpThread()),
-    lastAttempt: lastAttempt,
+    history: history,
     showReference: showReference,
-    showLastAttempt: showLastAttempt,
     similar: view.similar,
     onOpenDiscussion: () => unawaited(_openDiscussion()),
     onEditTags: () => unawaited(_editTags(view.question)),
@@ -1696,7 +1754,7 @@ class _LearningPageState extends State<LearningPage>
         showToast(context, result.skippedReason ?? '已更新掌握度');
         return;
       }
-      showUndoToast(context, '已更新掌握度', id);
+      showUndoToast(context, picked!.isRated ? '已更新掌握度' : '已清除掌握度', id);
     } catch (error, stack) {
       if (mounted) {
         showToast(
@@ -1725,7 +1783,7 @@ class _LearningPageState extends State<LearningPage>
       ),
       if (!_submittedView || _confirmed)
         ZhixinMenuItem(
-          label: '调整掌握度',
+          label: _view?.question.mastery.isRated == true ? '调整掌握度' : '添加掌握度',
           enabled: !_busy,
           onSelected: () => unawaited(_adjustMastery()),
         ),
@@ -1762,15 +1820,14 @@ class _LearningPageState extends State<LearningPage>
     final study = <Widget>[];
     final work = <Widget>[];
     if (editing) {
-      final lastAttempt = view.attempts
-          .where((attempt) => attempt.submitted)
-          .firstOrNull;
       card.add(
         _questionCardTags(
           context,
           view,
           images: images,
-          lastAttempt: lastAttempt,
+          history: view.attempts
+              .where((attempt) => attempt.submitted)
+              .toList(growable: false),
           showReference: true,
         ),
       );
@@ -1827,13 +1884,7 @@ class _LearningPageState extends State<LearningPage>
       study.add(const SizedBox(height: 16));
     } else {
       card.add(
-        _questionCardTags(
-          context,
-          view,
-          images: images,
-          showReference: false,
-          showLastAttempt: false,
-        ),
+        _questionCardTags(context, view, images: images, showReference: false),
       );
       work.add(_correctionBody(context, view));
       work.add(const SizedBox(height: 24));
@@ -2013,7 +2064,6 @@ class _LearningPageState extends State<LearningPage>
       plan: plan,
       now: now,
       confirmed: _confirmed,
-      applied: _appliedTransition,
       enabled: !_busy,
       onSelectVerdict: _onSelectVerdict,
       onSelectMastery: _onSelectMastery,
@@ -2205,17 +2255,7 @@ class _LearningPageState extends State<LearningPage>
         expand: true,
       );
     } else {
-      final grading = _form?.grading ?? false;
-      bar = quizButton(
-        key: const ValueKey('learning-confirm-button'),
-        label: _confirming
-            ? '正在确认'
-            : !grading && _verdict == null
-            ? '按未判定记录'
-            : '确认',
-        onPress: _busy || grading ? null : () => unawaited(_confirmSubmit()),
-        expand: true,
-      );
+      bar = _confirmActions(context);
     }
     // 操作条排在正文下方、不压在内容上，不再套一层玻璃底座：按钮自己就是
     // 实底，外面再包一圈玻璃只是多一道框。左右边距由两种排法各自给，
@@ -2227,6 +2267,57 @@ class _LearningPageState extends State<LearningPage>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [...children, bar],
       ),
+    );
+  }
+
+  /// 明确采纳批改结论时一次提交；模型结论、对错与掌握度均可分别保留。
+  Widget _confirmActions(BuildContext context) {
+    final form = _form!;
+    final disabled = _busy || form.grading;
+    String label(bool? verdict) => switch (verdict) {
+      true => '按正确记录',
+      false => '按错误记录',
+      null => '按未判定记录',
+    };
+    final confirm = quizButton(
+      key: const ValueKey('learning-confirm-button'),
+      label: _confirming ? '正在确认' : label(_verdict),
+      onPress: disabled ? null : () => unawaited(_confirmSubmit()),
+      expand: true,
+    );
+    if (!form.graded || _verdict != null) return confirm;
+    final suggested = switch (form.modelResult) {
+      AttemptModelResult.correct => true,
+      AttemptModelResult.wrong => false,
+      _ => null,
+    };
+    if (suggested == null) return confirm;
+    final adopt = quizButton(
+      key: const ValueKey('learning-adopt-verdict'),
+      label: label(suggested),
+      onPress: disabled
+          ? null
+          : () => unawaited(_confirmSubmit(adoptVerdict: suggested)),
+      expand: true,
+    );
+    final labelSize = MediaQuery.textScalerOf(context).scale(14);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 2 * (6 * labelSize + 40) + 8) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [adopt, const SizedBox(height: 8), confirm],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: adopt),
+            const SizedBox(width: 8),
+            Expanded(child: confirm),
+          ],
+        );
+      },
     );
   }
 

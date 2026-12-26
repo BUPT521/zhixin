@@ -28,6 +28,7 @@ import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/action_receipt.dart' show ReceiptState;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/application/attachment_service.dart';
@@ -227,13 +228,13 @@ void main() {
     expect('- 《概率论讲义》第 7 页'.allMatches(content), hasLength(1));
   });
 
-  test('复习确认按历史易度排期，撤销后重算，第四次独立答对退出队列', () async {
+  test('复习按历史易度排期，撤销后重算，连续答对也不自动评为已掌握', () async {
     final h = _Harness();
     await h.open();
     addTearDown(h.db.close);
     final learning = h.learning;
     final id = await learning.capture(stem: '独立复习');
-    for (final days in [1, 6, 17]) {
+    for (final days in [1, 6, 17, 48]) {
       final attempt = await learning.openAttempt(id);
       final result = await learning.submit(
         attemptId: attempt.id,
@@ -251,15 +252,11 @@ void main() {
       }
       final current = (await h.questions.byId(id))!;
       expect(current.intervalDays, days);
+      expect(current.mastery, QuestionMastery.unrated);
       h.now = h.now.add(Duration(days: days));
       expect(current.nextReviewAt, h.now.toUtc());
     }
-    final last = await learning.openAttempt(id);
-    await learning.submit(
-      attemptId: last.id,
-      answerText: '答案',
-      isCorrect: true,
-    );
+    await learning.setMastery(id, QuestionMastery.mastered);
     expect((await h.questions.byId(id))!.nextReviewAt, isNull);
   });
 

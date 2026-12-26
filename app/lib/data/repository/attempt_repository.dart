@@ -166,11 +166,8 @@ class AttemptRepository {
     });
   }
 
-  /// 把这道题当前的开放草稿转成一次新的独立重做。
-  ///
-  /// 同一道题仍只保留一条未提交尝试：已有草稿时在原行上清掉作答、反馈、用户改判
-  /// 的对错与模型批改；没有草稿时新建一条。草稿正文与旧提示消息留在各自的表里，
-  /// 重新开始只从这一行重新来。
+  /// 用户明确放弃当前草稿时，清除这一行的作答、判定、批改和求助标记。
+  /// 已提交的记录和历史提示消息保留。普通重做入口使用 [ensureOpen]。
   Future<Attempt> restartAsRedo(
     String questionId, {
     WriteTransaction? transaction,
