@@ -10,8 +10,13 @@ import 'package:image_picker/image_picker.dart' show ImageSource, XFile;
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/application/pdf_import.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/material.dart';
+import 'package:zhixin/ui/design/zhixin_sheet_options.dart';
 import 'package:zhixin/ui/features/attachment_entry.dart';
+import 'package:zhixin/ui/features/discussion_card_actions.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/discussion_stream.dart';
 import 'package:zhixin/ui/features/material_picker.dart';
 
 import '../support/docx_fixture.dart';
@@ -129,6 +134,50 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('首页草稿加文件后先预览，点发送才写入编辑后的问题', (tester) async {
+    FilePickerPlatform.instance = _FixedFilePicker([
+      _FakePickedFile(name: '课堂笔记.txt', bytes: _utf8('今天复习了条件概率。')),
+    ]);
+    await openApp(tester, size: const Size(390, 1200));
+    const draft = '这一步';
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('now-composer-input')),
+        matching: editableFields(),
+      ),
+      draft,
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('now-composer-add')));
+    await settle(tester);
+    await tester.tap(find.text('从文件选择'));
+    await settle(tester);
+
+    final input = find.descendant(
+      of: find.byType(DiscussionPage),
+      matching: editableFields(),
+    );
+    expect(tester.widget<EditableText>(input).controller.text, draft);
+    expect(find.text('已加入 1 条来源，发送后清除。'), findsOneWidget);
+    expect(
+      await tester.runAsync(() => scope!.chat.discussion.records()),
+      isEmpty,
+    );
+
+    const question = '这一步为什么用条件概率？';
+    await tester.enterText(input, question);
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await settle(tester);
+    final messages = await tester.runAsync(() async {
+      final record = (await scope!.chat.discussion.records()).single;
+      return scope!.testing.conversations.messages(record.id);
+    });
+    expect(messages!.first.content, question);
+    expect(find.text('已加入 1 条来源，发送后清除。'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('附件文件先存成材料再带回编号，超限与读不出的只给提示', (tester) async {
     await pumpPage(tester);
 
@@ -149,6 +198,19 @@ void main() {
     );
     expect(textMaterial!.sourceKind, MaterialSourceKind.text);
     expect(textMaterial.sourceFileName, '课堂笔记.txt');
+    await clearToasts(tester);
+
+    FilePickerPlatform.instance = _FixedFilePicker([
+      _FakePickedFile(name: '课堂讲义.md', bytes: _utf8('# 复习\n**条件概率**的定义')),
+    ]);
+    final markdownId = await tester.runAsync(
+      () => importDocumentAttachment(pageContext),
+    );
+    final markdownMaterial = await tester.runAsync(
+      () => scope!.library.material.byId(markdownId!),
+    );
+    expect(markdownMaterial!.sourceKind, MaterialSourceKind.markdown);
+    expect(markdownMaterial.sourceFileName, '课堂讲义.md');
     await clearToasts(tester);
 
     // Word：片段随导入写入，标题仍取文件名。
@@ -241,6 +303,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('转存时读不到笔记仍能新建，重试追加时保留原消息和来源', (tester) async {
+    await pumpPage(tester);
+    final material = scope!.library.material;
+    final seed = (await tester.runAsync(() async {
+      final note = await material.writeNote(title: '复习笔记', content: '先看定义');
+      final id = await scope!.chat.discussion.createConversation(title: '条件概率');
+      final message = await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.assistant,
+        content: '再看例题',
+      );
+      return (noteId: note.materialId, message: message);
+    }))!;
+    final stream = DiscussionStream();
+    addTearDown(stream.dispose);
+    final actions = DiscussionCardActions(
+      stream: stream,
+      onChanged: () {},
+      showNotice: fail,
+    );
+    _replaceLibrary(material: _FailingListService(material));
+    final save = actions.saveAsNote(
+      pageContext,
+      conversationId: seed.message.conversationId,
+      message: seed.message,
+    );
+    await waitFor(tester, find.text('追加到已有笔记'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('读取笔记列表没有完成'), findsOneWidget);
+    expect(find.textContaining('还没有笔记'), findsNothing);
+    final create = find.byKey(const ValueKey('note-target-create'));
+    expect(tester.widget<ZhixinSheetOption>(create).onPress, isNotNull);
+    _replaceLibrary(material: material);
+    await tester.tap(find.text('追加到已有笔记'));
+    final target = find.byKey(ValueKey('note-pick-${seed.noteId}'));
+    await waitFor(tester, target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await waitFor(tester, find.textContaining('已追加到笔记'));
+    await save;
+    await tester.runAsync(() async {
+      expect(await material.list(), hasLength(1));
+      final page = await material.page(seed.noteId, 1);
+      expect(page!.content, contains('先看定义'));
+      expect(page.content, contains('再看例题'));
+      final origin = (await material.noteOrigins(seed.noteId)).single;
+      expect(origin.table, 'message');
+      expect(origin.id, seed.message.id);
+    });
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('转存笔记：没有笔记时只提示，有笔记时按最近改动列出并交出选中的一份', (tester) async {
     await pumpPage(tester);
     Material? picked;
@@ -312,6 +426,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(note, isNull);
     expect(find.textContaining('读取笔记列表没有完成'), findsOneWidget);
+    expect(find.textContaining('还没有可以追加的笔记'), findsNothing);
     expect(find.textContaining('请重新打开'), findsOneWidget);
     await clearToasts(tester);
 
@@ -323,6 +438,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(selection, isNull);
     expect(find.textContaining('读取材料列表没有完成'), findsOneWidget);
+    expect(find.textContaining('还没有材料'), findsNothing);
     expect(find.textContaining('请重新打开'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);

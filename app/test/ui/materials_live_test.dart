@@ -81,7 +81,7 @@ void main() {
 
   testWidgets('空材料详情给出添加一页入口，保存后就地显示这一页', (tester) async {
     await openApp(tester);
-    await tester.runAsync(
+    final materialId = await tester.runAsync(
       () => scope!.library.material.create(title: '还没有原文的材料'),
     );
     await openMaterialsTab(tester);
@@ -99,8 +99,17 @@ void main() {
     expect(fields, findsNWidgets(3));
     await tester.enterText(fields.at(2), '从详情空态补上的第一页。');
     await tester.tap(find.text('保存'));
-    await pumpUntil(tester, find.text('从详情空态补上的第一页。'));
+    // 写入期间表单仍保留输入。等详情订阅读到正文，避免命中输入框中的同一段文字。
+    final body = find.byKey(const ValueKey('material-page-content-1'));
+    await pumpUntil(tester, body);
+    await tester.pumpAndSettle();
+    expect(find.byType(forui.FDialog), findsNothing);
+    expect(tester.widget<Text>(body).data, '从详情空态补上的第一页。');
     expect(find.text('这份材料还没有原文'), findsNothing);
+    final page = await tester.runAsync(
+      () => scope!.library.material.page(materialId!, 1),
+    );
+    expect(page!.content, '从详情空态补上的第一页。');
     expect(tester.takeException(), isNull);
     await finishLiveReads(tester, scope!.testing.gate);
   });

@@ -773,6 +773,62 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('引文仅标在被引页，翻回原页时恢复，更正正文后重新核对', (tester) async {
+    await openApp(tester);
+    final materialId = await seedMaterial(tester);
+    await pushMaterial(
+      tester,
+      materialId,
+      pageFrom: 3,
+      pageTo: 3,
+      stepTitle: '引用原文',
+      citationQuote: '余项',
+      citationVerified: true,
+    );
+    await pumpUntil(tester, find.text('原文已核对'));
+
+    final slider = find.byKey(const ValueKey('material-page-slider'));
+    Text pageText(int pageNo) => tester.widget<Text>(
+      find.byKey(ValueKey('material-page-content-$pageNo')),
+    );
+
+    // 第二页也有“余项”，但它不是这条引用的出处。
+    await tester.tapAt(tester.getCenter(slider));
+    await settle(tester);
+    expect(find.text('2 / 3 页'), findsOneWidget);
+    expect(find.text('引用原文'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('material-citation-status')),
+      findsNothing,
+    );
+    expect(pageText(2).textSpan, isNull);
+
+    await tester.tapAt(
+      tester.getRect(slider).centerRight - const Offset(24, 0),
+    );
+    await settle(tester);
+    expect(find.text('引用原文'), findsOneWidget);
+    expect(find.text('原文已核对'), findsOneWidget);
+    expect(pageText(3).textSpan, isNotNull);
+
+    await tester.runAsync(() async {
+      final material = scope!.library.material;
+      final page = await material.page(materialId, 3);
+      await material.correctPage(page: page!, corrected: '更正后讨论导数。');
+    });
+    await pumpUntil(tester, find.text('待核实'));
+    expect(find.text('原文已核对'), findsNothing);
+    expect(find.text('未在本页找到匹配引文'), findsOneWidget);
+    expect(pageText(3).textSpan, isNull);
+
+    await tester.tapAt(tester.getCenter(slider));
+    await settle(tester);
+    expect(find.text('2 / 3 页'), findsOneWidget);
+    expect(find.text('待核实'), findsNothing);
+    expect(find.text('未在本页找到匹配引文'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('从引用跳转但引文对不上：页首用提醒色底纹写待核实，不用错误红', (tester) async {
     await openApp(tester);
     final materialId = await seedMaterial(tester);

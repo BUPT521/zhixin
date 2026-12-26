@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -102,62 +103,113 @@ void main() {
   }
 
   group('共享材料辅助函数与导入对话框', () {
-    testWidgets('ImportMaterialDialog 预选传入标签，空值提示统一文案并返回草稿', (tester) async {
-      List<MaterialDraft>? result;
-      const goals = [
-        (id: 'goal-a', title: '高等数学', active: true),
-        (id: 'goal-b', title: '线性代数', active: true),
-      ];
-      await tester.pumpWidget(
-        pageHost(
-          Scaffold(
-            body: Builder(
-              builder: (context) => forui.FButton(
-                onPress: () async {
-                  result = await showZhixinDialog<List<MaterialDraft>>(
-                    context: context,
-                    builder: (_) => const ImportMaterialDialog(
-                      goals: goals,
-                      initialGoalId: 'goal-b',
-                    ),
-                  );
-                },
-                child: const Text('打开导入对话框'),
-              ),
-            ),
-          ),
+    testWidgets('粘贴保留预选标签，非法页码不写入，失败后可原样重试', (tester) async {
+      await openApp(tester, size: const Size(390, 1400));
+      final goalId = (await tester.runAsync(
+        () => scope!.testing.tasks.createGoal(title: '线性代数'),
+      ))!;
+      final service = scope!.library.material;
+      final dialog = showZhixinDialog<ImportedMaterial>(
+        context: tester.element(find.byType(Navigator).first),
+        builder: (_) => ImportMaterialDialog(
+          goals: [(id: goalId, title: '线性代数', active: true)],
+          initialGoalId: goalId,
         ),
       );
-
-      await tester.tap(find.text('打开导入对话框'));
-      await tester.pumpAndSettle();
-
+      await finishTransition(tester);
       await tester.tap(find.text('保存'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await finishTransition(tester);
       expect(find.text('请填写材料名称。'), findsOneWidget);
       expect(find.text('请粘贴页面原文。'), findsOneWidget);
-      expect(find.byType(forui.FDialog), findsOneWidget);
 
       final fields = find.descendant(
         of: find.byType(forui.FDialog),
         matching: editableFields(),
       );
       expect(fields, findsNWidgets(5));
-      await tester.enterText(fields.at(0), '特征值笔记');
-      await tester.enterText(fields.at(2), '2');
+      await tester.enterText(fields.at(0), '特征值讲义');
+      await tester.enterText(fields.at(3), '特征值');
       await tester.enterText(fields.at(4), '矩阵特征值的定义与求法。');
-      await tester.tap(find.text('保存'));
-      await tester.pumpAndSettle();
+      for (final value in ['', '0', '-1', '1.5', '0x8', 'abc']) {
+        await tester.enterText(fields.at(2), value);
+        await tester.tap(find.text('保存'));
+        await finishTransition(tester);
+        expect(find.textContaining('从 1 开始'), findsOneWidget, reason: value);
+        expect(find.byType(forui.FDialog), findsOneWidget);
+      }
+      expect(await tester.runAsync(() => service.list()), isEmpty);
 
-      expect(result, isNotNull);
-      expect(result, hasLength(1));
-      final draft = result!.single;
-      expect(draft.title, '特征值笔记');
-      expect(draft.pageNo, 2);
-      expect(draft.content, '矩阵特征值的定义与求法。');
-      expect(draft.goalId, 'goal-b');
-      expect(draft.kind, MaterialSourceKind.text);
+      await tester.enterText(fields.at(2), '8');
+      _replaceLibrary(material: _FailingMaterialWrites(service));
+      await tester.tap(find.text('保存'));
+      await finishTransition(tester);
+      expect(find.textContaining('导入材料没有完成'), findsOneWidget);
+      expect(find.textContaining('内部异常详情'), findsNothing);
+      expect(tester.widget<EditableText>(fields.at(2)).controller.text, '8');
+      expect(
+        tester.widget<EditableText>(fields.at(4)).controller.text,
+        '矩阵特征值的定义与求法。',
+      );
+      expect(await tester.runAsync(() => service.list()), isEmpty);
+
+      _replaceLibrary(material: service);
+      await tester.tap(find.text('重试保存'));
+      await pumpUntilGone(tester, find.byType(forui.FDialog));
+      final result = (await dialog)!;
+      expect(result.kind, MaterialSourceKind.text);
+      final saved = (await tester.runAsync(() => service.byId(result.id)))!;
+      expect(saved.title, '特征值讲义');
+      expect(saved.tags.map((tag) => tag.id), [goalId]);
+      final pages = (await tester.runAsync(() => service.pages(result.id)))!;
+      expect(pages.single.pageNo, 8);
+      expect(pages.single.label, '特征值');
+      expect(pages.single.content, '矩阵特征值的定义与求法。');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('补页按实际末页续号，保存时页码被占用仍可改号保留原文', (tester) async {
+      await openApp(tester, size: const Size(390, 1200));
+      final service = scope!.library.material;
+      final material = (await tester.runAsync(() async {
+        final id = await service.create(title: '稀疏讲义');
+        await service.addPage(materialId: id, pageNo: 8, content: '第八页');
+        return service.byId(id);
+      }))!;
+      final dialog = addMaterialPage(
+        tester.element(find.byType(Navigator).first),
+        material,
+      );
+      await pumpUntil(tester, find.byType(forui.FDialog));
+      await finishTransition(tester);
+      final fields = find.descendant(
+        of: find.byType(forui.FDialog),
+        matching: editableFields(),
+      );
+      expect(tester.widget<EditableText>(fields.first).controller.text, '9');
+      await tester.enterText(fields.last, '准备补充的原文');
+      await tester.runAsync(
+        () => service.addPage(
+          materialId: material.id,
+          pageNo: 9,
+          content: '另一次写入',
+        ),
+      );
+      await tester.tap(find.text('保存'));
+      await pumpUntil(tester, find.textContaining('第 9 页已有原文'));
+      expect(
+        tester.widget<EditableText>(fields.last).controller.text,
+        '准备补充的原文',
+      );
+      await tester.enterText(fields.first, '10');
+      await tester.tap(find.text('保存'));
+      await waitForDone(tester, dialog);
+      await finishTransition(tester);
+      final pages = (await tester.runAsync(() => service.pages(material.id)))!;
+      expect(pages.map((page) => (page.pageNo, page.content)), [
+        (8, '第八页'),
+        (9, '另一次写入'),
+        (10, '准备补充的原文'),
+      ]);
       expect(tester.takeException(), isNull);
     });
 
@@ -205,7 +257,21 @@ void main() {
         expect(find.text('第 1 页已有原文。要改这一页，请取消后到材料详情点「更正这一页」。'), findsOneWidget);
 
         await tester.enterText(fields.at(0), '2');
+        final service = scope!.library.material;
+        _replaceLibrary(material: _FailingMaterialWrites(service));
         await tester.tap(find.text('保存'));
+        await finishTransition(tester);
+        expect(find.textContaining('保存这一页没有完成'), findsOneWidget);
+        expect(
+          tester.widget<EditableText>(fields.at(2)).controller.text,
+          '第二页原文。',
+        );
+        expect(
+          await tester.runAsync(() => service.pages(created.id)),
+          hasLength(1),
+        );
+        _replaceLibrary(material: service);
+        await tester.tap(find.text('重试保存'));
         await waitForDone(tester, addFuture);
         await finishTransition(tester);
 
@@ -437,6 +503,48 @@ void main() {
       await clearToasts(tester);
     });
 
+    testWidgets('粘贴切换为笔记时固定第 1 页，保存后可以继续追加正文', (tester) async {
+      await openApp(tester, size: const Size(390, 1400));
+      await openMaterialsTab(tester);
+      await tester.tap(find.byKey(const ValueKey('records-add-entry')));
+      await finishTransition(tester);
+      await tester.tap(find.byKey(const ValueKey('material-import-paste')));
+      await finishTransition(tester);
+      final dialog = find.byType(forui.FDialog);
+      final fields = find.descendant(of: dialog, matching: editableFields());
+      await tester.enterText(fields.first, '粘贴的笔记');
+      await tester.enterText(fields.at(2), '8');
+      await tester.enterText(fields.last, '需要记住的公式');
+      await tester.tap(find.descendant(of: dialog, matching: find.text('纯文本')));
+      await finishTransition(tester);
+      await tester.tap(find.text('笔记').last);
+      await finishTransition(tester);
+      expect(
+        find.descendant(of: dialog, matching: find.text('第 1 页')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.text('页码')),
+        findsNothing,
+      );
+      await tester.tap(find.text('保存'));
+      await pumpUntil(
+        tester,
+        find.byKey(const ValueKey('material-page-markdown-1')),
+      );
+      final service = scope!.library.material;
+      final note = (await tester.runAsync(() => service.list()))!.single;
+      expect(note.sourceKind, MaterialSourceKind.manual);
+      await tester.runAsync(
+        () => service.appendToNote(materialId: note.id, content: '追加的讲解'),
+      );
+      final pages = (await tester.runAsync(() => service.pages(note.id)))!;
+      expect(pages.single.pageNo, 1);
+      expect(pages.single.content, contains('需要记住的公式'));
+      expect(pages.single.content, contains('追加的讲解'));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('材料与笔记导入面板按创作与文件分组并带图标，保留既有键值', (tester) async {
       await openApp(tester, size: const Size(390, 1200));
       await openMaterialsTab(tester);
@@ -477,16 +585,57 @@ void main() {
         matching: editableFields(),
       );
       await tester.enterText(fields.at(0), '导入的粘贴材料');
-      await tester.enterText(fields.at(4), '粘贴进来的第一页原文。');
+      await tester.enterText(fields.at(2), '8');
+      await tester.enterText(fields.at(4), '粘贴进来的第八页原文。');
       await tester.tap(find.text('保存'));
       await pumpUntil(tester, find.byType(MaterialDetailPage));
-      await pumpUntil(tester, find.text('粘贴进来的第一页原文。'));
+      await pumpUntil(tester, find.text('粘贴进来的第八页原文。'));
+      expect(
+        find.byKey(const ValueKey('material-page-content-8')),
+        findsOneWidget,
+      );
       final materials = await tester.runAsync(
         () => scope!.library.material.list(),
       );
       expect(materials!.map((m) => m.title), ['导入的粘贴材料']);
       expect(tester.takeException(), isNull);
     });
+
+    for (final extension in ['MD', 'txt']) {
+      testWidgets('学习库导入 .$extension 按文件类型入库并显示正文', (tester) async {
+        await openApp(tester, size: const Size(390, 1200));
+        await openMaterialsTab(tester);
+        const content = '# 复习\n**条件概率**的定义';
+        FilePickerPlatform.instance = _FixedFilePicker([
+          _FakePickedFile(name: '课堂讲义.$extension', bytes: utf8.encode(content)),
+        ]);
+        await tester.tap(find.byKey(const ValueKey('records-add-entry')));
+        await finishTransition(tester);
+        await tester.tap(find.byKey(const ValueKey('material-import-text')));
+        await pumpUntil(tester, find.text('导入文本材料'));
+        await finishTransition(tester);
+        await tester.tap(find.text('无归属'));
+        final markdown = extension == 'MD';
+        final body = markdown
+            ? 'material-page-markdown-1'
+            : 'material-page-content-1';
+        await pumpUntil(tester, find.byKey(ValueKey(body)));
+        final materials = await tester.runAsync(
+          () => scope!.library.material.list(),
+        );
+        expect(materials!.single.title, '课堂讲义');
+        expect(
+          materials.single.sourceKind,
+          markdown ? MaterialSourceKind.markdown : MaterialSourceKind.text,
+        );
+        expect(find.text(content), markdown ? findsNothing : findsOneWidget);
+        expect(
+          find.textContaining('**条件概率**', findRichText: true),
+          markdown ? findsNothing : findsWidgets,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('文件导入先看大小上限，取消时不写入材料', (tester) async {
       await openApp(tester, size: const Size(390, 1200));
@@ -723,6 +872,33 @@ void _replaceLibrary({MaterialService? material}) {
       account: current.account,
     ),
   );
+}
+
+class _FailingMaterialWrites extends MaterialService {
+  _FailingMaterialWrites(MaterialService inner)
+    : super(
+        materials: inner.materials,
+        transactions: inner.transactions,
+        runtime: inner.runtime,
+      );
+
+  @override
+  Future<String> importMaterial({
+    required String title,
+    required List<MaterialPageDraft> pages,
+    MaterialSourceKind kind = MaterialSourceKind.text,
+    String? sourceRef,
+    String? goalId,
+    int? expectedEpoch,
+  }) async => throw StateError('内部异常详情');
+
+  @override
+  Future<String> addPage({
+    required String materialId,
+    required int pageNo,
+    required String content,
+    String? label,
+  }) async => throw StateError('内部异常详情');
 }
 
 class _ControlledMaterialService extends MaterialService {

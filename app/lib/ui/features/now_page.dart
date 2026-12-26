@@ -251,7 +251,7 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 加号里选文件：文件先存成材料并带入这次提问，再带着草稿进入新讨论。
+  /// 选文件只把材料和草稿带入新讨论，用户确认后才发送。
   Future<void> _newDiscussionWithDocument() async {
     if (_opening) return;
     setState(() => _opening = true);
@@ -264,6 +264,7 @@ class _NowPageState extends State<NowPage>
         context,
         initialText: draft.text,
         initialDocumentId: imported,
+        autoSend: false,
         onSubmitted: draft.onSubmitted,
       );
     } finally {
@@ -331,7 +332,10 @@ class _NowPageState extends State<NowPage>
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final bounded = TabScaffold.hasShortBody(context);
+    // 放大文字后起步卡会换行，常规宽度的手机也要让滚动区止于未登录提示上沿。
+    final shortBody = TabScaffold.hasShortBody(context);
+    final bounded =
+        shortBody || MediaQuery.textScalerOf(context).scale(14) > 18;
     final content = LiveView<NowHome>(
       stream: _stream,
       onData: _onHome,
@@ -339,7 +343,15 @@ class _NowPageState extends State<NowPage>
       builder: (context, home, _) =>
           _homeBody(context, theme, home ?? _lastHome, bounded: bounded),
     );
-    final composer = _floatingComposer(context, theme, bounded: bounded);
+    final composer = _floatingComposer(
+      theme,
+      bounded: bounded,
+      maxLines: shortBody
+          ? 1
+          : bounded
+          ? 2
+          : 5,
+    );
     final header = DialogueHeader(onSearch: _openSearch);
     Widget buildPage(Widget? currentHeader) => ColoredBox(
       color: theme.colors.surface,
@@ -351,7 +363,7 @@ class _NowPageState extends State<NowPage>
           primaryScrollController: _scroll,
           header: currentHeader,
           child: PageWidth(
-            // 矮窗口按输入区实际高度分配剩余空间，滚动和点击都止于输入区上沿。
+            // 矮窗口或大字模式按输入区实际高度分配剩余空间。
             child: bounded
                 ? SafeArea(
                     bottom: false,
@@ -652,9 +664,9 @@ class _NowPageState extends State<NowPage>
   /// 悬浮在底栏上方的提问输入条：停靠在底栏上方，键盘升起时平滑贴合键盘上沿，
   /// 键盘收起时按自己的节奏落回停靠位。
   Widget _floatingComposer(
-    BuildContext context,
     ZhixinTheme theme, {
     required bool bounded,
+    required int maxLines,
   }) {
     return _KeyboardRidingComposer(
       activeTab: widget.activeTab,
@@ -662,20 +674,24 @@ class _NowPageState extends State<NowPage>
       bounded: bounded,
       onHeightChanged: _composerClearance.report,
       note: _signedIn == false
-          ? Padding(
-              padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
-              child: Text(
-                '未登录 · 登录后发送',
-                key: const ValueKey('now-signed-out-note'),
-                textAlign: TextAlign.center,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
+          ? ColoredBox(
+              // 常规字号沿用悬浮输入条，滚动到提示下方的正文不应透出来。
+              color: theme.colors.surface,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                child: Text(
+                  '未登录 · 登录后发送',
+                  key: const ValueKey('now-signed-out-note'),
+                  textAlign: TextAlign.center,
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
                 ),
               ),
             )
           : null,
       child: NowComposerBar(
-        compact: bounded,
+        maxLines: maxLines,
         controller: _input,
         focusNode: _inputFocus,
         busy: _opening,

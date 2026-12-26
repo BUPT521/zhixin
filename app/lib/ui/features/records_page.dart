@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
+import 'package:path/path.dart' as p;
 
 import '../../domain/models/user_format_exception.dart';
 import '../design/theme.dart';
@@ -34,7 +35,7 @@ import '../shared/live_view.dart';
 import 'materials_list.dart'
     show
         ImportMaterialDialog,
-        MaterialDraft,
+        ImportedMaterial,
         addMaterialPage,
         changeMaterialGoal,
         deleteLibraryMaterial;
@@ -205,7 +206,6 @@ class _RecordsPageState extends State<RecordsPage>
   /// 选文件、读取内容、确认标签期间也不能重复打开菜单，进度线只在写入时显示。
   bool _importFlowActive = false;
   bool _importingDocument = false;
-  bool _importingPaste = false;
   bool _importingPdf = false;
 
   /// 新建标签之后要选中的标签名称；下一次读到标签列表时按名称找到新标签。
@@ -1542,9 +1542,7 @@ class _RecordsPageState extends State<RecordsPage>
     return Column(
       children: [
         if (!_compactViewport) ZhixinChipBar(children: _materialFilters()),
-        BusyLine(
-          visible: _importingDocument || _importingPaste || _importingPdf,
-        ),
+        BusyLine(visible: _importingDocument || _importingPdf),
         _noticeLine(theme, _materialsNotice, _reloadMaterials),
         Expanded(
           child: LiveView<List<Material>>(
@@ -1769,7 +1767,7 @@ class _RecordsPageState extends State<RecordsPage>
                 key: const ValueKey('material-import-text'),
                 icon: FLucideIcons.fileCode,
                 title: '从文本或 Markdown 导入',
-                subtitle: '支持 .txt、.md',
+                subtitle: '支持 .txt、.md、.markdown',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.text),
               ),
@@ -1818,47 +1816,13 @@ class _RecordsPageState extends State<RecordsPage>
   Future<void> _importPaste() async {
     final goals = await _loadGoals();
     if (goals == null || !mounted) return;
-    final drafts = await showZhixinDialog<List<MaterialDraft>>(
+    final imported = await showZhixinDialog<ImportedMaterial>(
       context: context,
       builder: (_) =>
           ImportMaterialDialog(goals: goals, initialGoalId: _goalId),
     );
-    if (drafts == null || drafts.isEmpty || !mounted) return;
-    // 进度只在真正写入时出现；对话框还开着时页面停在原样，不在后面转圈。
-    setState(() => _importingPaste = true);
-    try {
-      final first = drafts.first;
-      final id = await AppScope.of(context).library.material.importMaterial(
-        title: first.title,
-        kind: first.kind,
-        sourceRef: first.sourceRef,
-        goalId: first.goalId,
-        pages: [
-          for (final draft in drafts)
-            (
-              pageNo: draft.pageNo,
-              content: draft.content,
-              label: draft.label,
-              imageHash: null,
-              semanticBlocks: null,
-            ),
-        ],
-      );
-      await _openImportedMaterial(id, kind: first.kind);
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '导入材料',
-        kind: 'materials_import',
-        next: '请检查内容后重试',
-      );
-      showToast(context, message);
-    } finally {
-      if (mounted) setState(() => _importingPaste = false);
-    }
+    if (imported == null || !mounted) return;
+    await _openImportedMaterial(imported.id, kind: imported.kind);
   }
 
   /// 从 Word 导入：先解析文档、确认片段与归属，再写入材料。
@@ -1988,7 +1952,7 @@ class _RecordsPageState extends State<RecordsPage>
       final file = await FilePicker.pickFile(
         dialogTitle: '选择文本或 Markdown 文件',
         type: FileType.custom,
-        allowedExtensions: const ['txt', 'md'],
+        allowedExtensions: textFileExtensions,
       );
       if (file == null || !mounted) return;
       final document = await TextImport.read(
@@ -2007,18 +1971,17 @@ class _RecordsPageState extends State<RecordsPage>
       if (choice == null || !mounted) return;
       // 选完文件、确认标签之后才写入，进度只覆盖写入这一段。
       setState(() => _importingDocument = true);
-      final title = file.name
-          .replaceFirst(RegExp(r'\.(txt|md)$', caseSensitive: false), '')
-          .trim();
+      final title = p.basenameWithoutExtension(document.fileName).trim();
       final id = await service.importMaterial(
         title: title.isEmpty ? '文本材料' : title,
+        kind: document.sourceKind,
         sourceRef: document.fileName,
         pages: document.pages,
         goalId: choice.goalId,
         expectedEpoch: epoch,
       );
       if (mounted) {
-        await _openImportedMaterial(id, kind: MaterialSourceKind.text);
+        await _openImportedMaterial(id, kind: document.sourceKind);
       }
     } catch (error, stack) {
       if (mounted) {

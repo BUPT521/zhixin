@@ -147,6 +147,7 @@ void main() {
     late List<String> titles;
     await tester.runAsync(() async {
       final list = await scope!.services.library.material.list();
+      expect(list.single.sourceKind, MaterialSourceKind.text);
       titles = [for (final m in list) m.title];
     });
     expect(titles, contains('泰勒公式带佩亚诺余项展开条件'));
@@ -514,6 +515,10 @@ void main() {
     await tester.ensureVisible(find.text('导入为材料'));
     await tester.tap(find.text('导入为材料'));
     await waitFor(tester, find.byType(MaterialDetailPage));
+    await waitFor(
+      tester,
+      find.byKey(const ValueKey('material-page-markdown-1')),
+    );
 
     await tester.pump(const Duration(milliseconds: 300));
     await tester.runAsync(
@@ -531,6 +536,7 @@ void main() {
       () => scope!.library.material.list(),
     );
     expect(materials!.single.title, '高数讲义');
+    expect(materials.single.sourceKind, MaterialSourceKind.markdown);
     expect(materials.single.pageCount, 2);
   });
 

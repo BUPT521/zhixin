@@ -305,6 +305,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final (size, scale) in const [
+    (Size(320, 640), 1.6),
+    (Size(360, 640), 1.6),
+    (Size(360, 640), 2.0),
+    (Size(390, 844), 2.0),
+  ]) {
+    testWidgets('首页 $size 放大 $scale 倍时内容止于未登录提示上方，末项仍可滚到并点击', (tester) async {
+      await openApp(tester, size: size);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+
+      final scroll = find.byKey(const PageStorageKey('now-scroll'));
+      final note = find.byKey(const ValueKey('now-signed-out-note'));
+      final ask = find.byKey(const ValueKey('now-start-ask'));
+      expect(
+        tester.getRect(scroll).bottom,
+        lessThanOrEqualTo(tester.getRect(note).top),
+      );
+      await tester.ensureVisible(ask);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(ask).bottom,
+        lessThanOrEqualTo(tester.getRect(note).top),
+      );
+      await tester.tap(ask);
+      await tester.pump();
+      final field = tester.widget<EditableText>(editableFields());
+      expect(field.focusNode.hasFocus, isTrue);
+      expect(field.maxLines, greaterThan(1));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('未登录提示显隐不卸载首页输入条，焦点与输入状态保持原实例', (tester) async {
     await openApp(tester, size: const Size(424, 924));
     addTearDown(tester.view.resetViewInsets);
@@ -319,6 +353,7 @@ void main() {
     await tester.pump();
     final beforeState = tester.state<EditableTextState>(editableFinder);
     expect(beforeState.widget.focusNode.hasFocus, isTrue);
+    expect(beforeState.widget.maxLines, 5);
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pump();

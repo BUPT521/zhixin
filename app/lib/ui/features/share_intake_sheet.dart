@@ -103,7 +103,10 @@ Future<bool> handleIncomingShare(
     }
     await cleanupSharePayloadFiles(payload);
     if (context.mounted) {
-      showToast(context, '暂不支持此格式，支持 .pdf、.docx、.pptx、.txt、.md 和常见图片');
+      showToast(
+        context,
+        '暂不支持此格式，支持 .pdf、.docx、.pptx、.txt、.md、.markdown 和常见图片',
+      );
     }
     return false;
   }
@@ -535,17 +538,11 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
     try {
       final materialService = AppScope.of(context).library.material;
       final textDoc = widget.textDocument;
-      final isMarkdown =
-          textDoc != null &&
-          (textDoc.fileName.toLowerCase().endsWith('.md') ||
-              textDoc.fileName.toLowerCase().endsWith('.markdown'));
       final id = textDoc != null
           ? await materialService.importMaterial(
               title: title,
               pages: textDoc.pages,
-              kind: isMarkdown
-                  ? MaterialSourceKind.markdown
-                  : MaterialSourceKind.text,
+              kind: textDoc.sourceKind,
               sourceRef: textDoc.fileName,
               goalId: _goal.goalId,
               expectedEpoch: widget.expectedEpoch,
@@ -606,10 +603,7 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
       ellipsis: '\n…',
     );
     final previewTruncated = previewText != fullText;
-    final isMarkdown =
-        textDoc != null &&
-        (textDoc.fileName.toLowerCase().endsWith('.md') ||
-            textDoc.fileName.toLowerCase().endsWith('.markdown'));
+    final isMarkdown = textDoc?.sourceKind == MaterialSourceKind.markdown;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

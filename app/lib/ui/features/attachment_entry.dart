@@ -12,7 +12,6 @@ import '../../application/pdf_import.dart';
 import '../../application/pptx_import.dart';
 import '../../application/text_import.dart';
 import '../../application/user_failure.dart';
-import '../../domain/models/material.dart';
 import '../../domain/rules/text.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/workspace_widgets.dart';
@@ -37,7 +36,7 @@ final class DocumentAttachment extends AttachmentChoice {
 }
 
 /// 抽屉里能选的文件扩展名。
-const documentExtensions = ['pdf', 'pptx', 'docx', 'txt', 'md'];
+const documentExtensions = ['pdf', 'pptx', 'docx', ...textFileExtensions];
 
 /// “添加内容”抽屉：图片与文件放在同一张卡片里，取消时返回 null。
 ///
@@ -73,7 +72,7 @@ Future<AttachmentChoice?> chooseAttachment(BuildContext context) {
               key: const ValueKey('attachment-file'),
               icon: FLucideIcons.fileText,
               title: '从文件选择',
-              subtitle: 'PDF、PPT、Word 与纯文本',
+              subtitle: 'PDF、PPT、Word、Markdown 与纯文本',
               onPress: () =>
                   Navigator.of(sheetContext).pop(const DocumentAttachment()),
             ),
@@ -183,9 +182,10 @@ Future<String> _importText({
   }
   return material.importMaterial(
     title: title,
-    kind: MaterialSourceKind.text,
+    kind: document.sourceKind,
     sourceRef: document.fileName,
     pages: document.pages,
+    expectedEpoch: epoch,
   );
 }
 

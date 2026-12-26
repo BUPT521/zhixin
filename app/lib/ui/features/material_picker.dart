@@ -44,10 +44,11 @@ enum NoteSaveTarget { create, append }
 /// 问一句这次转存是新建笔记还是追加到已有笔记。
 ///
 /// 面板只回答去向；选完“追加”之后再由 [showNotePicker] 选哪一份。没有笔记
-/// 时“追加”一行写清原因且不可点，用户仍可从“新建笔记”开始。
+/// 时“追加”一行写清原因且不可点。预读失败时在同一行提示，点按后由选择器重读。
 Future<NoteSaveTarget?> showNoteSaveTarget(
   BuildContext context, {
   bool hasNotes = true,
+  String? appendFailure,
 }) => showZhixinSheet<NoteSaveTarget>(
   context: context,
   title: '转存为笔记',
@@ -65,7 +66,7 @@ Future<NoteSaveTarget?> showNoteSaveTarget(
             key: const ValueKey('note-target-append'),
             icon: FLucideIcons.notebookPen,
             title: '追加到已有笔记',
-            subtitle: hasNotes ? null : '还没有笔记，请先新建',
+            subtitle: appendFailure ?? (hasNotes ? null : '还没有笔记，请先新建'),
             onPress: hasNotes
                 ? () => Navigator.of(context).pop(NoteSaveTarget.append)
                 : null,
@@ -97,16 +98,13 @@ Future<Material?> showNotePicker(
           });
   } catch (error, stack) {
     if (!context.mounted) return null;
-    showToast(
+    showFailureToast(
       context,
-      describeFailure(
-        context,
-        error,
-        stack,
-        action: '读取笔记列表',
-        kind: 'note_picker_read',
-        next: retryReopen,
-      ),
+      error,
+      stack,
+      action: '读取笔记列表',
+      kind: 'note_picker_read',
+      next: retryReopen,
     );
     return null;
   }
@@ -153,16 +151,13 @@ Future<MaterialSelection?> showMaterialPicker(
     materials = await scope.library.material.list();
   } catch (error, stack) {
     if (!context.mounted) return null;
-    showToast(
+    showFailureToast(
       context,
-      describeFailure(
-        context,
-        error,
-        stack,
-        action: '读取材料列表',
-        kind: 'material_picker_read',
-        next: retryReopen,
-      ),
+      error,
+      stack,
+      action: '读取材料列表',
+      kind: 'material_picker_read',
+      next: retryReopen,
     );
     return null;
   }
@@ -239,16 +234,13 @@ Future<List<MaterialPage>?> _readPages(
     return await AppScope.of(context).library.material.pages(material.id);
   } catch (error, stack) {
     if (!context.mounted) return null;
-    showToast(
+    showFailureToast(
       context,
-      describeFailure(
-        context,
-        error,
-        stack,
-        action: '读取这份材料的页码',
-        kind: 'material_picker_pages',
-        next: retryReopen,
-      ),
+      error,
+      stack,
+      action: '读取这份材料的页码',
+      kind: 'material_picker_pages',
+      next: retryReopen,
     );
     return null;
   }

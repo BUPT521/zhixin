@@ -1,4 +1,4 @@
-/// 纯文本文件（.txt 与 .md）读成可以按片段引用的材料正文。
+/// 纯文本与 Markdown 文件读成可以按片段引用的材料正文。
 ///
 /// 与 Word 导入同一套口径：一个片段不超过 [textSectionLimit] 个码位，Markdown
 /// 按标题分片段并把标题记成片段标签，纯文本只按空行分段再装箱。文件在后台隔离区
@@ -27,24 +27,31 @@ final RegExp _headingPattern = RegExp(r'^#{1,6}\s+(.+)$');
 final RegExp _paragraphBreak = RegExp(r'\n\s*\n');
 final RegExp _unsafeName = RegExp(r'[/\\\x00-\x1f]');
 
-/// 这份文件名是不是纯文本；不区分大小写。
-bool isTextFile(String? name) {
+const _markdownExtensions = ['md', 'markdown'];
+const textFileExtensions = ['txt', ..._markdownExtensions];
+
+MaterialSourceKind? _textKind(String? name) {
   final lower = name?.trim().toLowerCase() ?? '';
-  return lower.endsWith('.txt') ||
-      lower.endsWith('.md') ||
-      lower.endsWith('.markdown');
+  if (lower.endsWith('.txt')) return MaterialSourceKind.text;
+  if (_markdownExtensions.any((ext) => lower.endsWith('.$ext'))) {
+    return MaterialSourceKind.markdown;
+  }
+  return null;
 }
 
-bool _isMarkdown(String name) {
-  final lower = name.trim().toLowerCase();
-  return lower.endsWith('.md') || lower.endsWith('.markdown');
-}
+bool isTextFile(String? name) => _textKind(name) != null;
 
 /// 读好的文本文件：文件名、规范化后的纯文本正文与按页排好的片段。
 class TextImport {
-  const TextImport._(this.fileName, this.plainText, this.pages);
+  const TextImport._(
+    this.fileName,
+    this.sourceKind,
+    this.plainText,
+    this.pages,
+  );
 
   final String fileName;
+  final MaterialSourceKind sourceKind;
   final String plainText;
   final List<MaterialPageDraft> pages;
 
@@ -55,8 +62,9 @@ class TextImport {
     Stream<Uint8List> source,
   ) async {
     final name = fileName.trim();
-    if (!isTextFile(name) || _unsafeName.hasMatch(name)) {
-      throw const UserFormatException('请选择扩展名为 .txt 或 .md 的文本文件');
+    final kind = _textKind(name);
+    if (kind == null || _unsafeName.hasMatch(name)) {
+      throw const UserFormatException('请选择扩展名为 .txt、.md 或 .markdown 的文本文件');
     }
     final buffer = BytesBuilder(copy: false);
     await for (final chunk in source) {
@@ -66,11 +74,15 @@ class TextImport {
       buffer.add(chunk);
     }
     final bytes = buffer.takeBytes();
-    return Isolate.run(() => _parseText(name, bytes));
+    return Isolate.run(() => _parseText(name, kind, bytes));
   }
 }
 
-TextImport _parseText(String fileName, Uint8List bytes) {
+TextImport _parseText(
+  String fileName,
+  MaterialSourceKind kind,
+  Uint8List bytes,
+) {
   if (bytes.isEmpty) {
     throw const UserFormatException('这个文件是空的');
   }
@@ -93,14 +105,14 @@ TextImport _parseText(String fileName, Uint8List bytes) {
   if (text.isEmpty) {
     throw const UserFormatException('这个文件里没有可读取的文字');
   }
-  final sections = _isMarkdown(fileName)
+  final sections = kind == MaterialSourceKind.markdown
       ? _markdownSections(text)
       : _plainSections(text);
   if (sections.isEmpty) {
     throw const UserFormatException('这个文件里没有可读取的文字');
   }
   var pageNo = 0;
-  return TextImport._(fileName, text, [
+  return TextImport._(fileName, kind, text, [
     for (final section in sections)
       (
         pageNo: ++pageNo,

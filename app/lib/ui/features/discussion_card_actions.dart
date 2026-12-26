@@ -177,9 +177,7 @@ class DiscussionCardActions {
         );
         return;
       }
-      final hasNotes = await _hasNotes(scope);
-      if (!context.mounted) return;
-      final target = await showNoteSaveTarget(context, hasNotes: hasNotes);
+      final target = await _chooseNoteTarget(context);
       if (target == null || !context.mounted) return;
       String? noteId;
       if (target == NoteSaveTarget.append) {
@@ -229,15 +227,30 @@ class DiscussionCardActions {
     }
   }
 
-  /// 已有笔记可追加时，转存面板上的“追加”才可点。
-  Future<bool> _hasNotes(AppScopeState scope) async {
+  /// 只有确认没有笔记时才禁用追加。列表读取失败时仍可新建，也可以点追加重读。
+  Future<NoteSaveTarget?> _chooseNoteTarget(BuildContext context) async {
+    final bool hasNotes;
     try {
-      final all = await scope.library.material.list();
-      return all.any((item) => item.sourceKind == MaterialSourceKind.manual);
-    } catch (_) {
-      // 读不到列表时仍可新建；追加在选择器里给出同一句读取失败说明。
-      return false;
+      final all = await AppScope.of(context).library.material.list();
+      hasNotes = all.any(
+        (item) => item.sourceKind == MaterialSourceKind.manual,
+      );
+    } catch (error, stack) {
+      if (!context.mounted) return null;
+      return showNoteSaveTarget(
+        context,
+        appendFailure: describeFailure(
+          context,
+          error,
+          stack,
+          action: '读取笔记列表',
+          kind: 'note_picker_read',
+          next: '点此重试',
+        ),
+      );
     }
+    if (!context.mounted) return null;
+    return showNoteSaveTarget(context, hasNotes: hasNotes);
   }
 
   /// 把一条题目提案收入题库：提案编号、材料、页码与题图都按记录里的字段写入。

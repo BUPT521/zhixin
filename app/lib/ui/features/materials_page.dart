@@ -352,7 +352,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     if (material?.sourceKind == MaterialSourceKind.manual) _loadOrigins();
   }
 
-  /// 首次打开按显式定位、上次读到的页、第一页的顺序选页；之后保持当前页。
+  /// 首次打开优先显式定位与阅读进度。手动材料可能从中间一页开始，默认打开有内容的首页。
   void _ensurePage(List<MaterialPage> pages, Material? material) {
     if (pages.isEmpty) {
       if (_pageNo != null) setState(() => _pageNo = null);
@@ -364,7 +364,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     if (current != null && current >= 1 && current <= total) {
       next = current;
     } else {
-      final wanted = widget.pageFrom ?? material?.lastReadPage ?? 1;
+      final first = material?.sourceKind == MaterialSourceKind.pdf
+          ? 1
+          : pages.first.pageNo;
+      final saved = material?.lastReadPage ?? 1;
+      final wanted = widget.pageFrom ?? (saved < first ? first : saved);
       next = wanted.clamp(1, total);
     }
     final changed = next != _pageNo;
@@ -1062,9 +1066,21 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         !hasLocalPdf &&
         (material.sourceFileHash?.trim().isNotEmpty ?? false);
     final assessment = isPdf ? assessPdfPageText(content) : null;
-    final citationRange = _citationRange(content, widget.citationQuote);
+    // 同一句话可能出现在多页。只在被引页标注，并按当前正文重查已核对的引文。
+    final onCitationPage = pageNo == widget.pageFrom;
+    final citationQuote = onCitationPage ? widget.citationQuote : null;
+    final citationRange = _citationRange(content, citationQuote);
+    final citationVerified = switch (onCitationPage
+        ? widget.citationVerified
+        : null) {
+      true => citationRange != null,
+      final other => other,
+    };
     final needsCitationNotice =
-        widget.citationVerified == false && citationRange == null;
+        citationVerified == false && citationRange == null;
+    final stepTitle = onCitationPage || widget.citationQuote == null
+        ? widget.stepTitle
+        : null;
     final needsSpans = citationRange != null || _find.hasQuery;
     final hasPageFindMatch =
         _find.hasQuery && _find.matches.any((m) => m.pageNo == pageNo);
@@ -1077,7 +1093,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
             currentMatchOffset: currentMatchOnPage
                 ? _find.current?.start
                 : null,
-            citationQuote: widget.citationQuote,
+            citationQuote: citationQuote,
           )
         : null;
     final useHighlightedMarkdown =
@@ -1095,7 +1111,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         ? PdfReadMode.text
         : _pdfModeOverride ??
               ((citationRange != null ||
-                      widget.citationVerified != null ||
+                      citationVerified != null ||
                       _find.hasQuery)
                   ? PdfReadMode.text
                   : ((assessment?.isEmpty ?? true)
@@ -1109,7 +1125,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final statusTag = assessment == null ? null : pdfPageStatusTag(assessment);
     final inlinePdfMode =
         hasLocalPdf &&
-        widget.citationVerified == null &&
+        citationVerified == null &&
         statusTag == null &&
         MediaQuery.textScalerOf(context).scale(14) <= 18;
     final pageLabel = page?.label.trim() ?? '';
@@ -1133,11 +1149,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         MaterialPageHeading(
           pageNo: pageNo,
           totalPages: total,
-          citationVerified: widget.citationVerified,
+          citationVerified: citationVerified,
           trailing: inlinePdfMode ? pdfModeBar : statusTag,
           // 笔记也是材料的一种来源：页首写明类型，正文仍按页码定位与引用。
           caption:
-              widget.stepTitle ??
+              stepTitle ??
               (material.sourceKind == MaterialSourceKind.manual ? '笔记' : null),
           unit: unit,
         ),
@@ -1267,7 +1283,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 child: forui.FButton(
                   variant: forui.FButtonVariant.secondary,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () => addMaterialPage(context, material),
+                  onPress: () =>
+                      addMaterialPage(context, material, initialPageNo: pageNo),
                   prefix: const Icon(FLucideIcons.filePlus),
                   child: const Text('添加一页'),
                 ),

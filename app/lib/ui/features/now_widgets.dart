@@ -675,7 +675,7 @@ class _NowSkeletonState extends State<NowSkeleton> {
 /// 键盘上的发送键提交。占位文字与首屏引导呼应。
 class NowComposerBar extends StatelessWidget {
   const NowComposerBar({
-    this.compact = false,
+    this.maxLines = 5,
     super.key,
     required this.controller,
     required this.focusNode,
@@ -685,7 +685,7 @@ class NowComposerBar extends StatelessWidget {
     this.busy = false,
   });
 
-  final bool compact;
+  final int maxLines;
   final TextEditingController controller;
   final FocusNode focusNode;
   final VoidCallback onSend;
@@ -700,7 +700,7 @@ class NowComposerBar extends StatelessWidget {
         controller: controller,
         focusNode: focusNode,
         enabled: !busy,
-        maxLines: compact ? 1 : 5,
+        maxLines: maxLines,
         textInputAction: TextInputAction.send,
         onSubmit: busy ? null : (_) => onSend(),
         hint: '问点什么，或拍一道题',
