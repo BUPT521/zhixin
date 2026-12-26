@@ -3,11 +3,14 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
+import 'package:zhixin/application/discussion_service.dart';
 import 'package:zhixin/application/memory_service.dart';
 import 'package:zhixin/application/paged_result.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/models/memory.dart';
+import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/ui/features/memory_page.dart';
 import 'package:zhixin/ui/features/memory_search_panel.dart';
 import 'package:zhixin/ui/shared/search_result_widgets.dart';
@@ -267,6 +270,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final preview in [false, true]) {
+    testWidgets('${preview ? "全部预览" : "记忆查找"}区分来源读失败和已删除，重试只补读失败项', (
+      tester,
+    ) async {
+      await openMemoryPage(tester);
+      for (final id in ['unread', 'missing', 'ready']) {
+        await seedMemory(
+          tester,
+          id: 'memory-$id',
+          content: '记忆正文$id',
+          link: 'zhixin://conversation/$id',
+        );
+      }
+      final sources = _FlakySources();
+      replaceMemoryService(scope!.memory.edit, discussion: sources);
+      await openSearch(tester);
+      if (preview) {
+        await tester.enterText(searchField(), '记忆正文');
+        await tester.tap(find.byKey(const ValueKey('search-range-all')));
+        await settle(tester);
+      }
+      expect(find.text('来源已删除'), findsOneWidget);
+      expect(find.text('来源暂时无法读取'), findsOneWidget);
+      expect(find.textContaining('读取记忆来源没有完成'), findsOneWidget);
+      expect(find.textContaining('内部异常详情'), findsNothing);
+      expect(find.text('来自 11月10日 已知讨论'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('memory-search-row-memory-unread')),
+        findsOneWidget,
+      );
+
+      sources.reads.clear();
+      sources.fail = false;
+      await tester.tap(find.widgetWithText(forui.FButton, '重试'));
+      await settle(tester);
+
+      expect(sources.reads, ['unread']);
+      expect(find.text('来源暂时无法读取'), findsNothing);
+      expect(find.textContaining('读取记忆来源没有完成'), findsNothing);
+      expect(find.text('来源已删除'), findsOneWidget);
+      expect(find.text('来自 11月10日 已知讨论'), findsOneWidget);
+      expect(find.text('来自 11月10日 重读的讨论'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('查找读不出来时说明原因，重试之后重新列出结果', (tester) async {
     await openApp(tester, size: const Size(390, 1600));
     await seedMemory(tester, id: 'memory-1', content: '已经保存的记忆');
@@ -367,12 +416,21 @@ String searchFieldText(WidgetTester tester) => tester
     .controller
     .text;
 
-/// 只替换记忆服务，其余服务保持原样。
-void replaceMemoryService(MemoryService memory) {
+/// 只替换记忆或来源读取服务，其余服务保持原样。
+void replaceMemoryService(
+  MemoryService memory, {
+  DiscussionService? discussion,
+}) {
   final current = scope!.services;
   scope!.testing.replaceServices(
     AppServices(
-      chat: current.chat,
+      chat: discussion == null
+          ? current.chat
+          : ChatServices(
+              discussion: discussion,
+              learning: current.chat.learning,
+              context: current.chat.context,
+            ),
       study: current.study,
       library: current.library,
       memory: MemoryServices(edit: memory),
@@ -381,6 +439,22 @@ void replaceMemoryService(MemoryService memory) {
       account: current.account,
     ),
   );
+}
+
+class _FlakySources extends Fake implements DiscussionService {
+  bool fail = true;
+  final reads = <String>[];
+
+  @override
+  Future<ConversationRecord?> conversationOfLink(ZhixinLink link) async {
+    reads.add(link.id);
+    if (link.id == 'missing') return null;
+    if (link.id == 'unread' && fail) throw StateError('内部异常详情');
+    return ConversationRecord(
+      id: link.id,
+      title: link.id == 'ready' ? '已知讨论' : '重读的讨论',
+    );
+  }
 }
 
 /// 记忆查找替身：首查可以按用例设置成报错，其余访问照常转发。

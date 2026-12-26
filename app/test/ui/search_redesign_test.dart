@@ -499,6 +499,7 @@ void main() {
 
     await tapRange(tester, SearchRange.all);
     await pumpUntil(tester, find.text('记忆 · 1'));
+    expect(find.text('记忆：仅置顶常驻'), findsOneWidget);
     expect(find.text('泰勒展开先看一个反例'), findsOneWidget);
     expect(find.text('另一条泰勒相关记忆'), findsNothing);
 
@@ -507,6 +508,34 @@ void main() {
     await pumpUntil(tester, find.text('泰勒展开先看一个反例'));
     expect(find.text('泰勒展开先看一个反例'), findsOneWidget);
     expect(find.text('另一条泰勒相关记忆'), findsNothing);
+
+    // 两个条件同时生效时没有命中。去掉删除状态后，仍然只查置顶记忆。
+    await tester.tap(find.byKey(const ValueKey('memory-search-filter-entry')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('memory-filter-status-deleted')),
+    );
+    await settle(tester);
+    await tapRange(tester, SearchRange.all);
+    await pumpUntil(tester, find.text('没有找到‘泰勒’'));
+    expect(find.text('记忆：仅置顶常驻'), findsOneWidget);
+    expect(find.text('记忆：仅已删除'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('all-search-clear-deleted')));
+    await pumpUntil(tester, find.text('记忆 · 1'));
+    expect(find.text('记忆：仅置顶常驻'), findsOneWidget);
+    expect(find.text('记忆：仅已删除'), findsNothing);
+    expect(find.text('泰勒展开先看一个反例'), findsOneWidget);
+
+    // 空态按钮保留关键词并重查，默认布局不再留筛选行。
+    await searchAll(tester, '另一条');
+    await pumpUntil(tester, find.text('没有找到‘另一条’'));
+    await tester.tap(find.text('清除筛选'));
+    await pumpUntil(tester, find.text('另一条泰勒相关记忆'));
+    expect(find.text('记忆：仅置顶常驻'), findsNothing);
+    expect(
+      tester.widget<EditableText>(fieldIn(SearchRange.all)).controller.text,
+      '另一条',
+    );
     await drainSearch(tester);
     expect(tester.takeException(), isNull);
   });

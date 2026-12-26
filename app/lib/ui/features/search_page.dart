@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../domain/models/evidence.dart';
 import '../design/theme.dart';
+import '../design/zhixin_chip.dart';
 import '../shared/format.dart';
 import '../shared/search_page_frame.dart';
 import '../shared/search_result_widgets.dart';
@@ -42,6 +43,7 @@ class _SearchPageState extends State<SearchPage> {
   final _recordScope = ValueNotifier<EvidenceScope>(
     const EvidenceScope.userAll(),
   );
+  String _recordScopeLabel = '';
   final _memoryFilter = ValueNotifier<MemoryFilterChoice>((
     onlyPinned: false,
     onlyDeleted: false,
@@ -141,6 +143,54 @@ class _SearchPageState extends State<SearchPage> {
     _resetPreviewStatus();
   }
 
+  bool get _noResults => _previewStatus.values.every(
+    (status) => status.settled && !status.failed && status.count == 0,
+  );
+
+  void _clearFilter(VoidCallback clear) {
+    // 总空态已卸载四个面板，先复位才能重新挂载。还有结果时由各面板监听条件变化。
+    if (_noResults) _resetPreviewStatus();
+    clear();
+    _submit(_input.controller.text);
+  }
+
+  void _clearAllFilters() => _clearFilter(() {
+    _recordScope.value = const EvidenceScope.userAll();
+    _memoryFilter.value = (onlyPinned: false, onlyDeleted: false);
+  });
+
+  List<Widget> _activeFilters() {
+    final memory = _memoryFilter.value;
+    Widget chip(String name, String label, VoidCallback clear) => ZhixinChip(
+      key: ValueKey('all-search-clear-$name'),
+      label: label,
+      icon: FLucideIcons.x,
+      selected: true,
+      semanticsLabel: '清除筛选，$label',
+      onPressed: () => _clearFilter(clear),
+    );
+    return [
+      if (_recordScope.value.kind != EvidenceScopeKind.all)
+        chip('records', _recordScopeLabel, () {
+          _recordScope.value = const EvidenceScope.userAll();
+        }),
+      if (memory.onlyPinned)
+        chip('pinned', '记忆：仅置顶常驻', () {
+          _memoryFilter.value = (
+            onlyPinned: false,
+            onlyDeleted: memory.onlyDeleted,
+          );
+        }),
+      if (memory.onlyDeleted)
+        chip('deleted', '记忆：仅已删除', () {
+          _memoryFilter.value = (
+            onlyPinned: memory.onlyPinned,
+            onlyDeleted: false,
+          );
+        }),
+    ];
+  }
+
   Widget _results(SearchRange range) {
     final grouped = _range == SearchRange.all;
     final input = grouped ? null : _input;
@@ -164,6 +214,7 @@ class _SearchPageState extends State<SearchPage> {
         input: input,
         preview: preview,
         scope: _recordScope,
+        onScopeLabelChanged: (label) => _recordScopeLabel = label,
         onOpenLearning: widget.onOpenLearning,
         onOpenDiscussion: widget.onOpenDiscussion,
         onOpenFreshAttempt: widget.onOpenFreshAttempt,
@@ -182,12 +233,10 @@ class _SearchPageState extends State<SearchPage> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     if (_range != SearchRange.all) return _results(_range);
-    final statuses = _previewStatus.values;
-    final allSettled = statuses.every((status) => status.settled);
-    final anyFailed = statuses.any((status) => status.failed);
-    final anyResult = statuses.any((status) => status.count > 0);
+    final filters = _activeFilters();
     return SearchPageFrame(
       range: _range,
+      filters: filters,
       searchFieldKey: const ValueKey('all-search-field'),
       input: _input,
       hint: '搜索题目、材料、讨论和记忆',
@@ -214,16 +263,18 @@ class _SearchPageState extends State<SearchPage> {
                 title: '输入要查找的文字',
                 description: '输入题号、公式或关键词，查找题目、材料、讨论和记忆。',
               )
-            : !anyResult && allSettled && !anyFailed
+            : _noResults
             ? SearchEmptyState(
                 message: '没有找到‘$_query’',
-                description: '可换用更短的关键词。',
+                description: filters.isEmpty
+                    ? '可换用更短的关键词。'
+                    : '可清除筛选，或换用更短的关键词。',
                 action: forui.FButton(
                   variant: forui.FButtonVariant.secondary,
                   size: forui.FButtonSizeVariant.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: _clearQuery,
-                  child: const Text('清除查询'),
+                  onPress: filters.isEmpty ? _clearQuery : _clearAllFilters,
+                  child: Text(filters.isEmpty ? '清除查询' : '清除筛选'),
                 ),
               )
             : Column(

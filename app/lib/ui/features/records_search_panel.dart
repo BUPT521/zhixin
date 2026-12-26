@@ -65,6 +65,7 @@ class RecordsSearchPanel extends StatefulWidget {
     this.onOpenFreshAttempt,
     this.search,
     this.scope,
+    this.onScopeLabelChanged,
   });
 
   /// 当前范围：题目、材料或讨论；“全部”里每组各用一个面板做预览。
@@ -84,6 +85,9 @@ class RecordsSearchPanel extends StatefulWidget {
   /// 上提到 [SearchPage] 之后，切到“全部”或别的范围再回来，筛选条件仍在，
   /// 并作用于“全部”里的题目、材料与讨论三组。
   final ValueNotifier<EvidenceScope>? scope;
+
+  /// 把已选标签或材料的名称交给“全部”页，避免为显示筛选条件再读一遍列表。
+  final ValueChanged<String>? onScopeLabelChanged;
 
   final SearchInput? input;
   final SearchPreview? preview;
@@ -671,6 +675,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   void _selectScope(EvidenceScope scope) {
     if (_sameScope(scope, _scope)) return;
     _scopeFilter.value = scope;
+    widget.onScopeLabelChanged?.call(_scopeLabel);
   }
 
   /// 两个查找范围是否指向同一组记录；[EvidenceScope] 没有值相等的定义。

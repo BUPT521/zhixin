@@ -23,7 +23,7 @@ class PagedList<T> {
   /// 已经有 [loaded] 条、最后一页读到 [lastPageLength] 条时后面还有没有。
   ///
   /// 记录按“最后一页读满”判断，已完成事项按“已读条数小于总数”判断，两种口径
-  /// 都由调用方给出；不给时按最后一页读满一页判断。
+  /// 都由调用方给出；不给时按本次请求是否读满判断，重读时一次可能请求多页。
   final bool Function(int loaded, int lastPageLength)? more;
 
   /// 状态变化时通知页面重画；页面在这里做一次 `setState`。
@@ -137,7 +137,7 @@ class PagedList<T> {
       _older = page;
       _loadingMore = false;
       _loadMoreFailed = false;
-      _more = _moreAfter(loadedCount, page.length);
+      _more = _moreAfter(loadedCount, page.length, limit: count);
       _notify();
     } catch (_) {
       // 保留已经显示的内容；下一次写入或用户点重试时再试。
@@ -183,8 +183,9 @@ class PagedList<T> {
     }
   }
 
-  bool _moreAfter(int loaded, int lastPageLength) =>
-      more?.call(loaded, lastPageLength) ?? lastPageLength == pageSize;
+  bool _moreAfter(int loaded, int lastPageLength, {int? limit}) =>
+      more?.call(loaded, lastPageLength) ??
+      lastPageLength == (limit ?? pageSize);
 
   List<T> _append(List<T> older, List<T> page) {
     final keyOf = key;

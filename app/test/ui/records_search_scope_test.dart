@@ -393,6 +393,7 @@ void main() {
     await tapRange(SearchRange.all);
     await pumpUntil(tester, find.text('题目 · 1'));
     await pumpUntil(tester, find.text('材料 · 1'));
+    expect(find.text('标签：甲目标'), findsOneWidget);
     expect(find.text('甲目标的题'), findsOneWidget);
     expect(find.text('乙目标的题'), findsNothing);
     expect(find.textContaining('题在甲材料里'), findsOneWidget);
@@ -422,6 +423,29 @@ void main() {
     await pumpUntil(tester, find.text('甲目标的题'));
     await pumpUntil(tester, find.text('乙目标的题'));
     expect(find.byKey(const ValueKey('search-filter-clear')), findsNothing);
+
+    // 在“全部”中只移除标签，记录三组同步重查，记忆条件与关键词保留。
+    await chooseScope(ValueKey('records-search-filter-goal-${goals.goalA}'));
+    await tapRange(SearchRange.memory);
+    await pumpUntil(
+      tester,
+      find.byKey(const ValueKey('memory-search-filter-entry')),
+    );
+    await tester.tap(find.byKey(const ValueKey('memory-search-filter-entry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('memory-filter-pinned-only')));
+    await settle(tester);
+    await tapRange(SearchRange.all);
+    await pumpUntil(tester, find.text('题目 · 1'));
+    await tester.tap(find.byKey(const ValueKey('all-search-clear-records')));
+    await pumpUntil(tester, find.text('题目 · 2'));
+    await pumpUntil(tester, find.text('材料 · 2'));
+    expect(find.text('标签：甲目标'), findsNothing);
+    expect(find.text('记忆：仅置顶常驻'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(fieldIn(SearchRange.all)).controller.text,
+      '题',
+    );
     // 等“全部”里其余分组的后台检索收尾，清掉超时定时器。
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(seconds: 5));

@@ -72,6 +72,39 @@ void main() {
     expect(list.items.map((row) => row.id), ['a2', 'b2', 'c2', 'd2']);
   });
 
+  test('120 条记录读到 90 条后刷新，重读两页仍能继续读完最后一页', () async {
+    final rows = List<int>.generate(120, (i) => i);
+    final list = PagedList<int>(key: (id) => id);
+    Future<List<int>> fetch(int limit, int? anchor) async =>
+        rows.skip((anchor ?? -1) + 1).take(limit).toList();
+
+    list.setFirst(rows.take(30).toList());
+    await list.loadMore(fetch);
+    await list.loadMore(fetch);
+    expect(list.loadedCount, 90);
+
+    expect(list.setFirst(rows.take(30).toList()), isTrue);
+    await list.reloadOlder(fetch);
+    expect(list.items, rows.take(90));
+    expect(list.hasMore, isTrue);
+    await list.loadMore(fetch);
+    expect(list.items, rows);
+    await list.loadMore(fetch);
+    expect(list.hasMore, isFalse);
+  });
+
+  test('重读两页只剩一整页时不再续读', () async {
+    final list = PagedList<int>(pageSize: 2);
+    list.setFirst([0, 1]);
+    await list.loadMore((_, _) async => [2, 3]);
+    await list.loadMore((_, _) async => [4, 5]);
+
+    list.setFirst([0, 1]);
+    await list.reloadOlder((_, _) async => [2, 3]);
+    expect(list.items, [0, 1, 2, 3]);
+    expect(list.hasMore, isFalse);
+  });
+
   test('续读失败保留已经显示的内容并记下原因', () async {
     final list = PagedList<_Row>(pageSize: 1);
     list.setFirst(const [_Row('a')]);

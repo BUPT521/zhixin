@@ -12,6 +12,7 @@ import '../../application/paged_result.dart';
 import '../../domain/models/memory.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../shared/copy.dart';
+import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
 import 'memory_actions.dart';
 import 'memory_filter_sheet.dart';
@@ -53,8 +54,9 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   bool get _onlyPinned => _filter.value.onlyPinned;
   bool get _onlyDeleted => _filter.value.onlyDeleted;
 
-  /// 讨论来源的记忆要写出来源讨论的标题；来源编号是消息标识，按它缓存读到的名字。
-  final Map<String, String> _sourceTitles = {};
+  /// 只有查找成功且没有对应讨论才是来源已删除。失败的来源下次仍可补读。
+  final Map<String, ({String? title, String? failure})> _sources = {};
+  bool _retryingSources = false;
 
   String? _notice;
   bool _started = false;
@@ -106,24 +108,56 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     unawaited(_search());
   }
 
-  Future<void> _loadSourceTitles(List<Memory> memories) async {
+  String? _sourceFailure(Memory memory) {
+    final link = memory.link;
+    if (link == null || link.kind != ZhixinLinkKind.conversation) return null;
+    return _sources[link.id]?.failure;
+  }
+
+  Future<void> _retrySources() async {
+    if (_retryingSources) return;
+    setState(() => _retryingSources = true);
+    try {
+      await _loadSourceTitles(
+        _matches.items.where((memory) => _sourceFailure(memory) != null),
+      );
+    } finally {
+      if (mounted) setState(() => _retryingSources = false);
+    }
+  }
+
+  Future<void> _loadSourceTitles(Iterable<Memory> memories) async {
     final links = <String, ZhixinLink>{};
     for (final memory in memories) {
       final link = memory.link;
       if (link != null &&
           link.kind == ZhixinLinkKind.conversation &&
-          !_sourceTitles.containsKey(link.id)) {
+          _sources[link.id]?.title == null) {
         links[link.id] = link;
       }
     }
-    if (links.isEmpty) return;
+    if (links.isEmpty || !mounted) return;
     final discussion = AppScope.of(context).chat.discussion;
     for (final entry in links.entries) {
       try {
         final record = await discussion.conversationOfLink(entry.value);
-        _sourceTitles[entry.key] = record?.displayTitle ?? '';
-      } catch (_) {
-        _sourceTitles[entry.key] = '';
+        if (!mounted) return;
+        _sources[entry.key] = (title: record?.displayTitle, failure: null);
+      } catch (error, stack) {
+        if (!mounted) return;
+        if (_sources[entry.key]?.title != null) continue;
+        _sources[entry.key] = (
+          title: null,
+          failure: describeFailure(
+            context,
+            error,
+            stack,
+            action: '读取记忆来源',
+            kind: 'memory_source_read',
+            kept: '记忆正文仍可查看',
+            next: retryInline,
+          ),
+        );
       }
     }
   }
@@ -209,7 +243,12 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     final theme = context.zhixin;
     final query = _queryCondition;
     final page = _matches.page;
-    return SearchPanelShell<Memory>(
+    final sourceNotice = _matches.items
+        .map(_sourceFailure)
+        .nonNulls
+        .firstOrNull;
+    final retrySources = _retryingSources ? null : _retrySources;
+    final panel = SearchPanelShell<Memory>(
       range: SearchRange.memory,
       searchFieldKey: const ValueKey('memory-search-field'),
       filterButtonKey: const ValueKey('memory-search-filter-entry'),
@@ -219,8 +258,8 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       scroll: _scroll,
       state: _matches,
       preview: widget.preview,
-      notice: _notice,
-      onRetry: _search,
+      notice: _notice ?? sourceNotice,
+      onRetry: _notice != null || sourceNotice == null ? _search : retrySources,
       onChanged: _onTextChanged,
       onSubmitted: (_) => _search(),
       onCleared: _search,
@@ -282,6 +321,15 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       itemBuilder: (context, memory, index) =>
           _memoryTile(context, memory, query: query.text),
     );
+    // “全部”预览只渲染分组结果，来源的部分失败跟在本组末尾。
+    if (widget.preview == null || sourceNotice == null) return panel;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        panel,
+        InlineNotice(message: sourceNotice, onRetry: retrySources),
+      ],
+    );
   }
 
   Widget _memoryTile(
@@ -307,9 +355,10 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     if (link == null) return '手动整理';
     switch (link.kind) {
       case ZhixinLinkKind.conversation:
-        final title = _sourceTitles[link.id];
-        final name = title?.trim() ?? '';
-        return name.isEmpty ? '来源已删除' : '来自$day $name';
+        final source = _sources[link.id];
+        if (source == null || source.failure != null) return '来源暂时无法读取';
+        final title = source.title;
+        return title == null ? '来源已删除' : '来自$day $title';
       case ZhixinLinkKind.question:
         return '来自$day 题目';
       case ZhixinLinkKind.attempt:
