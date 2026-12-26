@@ -37,6 +37,7 @@ import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/sync_repository.dart';
 import 'package:zhixin/domain/models/backup_error.dart';
 import 'package:zhixin/domain/models/server_models.dart';
+import 'package:zhixin/domain/rules/package_budget.dart';
 import 'package:zhixin/domain/rules/schema_version.dart';
 
 import '../support/fake_server.dart';
@@ -169,6 +170,94 @@ void main() {
       final uploaded = await fixture.backups.upload();
       expect(uploaded.id, isNotEmpty);
       expect(server.backups[fixture.userId]!, hasLength(1));
+    });
+  });
+
+  group('另存云端原包', () {
+    test('旧版包按列表校验后原样交付，当前记录和同步状态不变', () async {
+      await fixture.addMemory('m1', '备份时的记录');
+      await fixture.backups.upload();
+      await fixture.addMemory('m2', '后来补充的记录');
+      final record = server.backups[fixture.userId]!.single;
+      final oldVersion = zhixinSchemaVersion - 1;
+      final original = await _rewriteManifestVersion(
+        original: record.bytes,
+        key: 'schema_version',
+        version: oldVersion,
+        outputPath: p.join(fixture.home.path, 'old.zip'),
+      );
+      final old = FakeBackup(
+        meta: {
+          ...record.meta,
+          'schema_version': oldVersion,
+          'sha256': sha256.convert(original).toString(),
+          'size': original.length,
+        },
+        bytes: original,
+      );
+      server.backups[fixture.userId] = [old];
+      final selected = (await fixture.backups.list()).single;
+      final copy = File(p.join(fixture.home.path, 'saved.zhixin.zip'));
+
+      await fixture.backups.withDownloadedPackage(
+        selected,
+        (path) => File(path).copy(copy.path),
+      );
+
+      expect(await copy.readAsBytes(), original);
+      expect(await fixture.memoryIds(), ['m1', 'm2']);
+      expect(await fixture.needsRebaseline(), isFalse);
+      expect(server.backups[fixture.userId]!.single, same(old));
+      await _expectNoTemporaryFiles(fixture.filesDir);
+    });
+
+    test('选中后备份内容变化，响应头与新内容一致也不能交付', () async {
+      final selected = await fixture.backups.upload();
+      final record = server.backups[fixture.userId]!.single;
+      record.bytes[0] ^= 1;
+      record.meta['sha256'] = sha256.convert(record.bytes).toString();
+      await expectLater(
+        fixture.backups.withDownloadedPackage<void>(
+          selected,
+          (_) async => fail('摘要和列表不一致时不应调用保存器'),
+        ),
+        throwsFormatException,
+      );
+      expect(server.backups[fixture.userId]!.single, same(record));
+      await _expectNoTemporaryFiles(fixture.filesDir);
+    });
+
+    test('列表中超出接收上限的包不下载、不交给保存器', () async {
+      await fixture.backups.upload();
+      final record = server.backups[fixture.userId]!.single;
+      record.meta['size'] = dataPackageMaxBytes + 1;
+      final selected = (await fixture.backups.list()).single;
+      server.backupDownloadFailures = 1;
+      await expectLater(
+        fixture.backups.withDownloadedPackage<void>(
+          selected,
+          (_) async => fail('超限文件不应交付'),
+        ),
+        throwsA(isA<DataPackageTooLarge>()),
+      );
+      expect(server.backupDownloadFailures, 1, reason: '发出请求前就应拒绝超限包');
+      expect(server.backups[fixture.userId]!.single, same(record));
+      await _expectNoTemporaryFiles(fixture.filesDir);
+    });
+
+    test('选择保存位置期间退出账号，系统无法再打开旧账号的临时原包', () async {
+      final selected = await fixture.backups.upload();
+      await expectLater(
+        fixture.backups.withDownloadedPackage<void>(selected, (path) async {
+          final source = File(path);
+          expect(await source.exists(), isTrue);
+          await fixture.account.logout();
+          expect(await source.exists(), isFalse);
+        }),
+        throwsA(isA<AccountSignedOut>()),
+      );
+      expect(server.backups[fixture.userId]!, hasLength(1));
+      await _expectNoTemporaryFiles(fixture.filesDir);
     });
   });
 

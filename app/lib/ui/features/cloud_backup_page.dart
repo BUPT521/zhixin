@@ -1,16 +1,19 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
-
-import 'dart:io';
 
 import '../design/theme.dart';
 import '../design/zhixin_form.dart';
 
 import '../../app_scope.dart';
+import '../../application/account_service.dart';
 import '../../domain/models/server_models.dart';
 import '../../domain/rules/package_budget.dart';
+import '../../domain/rules/schema_version.dart';
 import '../../domain/rules/time_format.dart' show backupTimeText;
+import '../../platform/data_package_export.dart';
 import 'account_dialogs.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
@@ -22,7 +25,9 @@ import '../design/zhixin_list_actions.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/workspace_widgets.dart';
 
-/// 云端备份：列出这个账号在服务端保存的整库备份，上传当前学习数据，下载后恢复到本机。
+enum _DownloadAction { save, restore }
+
+/// 云端备份：上传当前学习数据，另存选中的原包，或在确认后恢复到本机。
 ///
 /// 服务端每份备份是“备份数据”生成的 zip，保留最近若干份；恢复走本机已有的
 /// 预检、确认与失败回滚流程，下载的字节与文件包一样先校验再替换（ADR-0008 第一步）。
@@ -35,6 +40,15 @@ class CloudBackupPage extends StatefulWidget {
 
 class _CloudBackupPageState extends State<CloudBackupPage> {
   List<ServerBackup>? _backups;
+  (AccountService, int)? _listedOwner;
+
+  (AccountService, int) get _owner {
+    final account = AppScope.of(context).accountServices.account;
+    return (account, account.identityEpoch);
+  }
+
+  bool get _canSave => defaultTargetPlatform == TargetPlatform.android;
+
   bool _signedIn = false;
   bool _loading = true;
   bool _pendingUpload = false;
@@ -88,12 +102,17 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
 
   Future<void> _load({String? completedAction}) async {
     final scope = AppScope.of(context);
+    final owner = _owner;
     var signedIn = false;
     try {
       final snapshot = await scope.accountServices.account.snapshot();
+      if (!mounted) return;
+      if (owner != _owner) return await _load();
       if (!snapshot.signedIn) {
-        if (!mounted) return;
         setState(() {
+          _backups = null;
+          _listedOwner = null;
+          _pendingUpload = false;
           _signedIn = false;
           _loading = false;
           _retry = null;
@@ -105,7 +124,9 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       final backups = await scope.accountServices.backups.list();
       final pending = await scope.accountServices.backups.hasPendingUpload();
       if (!mounted) return;
+      if (owner != _owner) return await _load();
       setState(() {
+        _listedOwner = owner;
         _signedIn = true;
         _backups = backups;
         _pendingUpload = pending;
@@ -115,6 +136,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       });
     } catch (error, stack) {
       if (!mounted) return;
+      if (owner != _owner) return _load();
       setState(() {
         // 已经登录时列表读失败仍停在这一页，给出说明与重试；快照本身读失败
         // 才退回未登录状态。
@@ -122,6 +144,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         _loading = false;
         // 上传或删除后的刷新也可能失败，旧列表不能代表操作后的云端状态。
         _backups = null;
+        _listedOwner = null;
         _retry = _retryList;
         _notice = describeFailure(
           context,
@@ -202,58 +225,69 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     }
   }
 
-  Future<void> _restore(ServerBackup backup) async {
-    if (_busy) return;
+  Future<void> _download(ServerBackup backup, _DownloadAction action) async {
+    if (_busy || !mounted) return;
+    // 菜单和重试按钮可能来自上一个账号的列表。
+    if (_listedOwner != _owner || _backups?.contains(backup) != true) {
+      await _retryList();
+      return;
+    }
+    final save = action == _DownloadAction.save;
     setState(() => _busy = true);
-    _setProgress('正在下载云端备份…');
-    File? package;
+    _setProgress('正在下载并校验云端备份…');
     try {
-      package = await AppScope.of(context).accountServices.backups
-          .download(backup.id, expected: backup);
+      final backups = AppScope.of(context).accountServices.backups;
+      final message = await backups.withDownloadedPackage(backup, (path) async {
+        if (!mounted || _listedOwner != _owner) return null;
+        if (save) {
+          _setProgress('请选择保存位置，备份包未加密。');
+          final stamp = backup.createdAt == null
+              ? ''
+              : '-${backupTimeText(backup.createdAt).replaceAll(':', '').replaceAll(' ', '-')}';
+          final saved = await saveExistingDataPackage(
+            path: path,
+            fileName: 'zhixin-backup$stamp.zhixin.zip',
+          );
+          return saved == null ? null : '已另存备份包，当前学习数据没有改动';
+        }
+        _setProgress('正在检查能否恢复…');
+        return runPackageRestore(
+          context,
+          presetPath: path,
+          origin:
+              '云端备份（${backupTimeText(backup.createdAt)}'
+              '${backup.deviceName.isEmpty ? '' : '，${backup.deviceName}'}）',
+          onStatus: _setProgress,
+        );
+      });
       if (!mounted) return;
-      _setProgress('正在校验云端备份…');
-      final message = await runPackageRestore(
-        context,
-        presetPath: package.path,
-        origin:
-            '云端备份（${backupTimeText(backup.createdAt)}'
-            '${backup.deviceName.isEmpty ? '' : '，${backup.deviceName}'}）',
-        onStatus: _setProgress,
-      );
-      if (!mounted) return;
-      if (message != null) {
-        _report(message);
-      } else {
-        setState(() {
-          _progress = null;
-          _notice = null;
-        });
-      }
+      if (_listedOwner != _owner) return await _load();
+      if (message != null) _report(message);
     } on DataPackageTooLarge catch (error) {
       if (!mounted) return;
       _fail(dataPackageTooLargeMessage(error.bytes));
     } catch (error, stack) {
       if (!mounted) return;
+      if (_listedOwner != _owner) return await _load();
       _fail(
         describeFailure(
           context,
           error,
           stack,
-          action: '从云端备份恢复',
-          kind: 'cloud_backup_restore',
-          next: '可重试或换一份备份',
+          action: save ? '另存云端备份' : '从云端备份恢复',
+          kind: save ? 'cloud_backup_save' : 'cloud_backup_restore',
+          kept: save ? '本机数据和云端备份没有改动' : null,
+          next: save ? '点“重试”重新下载并另存' : '可重试或换一份备份',
         ),
-        retry: () => _restore(backup),
+        retry: () => _download(backup, action),
       );
     } finally {
-      if (package != null) {
-        try {
-          await package.delete();
-        } catch (_) {
-          // 临时包删不掉不影响恢复结果，下次下载前会再清一次。
-        }
+      if (mounted) {
+        setState(() {
+          _progress = null;
+          _busy = false;
+        });
       }
-      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -375,7 +409,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         SectionHeading(
           title: '整库快照',
           first: true,
-          subtitle: '含学习数据与附件，未加密；仅保留最近几份。',
+          subtitle: '备份包包含学习记录和附件，未加密，请妥善保存。云端仅保留最近几份。',
           action: backups.isEmpty
               ? null
               : SectionLink(
@@ -438,7 +472,8 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
             title: '云端备份',
             subtitle: backups.isEmpty
                 ? '服务端还没有这个账号的备份。'
-                : '新的在前，共 ${backups.length} 份。',
+                : '新的在前，共 ${backups.length} 份。下载会使用网络流量。'
+                      '${_canSave ? '在“更多”中另存原包不会替换本机数据。' : ''}',
           ),
           if (backups.isEmpty)
             const EmptyCard(
@@ -457,12 +492,18 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     );
   }
 
-  /// 点按进入下载与恢复流程，删除只从菜单发起。
+  /// 只看数据结构版本。未标明版本时仍交给恢复预检判断。
   Widget _backupRow(ServerBackup backup) {
+    final incompatible =
+        backup.schemaVersion > 0 && backup.schemaVersion != zhixinSchemaVersion;
+    void save() => _download(backup, _DownloadAction.save);
+    void restore() => _download(backup, _DownloadAction.restore);
     final title = backupTimeText(backup.createdAt);
-    final subtitle =
-        '${formatBytes(backup.size)}'
-        '${backup.deviceName.isEmpty ? '' : ' · ${backup.deviceName}'}';
+    final subtitle = [
+      formatBytes(backup.size),
+      if (incompatible) _canSave ? '数据版本不同，仅可另存' : '数据版本不同，可在 Android 设备另存',
+      if (backup.deviceName.isNotEmpty) backup.deviceName,
+    ].join(' · ');
     return ZhixinInteractiveRow(
       rowKey: ValueKey('cloud-backup-row-${backup.id}'),
       previewTitle: title,
@@ -470,11 +511,18 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       contextActions: _busy
           ? const []
           : [
-              ZhixinContextAction(
-                label: '下载并恢复',
-                icon: FLucideIcons.cloudDownload,
-                onSelected: () => _restore(backup),
-              ),
+              if (_canSave)
+                ZhixinContextAction(
+                  label: '另存到设备',
+                  icon: FLucideIcons.download,
+                  onSelected: save,
+                ),
+              if (!incompatible)
+                ZhixinContextAction(
+                  label: '下载并恢复',
+                  icon: FLucideIcons.cloudDownload,
+                  onSelected: restore,
+                ),
               ZhixinContextAction(
                 label: '删除这份备份',
                 icon: FLucideIcons.trash2,
@@ -486,7 +534,11 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         icon: FLucideIcons.cloud,
         title: title,
         subtitle: subtitle,
-        onPress: _busy ? null : () => _restore(backup),
+        onPress: _busy || (incompatible && !_canSave)
+            ? null
+            : incompatible
+            ? save
+            : restore,
         suffix: _busy ? null : const ZhixinRowMenuButton(label: '更多'),
       ),
     );
