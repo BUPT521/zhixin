@@ -163,7 +163,7 @@ func TestHandlerSyncBindingAndBounds(t *testing.T) {
 }
 
 // TestHandlerSyncRosterRecordsDevice 核对带 X-Device-Id 的同步请求把设备写进
-// 名册：状态与推送记位置 -1，拉取按本页起点记，世代为 0 或要求重对齐时记 0，
+// 名册：状态与推送不推进位置，拉取按本页起点记，世代为 0 或要求重对齐时记 0，
 // 上报的结构版本原样写入；名册写入失败只记日志，不影响本次响应。
 func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 	now := time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC)
@@ -179,12 +179,12 @@ func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 		t.Fatalf("状态查询：%d", resp.StatusCode)
 	}
 	_ = resp.Body.Close()
-	// 位置 -1 在服务层归一成 0，不推进设备游标。
-	if len(st.touches) != 1 || st.touches[0] != (touchCall{UserID: "user-1", DeviceID: "phone-1", Position: 0, SchemaVersion: 43}) {
+	// 记录状态快照的世代，不推进设备游标。
+	if len(st.touches) != 1 || st.touches[0] != (touchCall{UserID: "user-1", DeviceID: "phone-1", Position: 0, Generation: 1, SchemaVersion: 43}) {
 		t.Fatalf("状态查询应把设备记进名册：%+v", st.touches)
 	}
 
-	// 设备列表：同时记录本次请求的设备（位置 -1，版本只取上报值），并返回名册。
+	// 设备列表：同时记录本次请求的设备，不推进位置，并返回名册。
 	st.touches = nil
 	var devices api.SyncDeviceList
 	resp = c.Do(http.MethodGet, "/v1/sync/devices", "token", nil,
@@ -214,7 +214,8 @@ func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 		path string
 		want int64
 	}{
-		{"正常世代按游标记", PullPage{Head: 5, Generation: 2}, "/v2/sync/pull?after_seq=7&generation=2", 7},
+		{"正常世代按游标记", PullPage{Head: 9, Generation: 2}, "/v2/sync/pull?after_seq=7&generation=2", 7},
+		{"位置不超过本页头游标", PullPage{Head: 5, Generation: 2}, "/v2/sync/pull?after_seq=7&generation=2", 5},
 		{"首次拉取记 0", PullPage{Head: 5, Generation: 2}, "/v2/sync/pull?after_seq=7", 0},
 		{"要求重对齐记 0", PullPage{Head: 5, Generation: 3, ResetRequired: true}, "/v2/sync/pull?after_seq=7&generation=1", 0},
 	} {
@@ -226,7 +227,7 @@ func TestHandlerSyncRosterRecordsDevice(t *testing.T) {
 				t.Fatalf("拉取：%d", resp.StatusCode)
 			}
 			_ = resp.Body.Close()
-			if len(st.touches) != 1 || st.touches[0].Position != tc.want || st.touches[0].SchemaVersion != 43 {
+			if len(st.touches) != 1 || st.touches[0].Position != tc.want || st.touches[0].Generation != tc.page.Generation || st.touches[0].SchemaVersion != 43 {
 				t.Fatalf("拉取应把设备位置记为 %d：%+v", tc.want, st.touches)
 			}
 		})
@@ -303,11 +304,11 @@ func TestHandlerRosterWriteSuppression(t *testing.T) {
 	if !RosterWriteSuppressed(suppressed) {
 		t.Fatal("抑制标记应能从上下文读出")
 	}
-	h.recordDevice(suppressed, "user-1", "phone-1", 3, 43)
+	h.recordDevice(suppressed, "user-1", "phone-1", 3, 1, 43)
 	if len(st.touches) != 0 {
 		t.Fatalf("抑制期间不应写名册：%+v", st.touches)
 	}
-	h.recordDevice(context.Background(), "user-1", "phone-1", 3, 43)
+	h.recordDevice(context.Background(), "user-1", "phone-1", 3, 1, 43)
 	if len(st.touches) != 1 || st.touches[0].DeviceID != "phone-1" || st.touches[0].Position != 3 {
 		t.Fatalf("未抑制时应写名册：%+v", st.touches)
 	}

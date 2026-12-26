@@ -155,6 +155,10 @@ FROM sync_row WHERE user_id = $1 ORDER BY server_seq`, "u-staged")
 		t.Fatalf("新世代推送：%+v %v", pushed, err)
 	}
 
+	// 旧设备在重建之前已经完成拉取，登记位置时重建刚好提交。
+	if err := st.TouchDevice(ctx, "u-staged", "dev-old", initial.Head, initial.Generation, syncsvc.ClientSchemaVersion); err != nil {
+		t.Fatal(err)
+	}
 	devices, err := st.Devices(ctx, "u-staged", 10)
 	if err != nil {
 		t.Fatalf("devices: %v", err)
@@ -166,8 +170,15 @@ FROM sync_row WHERE user_id = $1 ORDER BY server_seq`, "u-staged")
 	if positions["dev-new"] != 3 {
 		t.Fatalf("发起提交的设备应记在新 head 3：%+v", positions)
 	}
-	if positions["dev-old"] != 0 {
+	if pos, exists := positions["dev-old"]; !exists || pos != 0 {
 		t.Fatalf("其他设备应复位为 0：%+v", positions)
+	}
+	if err := st.TouchDevice(ctx, "u-staged", "dev-old", committed.Head, committed.Generation, syncsvc.ClientSchemaVersion); err != nil {
+		t.Fatal(err)
+	}
+	device, err := st.RenameDevice(ctx, "u-staged", "dev-old", "平板")
+	if err != nil || device.SyncedSeq != committed.Head || device.Alias != "平板" {
+		t.Fatalf("新世代位置和别名应能更新：%+v %v", device, err)
 	}
 }
 

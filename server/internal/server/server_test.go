@@ -1022,7 +1022,7 @@ func (failingSyncStore) Reset(context.Context, string) error {
 	return errors.New("database is down")
 }
 
-func (failingSyncStore) TouchDevice(context.Context, string, string, int64, int) error {
+func (failingSyncStore) TouchDevice(context.Context, string, string, int64, int64, int) error {
 	return errors.New("database is down")
 }
 

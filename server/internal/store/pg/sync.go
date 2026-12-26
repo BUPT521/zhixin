@@ -808,7 +808,7 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 	return tx.Commit(ctx)
 }
 
-func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) error {
+func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, position, generation int64, schemaVersion int) error {
 	// 一次快照确认无需写入。其余情况仍在账号锁内按最新游标和设备数重新判断。
 	current, err := s.q.SyncDeviceCurrent(ctx, db.SyncDeviceCurrentParams{
 		UserID: userID, DeviceID: deviceID, SyncedSeq: position, SchemaVersion: int32(schemaVersion),
@@ -829,6 +829,11 @@ func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, positi
 	locked, err := q.LockSyncAccount(ctx, userID)
 	if err != nil {
 		return err
+	}
+	// 读取状态或拉取分页之后可能发生重建或清除，旧快照不能覆盖新世代的设备记录。
+	// 单独查询名册不读取同步快照，传入的世代与位置均为零。
+	if generation != 0 && generation != int64(locked.Generation) {
+		return nil
 	}
 	if err := q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
 		UserID:        userID,

@@ -81,7 +81,7 @@ func (h *Handler) State(w http.ResponseWriter, r *http.Request, params api.GetV2
 		return
 	}
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok {
-		h.recordDevice(r.Context(), p.UserID, deviceID, -1, version)
+		h.recordDevice(r.Context(), p.UserID, deviceID, 0, state.Generation, version)
 	}
 	out := api.SyncState{
 		Head:                state.Head,
@@ -171,11 +171,11 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request, params api.GetV2S
 	}
 	// 多页拉取的中间页不写设备名册，避免反复锁定 sync_account。
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok && (!page.HasMore || gen == 0 || page.ResetRequired) {
-		recordSeq := pos
+		recordSeq := min(pos, page.Head)
 		if gen == 0 || page.ResetRequired {
 			recordSeq = 0
 		}
-		h.recordDevice(r.Context(), p.UserID, deviceID, recordSeq, version)
+		h.recordDevice(r.Context(), p.UserID, deviceID, recordSeq, page.Generation, version)
 	}
 	rows := make([]api.SyncRow, len(page.Rows))
 	for i, row := range page.Rows {
@@ -339,7 +339,7 @@ func (h *Handler) Devices(w http.ResponseWriter, r *http.Request, params api.Get
 		return
 	}
 	if deviceID, ok := ValidateDeviceID(params.XDeviceId); ok {
-		h.recordDevice(r.Context(), p.UserID, deviceID, -1, params.XSchemaVersion)
+		h.recordDevice(r.Context(), p.UserID, deviceID, 0, 0, params.XSchemaVersion)
 	}
 	devices, err := h.svc.Devices(r.Context(), p.UserID)
 	if err != nil {
@@ -394,11 +394,11 @@ func SuppressRosterWrite(ctx context.Context) context.Context {
 }
 
 // recordDevice 记录通过结构版本校验的设备。
-func (h *Handler) recordDevice(ctx context.Context, userID, deviceID string, position int64, schemaVersion int) {
+func (h *Handler) recordDevice(ctx context.Context, userID, deviceID string, position, generation int64, schemaVersion int) {
 	if RosterWriteSuppressed(ctx) {
 		return
 	}
-	if err := h.svc.TouchDevice(ctx, userID, deviceID, position, schemaVersion); err != nil {
+	if err := h.svc.TouchDevice(ctx, userID, deviceID, position, generation, schemaVersion); err != nil {
 		h.log.Warn("cannot record a sync device",
 			slog.String("user_id", userID),
 			slog.String("device_id", deviceID),

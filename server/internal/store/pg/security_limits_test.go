@@ -86,7 +86,7 @@ func TestRosterCapacityAndPruning(t *testing.T) {
 	ctx := t.Context()
 	touch := func(id string) {
 		t.Helper()
-		if err := st.TouchDevice(ctx, "u", id, 0, 43); err != nil {
+		if err := st.TouchDevice(ctx, "u", id, 0, 0, 43); err != nil {
 			t.Fatal(err)
 		}
 	}
