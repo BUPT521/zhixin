@@ -115,6 +115,7 @@ void main() {
 
   test('接收拉取期间读取不排队，写入会让这次接收放弃并保留本机', () async {
     final rig = await _openRig();
+    final lastSuccess = await rig.sync.repo.lastSyncedAt();
     final confirmation = await rig.switchCloudToSecondGeneration();
     final pause = rig.pausePull();
     final receiving = rig.sync.receiveCloud!(
@@ -148,6 +149,7 @@ void main() {
       generation: 1,
       lastSeq: 2,
     ), reason: '放弃接收时不能改动本机游标');
+    expect(await rig.sync.repo.lastSyncedAt(), lastSuccess);
     expect(rig.server.v2GenOf(rig.userId), 2, reason: '云端不应被本机覆盖');
     expect(await rig.memoryIds(), containsAll(['keep', 'gone', 'during']));
     expect(rig.composition.gate.idle, isTrue);
@@ -177,6 +179,9 @@ void main() {
       generation: 2,
       lastSeq: 1,
     ), reason: '换库后记录云端世代与 head');
+    final receivedAt = await rig.sync.repo.lastSyncedAt();
+    expect(receivedAt, isNotNull, reason: '整库接收也应持久记录同步时间');
+    expect((await rig.sync.status()).lastSyncedAt, receivedAt);
     expect(await rig.memoryIds(), ['keep'], reason: '以云端整库为准替换本机');
     // 换库之后不能用同一份确认再次覆盖本机，即使云端状态没有变化。
     await expectLater(

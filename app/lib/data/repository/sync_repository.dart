@@ -168,7 +168,10 @@ class SyncRepository {
     return raw == null ? null : DateTime.tryParse(raw);
   }
 
-  Future<void> markSynced(DateTime at) => _tx.run((txn) async {
+  Future<void> markSynced(DateTime at) =>
+      _tx.run((txn) => _markSynced(txn, at));
+
+  Future<void> _markSynced(WriteTransaction txn, DateTime at) async {
     await txn.executor.writeGenerated(
       (db) => db.saveAppMetadata(
         syncLastSyncedMetaKey,
@@ -177,7 +180,7 @@ class SyncRepository {
       ),
     );
     txn.touchTable('app_meta');
-  });
+  }
 
   /// 本机隔离的冲突行；同步状态与冲突面板共用这一份读取。
   Future<SyncConflictSummary> conflicts() async {
@@ -289,6 +292,7 @@ class SyncRepository {
     }
     await _clearConflicts(txn);
     await _save(txn, head, generation);
+    await _markSynced(txn, txn.now);
   });
 
   Future<void> markRestored() => _tx.run((txn) async {
