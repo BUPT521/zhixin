@@ -363,8 +363,8 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 		if offset != s.size {
 			return s.info(), false, &OffsetMismatchError{Actual: s.offset}
 		}
-		if declaredLen > 0 || (declaredLen < 0 && !emptyUploadBody(body)) {
-			return s.info(), false, ErrChunkTooLarge
+		if err := checkEmptyUploadBody(body, declaredLen); err != nil {
+			return s.info(), false, err
 		}
 		return m.commitDirect(ctx, s)
 	}
@@ -379,10 +379,11 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 	if declaredLen == 0 && remaining > 0 {
 		return s.info(), false, ErrEmptyChunk
 	}
-	if remaining == 0 && declaredLen < 0 && !emptyUploadBody(body) {
-		return s.info(), false, ErrChunkTooLarge
-	}
-	if remaining > 0 {
+	if remaining == 0 {
+		if err := checkEmptyUploadBody(body, declaredLen); err != nil {
+			return s.info(), false, err
+		}
+	} else {
 		reserve := min(int64(UploadChunkBytes), remaining)
 		if declaredLen > 0 && declaredLen < reserve {
 			reserve = declaredLen
@@ -487,10 +488,23 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 	return done, true, nil
 }
 
-func emptyUploadBody(body io.Reader) bool {
+// 提交确认只接受空正文。长度未知时，读超时不能当成多传了一个字节。
+func checkEmptyUploadBody(body io.Reader, declaredLen int64) error {
+	if declaredLen > 0 {
+		return ErrChunkTooLarge
+	}
+	if declaredLen == 0 {
+		return nil
+	}
 	var one [1]byte
 	n, err := io.ReadFull(body, one[:])
-	return n == 0 && errors.Is(err, io.EOF)
+	if n > 0 {
+		return ErrChunkTooLarge
+	}
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", httpx.ErrBodyRead, err)
 }
 
 // Delete removes an owned upload session immediately.

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 )
@@ -69,13 +68,7 @@ func invalidJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, err err
 		WriteProblem(w, r, http.StatusRequestEntityTooLarge, CodePayloadTooLarge, fmt.Sprintf("body exceeds %d bytes", maxBytes))
 		return false
 	}
-	// 读超时发生在业务处理之前，客户端可以重试，不能按永久的格式错误处理。
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		WriteProblem(w, r, http.StatusRequestTimeout, CodeUnavailable, "request body read timed out")
-		return false
-	}
-	WriteProblem(w, r, http.StatusBadRequest, CodeInvalidRequest, "body is not a valid JSON object for this endpoint")
+	WriteBodyReadProblem(w, r, err, "body is not a valid JSON object for this endpoint")
 	return false
 }
 
