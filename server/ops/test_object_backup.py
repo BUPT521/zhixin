@@ -84,3 +84,35 @@ class ObjectBackupTest(unittest.TestCase):
         self.save(1)
         self.rows.clear()
         self.assertEqual(self.save(2)["items"], {})
+
+    def prepare_restore(self, data):
+        self.save(1)
+        dump = self.root / "1" / "db"
+        dump.write_bytes(data)
+        encrypted = self.root / "dump.gcm"
+        ob.crypt(dump, encrypted)
+        self.remote[ob.PREFIX + "zhixin-20260101030000.dump.gcm"] = encrypted.read_bytes()
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.enterContext(patch.object(ob, "ROOT", self.root))
+        self.enterContext(patch.object(ob, "Bucket", return_value=Bucket(self.remote)))
+
+    def test_restore_rejects_mismatched_database_before_creating_temporary_db(self):
+        self.prepare_restore(b"other snapshot")
+        with patch.object(ob, "pg") as pg:
+            with self.assertRaisesRegex(ob.BackupError, "database hash mismatch"):
+                ob.main("verify", "20260101030000")
+            pg.assert_not_called()
+
+    def test_restore_removes_temporary_db_when_database_and_inventory_differ(self):
+        self.prepare_restore(b"database")
+        before = set(self.root.iterdir())
+        with patch.object(ob, "pg") as pg, patch.object(ob, "load_rows", return_value={}):
+            with self.assertRaisesRegex(ob.BackupError, "database and inventory differ"):
+                ob.main("verify", "20260101030000")
+            calls = pg.call_args_list
+            self.assertEqual([c.args[0] for c in calls], ["createdb", "pg_restore", "dropdb"])
+            db = calls[0].args[-1]
+            self.assertTrue(db.startswith("zhixin_verify_"))
+            self.assertEqual(calls[1].args[-1], db)
+            self.assertEqual(calls[2].args, ("dropdb", db))
+        self.assertEqual(set(self.root.iterdir()), before)

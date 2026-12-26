@@ -152,6 +152,36 @@ func TestParsePDFRangesConcurrencyLimitTwoAndPartialCache(t *testing.T) {
 	}
 }
 
+func TestHostedPDFSplitFailureRefundsAndCleansUp(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, dir)
+	}
+	// 拆页进程无法启动时不得上传原件，已预留的积分和临时空间都要释放。
+	t.Setenv("ZHIXIN_PDF_PYTHON", filepath.Join(dir, "missing-worker"))
+	raw := []byte("%PDF-1.4\nlocal-split")
+	sum := sha256.Sum256(raw)
+	sha := hex.EncodeToString(sum[:])
+	quota := &pdfFakeQuota{limit: 2000}
+	proxy := newPDFTestProxy(config.LLMConfig{
+		PDFParserProvider:      "paddleocr",
+		PDFParserPageMicroYuan: 2000,
+	}, quota, &pdfFakeBlobs{files: map[string][]byte{sha: raw}}, nil, nil)
+	up := newPaddleTestUpstream(t)
+	proxy.hostedPDFParser = up.parser()
+	rec := callParsePDF(proxy, api.PdfParseRequest{Sha256: sha, PageFrom: 2, PageTo: 2}, nil)
+	if rec.Code != http.StatusBadGateway || decodePDFProblem(t, rec).Code != "upstream_failed" ||
+		strings.Contains(rec.Body.String(), "missing-worker") || len(up.submissionSnapshot()) != 0 {
+		t.Fatalf("拆页失败后响应或上传异常：%d %s", rec.Code, rec.Body.String())
+	}
+	if len(quota.settles) != 1 || quota.settles[0].reserved != 2000 || quota.used != 0 || quota.reserved != 0 {
+		t.Fatalf("拆页失败后未按零结算：%+v", quota)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 || proxy.mem.inUse() != 0 {
+		t.Fatalf("未释放临时资源：files=%v err=%v memory=%d", files, err, proxy.mem.inUse())
+	}
+}
+
 func TestParsePDFHostedCacheHitOnlyReservesResults(t *testing.T) {
 	raw := []byte("%PDF-1.4\nshared-page")
 	sum := sha256.Sum256(raw)
