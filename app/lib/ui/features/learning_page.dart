@@ -2385,7 +2385,7 @@ class _LearningPageState extends State<LearningPage>
         messageId: messageId,
         itemId: item.itemId,
         editedContent: edited,
-        mergeTargetId: target.id,
+        mergeTarget: target,
       ),
       scope: 'learning',
       showNotice: (notice) => setState(() => _failure = notice),

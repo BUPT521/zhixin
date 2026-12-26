@@ -19,6 +19,7 @@ import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/material.dart';
+import '../domain/models/memory.dart';
 import '../domain/models/question.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
@@ -1535,7 +1536,7 @@ class DiscussionService {
     required String messageId,
     required String itemId,
     String? editedContent,
-    String? mergeTargetId,
+    Memory? mergeTarget,
   }) async {
     return transactions.run((txn) async {
       final record = await conversations.byId(conversationId, transaction: txn);
@@ -1564,17 +1565,24 @@ class DiscussionService {
         }
         effectiveDraft = item.copyWith(content: trimmed);
       }
-      if (mergeTargetId != null) {
-        final target = await memories.byId(mergeTargetId, transaction: txn);
-        if (target == null || !target.active) {
-          throw const UserFailure('要合并的记忆已经不存在');
+      if (mergeTarget != null) {
+        if (item.action != MemoryCardAction.add) {
+          throw const UserFailure('只有新增记忆建议可以合并');
+        }
+        final target = await memories.byId(mergeTarget.id, transaction: txn);
+        final preview = MemoryDraftSnapshot.of(mergeTarget);
+        if (target == null || !target.isValidAt(runtime.policy.now)) {
+          throw const UserFailure('要合并的记忆已删除或过期，没有改动');
+        }
+        if (!preview.matches(target)) {
+          throw const UserFailure('这条记忆已在别处修改，请核对最新内容后再合并');
         }
         effectiveDraft = MemoryDraft(
           id: item.id,
           action: MemoryCardAction.update,
           targetId: target.id,
           previousContent: target.content,
-          previous: MemoryDraftSnapshot.of(target),
+          previous: preview,
           isPinned: item.isPinned || target.isPinned,
           content: effectiveDraft.content,
           validUntil: item.validUntil ?? target.validUntil,
@@ -1594,7 +1602,7 @@ class DiscussionService {
           messageId,
           itemId,
           status: status,
-          content: editedContent == null && mergeTargetId == null
+          content: editedContent == null && mergeTarget == null
               ? null
               : effectiveDraft.content,
           receiptId: receiptId,
