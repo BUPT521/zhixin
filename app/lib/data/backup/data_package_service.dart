@@ -20,6 +20,7 @@ import '../db/raw_executor.dart';
 import '../db/sqlite_settings.dart';
 import '../../domain/rules/time_policy.dart';
 import 'backup_manifest.dart';
+import 'reading_copy.dart';
 import 'reference_check.dart';
 import '../../domain/models/reference_report.dart';
 import '../../domain/models/restore_inspection.dart';
@@ -59,6 +60,16 @@ class DataPackageService {
     Future<Directory> Function()? createStagingDirectory,
   }) : _createStagingDirectory =
            createStagingDirectory ?? _createDefaultStagingDirectory;
+
+  /// 只在本机另存可直接阅读的正文和原件，不参与备份恢复或云端上传。
+  Future<int> exportReadingCopyTo(String path) => writeReadingCopy(
+    dbPath: dbPath,
+    filesDir: filesDir,
+    schemaVersion: schemaVersion,
+    destination: path,
+    budget: budget,
+    now: clock(),
+  );
 
   final String filesDir;
   final String dbPath;
@@ -148,6 +159,7 @@ class DataPackageService {
         final digests = <String, String>{};
         late final ReferenceReport referenceReport;
         final read = openReadOnlyDatabase(copy);
+        var missing = 0;
         try {
           // 回收站保留期内的图片仍要带上；过了保留期的原件可能已经被回收，
           // 不再要求包内包含。
@@ -160,17 +172,23 @@ class DataPackageService {
               p.join(root, assetsEntryDir, assetRelativePath(hash)),
             );
             if (!await file.exists()) {
-              throw const BackupException('附件缺失或超过大小限制');
+              missing++;
+              continue;
             }
             final size = await file.length();
             if (size > limits.maxAttachmentBytes) {
-              throw const BackupException('附件缺失或超过大小限制');
+              throw const BackupException('单个附件超过大小限制，未生成备份');
             }
             if (await _sha256OfFile(file) != hash) {
               throw const BackupException('附件校验失败');
             }
             assets.add((name: name, file: file, size: size));
             digests[name] = hash;
+          }
+          if (missing > 0) {
+            throw BackupException(
+              '本机缺少 $missing 个附件，未生成备份。可在“传输管理”核对下载，或另存已有内容的阅读副本',
+            );
           }
           // 导出前先跑一次 B11 同款检查，结果写进清单（清单 B23）。检查的是
           // 清空同步状态之后要打包的这份副本，报告说明的才是包里的真实数据。

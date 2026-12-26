@@ -236,9 +236,15 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     setState(() => _busy = true);
     _setProgress('正在下载并校验云端备份…');
     try {
-      final backups = AppScope.of(context).accountServices.backups;
+      final scope = AppScope.of(context);
+      final version = scope.dataVersion.value;
+      final backups = scope.accountServices.backups;
       final message = await backups.withDownloadedPackage(backup, (path) async {
-        if (!mounted || _listedOwner != _owner) return null;
+        if (!mounted ||
+            !scope.isCurrentData(version) ||
+            _listedOwner != _owner) {
+          return null;
+        }
         if (save) {
           _setProgress('请选择保存位置，备份包未加密。');
           final stamp = backup.createdAt == null

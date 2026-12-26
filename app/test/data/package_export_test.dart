@@ -275,7 +275,7 @@ void main() {
         isA<BackupException>().having(
           (error) => error.message,
           'message',
-          contains('附件缺失或超过大小限制'),
+          contains('单个附件超过大小限制'),
         ),
       ),
     );

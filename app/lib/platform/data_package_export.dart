@@ -16,11 +16,13 @@ Future<String?> saveExistingDataPackage({
 Future<String?> saveDataPackage({
   required String fileName,
   required Future<void> Function(String path) writePackage,
+  Future<bool> Function()? beforeSave,
 }) async {
   final temporary = await Directory.systemTemp.createTemp('zhixin-export-');
   try {
     final path = p.join(temporary.path, 'zhixin.zip');
     await writePackage(path);
+    if (beforeSave != null && !await beforeSave()) return null;
     return await saveExistingDataPackage(path: path, fileName: fileName);
   } finally {
     await temporary.delete(recursive: true);

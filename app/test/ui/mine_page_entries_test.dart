@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
@@ -96,6 +100,107 @@ void main() {
     expect(find.textContaining('本机学习数据没有改动'), findsOneWidget);
     expect(find.textContaining('磁盘已满'), findsNothing);
     await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('另存阅读副本经系统保存，缺少附件可先取消，返回保留已有数据', (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final saves = <String>[];
+    String? document;
+    messenger.setMockMethodCallHandler(exportChannel, (call) async {
+      if (call.method != 'save') return null;
+      final path = call.arguments['path'] as String;
+      final bytes = File(path).readAsBytesSync();
+      final package = ZipDecoder().decodeBytes(bytes);
+      document = utf8.decode(package.findFile('index.html')!.readBytes()!);
+      expect(package.findFile('zhixin.db'), isNull);
+      expect(call.arguments['fileName'], 'zhixin-reading.zip');
+      saves.add(path);
+      return 'content://test/reading';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(exportChannel, null));
+    await openApp(tester, size: const Size(390, 1600));
+    const title = '独立与互斥';
+    await tester.runAsync(() => scope!.testing.questions.create(stem: title));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ZhixinBottomBar),
+        matching: find.text(tabMine),
+      ),
+    );
+    await settle(tester);
+    final export = mineRow('另存阅读副本');
+    await tester.ensureVisible(export);
+    await settle(tester);
+    await tester.tap(export);
+    await pumpUntil(tester, find.text('已另存阅读副本，解压后打开 index.html'));
+    expect(saves, hasLength(1));
+    expect(document, contains(title));
+    expect(File(saves.single).existsSync(), isFalse);
+    await settle(tester);
+    final qid = await tester.runAsync(
+      () => scope!.testing.questions.create(
+        stem: '尚未下载的题图',
+        imageHashes: ['a' * 64],
+      ),
+    );
+    await tester.tap(export);
+    await pumpUntil(tester, find.textContaining('有 1 个附件不在本机'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    expect(saves, hasLength(1));
+    await tester.tap(export);
+    await pumpUntil(tester, find.text('只保存已有内容'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.text('只保存已有内容'));
+    await pumpUntil(tester, find.text('已另存阅读副本，解压后打开 index.html'));
+    expect(saves, hasLength(2));
+    expect(document, contains('本机缺少这张图片'));
+    expect(document, contains('尚未下载的题图'));
+    expect(File(saves.last).existsSync(), isFalse);
+    final q = await tester.runAsync(() => scope!.testing.questions.byId(qid!));
+    expect(q!.imageHashes, ['a' * 64]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('阅读副本确认期间切换空间，不再调起系统保存器', (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var calls = 0;
+    messenger.setMockMethodCallHandler(exportChannel, (call) async {
+      calls++;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(exportChannel, null));
+    await openApp(tester, size: const Size(340, 780));
+    await tester.runAsync(
+      () =>
+          scope!.testing.questions.create(stem: '原空间', imageHashes: ['b' * 64]),
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ZhixinBottomBar),
+        matching: find.text(tabMine),
+      ),
+    );
+    await settle(tester);
+    final export = mineRow('另存阅读副本');
+    await tester.ensureVisible(export);
+    await settle(tester);
+    await preview(tester, 'reading-entry');
+    await tester.tap(export);
+    await pumpUntil(tester, find.text('只保存已有内容'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await preview(tester, 'reading-missing');
+    await tester.runAsync(() => scope!.closeSpace());
+    await tester.pump();
+    if (find.text('只保存已有内容').evaluate().isNotEmpty) {
+      await tester.tap(find.text('只保存已有内容'));
+    }
+    await settle(tester);
+    expect(calls, 0);
     expect(tester.takeException(), isNull);
   });
 

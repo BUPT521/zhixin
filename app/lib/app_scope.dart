@@ -176,6 +176,11 @@ class AppScopeState extends State<AppScope> {
       _spaces.clearAllData(password: password);
 
   Future<void> deleteLocalSpace(String id) => _spaces.deleteLocalSpace(id);
+
+  /// 切换空间时旧页面可能仍在树中，关闭一开始就停止交付旧数据。
+  bool isCurrentData(int version) =>
+      mounted && !_spaces.closing && dataVersion.value == version;
+
   Future<void> closeSpace() => _spaces.closeSpace();
   Future<bool> modelReady() => _composition.modelReady();
 
