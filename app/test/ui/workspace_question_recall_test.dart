@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/design/zhixin_sheet.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
@@ -52,6 +53,90 @@ void main() {
     of: find.byType(ZhixinSheetList),
     matching: find.text(text),
   );
+
+  testWidgets('带入本次回答时按出处选择同一条提交里的原话或反馈，取消不清空之前的选择', (tester) async {
+    await openApp(tester, size: const Size(390, 920));
+    const phrase = '两个条件都满足';
+    const answer = '我已经确认两个条件都满足。';
+    const feedback = '请检查两个条件都满足的依据。';
+    final seed = (await tester.runAsync(() async {
+      final data = scope!.testing;
+      final id = await data.questions.create(title: '条件核对', stem: '这一步有依据吗？');
+      final attempt = await data.attempts.ensureOpen(id);
+      await data.attempts.submit(attempt.id, answerText: answer);
+      await data.attempts.setModelAssessment(
+        attempt.id,
+        result: AttemptModelResult.partial,
+        feedback: feedback,
+      );
+      return (question: id, attempt: attempt.id);
+    }))!;
+    await openSearch(tester);
+    await search(tester, phrase);
+    await waitFor(tester, row(seed.question));
+    Future<void> bring() async {
+      await tester.longPress(row(seed.question));
+      await settle(tester);
+      await tester.tap(find.text('加入本次回答'));
+      await waitFor(tester, find.text('选择带入的原文'));
+      await settle(tester);
+      expect(detail(answer), findsOneWidget);
+      expect(detail(feedback), findsOneWidget);
+    }
+
+    await bring();
+    await preview(tester, 'source-choice');
+    await tester.tap(detail(feedback));
+    await settle(tester);
+    expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
+    await tester.tap(find.textContaining('已加入 1 条来源'));
+    await waitFor(tester, detail(feedback));
+    expect(detail(answer), findsNothing);
+    await settle(tester);
+    await preview(tester, 'source-review');
+    await back(tester);
+    await bring();
+    await back(tester);
+    final selected = scope!.broughtSources.beginSend();
+    expect(selected.identities, {'attempt/${seed.attempt}'});
+    expect(selected.sources.values.single!.field, QuestionField.feedback);
+    selected.restoreIfUnsent();
+    await bring();
+    await tester.tap(detail(answer));
+    await settle(tester);
+    expect(
+      scope!.broughtSources.beginSend().sources.values.single!.field,
+      QuestionField.answer,
+    );
+  });
+
+  testWidgets('已选摘录在打开期间删除，旧文字立即收起，可单独移除且保留另一条', (tester) async {
+    await openApp(tester, size: const Size(390, 920));
+    final data = scope!.testing;
+    final ids = (await tester.runAsync(() async {
+      final q = await data.questions.create(stem: '确认两个条件');
+      final old = await data.attempts.ensureOpen(q);
+      await data.attempts.submit(old.id, answerText: '带入前要核对的条件');
+      final current = await data.attempts.ensureOpen(q);
+      await data.attempts.submit(current.id, answerText: '带入前要核对的结论');
+      return (a: old.id, b: current.id);
+    }))!;
+    await openSearch(tester);
+    scope!.broughtSources
+      ..add('attempt/${ids.a}')
+      ..add('attempt/${ids.b}');
+    await settle(tester);
+    await tester.tap(find.textContaining('已加入 2 条来源'));
+    await waitFor(tester, detail('带入前要核对的条件'));
+    expect(detail('带入前要核对的结论'), findsOneWidget);
+    await tester.runAsync(() => data.attempts.delete(ids.a));
+    await waitFor(tester, find.textContaining('原文已变化或无法查看'));
+    expect(detail('带入前要核对的条件'), findsNothing);
+    await tester.tap(find.byKey(ValueKey('selected-remove-attempt/${ids.a}')));
+    await settle(tester);
+    expect(scope!.broughtSources.identities, {'attempt/${ids.b}'});
+    expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
+  });
 
   testWidgets('只记得搭子反馈也能直接回看那次提交，不会将模型建议当成已确认的对错', (tester) async {
     await openApp(tester, size: const Size(390, 1030));

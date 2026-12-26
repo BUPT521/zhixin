@@ -16,6 +16,7 @@ import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/domain/models/source_excerpt.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
@@ -161,7 +162,7 @@ class _EdgeDiscussionService extends DiscussionService {
     List<Tag> tags = const [],
     String? questionId,
     String? attemptId,
-    Set<String> broughtIdentities = const {},
+    SelectedSources selectedSources = const {},
     Set<String> attachedMaterialIds = const {},
     void Function(ChatMessage message)? onUserMessage,
     void Function(String text)? onPartial,
@@ -179,7 +180,7 @@ class _EdgeDiscussionService extends DiscussionService {
       tags: tags,
       questionId: questionId,
       attemptId: attemptId,
-      broughtIdentities: broughtIdentities,
+      selectedSources: selectedSources,
       attachedMaterialIds: attachedMaterialIds,
       onUserMessage: onUserMessage,
       onPartial: onPartial,

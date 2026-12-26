@@ -25,6 +25,7 @@ import 'buddy_timeline.dart';
 import 'discussion_cards.dart' show AcceptedProposalAsset, tagProposalNames;
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
+import 'selected_sources.dart';
 import 'source_panes.dart';
 import 'discussion_header.dart';
 import 'discussion_search.dart';
@@ -713,6 +714,21 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                               pickingPhotos:
                                                   _controller.composerBusy,
                                               sending: _controller.generating,
+                                              onReviewBroughtSources: () =>
+                                                  reviewSelectedSources(
+                                                    context,
+                                                    documents: _controller
+                                                        .attachments
+                                                        .documents,
+                                                    removeDocument: (id) {
+                                                      final files = _controller
+                                                          .attachments;
+                                                      if (files.documents
+                                                          .remove(id)) {
+                                                        files.onChanged();
+                                                      }
+                                                    },
+                                                  ),
                                               onClearBroughtSources: () =>
                                                   _controller
                                                       .clearBroughtSources(

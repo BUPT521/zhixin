@@ -17,12 +17,14 @@ import '../domain/models/evidence_id.dart';
 import '../domain/models/material.dart';
 import '../domain/models/question.dart';
 import '../domain/models/score.dart';
+import '../domain/models/source_excerpt.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/attachments.dart';
 import '../domain/rules/plan_intent.dart';
 import 'cross_session_service.dart';
 import 'evidence_service.dart';
 import 'memory_recall.dart';
+import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'todo_merge.dart';
 
@@ -64,6 +66,52 @@ class ContextService {
   final EvidenceService? evidence;
   final Future<BuddyPersona?> Function()? personaSource;
 
+  /// 只在用户点开已选来源时读取。原文改动或删除后不显示旧摘录。
+  Stream<List<SourcePreview>> watchSelectedSources(
+    SelectedSources selected,
+    Set<String> documents,
+  ) {
+    final epoch = runtime.dataEpoch;
+    return runtime.watch(
+      tables: ScreenTables.memoryOrigins,
+      read: () async {
+        final rows = <SourcePreview>[];
+        if (runtime.dataEpoch != epoch) return rows;
+        for (final entry in selected.entries) {
+          final hit = await evidence?.repository.currentByIdentity(entry.key);
+          final anchor = entry.value;
+          final current = hit == null || anchor == null
+              ? hit
+              : anchor.resolve(hit);
+          final label = current == null
+              ? '原文已变化或无法查看，请移除后重新选择'
+              : [
+                  ?current.materialTitle,
+                  ?current.conversationTitle,
+                  current.snippetField?.label ?? current.title,
+                ].join(' · ');
+          rows.add((
+            id: entry.key,
+            label: label,
+            excerpt: current?.snippet,
+            document: false,
+          ));
+        }
+        for (final id in documents) {
+          final file = await materials.byId(id);
+          final available = file != null && !file.deleted;
+          rows.add((
+            id: id,
+            label: available ? file.title : '材料已无法查看',
+            excerpt: available ? '已附文件，回答时可从中查找相关页。' : null,
+            document: true,
+          ));
+        }
+        return runtime.dataEpoch == epoch ? rows : <SourcePreview>[];
+      },
+    );
+  }
+
   Future<BuddyContext> load(ContextRequest request) async {
     final epoch = runtime.dataEpoch;
     final question = request.question;
@@ -75,8 +123,13 @@ class ContextService {
     final pageNo = request.pageNo ?? question?.pageNo;
     final conversationId = request.conversationId;
     final query = request.query;
+    final selected = Map<String, SourceExcerpt?>.unmodifiable(
+      request.selectedSources,
+    );
+    // 选中的一句原话只授权引用这段摘录。工具补搜、读邻页和查同题作答
+    // 仍按用户独立指定的材料、题目、标签与讨论范围判断。
     final broughtIdentities = Set<String>.unmodifiable(
-      request.broughtIdentities,
+      selected.keys.where((key) => selected[key] == null),
     );
     final includeEarlier = request.includeEarlier;
     final current = runtime.policy;
@@ -163,10 +216,12 @@ class ContextService {
         ? (materialId, pageNo)
         : null;
 
-    if (evidenceService != null && trimmedQuery.isNotEmpty) {
+    if (evidenceService != null &&
+        (trimmedQuery.isNotEmpty || selected.isNotEmpty)) {
       final bundle = await evidenceService.forAnswer(
         query: trimmedQuery,
         scope: answerScope,
+        selectedSources: selected,
         perKindLimit: 3,
         limit: maxContextEvidenceHits * 2,
         excludePage: excludePage,
@@ -181,6 +236,12 @@ class ContextService {
       var chosen = 0;
       for (final hit in bundle.hits) {
         if (chosen >= maxContextEvidenceHits) break;
+        if (selected[hit.identity] != null) {
+          // 不把摘录登记为可通读的材料页，也不记入重答和下次求助的已读页。
+          otherHits.add(hit);
+          chosen++;
+          continue;
+        }
         switch (hit.kind) {
           case EvidenceKind.materialPage:
             final hitMaterialId = hit.location.materialId;
@@ -309,6 +370,10 @@ class ContextService {
         files: attachments,
         recent: recentAttempts,
         initialHits: initialHits,
+        selected: selected,
+        excerpts: evidenceHits
+            .where((hit) => selected[hit.identity] != null)
+            .toList(),
         sources: sources,
       ),
       sourceSearch: evidenceService == null
@@ -402,6 +467,8 @@ class ContextService {
     required List<Material> files,
     required List<AttemptWithQuestion> recent,
     required List<EvidenceHit> initialHits,
+    required SelectedSources selected,
+    required List<EvidenceHit> excerpts,
     required BuddyRequestSources sources,
   }) async {
     if (runtime.dataEpoch != epoch) return false;
@@ -414,6 +481,22 @@ class ContextService {
       return false;
     }
 
+    if (excerpts.isNotEmpty) {
+      // 核对原文时才按用户选中的记录编号读取。把这些编号交给补搜会扩大范围。
+      final checked = await evidence!.repository.verify(
+        excerpts,
+        scope: EvidenceScope.answer(
+          broughtIdentities: {for (final hit in excerpts) hit.identity},
+        ),
+        limit: excerpts.length,
+      );
+      if (checked.hits.length != excerpts.length ||
+          checked.hits.any(
+            (fresh) => selected[fresh.identity]?.matches(fresh) != true,
+          )) {
+        return false;
+      }
+    }
     final hits = [...initialHits, ...sources.hits];
     final versioned = hits.where((hit) => hit.sourceVersion != null).toList();
     if (versioned.isNotEmpty) {
@@ -662,7 +745,7 @@ class ContextRequest {
     this.conversationId,
     this.routingSessionId,
     this.query = '',
-    this.broughtIdentities = const {},
+    this.selectedSources = const {},
     this.attachedMaterialIds = const {},
     this.reusedPageKeys = const [],
     this.includeEarlier = true,
@@ -683,7 +766,7 @@ class ContextRequest {
   final String? conversationId;
   final String? routingSessionId;
   final String query;
-  final Set<String> broughtIdentities;
+  final SelectedSources selectedSources;
   final Set<String> attachedMaterialIds;
   final List<(String, int)> reusedPageKeys;
   final bool includeEarlier;

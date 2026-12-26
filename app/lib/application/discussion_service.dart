@@ -21,6 +21,7 @@ import '../domain/models/conversation.dart';
 import '../domain/models/material.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/question.dart';
+import '../domain/models/source_excerpt.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/models/zhixin_link.dart';
@@ -423,7 +424,7 @@ class DiscussionService {
     List<Tag> tags = const [],
     String? questionId,
     String? attemptId,
-    Set<String> broughtIdentities = const {},
+    SelectedSources selectedSources = const {},
     Set<String> attachedMaterialIds = const {},
     void Function(ChatMessage message)? onUserMessage,
     void Function(String text)? onPartial,
@@ -437,7 +438,7 @@ class DiscussionService {
         pageNo == null &&
         questionId == null &&
         attemptId == null &&
-        broughtIdentities.isEmpty &&
+        selectedSources.isEmpty &&
         documents.isEmpty;
     if (conversationId == null) {
       if (repeatLast) throw const UserFailure('新讨论没有可以重新回答的问题');
@@ -451,7 +452,7 @@ class DiscussionService {
         tags: tags,
         questionId: questionId,
         attemptId: attemptId,
-        broughtIdentities: broughtIdentities,
+        selectedSources: selectedSources,
         attachedMaterialIds: documents,
         onUserMessage: onUserMessage,
         onPartial: onPartial,
@@ -475,7 +476,7 @@ class DiscussionService {
       pageNo: pageNo,
       questionId: questionId,
       attemptId: attemptId,
-      broughtIdentities: broughtIdentities,
+      selectedSources: selectedSources,
       attachedMaterialIds: documents,
       onUserMessage: onUserMessage,
       onPartial: onPartial,
@@ -493,7 +494,7 @@ class DiscussionService {
     required List<Tag> tags,
     required String? questionId,
     required String? attemptId,
-    required Set<String> broughtIdentities,
+    required SelectedSources selectedSources,
     required Set<String> attachedMaterialIds,
     required void Function(ChatMessage message)? onUserMessage,
     required void Function(String text)? onPartial,
@@ -518,7 +519,7 @@ class DiscussionService {
       pageNo: pageNo,
       questionId: questionId,
       attemptId: attemptId,
-      broughtIdentities: broughtIdentities,
+      selectedSources: selectedSources,
       attachedMaterialIds: attachedMaterialIds,
       onUserMessage: onUserMessage,
       onPartial: onPartial,
@@ -534,7 +535,7 @@ class DiscussionService {
     int? pageNo,
     String? questionId,
     String? attemptId,
-    required Set<String> broughtIdentities,
+    required SelectedSources selectedSources,
     required Set<String> attachedMaterialIds,
     required void Function(ChatMessage message)? onUserMessage,
     required void Function(String text)? onPartial,
@@ -585,7 +586,7 @@ class DiscussionService {
       history: before,
       requestEpoch: requestEpoch,
       userMessage: userMessage,
-      broughtIdentities: broughtIdentities,
+      selectedSources: selectedSources,
       attachedMaterialIds: attachedMaterialIds,
       onPartial: onPartial,
       cancelToken: cancelToken,
@@ -659,7 +660,7 @@ class DiscussionService {
     required List<ChatMessage> history,
     required int requestEpoch,
     required ChatMessage userMessage,
-    Set<String> broughtIdentities = const {},
+    SelectedSources selectedSources = const {},
     Set<String> attachedMaterialIds = const {},
     List<(String, int)> reusedPageKeys = const [],
     LlmConfig? config,
@@ -706,7 +707,7 @@ class DiscussionService {
                 : null),
         conversationId: conversationId,
         query: text,
-        broughtIdentities: broughtIdentities,
+        selectedSources: selectedSources,
         attachedMaterialIds: attachedMaterialIds,
         reusedPageKeys: reusedPageKeys,
         currentTurnImageHashes: imageRefs,

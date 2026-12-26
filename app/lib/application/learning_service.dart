@@ -17,6 +17,7 @@ import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/question.dart';
+import '../domain/models/source_excerpt.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/notices.dart';
@@ -621,7 +622,7 @@ class LearningService {
     required BuddyMode mode,
     String draftInput = '',
     ({String id, AnswerDraft draft})? expectedGrade,
-    Set<String> broughtIdentities = const {},
+    SelectedSources selectedSources = const {},
     void Function(String text)? onText,
     LlmCancelToken? cancelToken,
   }) async {
@@ -664,7 +665,7 @@ class LearningService {
         pageNo: loaded.pageNo,
         conversationId: loaded.conversationId,
         query: loaded.displayStem,
-        broughtIdentities: broughtIdentities,
+        selectedSources: selectedSources,
         reusedPageKeys: reusedPages,
       ),
     );

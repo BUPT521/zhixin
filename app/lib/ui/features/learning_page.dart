@@ -1,3 +1,4 @@
+import 'selected_sources.dart';
 import 'source_panes.dart';
 
 import 'dart:async' show Timer, unawaited;
@@ -755,7 +756,7 @@ class _LearningPageState extends State<LearningPage>
         questionId: widget.questionId,
         mode: mode,
         draftInput: _answerDraft.text,
-        broughtIdentities: brought.identities,
+        selectedSources: brought.sources,
         cancelToken: cancel,
         onText: (text) {
           if (!mounted ||
@@ -2245,12 +2246,10 @@ class _LearningPageState extends State<LearningPage>
     final count = AppScope.of(context).broughtSources.length;
     return Row(
       children: [
-        Icon(FLucideIcons.listChecks, size: 16, color: theme.colors.primary),
-        SizedBox(width: theme.space.xs),
         Expanded(
-          child: Text(
+          child: SelectedSourcesLabel(
             '已加入 $count 条来源，提示或讲解时带入一次。',
-            style: theme.text.bodySmall,
+            onReview: () => reviewSelectedSources(context),
           ),
         ),
         forui.FButton(

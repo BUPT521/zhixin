@@ -16,11 +16,14 @@ import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
+import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/domain/models/source_excerpt.dart';
 import 'package:zhixin/domain/rules/builtin_personas.dart';
+import 'package:zhixin/domain/rules/question_search.dart';
 import 'package:zhixin/platform/app_paths.dart';
 
 import '../support/fake_server.dart' show MemorySecretStore;
@@ -510,7 +513,7 @@ void main() {
     await expectLater(
       app.services.chat.discussion.reply(
         text: '请读这道题',
-        broughtIdentities: {EvidenceId.question(question).value},
+        selectedSources: {EvidenceId.question(question).value: null},
       ),
       stopped,
     );
@@ -717,6 +720,280 @@ void main() {
     expectAttachments();
   });
 
+  test('按查找页的摘录发送消息末尾和材料末尾，不把开头的旧结论当成选中内容', () async {
+    final app = await openApp();
+    final id = await app.conversations.create(title: '课堂讨论');
+    const query = '参考范围改变了';
+    await app.conversations.append(
+      id,
+      role: MessageRole.user,
+      content: '旧结论仍待核对。${'推导过程。' * 44}\n\n$query，应重新选取分母。',
+    );
+    final material = await app.materials.create(title: '本周讲义');
+    await app.materials.addPage(
+      materialId: material,
+      pageNo: 1,
+      content: '讲义导言。${'前一章节。' * 42}\n$query，先明确样本空间。',
+    );
+    final found = await app.services.library.search.evidence.userSearchWindow(
+      query,
+      includeIndex: false,
+    );
+    expect(found.hits, hasLength(2));
+    await app.services.chat.discussion.reply(
+      text: '请核对我选的这两句话',
+      selectedSources: {
+        for (final hit in found.hits) hit.identity: SourceExcerpt.capture(hit)!,
+      },
+    );
+    final input = sent.single['input'].toString();
+    expect(
+      input,
+      allOf([
+        contains('应重新选取分母。'),
+        contains('先明确样本空间。'),
+        isNot(contains('旧结论仍待核对。')),
+        isNot(contains('讲义导言。')),
+      ]),
+    );
+  });
+
+  test('无题名的长题只带入参考解法摘录，题干不随标题一起发出', () async {
+    final app = await openApp();
+    const selected = '先检查分母不为零';
+    await app.questions.create(
+      stem: '题干首行的限定。${'过程。' * 80}题干末行的限定。',
+      referenceSolution: selected,
+    );
+    final result = await app.services.library.search.evidence.userSearchWindow(
+      selected,
+      includeIndex: false,
+    );
+    final match = questionMatches(result.hits, selected).single;
+    expect(match.field, QuestionField.referenceSolution);
+    await app.services.chat.discussion.reply(
+      text: '解释我选的这一句',
+      selectedSources: {
+        match.hit.identity: SourceExcerpt.capture(
+          match.hit,
+          field: match.field,
+          excerpt: match.excerpt,
+        )!,
+      },
+    );
+    expect(
+      jsonEncode(sent.single),
+      allOf(
+        contains('【参考解法】$selected'),
+        isNot(contains('题干首行的限定')),
+        isNot(contains('题干末行的限定')),
+      ),
+    );
+  });
+
+  test('无标签讨论只带入一句题干，get_attempts 不能借此取回同题作答和反馈', () async {
+    final app = await openApp();
+    const selected = '比较两个分数的大小';
+    final question = await app.questions.create(title: '分数练习', stem: selected);
+    final attempt = await app.attempts.ensureOpen(question);
+    await app.attempts.setModelAssessment(
+      attempt.id,
+      result: AttemptModelResult.partial,
+      feedback: '上次搭子给出的反馈',
+    );
+    await app.attempts.submit(attempt.id, answerText: '第一次的原始答案');
+    final other = await app.attempts.ensureOpen(question);
+    await app.attempts.submit(other.id, answerText: '第二次的原始答案');
+    final result = await app.services.library.search.evidence.userSearchWindow(
+      selected,
+      includeIndex: false,
+    );
+    final match = questionMatches(result.hits, selected).single;
+    expect(match.field, QuestionField.stem);
+    onRequest = () async => sent.length == 1
+        ? continueWithTool(
+            name: getAttemptsTool,
+            arguments: {'question_id': question},
+          )
+        : null;
+    await app.services.chat.discussion.reply(
+      text: '解释我选的这一句',
+      selectedSources: {
+        match.hit.identity: SourceExcerpt.capture(
+          match.hit,
+          field: match.field,
+          excerpt: match.excerpt,
+        )!,
+      },
+    );
+    expect(sent, hasLength(2));
+    expect(jsonEncode(sent.first), contains('【题干】$selected'));
+    expect(
+      jsonEncode(sent),
+      allOf(
+        isNot(contains('第一次的原始答案')),
+        isNot(contains('第二次的原始答案')),
+        isNot(contains('上次搭子给出的反馈')),
+      ),
+    );
+  });
+
+  const selectedLine = '核对最后一步的成立条件';
+  const pageStarts = ['未选中的前页文字', '未选中的本页开头', '未选中的后页文字'];
+  Future<({String file, String page, SelectedSources sources})> selectedPage(
+    AppComposition app,
+  ) async {
+    final file = await app.materials.create(title: '推导笔记');
+    for (final pageNo in [1, 3]) {
+      await app.materials.addPage(
+        materialId: file,
+        pageNo: pageNo,
+        content: pageStarts[pageNo - 1],
+      );
+    }
+    final page = await app.materials.addPage(
+      materialId: file,
+      pageNo: 2,
+      content: '${pageStarts[1]}。${'计算步骤。' * 40}$selectedLine。',
+    );
+    final result = await app.services.library.search.evidence.userSearchWindow(
+      selectedLine,
+      includeIndex: false,
+    );
+    final hit = result.hits.single;
+    expect(hit.identity, EvidenceId.materialPage(file, 2).value);
+    return (
+      file: file,
+      page: page,
+      sources: {hit.identity: SourceExcerpt.capture(hit)!},
+    );
+  }
+
+  for (final pageNo in [1, 2, 3]) {
+    test('无标签讨论只带入第二页末句，补读第$pageNo页不能取得未选中的文字', () async {
+      final app = await openApp();
+      final picked = await selectedPage(app);
+      onRequest = () async => sent.length == 1
+          ? continueWithTool(
+              name: readMaterialPageTool,
+              arguments: {'material_id': picked.file, 'page_no': pageNo},
+            )
+          : null;
+      await app.services.chat.discussion.reply(
+        text: '帮我核对选中的这句话',
+        selectedSources: picked.sources,
+      );
+      expect(sent, hasLength(2));
+      expect(jsonEncode(sent.first), contains(selectedLine));
+      for (final text in pageStarts) {
+        expect(jsonEncode(sent), isNot(contains(text)));
+      }
+    });
+  }
+
+  for (final edited in [false, true]) {
+    test('只选页末摘录，重答时不自动附上${edited ? "改过的页面" : "原页开头"}', () async {
+      final app = await openApp();
+      final picked = await selectedPage(app);
+      final discussion = app.services.chat.discussion;
+      final first = await discussion.reply(
+        text: '帮我核对选中的这句话',
+        selectedSources: picked.sources,
+      );
+      expect(jsonEncode(sent.single), contains(selectedLine));
+      expect(jsonEncode(sent.single), isNot(contains(pageStarts[1])));
+      const changed = '更正后未选中的新内容';
+      if (edited) {
+        await app.materials.replacePageContent(
+          pageId: picked.page,
+          content: changed,
+        );
+      }
+      await discussion.reply(
+        conversationId: first.userMessage.conversationId,
+        repeatLast: true,
+      );
+      expect(sent, hasLength(2));
+      expect(
+        jsonEncode(sent.last),
+        allOf(
+          isNot(contains(pageStarts[1])),
+          isNot(contains(changed)),
+          isNot(contains(selectedLine)),
+        ),
+      );
+    });
+  }
+
+  test('同一句话同时出现在作答和反馈时，第一次请求只注明选中的那一栏', () async {
+    final app = await openApp();
+    final question = await app.questions.create(stem: '整理推导中的条件');
+    final attempt = await app.attempts.ensureOpen(question);
+    const sentence = '先检查非零条件';
+    await app.attempts.setModelAssessment(
+      attempt.id,
+      result: AttemptModelResult.partial,
+      feedback: '要补充推导步骤。${'复核。' * 70}$sentence，再确认符号。',
+    );
+    await app.attempts.submit(attempt.id, answerText: '$sentence，然后直接约分。');
+    final result = await app.services.library.search.evidence.userSearchWindow(
+      sentence,
+      includeIndex: false,
+    );
+    final matches = questionMatches(result.hits, sentence);
+    expect(matches.map((m) => m.field), [
+      QuestionField.answer,
+      QuestionField.feedback,
+    ]);
+    for (final picked in matches) {
+      final anchor = SourceExcerpt.capture(
+        picked.hit,
+        field: picked.field,
+        excerpt: picked.excerpt,
+      )!;
+      await app.services.chat.discussion.reply(
+        text: '核对选中的原文',
+        selectedSources: {picked.hit.identity: anchor},
+      );
+      final input = sent.last['input'].toString();
+      if (picked.field == QuestionField.answer) {
+        expect(input, contains('【用户作答】$sentence，然后直接约分。'));
+        expect(input, isNot(contains('再确认符号。')));
+      } else {
+        expect(input, contains('【搭子反馈】'));
+        expect(input, contains('$sentence，再确认符号。'));
+        expect(input, isNot(contains('然后直接约分。')));
+      }
+    }
+  });
+
+  test('查找后到第一包之前原文已被改写，停止并提示重新选择', () async {
+    final app = await openApp();
+    final id = await app.materials.create(title: '校对中的讲义');
+    final page = await app.materials.addPage(
+      materialId: id,
+      pageNo: 1,
+      content: '待确认的断言',
+    );
+    final found = await app.services.library.search.evidence.userSearchWindow(
+      '待确认的断言',
+      includeIndex: false,
+    );
+    final hit = found.hits.single;
+    final anchor = SourceExcerpt.capture(hit)!;
+    await app.materials.replacePageContent(pageId: page, content: '另一份尚未选中的原稿');
+    await expectLater(
+      app.services.chat.discussion.reply(
+        text: '这段话是否准确',
+        selectedSources: {hit.identity: anchor},
+      ),
+      throwsA(
+        isA<UserFailure>().having((e) => e.message, '说明', contains('重新选择')),
+      ),
+    );
+    expect(sent, isEmpty);
+  });
+
   test('普通讨论只发送选中记录的摘要，区分用户作答、思路、搭子反馈和题目原文', () async {
     final app = await openApp();
     final question = await app.questions.create(
@@ -740,7 +1017,10 @@ void main() {
     final source = EvidenceId.attempt(attempt.id).value;
     await app.services.chat.discussion.reply(
       text: '我当时怎么写的？',
-      broughtIdentities: {source, EvidenceId.question(question).value},
+      selectedSources: {
+        source: null,
+        EvidenceId.question(question).value: null,
+      },
     );
     final input = sent.single['input'].toString();
     expect(
@@ -866,7 +1146,7 @@ void main() {
         conversationId: id,
         text: '这一步呢？',
         questionId: origin == 'question' ? question : null,
-        broughtIdentities: {if (origin == 'record') 'question/$question'},
+        selectedSources: {if (origin == 'record') 'question/$question': null},
         attachedMaterialIds: {if (origin == 'document') material},
       );
       expectAttachments();

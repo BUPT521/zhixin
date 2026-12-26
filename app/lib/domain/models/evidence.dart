@@ -217,6 +217,7 @@ class EvidenceHit {
     this.text = '',
     this.semanticBlocks,
     this.questionFields = const {},
+    this.snippetField,
   });
 
   final EvidenceKind kind;
@@ -257,23 +258,28 @@ class EvidenceHit {
   /// 题目与作答的各段原文。索引正文可以拼接，展示摘录时不能把反馈算作作答。
   final Map<QuestionField, String> questionFields;
 
+  /// 用户明确选中的题目或作答摘录只属于这一栏，避免同一句话被另一栏认领。
+  final QuestionField? snippetField;
+
   bool get opensDiscussion =>
       location.conversationId != null &&
       (kind == EvidenceKind.message || kind == EvidenceKind.question);
   bool get opensLearning => kind == EvidenceKind.answer;
 
   EvidenceHit copyWith({
+    String? title,
     bool? literal,
     bool? semantic,
     Score? score,
     String? snippet,
+    QuestionField? snippetField,
     String? sourceVersion,
     EvidenceLocation? location,
   }) {
     return EvidenceHit(
       kind: kind,
       identity: identity,
-      title: title,
+      title: title ?? this.title,
       snippet: snippet ?? this.snippet,
       matchedText: matchedText,
       literal: literal ?? this.literal,
@@ -289,6 +295,7 @@ class EvidenceHit {
       text: text,
       semanticBlocks: semanticBlocks,
       questionFields: questionFields,
+      snippetField: snippetField ?? this.snippetField,
     );
   }
 }

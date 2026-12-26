@@ -4,6 +4,8 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
 
+import '../../application/context_service.dart' show maxContextEvidenceHits;
+import '../../domain/models/source_excerpt.dart';
 import '../design/theme.dart';
 
 import '../../app_scope.dart';
@@ -38,6 +40,8 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_list_actions.dart';
 import '../design/zhixin_ticks.dart';
 import '../design/zhixin_toast.dart';
+
+import 'selected_sources.dart';
 
 /// 记录类查找的读法：页面默认走应用根里的检索服务，测试可以换一份来控制完成
 /// 顺序；与安排查找的入口保持同一种注入方式。
@@ -574,8 +578,23 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   }
 
   /// 把这一条来源加入下一次回答；只保存在应用根上，不写进记录。
-  void _bring(EvidenceHit hit) {
-    AppScope.of(context).broughtSources.add(hit.identity);
+  void _bring(EvidenceHit hit, {QuestionMatch? match}) {
+    final sources = AppScope.of(context).broughtSources;
+    final anchor = SourceExcerpt.capture(
+      hit,
+      field: match?.field,
+      excerpt: match?.excerpt,
+    );
+    if (anchor == null) {
+      showToast(context, '无法核对这段原文，请重新查找。');
+      return;
+    }
+    final replacing = sources.identities.contains(hit.identity);
+    if (!sources.add(hit.identity, excerpt: anchor)) {
+      showToast(context, '一次最多带入 $maxContextEvidenceHits 条来源，已保留之前的选择。');
+    } else if (replacing) {
+      showToast(context, '同一条来源只带入这次选中的原文。');
+    }
   }
 
   /// 返回时只核对刚才打开的原文。内容未变时保留分页、滚动位置和语义结果。
@@ -817,12 +836,10 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       ),
       child: Row(
         children: [
-          Icon(FLucideIcons.listChecks, size: 16, color: theme.colors.primary),
-          SizedBox(width: theme.space.xs),
           Expanded(
-            child: Text(
+            child: SelectedSourcesLabel(
               '已加入 ${AppScope.of(context).broughtSources.length} 条来源（仅下次回答有效）',
-              style: theme.text.bodySmall,
+              onReview: () => reviewSelectedSources(context),
             ),
           ),
           forui.FButton(
@@ -942,11 +959,12 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           onSelected: open,
         ),
         if (materialId != null) _tagAction(editTags),
-        ZhixinContextAction(
-          label: '加入本次回答',
-          icon: FLucideIcons.listPlus,
-          onSelected: () => _bring(hit),
-        ),
+        if ((!hit.literal || inBody) && hit.snippet.trim().isNotEmpty)
+          ZhixinContextAction(
+            label: '加入本次回答',
+            icon: FLucideIcons.listPlus,
+            onSelected: () => _bring(hit),
+          ),
       ],
       child: SearchResultRow(
         title: Column(
@@ -1202,6 +1220,26 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       await _questionStillCurrent(entry);
     }
 
+    Future<void> bringMatch() async {
+      if (questionId == null ||
+          !await _questionStillCurrent(entry) ||
+          !context.mounted) {
+        return;
+      }
+      if (matches.isEmpty) {
+        _bring(entry.hits.first);
+        return;
+      }
+      final match = await selectQuestionMatch(
+        context,
+        questionId,
+        matches,
+        query,
+        title: '选择带入的原文',
+      );
+      if (match != null && mounted) _bring(match.hit, match: match);
+    }
+
     final mastery = meta?.mastery.isRated == true ? meta?.mastery : null;
     final muted = planMetaStyle(theme);
 
@@ -1242,7 +1280,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           ZhixinContextAction(
             label: '加入本次回答',
             icon: FLucideIcons.listPlus,
-            onSelected: () => _bring(primary?.hit ?? entry.hits.first),
+            onSelected: bringMatch,
           ),
       ],
       child: SearchResultRow(

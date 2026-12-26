@@ -64,18 +64,19 @@ Map<String, ({int order, Attempt value})> _submissions(QuestionView view) {
 }
 
 /// 一处直接打开。多处先分清提交和说话人，再读那一处的上下文。
-/// 返回 true 时才需要调用方打开题目页。
-Future<bool> reviewQuestionMatches(
+/// 回看和带入回答共用原文选择。只有一处命中时直接采用这一处。
+Future<QuestionMatch?> selectQuestionMatch(
   BuildContext context,
   String questionId,
   List<QuestionMatch> matches,
-  String query,
-) async {
+  String query, {
+  String title = '这道题里的原文',
+}) async {
   final scope = AppScope.of(context);
   final version = scope.dataVersion.value;
   final selected = matches.length == 1
       ? matches.single
-      : await _readQuestion<QuestionMatch>(context, questionId, '这道题里的原文', (
+      : await _readQuestion<QuestionMatch>(context, questionId, title, (
           context,
           view,
         ) {
@@ -128,8 +129,25 @@ Future<bool> reviewQuestionMatches(
       !context.mounted ||
       scope.dataVersion.value != version ||
       selected.hit.location.questionId != questionId) {
-    return false;
+    return null;
   }
+  return selected;
+}
+
+/// 返回 true 时才需要调用方打开题目页。
+Future<bool> reviewQuestionMatches(
+  BuildContext context,
+  String questionId,
+  List<QuestionMatch> matches,
+  String query,
+) async {
+  final selected = await selectQuestionMatch(
+    context,
+    questionId,
+    matches,
+    query,
+  );
+  if (!context.mounted || selected == null) return false;
   final attemptId = selected.hit.location.attemptId;
   if (attemptId != null) {
     return showAttemptSource(

@@ -145,7 +145,7 @@ void main() {
     final discussion = await service.load(
       ContextRequest(
         query: '新问题',
-        broughtIdentities: {EvidenceId.message(explicit.id).value},
+        selectedSources: {EvidenceId.message(explicit.id).value: null},
       ),
     );
     expect(discussion.relatedRecords.single.content, '约分原话');
@@ -159,7 +159,7 @@ void main() {
     // 单独选中一次提交不等于授权了整道题、求助线程或同标签的其他提交。
     final selected = EvidenceId.attempt(active.attempt).value;
     final oneAnswer = await service.load(
-      ContextRequest(query: '约分', broughtIdentities: {selected}),
+      ContextRequest(query: '约分', selectedSources: {selected: null}),
     );
     final excerpts = await _read(BuddyTurnTools(oneAnswer), searchSourcesTool, {
       'query': '约分',
@@ -279,7 +279,7 @@ void main() {
     final single = await service.load(
       ContextRequest(
         query: '条件概率',
-        broughtIdentities: {EvidenceId.materialPage(id, 1).value},
+        selectedSources: {EvidenceId.materialPage(id, 1).value: null},
       ),
     );
     expect(single.attachedMaterials, isEmpty);

@@ -692,7 +692,7 @@ class DiscussionController extends ChangeNotifier {
         materialId: _materialId,
         pageNo: _pageNo,
         tags: _conversationId == null ? _pendingTags : const [],
-        broughtIdentities: brought.identities,
+        selectedSources: brought.sources,
         attachedMaterialIds: documents,
         onUserMessage: handleUserMessage,
         onPartial: reply.showPartial,
