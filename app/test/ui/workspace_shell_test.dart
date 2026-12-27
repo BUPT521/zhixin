@@ -16,6 +16,7 @@ import 'package:zhixin/ui/design/zhixin_composer.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:zhixin/ui/design/zhixin_segmented.dart';
 
+import '../support/ui_harness.dart' show waitFor;
 import 'workspace_support.dart';
 
 void main() {
@@ -128,6 +129,45 @@ void main() {
     await tester.tap(find.text('粘贴原文'));
     await settle(tester);
     expect(find.text('材料名称'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('空库从新建菜单记下第一条待办，在学习库保存或取消都保留原来的提问', (tester) async {
+    await openApp(tester, size: const Size(360, 800));
+    expect(find.byKey(const ValueKey('now-todo-add')), findsNothing);
+    await tester.enterText(editableFields().first, '还没写完的提问');
+    tester.testTextInput.hide();
+    await settle(tester);
+    await openLibrary(tester);
+
+    Future<void> startTodo() async {
+      await tester.tap(find.byKey(const ValueKey('bottom-bar-create')));
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('quick-create-todo')));
+      await settle(tester);
+      expect(find.text('待办名称'), findsOneWidget);
+    }
+
+    await startTodo();
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    expect(await tester.runAsync(() => scope!.testing.tasks.items()), isEmpty);
+    expect(find.byType(RecordsPage), findsOneWidget);
+
+    await startTodo();
+    await tester.enterText(editableFields().last, '周五核对实验记录');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await waitFor(tester, find.text('已添加待办'));
+    await settle(tester);
+    expect(find.byType(RecordsPage), findsOneWidget);
+    await tester.tap(bottomTab(tabDialogue));
+    await settle(tester);
+    await waitFor(tester, find.text('周五核对实验记录'));
+    expect(find.text('还没写完的提问'), findsOneWidget);
+    expect(find.byKey(const ValueKey('now-recent-section')), findsNothing);
+    final saved = await tester.runAsync(() => scope!.testing.tasks.items());
+    expect(saved!.single.startAt, isNull);
+    expect(saved.single.questionId, isNull);
     expect(tester.takeException(), isNull);
   });
 
