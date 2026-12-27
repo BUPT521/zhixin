@@ -111,6 +111,7 @@ class SettingsServices {
 class DataServices {
   const DataServices({
     required this.packages,
+    this.sync,
     required this.receipts,
     required this.undo,
     required this.restorePackage,
@@ -118,15 +119,18 @@ class DataServices {
   });
 
   final DataPackageService packages;
+  final SyncService? sync;
   final ActionReceiptRepository receipts;
   final UndoService undo;
   final TrashService trash;
   final Future<void> Function(RestoreInspection inspection) restorePackage;
 
-  Future<Uint8List> exportPackage() => packages.exportPackage();
+  Future<Uint8List> exportPackage() =>
+      packages.exportPackage(fetchMissing: sync?.backupAssetFetcher());
 
-  /// 按路径导出整包：本机保存与云端备份共用，调用方只拿文件，不拿整包字节。
-  Future<void> exportPackageTo(String path) => packages.exportPackageTo(path);
+  /// 仅用户导出的本地备份自动补齐原件。云端与内部暂存包直接调用打包服务。
+  Future<void> exportPackageTo(String path) =>
+      packages.exportPackageTo(path, fetchMissing: sync?.backupAssetFetcher());
 
   /// 仍然可以撤销、且撤销载荷指向 [table] 中 [rowId] 那一行的回执。
   ///

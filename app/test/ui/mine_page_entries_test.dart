@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/data/asset_store.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/features/account_page.dart';
@@ -151,7 +152,9 @@ void main() {
     );
     await tester.tap(export);
     await pumpUntil(tester, find.textContaining('本机缺少 1 个附件'));
-    expect(find.textContaining('传输管理'), findsOneWidget);
+    // 本机空间没有账号可供下载，也没有传输管理入口。
+    expect(find.textContaining('请在有原件的设备上导出'), findsOneWidget);
+    expect(find.textContaining('传输管理'), findsNothing);
     expect(saves, hasLength(1));
     final q = await tester.runAsync(() => scope!.testing.questions.byId(qid!));
     expect(q!.imageHashes, ['a' * 64]);
@@ -194,10 +197,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('登录之后账号管理打开账号页，不再重复显示账号与同步管理入口', (tester) async {
+  Future<FakeServer> openSignedInMine(
+    WidgetTester tester,
+    GlobalKey<NavigatorState> navigator,
+  ) async {
     useFakeSecureStorage();
     final server = FakeServer();
-    final navigator = GlobalKey<NavigatorState>();
+    addTearDown(server.client.close);
     scope = await pumpAppScope(
       tester,
       navigator: navigator,
@@ -221,6 +227,53 @@ void main() {
     await waitFor(tester, find.text('账号管理'), rounds: 300);
     await settle(tester);
 
+    return server;
+  }
+
+  testWidgets('登录后点击一次导出即可下载缺少的题图并保存完整备份', (tester) async {
+    final server = await openSignedInMine(tester, GlobalKey<NavigatorState>());
+    final bytes = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    );
+    final hash = AssetStore.hashBytes(bytes);
+    await tester.runAsync(() async {
+      final account = await scope!.accountServices.account.snapshot();
+      server.blobs[account.session!.userId] = {hash: bytes};
+      await scope!.testing.questions.create(
+        stem: '缺少原件的题目',
+        imageHashes: [hash],
+      );
+    });
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var saves = 0;
+    messenger.setMockMethodCallHandler(exportChannel, (call) async {
+      if (call.method != 'save') return null;
+      saves++;
+      final file = File(call.arguments['path'] as String);
+      final zip = ZipDecoder().decodeBytes(file.readAsBytesSync());
+      expect(zip.findFile('index.html'), isNotNull);
+      expect(zip.findFile('zhixin.db'), isNotNull);
+      final original = zip.files.singleWhere(
+        (entry) => entry.name.contains(hash),
+      );
+      expect(original.readBytes(), bytes);
+      return 'content://test/backup';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(exportChannel, null));
+    final export = mineRow('导出本地备份');
+    await tester.ensureVisible(export);
+    await settle(tester);
+    await tester.tap(export);
+    await pumpUntil(tester, find.text('备份已导出，解压后打开 index.html 阅读'));
+    expect(server.blobDownloadAttempts, 1);
+    expect(saves, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('登录之后账号管理打开账号页，不再重复显示账号与同步管理入口', (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await openSignedInMine(tester, navigator);
     expect(mineRow('账号与同步管理'), findsNothing);
     await tester.tap(find.widgetWithText(forui.FButton, '账号管理'));
     await settle(tester);

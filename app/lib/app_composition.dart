@@ -325,6 +325,7 @@ class AppComposition {
     ),
     data: DataServices(
       packages: _dataPackages,
+      sync: _cloudSync!,
       receipts: _receipts,
       undo: _undo,
       trash: _trash,

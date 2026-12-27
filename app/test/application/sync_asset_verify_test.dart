@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/sync_service.dart';
 import 'package:zhixin/data/asset_store.dart';
+import 'package:zhixin/data/backup/data_package_service.dart';
+import 'package:zhixin/domain/models/backup_error.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/data/cloud/account_store.dart';
 import 'package:zhixin/data/cloud/device_preferences_store.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
@@ -26,9 +29,13 @@ void main() {
   late SyncService sync;
   late Map<String, Uint8List> blobs;
   late int epoch;
+  var networkAllowed = true;
+  var metered = false;
 
   setUp(() async {
     epoch = 0;
+    networkAllowed = true;
+    metered = false;
     server = FakeServer();
     final dir = await Directory.systemTemp.createTemp('zhixin_asset_verify_');
     addTearDown(() async {
@@ -62,6 +69,8 @@ void main() {
       cache: AttachmentCache(filesDir: () => dir.path),
       clock: systemClock,
       databaseEpoch: () => epoch,
+      networkAllowed: () => networkAllowed,
+      isUnmetered: () async => !metered,
       recordFailure: (_, _, {required kind}) {},
     );
     addTearDown(sync.close);
@@ -89,6 +98,141 @@ void main() {
       await (await rig.assets.fileFor(rig.raw, hash)).delete();
     }
     server.blobDownloadAttempts = 0;
+  });
+
+  Future<DataPackageService> backupService() async {
+    await sync.account.setAutoSync(false);
+    final path = '${rig.filesDir}/source.db';
+    await rig.raw.execute('VACUUM INTO ?', [path]);
+    return DataPackageService(
+      dbPath: path,
+      filesDir: rig.filesDir,
+      schemaVersion: zhixinSchemaVersion,
+      appVersion: 'test',
+    );
+  }
+
+  test('本地备份只补快照缺件，包含按需和排队中的原件，补齐后可以离线导出', () async {
+    final packages = await backupService();
+    final target = '${rig.filesDir}/backup.zip';
+    await sync.transfers.configure(onDemand: true);
+    final local = blobs.keys.first;
+    await rig.assets.putBytes(rig.raw, local, blobs[local]!);
+    final pending = blobs.keys.last;
+    await sync.repo.queueAsset(pending, () {});
+    final attempted = <String>[];
+    server.onBlobDownload = (hash) async => attempted.add(hash);
+    final cursor = await sync.repo.cursor();
+    await packages.exportPackageTo(
+      target,
+      fetchMissing: sync.backupAssetFetcher(),
+    );
+    expect(attempted, unorderedEquals(blobs.keys.where((h) => h != local)));
+    expect(await sync.repo.pendingAssets(), isEmpty);
+    expect(await sync.repo.cursor(), cursor);
+    expect(sync.transfers.onDemand, isTrue);
+    final inspected = await packages.inspectPackageFile(target);
+    try {
+      expect(
+        inspected.assets.values.map((asset) => asset.sha256),
+        unorderedEquals(blobs.keys),
+      );
+    } finally {
+      await inspected.dispose();
+    }
+    networkAllowed = false;
+    await packages.exportPackageTo(
+      target,
+      fetchMissing: (_) async => fail('原件已齐全'),
+    );
+    expect(attempted, hasLength(2));
+  });
+
+  test('云端仍缺一件时只提示剩余数量，保留旧包和补回的文件，重试只取缺件', () async {
+    final packages = await backupService();
+    final target = File('${rig.filesDir}/backup.zip');
+    await target.writeAsString('旧包');
+    final missing = blobs.keys.last;
+    final attempts = <String>[];
+    server.onBlobDownload = (hash) async {
+      attempts.add(hash);
+      if (hash == missing) {
+        throw const ServerProblem(code: 'not_found', status: 404);
+      }
+    };
+    Future<void> export() => packages.exportPackageTo(
+      target.path,
+      fetchMissing: sync.backupAssetFetcher(),
+    );
+    await expectLater(
+      export(),
+      throwsA(
+        isA<BackupException>().having(
+          (e) => e.message,
+          '提示',
+          allOf(contains('本机缺少 1 个附件'), contains('原设备')),
+        ),
+      ),
+    );
+    expect(await target.readAsString(), '旧包');
+    expect(attempts, unorderedEquals(blobs.keys));
+    attempts.clear();
+    server.onBlobDownload = (hash) async => attempts.add(hash);
+    await export();
+    expect(attempts, [missing]);
+  });
+
+  test('导出缺件时遵守联网授权、计费网络限制和暂停取消，不得继续旧库的下载', () async {
+    final packages = await backupService();
+    Future<void> expectBlocked(String hint) async {
+      await expectLater(
+        packages.exportPackage(fetchMissing: sync.backupAssetFetcher()),
+        throwsA(
+          isA<BackupException>().having((e) => e.message, '提示', contains(hint)),
+        ),
+      );
+      expect(server.blobDownloadAttempts, 0);
+    }
+
+    networkAllowed = false;
+    await expectBlocked('允许联网');
+    networkAllowed = true;
+    metered = true;
+    await sync.transfers.configure(wifiOnly: true);
+    await expectBlocked('Wi-Fi');
+    metered = false;
+    for (final hash in blobs.keys) {
+      await sync.repo.queueAsset(hash, () {});
+    }
+    await sync.transfers.refresh();
+    await sync.transfers.pause(blobs.keys.first);
+    await sync.transfers.cancel(blobs.keys.last);
+    await expectLater(
+      packages.exportPackage(fetchMissing: sync.backupAssetFetcher()),
+      throwsA(
+        isA<BackupException>().having(
+          (e) => e.message,
+          '提示',
+          contains('本机缺少 2 个附件'),
+        ),
+      ),
+    );
+    expect(server.blobDownloadAttempts, 1);
+    expect(
+      sync.transfers.item(blobs.keys.first)?.state,
+      AttachmentState.paused,
+    );
+    expect(
+      sync.transfers.item(blobs.keys.last)?.state,
+      AttachmentState.cancelled,
+    );
+    final fetch = sync.backupAssetFetcher();
+    epoch++;
+    await expectLater(
+      fetch(blobs.keys.toSet()),
+      throwsA(isA<SyncDatabaseReplaced>()),
+    );
+    expect(server.blobDownloadAttempts, 1);
   });
 
   test('只写待办时不核对存量教材附件', () async {

@@ -8,7 +8,7 @@ import (
 
 // legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
 // 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
-const legalTextVersion = 13
+const legalTextVersion = 14
 
 // legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
 const legalUpdatedAt = "2026-12-27"
@@ -132,6 +132,11 @@ func TestEmbeddedDocuments(t *testing.T) {
 		}
 	}
 
+	if !strings.Contains(privacy.Markdown, "自动下载原件") ||
+		!strings.Contains(privacy.Markdown, "网络和流量限制") ||
+		!strings.Contains(terms.Markdown, "从当前账号自动补齐") {
+		t.Fatal("缺少本地备份自动补齐原件的范围与限制")
+	}
 	if !strings.Contains(terms.Markdown, "在知新中选择原压缩包") ||
 		!strings.Contains(terms.Markdown, "备份格式和数据结构") ||
 		strings.Contains(terms.Markdown, "长期向后兼容期") {

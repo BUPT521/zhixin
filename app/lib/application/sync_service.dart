@@ -341,6 +341,7 @@ class SyncService {
   final _preferred = <String>{};
   RequestCancelToken? _transferCancel;
   RequestCancelToken? _verifyCancel;
+  Future<int>? _verification;
   Future<void> Function()? _drainReady;
 
   void prioritizeAssets(Iterable<String> hashes) {
@@ -975,7 +976,14 @@ class SyncService {
   ///
   /// 常规同步只校验并下载清单内的附件，不再每轮把所有存量文件读一遍
   /// 算哈希；存量核对交给后台维护定时调用这里，网络不可用或未登录时直接跳过。
-  Future<int> verifyAssets() async {
+  Future<int> verifyAssets() {
+    if (_verification != null) return Future.value(0);
+    return _verification = _verifyAssets().whenComplete(
+      () => _verification = null,
+    );
+  }
+
+  Future<int> _verifyAssets() async {
     if (!_closed && _paused == 0) await ServerClient.cleanPartials(_parts);
     if (!_canUseNetwork ||
         _closed ||

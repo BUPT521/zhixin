@@ -248,16 +248,75 @@ class _DownloadBatch {
   }
 }
 
+extension BackupAssetTransfers on SyncService {
+  /// 在生成快照之前记住账号和库的代次。只补本次所缺的原件，不拉取或推送业务行。
+  Future<String?> Function(Set<String>) backupAssetFetcher() {
+    final check = _guard();
+    return (missing) async {
+      if (!_canUseNetwork) return '请允许联网后重试';
+      check();
+      if (_paused > 0) return '请稍后重试';
+      return withSyncPaused(() async {
+        // 正在进行的同步和后台核对可能已经补齐部分原件。共用断点目录前等它们退出。
+        try {
+          await _verification;
+        } catch (_) {
+          // 本次只按快照中的缺件重新核对。
+        }
+        check();
+        if (!(await account.snapshot()).signedIn) return '请在有原件的设备上导出';
+        check();
+        final staging = await _createStagingDir('zhixin-sync-');
+        final cancel = _transferCancel = RequestCancelToken();
+        final identity = _watchIdentity(cancel);
+        transfers._backupRequests = missing;
+        try {
+          check();
+          final columns = await AttachmentColumns.discover(database);
+          await _downloadAssets(columns, staging, 0, check, backup: missing);
+          check();
+          if (missing.every(
+            (hash) => transfers.item(hash)?.state == AttachmentState.complete,
+          )) {
+            return null;
+          }
+          return transfers._networkBlock ?? '请在“传输管理”中检查暂停或取消的下载';
+        } on ServerProblem catch (error) {
+          check();
+          return error.status == 404 ? '请在原设备上同步缺少的原件' : error.userMessage;
+        } on FormatException {
+          return '原件校验未通过，请重新下载';
+        } finally {
+          await identity.cancel();
+          _transferCancel = null;
+          transfers._backupRequests = const {};
+          transfers._trim();
+          _report(null);
+          try {
+            await staging.delete(recursive: true);
+          } on PathNotFoundException {
+            // 空间已关闭或临时目录已清理。
+          }
+        }
+      });
+    };
+  }
+}
+
 extension _AssetTransfers on SyncService {
   Future<int> _downloadAssets(
     AttachmentColumns columns,
     Directory staging,
     int pulled,
-    void Function() check,
-  ) async {
-    final pending = await repo.pendingAssets();
+    void Function() check, {
+    Set<String>? backup,
+  }) async {
+    final pending = backup ?? await repo.pendingAssets();
     if (pending.isEmpty) return 0;
     final scanned = await columns.scanWithImages(database, only: pending);
+    // 备份还要保留回收站里的原件，下载范围取自快照，当前库只用来识别图片。
+    final requiredHashes = backup ?? scanned.all;
+    check();
     final resume = Directory(p.join(staging.parent.parent.path, '.resume'));
     await ServerClient.pruneBlobDownloads(resume);
     final cancel = _transferCancel!;
@@ -268,7 +327,7 @@ extension _AssetTransfers on SyncService {
     if (!pullOnly) {
       remaining.removeWhere(
         (hash) =>
-            scanned.all.contains(hash) &&
+            requiredHashes.contains(hash) &&
             !transfers._allowed(transfers._items[hash]!),
       );
     }
@@ -281,7 +340,7 @@ extension _AssetTransfers on SyncService {
     )..emit();
     var downloaded = 0;
     await queue.run(remaining, (hash, attempt) async {
-      if (scanned.all.contains(hash)) {
+      if (requiredHashes.contains(hash)) {
         final timer = Stopwatch()..start();
         var bytes = 0;
         final done = await transfers._run(hash, cancel, (token, track) async {

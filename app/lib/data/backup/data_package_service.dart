@@ -98,6 +98,7 @@ class DataPackageService {
   Future<void> exportPackageTo(
     String path, {
     bool includeReadingPage = true,
+    Future<String?> Function(Set<String> missing)? fetchMissing,
   }) async {
     // 在调用方登记目录，后台压缩与维护清理才能看到同一份活动清单。
     final staging = await File(path).parent.createTemp(_exportPrefix);
@@ -108,6 +109,7 @@ class DataPackageService {
         path,
         staging.path,
         includeReadingPage: includeReadingPage,
+        fetchMissing: fetchMissing,
       );
     } finally {
       await _removeExportStage(staging);
@@ -119,6 +121,7 @@ class DataPackageService {
     String path,
     String stagingPath, {
     required bool includeReadingPage,
+    required Future<String?> Function(Set<String>)? fetchMissing,
   }) async {
     final source = dbPath,
         root = filesDir,
@@ -128,10 +131,11 @@ class DataPackageService {
     final now = clock().toUtc();
     final stamp = now.toIso8601String();
     final limits = budget;
-    await Isolate.run(() async {
-      final temp = await Directory.systemTemp.createTemp('zhixin_export_');
-      try {
-        final copy = p.join(temp.path, dbEntryName);
+    final temp = await Directory.systemTemp.createTemp('zhixin_export_');
+    try {
+      final copy = p.join(temp.path, dbEntryName);
+      // 只向调用方请求本次快照缺少的原件，下载期间新增的记录留到下次导出。
+      final snapshotAssets = await Isolate.run(() async {
         final db = sqlite.sqlite3.open(source, mode: sqlite.OpenMode.readOnly);
         db.execute('PRAGMA busy_timeout = $zhixinSqliteBusyTimeoutMillis');
         try {
@@ -157,41 +161,55 @@ class DataPackageService {
         } finally {
           snapshot.close();
         }
-        final verified = <String, ({File file, int size})>{};
-        late final ReferenceReport referenceReport;
         final read = openReadOnlyDatabase(copy);
-        var missing = 0;
         try {
-          // 回收站保留期内的图片仍要带上；过了保留期的原件可能已经被回收，
-          // 不再要求包内包含。
-          for (final hash in await AssetStore.retainedHashes(read, now: now)) {
+          // 回收站保留期内的原件也属于备份。
+          final hashes = await AssetStore.retainedHashes(read, now: now);
+          final missing = <String>{};
+          for (final hash in hashes) {
             if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
               throw const BackupException('附件哈希格式不正确');
             }
-            final file = File(
-              p.join(root, assetsEntryDir, assetRelativePath(hash)),
-            );
-            if (!await file.exists()) {
-              missing++;
-              continue;
+            if (!File(p.join(root, assetsEntryDir, assetRelativePath(hash)))
+                .existsSync()) {
+              missing.add(hash);
             }
-            final size = await file.length();
-            if (size > limits.maxAttachmentBytes) {
-              throw const BackupException('单个附件超过大小限制，未生成备份');
-            }
-            if (await _sha256OfFile(file) != hash) {
-              throw const BackupException('附件校验失败');
-            }
-            verified[hash] = (file: file, size: size);
           }
-          if (missing > 0) {
-            throw BackupException('本机缺少 $missing 个附件，未生成备份。请在“传输管理”中补齐后再导出');
-          }
-          // 导出前先跑一次 B11 同款检查，结果写进清单（清单 B23）。检查的是
-          // 清空同步状态之后要打包的这份副本，报告说明的才是包里的真实数据。
-          referenceReport = await checkReferences(read);
+          return (
+            hashes: hashes,
+            missing: missing,
+            report: await checkReferences(read),
+          );
         } finally {
           await read.close();
+        }
+      });
+      final missing = snapshotAssets.missing;
+      final hint = missing.isEmpty ? null : await fetchMissing?.call(missing);
+      await Isolate.run(() async {
+        final verified = <String, ({File file, int size})>{};
+        var remaining = 0;
+        for (final hash in snapshotAssets.hashes) {
+          final file = File(
+            p.join(root, assetsEntryDir, assetRelativePath(hash)),
+          );
+          if (!await file.exists()) {
+            remaining++;
+            continue;
+          }
+          final size = await file.length();
+          if (size > limits.maxAttachmentBytes) {
+            throw const BackupException('单个附件超过大小限制，未生成备份');
+          }
+          if (await _sha256OfFile(file) != hash) {
+            throw const BackupException('附件校验失败');
+          }
+          verified[hash] = (file: file, size: size);
+        }
+        if (remaining > 0) {
+          throw BackupException(
+            '本机缺少 $remaining 个附件，未生成备份。${hint ?? '请在“传输管理”中补齐后再导出'}',
+          );
         }
         final page = includeReadingPage
             ? File(p.join(temp.path, readingPageEntryName))
@@ -216,7 +234,7 @@ class DataPackageService {
           exportedAt: stamp,
           assetCount: digests.length,
           assets: digests,
-          referenceReport: referenceReport,
+          referenceReport: snapshotAssets.report,
         );
         final manifestBytes = utf8.encode(jsonEncode(manifest.toJson()));
         final partial = File(p.join(stagingPath, _partialName));
@@ -278,18 +296,20 @@ class DataPackageService {
         final problem = limits.problem(packageBytes: size, entries: entries);
         if (problem != null) throw BackupException(problem);
         await partial.rename(target);
-      } finally {
-        await _deleteQuietly(temp);
-      }
-    });
+      });
+    } finally {
+      await _deleteQuietly(temp);
+    }
   }
 
   /// 按字节导出供预检与界面用例使用，生产导出走 [exportPackageTo]。
-  Future<Uint8List> exportPackage() async {
+  Future<Uint8List> exportPackage({
+    Future<String?> Function(Set<String> missing)? fetchMissing,
+  }) async {
     final temp = await Directory.systemTemp.createTemp('zhixin_export_bytes_');
     final target = File(p.join(temp.path, 'package.zip'));
     try {
-      await exportPackageTo(target.path);
+      await exportPackageTo(target.path, fetchMissing: fetchMissing);
       return await target.readAsBytes();
     } finally {
       await _deleteQuietly(temp);

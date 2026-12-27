@@ -61,6 +61,8 @@ class SyncTransfers {
   final _paused = <String>{};
   final _cancelled = <String>{};
   final _requested = <String>{};
+  // 本次本地导出需要的原件，不写入用户的传输偏好。
+  Set<String> _backupRequests = const {};
   bool _onDemand = false, _wifiOnly = false, _metered = false;
   int _limit = 0, _used = 0, _saved = 0;
   String _day = '';
@@ -292,7 +294,7 @@ class SyncTransfers {
         task.image = scanned.images.contains(hash);
       }
     }
-    if (!_sync.syncing) {
+    if (!_sync.syncing && _backupRequests.isEmpty) {
       _items.removeWhere(
         (key, task) =>
             !all.contains(key) &&
@@ -318,6 +320,7 @@ class SyncTransfers {
         !task.image &&
         _onDemand &&
         !_requested.contains(hash) &&
+        !_backupRequests.contains(hash) &&
         !_sync._preferred.contains(hash)) {
       waiting = '打开材料后下载';
     }
