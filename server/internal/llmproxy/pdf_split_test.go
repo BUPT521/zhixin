@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -84,14 +85,11 @@ with pdf.PdfDocument(sys.argv[1]) as doc:
 }
 
 type concurrencyTrackingParser struct {
-	active  atomic.Int32
-	peak    atomic.Int32
-	failNth int32
-	delay   time.Duration
-	started atomic.Int32
+	active, peak atomic.Int32
+	firstReady   chan struct{}
 }
 
-func (p *concurrencyTrackingParser) ParsePDF(ctx context.Context, _, _ string, _ io.Reader, _ int64, pageFrom, pageTo int) (PdfParsedOutput, error) {
+func (p *concurrencyTrackingParser) ParsePDF(ctx context.Context, _, _ string, input io.Reader, _ int64, _, _ int) (PdfParsedOutput, error) {
 	cur := p.active.Add(1)
 	defer p.active.Add(-1)
 	for {
@@ -100,22 +98,29 @@ func (p *concurrencyTrackingParser) ParsePDF(ctx context.Context, _, _ string, _
 			break
 		}
 	}
-	n := p.started.Add(1)
-	if p.delay > 0 {
+	// 切分后的文件都从第 1 页计数。用测试切分器写入的原页码识别分片，
+	// 不能用协程进入解析器的先后来推断页码。
+	var first int
+	if _, err := fmt.Fscanf(input, "%%PDF-1.4\n%%page=%d", &first); err != nil {
+		return PdfParsedOutput{}, err
+	}
+	switch first {
+	case 1:
+		// 第一页已有结果，等同批失败触发取消后才交给收集器。
+		out := PdfParsedOutput{Pages: []api.PdfParsePage{{PageNo: 1, Content: "parsed"}}}
+		close(p.firstReady)
+		<-ctx.Done()
+		return out, nil
+	case 2:
 		select {
-		case <-time.After(p.delay):
+		case <-p.firstReady:
+			return PdfParsedOutput{}, errors.New("simulated split failure")
 		case <-ctx.Done():
 			return PdfParsedOutput{}, ctx.Err()
 		}
+	default:
+		return PdfParsedOutput{}, fmt.Errorf("unexpected page %d", first)
 	}
-	if p.failNth > 0 && n == p.failNth {
-		return PdfParsedOutput{}, errors.New("simulated split failure")
-	}
-	pages := make([]api.PdfParsePage, 0, pageTo-pageFrom+1)
-	for pno := pageFrom; pno <= pageTo; pno++ {
-		pages = append(pages, api.PdfParsePage{PageNo: pno, Content: "parsed"})
-	}
-	return PdfParsedOutput{Pages: pages}, nil
 }
 
 func TestParsePDFRangesConcurrencyLimitTwoAndPartialCache(t *testing.T) {
@@ -127,28 +132,23 @@ func TestParsePDFRangesConcurrencyLimitTwoAndPartialCache(t *testing.T) {
 	}
 	t.Setenv("ZHIXIN_PDF_PYTHON", fakePDFWorkerExecutable(t, false))
 
-	parser := &concurrencyTrackingParser{delay: 25 * time.Millisecond, failNth: 2}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	parser := &concurrencyTrackingParser{firstReady: make(chan struct{})}
 	spans := []pdfRange{{1, 1}, {2, 2}, {3, 3}, {4, 4}}
 	var saved []int
-	err := parsePDFRanges(t.Context(), parser, "u", "hash", source, nil, spans, func(span pdfRange, out PdfParsedOutput) error {
+	err := parsePDFRanges(ctx, parser, "u", "hash", source, nil, spans, func(span pdfRange, out PdfParsedOutput) error {
 		saved = append(saved, span.first)
 		return nil
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "simulated split failure") {
 		t.Fatalf("expected simulated failure, got %v", err)
 	}
-	if peak := parser.peak.Load(); peak > 2 {
-		t.Fatalf("expected max concurrency 2, observed %d", peak)
+	if peak := parser.peak.Load(); peak != 2 {
+		t.Fatalf("expected two concurrent parses, observed %d", peak)
 	}
-	// Sibling span 1 succeeded and must still be saved even though span 2 failed.
-	foundOne := false
-	for _, n := range saved {
-		if n == 1 {
-			foundOne = true
-		}
-	}
-	if !foundOne {
-		t.Fatalf("expected successful sibling span 1 to be cached, saved=%v", saved)
+	if len(saved) != 1 || saved[0] != 1 {
+		t.Fatalf("expected only successful span 1 to be cached, saved=%v", saved)
 	}
 }
 
@@ -358,7 +358,7 @@ func main() {
 	}
 	target := args[len(args)-4]
 	first := args[len(args)-3]
-	if err := os.WriteFile(target, []byte("%PDF-1.4\n"), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte("%PDF-1.4\n%page="+first+"\n"), 0o600); err != nil {
 		os.Exit(4)
 	}
 	_, _ = os.Stdout.WriteString(first + "\n")
