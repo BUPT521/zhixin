@@ -1,6 +1,6 @@
 /// 把 `test/` 下的用例文件按大小切成若干片，供 CI 与本地分片运行使用。
 ///
-/// 按字节数从大到小排序，每份文件放进当前总字节数最少的一片，各片的大小接近；
+/// 先分配界面测试，再分配其他测试，每份文件放进当前总字节数最少的一片。
 /// 片号从 0 开始。选片只决定这一片跑哪些文件，用例总量不减少。
 ///
 /// 需要在 `app/` 目录下执行。用法：
@@ -61,15 +61,22 @@ Future<void> main(List<String> args) async {
 
 /// 按文件大小把 [files] 均衡地分给 [total] 片，返回每片的文件列表。
 ///
-/// 先按字节数从大到小排序，再依次把文件放进当前总字节数最少的一片；字节数相同
-/// 时按路径排序，保证同一组文件每次得到相同的分片结果。
+/// 界面测试需要启动应用和等待绘制，耗时通常较长，先单独分配这一组。
+/// 两组内都按字节数从大到小分配，大小相同时按路径排序，保证结果可重复。
 List<List<String>> shardTestFiles(List<String> files, int total) {
   final entries =
-      [for (final file in files) (path: file, size: File(file).lengthSync())]
-        ..sort((left, right) {
-          final bySize = right.size.compareTo(left.size);
-          return bySize != 0 ? bySize : left.path.compareTo(right.path);
-        });
+      [
+        for (final file in files)
+          (
+            path: file,
+            size: File(file).lengthSync(),
+            ui: '/$file'.replaceAll('\\', '/').contains('/test/ui/'),
+          ),
+      ]..sort((left, right) {
+        if (left.ui != right.ui) return left.ui ? -1 : 1;
+        final bySize = right.size.compareTo(left.size);
+        return bySize != 0 ? bySize : left.path.compareTo(right.path);
+      });
   final shards = List.generate(total, (_) => <String>[]);
   final loads = List.filled(total, 0);
   for (final entry in entries) {

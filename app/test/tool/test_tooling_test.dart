@@ -143,6 +143,21 @@ void main() {
       ]);
     });
 
+    test('先分配界面测试，避免两组界面操作集中在同一片', () {
+      final data = createSizedFile('data_test.dart', 100);
+      final first = createSizedFile(p.join('test', 'ui', 'a_test.dart'), 60);
+      final second = createSizedFile(p.join('test', 'ui', 'b_test.dart'), 40);
+      final other = createSizedFile('other_test.dart', 20);
+      final files = [data, first, other, second];
+
+      final shards = shardTestFiles(files, 2);
+      expect(shards, [
+        [first, other]..sort(),
+        [second, data]..sort(),
+      ]);
+      expect(shardTestFiles(files.reversed.toList(), 2), shards);
+    });
+
     test('字节数相同时按路径升序稳定分配，分片结果可重复', () {
       final z = createSizedFile('z_test.dart', 32);
       final a = createSizedFile('a_test.dart', 32);
