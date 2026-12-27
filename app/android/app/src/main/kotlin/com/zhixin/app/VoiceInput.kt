@@ -29,6 +29,10 @@ internal class VoiceInput(private val activity: FlutterFragmentActivity) : Event
         methods = MethodChannel(messenger, "com.zhixin.app/voice").also { channel ->
             channel.setMethodCallHandler { call, result ->
                 when {
+                    call.method == "hasPermission" -> result.success(
+                        activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                    )
                     call.method != "requestPermission" -> result.notImplemented()
                     permission != null -> result.error("busy", null, null)
                     activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==

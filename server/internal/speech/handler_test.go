@@ -181,3 +181,40 @@ func TestGate(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelDuringHandshake(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started, stopped := make(chan struct{}), make(chan struct{})
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(stopped)
+		case <-ctx.Done():
+		}
+	}))
+	defer provider.Close()
+	h := New(ctx, "test-key", "volc.seedasr.sauc.duration", true, 10)
+	h.endpoint = "ws" + strings.TrimPrefix(provider.URL, "http")
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{UserID: "user", ContactVerified: true})))
+	}))
+	defer app.Close()
+	client, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(app.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.CloseNow()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("no handshake")
+	}
+	client.CloseNow()
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("upstream handshake outlived the recording")
+	}
+}

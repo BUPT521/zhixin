@@ -5,7 +5,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/theme.dart';
-import '../shared/voice_input.dart';
+import '../shared/voice_question.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_icon_button.dart';
@@ -658,7 +658,15 @@ class NowComposerBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final pending = selected;
     final input = ComposerBar(
-      voiceInput: VoiceInputButton(controller: controller, enabled: !busy),
+      voiceInput: VoiceQuestionButton(
+        controller: controller,
+        onSend: onSend,
+        enabled: !busy,
+        review: pending != null || sourceReview != null,
+        contextLabel: pending != null || sourceReview != null
+            ? '已有待发内容，转写后请核对再发送。'
+            : null,
+      ),
       controller: controller,
       focusNode: focusNode,
       enabled: !busy,

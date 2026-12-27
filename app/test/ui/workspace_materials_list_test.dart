@@ -105,6 +105,83 @@ void main() {
   }
 
   group('共享材料辅助函数与导入对话框', () {
+    testWidgets('口述续录取消保留首段，追加一段后可改存为材料', (tester) async {
+      await openApp(tester, size: const Size(390, 1100));
+      final service = scope!.library.material;
+      final dialog = showZhixinDialog<ImportedMaterial>(
+        context: tester.element(find.byType(Navigator).first),
+        builder: (_) =>
+            const ImportMaterialDialog(goals: [], voiceText: '第一段。'),
+      );
+      await finishTransition(tester);
+      await tester.tap(find.text('再录一段'));
+      await finishTransition(tester);
+      expect(find.text('开始录音'), findsOneWidget);
+      await tester.tap(find.text('取消').last);
+      await finishTransition(tester);
+      final form = find.byType(forui.FDialog);
+      final fields = find.descendant(of: form, matching: editableFields());
+      expect(tester.widget<EditableText>(fields.first).controller.text, '第一段。');
+      await tester.tap(find.text('再录一段'));
+      await finishTransition(tester);
+      Navigator.of(tester.element(find.text('开始录音'))).pop('第二段。');
+      await finishTransition(tester);
+      expect(
+        tester.widget<EditableText>(fields.first).controller.text,
+        '第一段。\n\n第二段。',
+      );
+      await tester.enterText(fields.last, '');
+      await tester.tap(find.descendant(of: form, matching: find.text('笔记')));
+      await finishTransition(tester);
+      await tester.tap(find.text('材料').last);
+      await finishTransition(tester);
+      await tester.tap(find.text('保存'));
+      await pumpUntilGone(tester, find.byType(ImportMaterialDialog));
+      final saved = (await dialog)!;
+      expect(saved.kind, MaterialSourceKind.text);
+      expect(
+        (await tester.runAsync(() => service.list()))!.single.title,
+        '第一段。',
+      );
+      final pages = (await tester.runAsync(() => service.pages(saved.id)))!;
+      expect(pages.single.content, '第一段。\n\n第二段。');
+    });
+
+    testWidgets('语音记录用首句作标题，退出时可继续编辑，确认后保存笔记', (tester) async {
+      await openApp(tester, size: const Size(390, 1000));
+      final service = scope!.library.material;
+      final dialog = showZhixinDialog<ImportedMaterial>(
+        context: tester.element(find.byType(Navigator).first),
+        builder: (_) =>
+            const ImportMaterialDialog(goals: [], voiceText: '对称矩阵。所有特征值都是实数。'),
+      );
+      await finishTransition(tester);
+      final fields = find.descendant(
+        of: find.byType(forui.FDialog),
+        matching: editableFields(),
+      );
+      expect(fields, findsNWidgets(2));
+      expect(tester.widget<EditableText>(fields.last).controller.text, '对称矩阵');
+      expect(find.text('再录一段'), findsOneWidget);
+      await tester.enterText(fields.first, '实对称矩阵的特征值都是实数。');
+      await tester.binding.handlePopRoute();
+      await finishTransition(tester);
+      expect(find.text('放弃记录'), findsOneWidget);
+      await tester.tap(find.text('取消').last);
+      await finishTransition(tester);
+      expect(await tester.runAsync(() => service.list()), isEmpty);
+      expect(
+        tester.widget<EditableText>(fields.first).controller.text,
+        '实对称矩阵的特征值都是实数。',
+      );
+      await tester.tap(find.text('保存'));
+      await pumpUntilGone(tester, find.byType(ImportMaterialDialog));
+      final saved = await dialog;
+      expect(saved?.kind, MaterialSourceKind.manual);
+      final materials = await tester.runAsync(() => service.list());
+      expect(materials!.single.title, '对称矩阵');
+    });
+
     testWidgets('粘贴保留预选标签，非法页码不写入，失败后可原样重试', (tester) async {
       await openApp(tester, size: const Size(390, 1400));
       final goalId = (await tester.runAsync(
@@ -565,6 +642,7 @@ void main() {
       for (final (key, icon) in [
         ('material-new-note', FLucideIcons.notebookPen),
         ('material-import-paste', FLucideIcons.clipboardPaste),
+        ('material-record-voice', FLucideIcons.mic),
         ('material-import-pdf', FLucideIcons.fileText),
         ('material-import-word', FLucideIcons.fileType2),
         ('material-import-pptx', FLucideIcons.presentation),

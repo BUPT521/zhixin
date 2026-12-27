@@ -57,6 +57,7 @@ import '../shared/goal_dialog.dart';
 import 'library_detail_pane.dart';
 import '../shared/tab_aware_state.dart';
 import '../shared/undo_feedback.dart';
+import '../shared/voice_input.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_chip.dart';
 import '../design/zhixin_dialog.dart';
@@ -1761,6 +1762,15 @@ class _RecordsPageState extends State<RecordsPage>
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.note),
               ),
+              if (defaultTargetPlatform == TargetPlatform.android)
+                ZhixinSheetOption(
+                  key: const ValueKey('material-record-voice'),
+                  icon: FLucideIcons.mic,
+                  title: '语音记录',
+                  subtitle: '口述后保存为笔记或材料',
+                  onPress: () =>
+                      Navigator.of(sheet).pop(_MaterialImportChoice.voice),
+                ),
               ZhixinSheetOption(
                 key: const ValueKey('material-import-paste'),
                 icon: FLucideIcons.clipboardPaste,
@@ -1814,8 +1824,10 @@ class _RecordsPageState extends State<RecordsPage>
         await _newNoteOrImages(ImageSource.gallery);
       case _MaterialImportChoice.note:
         await _newNoteOrImages(null);
+      case _MaterialImportChoice.voice:
+        await _importTextDraft(voice: true);
       case _MaterialImportChoice.paste:
-        await _importPaste();
+        await _importTextDraft();
       case _MaterialImportChoice.word:
         await _importWord();
       case _MaterialImportChoice.pdf:
@@ -1865,14 +1877,26 @@ class _RecordsPageState extends State<RecordsPage>
   Future<List<({String id, String title, bool active})>?> _loadGoals() =>
       loadMaterialGoalChoices(context, pinnedOnly: true);
 
-  /// 粘贴原文即可导入，名称、格式、出处和页码可另行指定。
-  Future<void> _importPaste() async {
+  /// 粘贴和口述共用正文表单。语音记录先转写，核对后再写进原资料库。
+  Future<void> _importTextDraft({bool voice = false}) async {
+    final service = AppScope.of(context).library.material;
+    final epoch = service.dataEpoch;
     final goals = await _loadGoals();
-    if (goals == null || !mounted) return;
+    if (goals == null || !mounted || service.dataEpoch != epoch) return;
+    final paragraph = voice ? await recordVoiceParagraph(context) : null;
+    if (!mounted ||
+        service.dataEpoch != epoch ||
+        (voice && paragraph == null)) {
+      return;
+    }
     final imported = await showZhixinDialog<ImportedMaterial>(
       context: context,
-      builder: (_) =>
-          ImportMaterialDialog(goals: goals, initialGoalId: _goalId),
+      barrierDismissible: !voice,
+      builder: (_) => ImportMaterialDialog(
+        goals: goals,
+        initialGoalId: _goalId,
+        voiceText: paragraph,
+      ),
     );
     if (imported == null || !mounted) return;
     await _openImportedMaterial(imported.id, kind: imported.kind);
@@ -2481,6 +2505,7 @@ enum _MaterialImportChoice {
   camera,
   gallery,
   note,
+  voice,
   paste,
   word,
   pdf,

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,47 @@ import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_icon_button.dart';
 import '../design/zhixin_toast.dart';
+
+Future<void> openVoiceSettings(BuildContext context) async {
+  try {
+    const channel = MethodChannel('com.zhixin.app/study');
+    if (await channel.invokeMethod<bool>('appSettings') == true) return;
+  } catch (_) {
+    // 部分设备不能直接进入应用详情。
+  }
+  if (context.mounted) showToast(context, '请在系统设置中打开知新的麦克风权限');
+}
+
+/// 停止后直接进入可编辑的记录表单。中断时由用户决定是否保留已识别的部分。
+Future<String?> recordVoiceParagraph(
+  BuildContext context, {
+  VoiceSession Function()? createSession,
+}) async {
+  final scope = AppScope.maybeOf(context);
+  if (createSession == null && (scope == null || !scope.networkAllowed)) {
+    showToast(context, '请在“我的”中开启联网并登录');
+    return null;
+  }
+  VoiceSession create() =>
+      createSession?.call() ??
+      VoiceSession.forAccount(scope!.accountServices.account);
+  var session = create();
+  try {
+    final result = await showZhixinDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _VoiceDialog(
+        session: session,
+        replace: false,
+        paragraph: true,
+        retry: () => session = create(),
+      ),
+    );
+    return session.current ? result : null;
+  } finally {
+    session.dispose();
+  }
+}
 
 /// Use on free-text fields only. Keep the controller's existing listeners and
 /// validation, and let the page decide when to save or submit.
@@ -62,16 +104,26 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
     final range = selection.isValid && selection.end <= draft.text.length
         ? selection
         : TextSelection.collapsed(offset: draft.text.length);
-    final session = _session =
+    VoiceSession create() => _session =
         factory?.call() ??
         VoiceSession.forAccount(scope!.accountServices.account);
+    final session = create();
     try {
       final text = await showZhixinDialog<String>(
         context: context,
-        builder: (_) =>
-            _VoiceDialog(session: session, replace: !range.isCollapsed),
+        barrierDismissible: false,
+        builder: (_) => _VoiceDialog(
+          session: session,
+          replace: !range.isCollapsed,
+          retry: create,
+        ),
       );
-      if (!mounted || text == null || text.isEmpty) return;
+      if (!mounted ||
+          _session?.current != true ||
+          text == null ||
+          text.isEmpty) {
+        return;
+      }
       if (!widget.enabled ||
           controller != widget.controller ||
           controller.text != draft.text) {
@@ -83,8 +135,8 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
         selection: TextSelection.collapsed(offset: range.start + text.length),
       );
     } finally {
+      _session?.dispose();
       _session = null;
-      session.dispose();
     }
   }
 
@@ -104,9 +156,16 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
 }
 
 class _VoiceDialog extends StatefulWidget {
-  const _VoiceDialog({required this.session, required this.replace});
+  const _VoiceDialog({
+    required this.session,
+    required this.replace,
+    required this.retry,
+    this.paragraph = false,
+  });
   final VoiceSession session;
+  final VoiceSession Function() retry;
   final bool replace;
+  final bool paragraph;
 
   @override
   State<_VoiceDialog> createState() => _VoiceDialogState();
@@ -114,14 +173,35 @@ class _VoiceDialog extends StatefulWidget {
 
 class _VoiceDialogState extends State<_VoiceDialog>
     with WidgetsBindingObserver {
+  late VoiceSession _voice = widget.session;
+
+  void _retry() {
+    _voice.removeListener(_onParagraph);
+    _voice.dispose();
+    setState(() => _voice = widget.retry());
+    if (widget.paragraph) _voice.addListener(_onParagraph);
+    unawaited(_voice.start());
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.paragraph) _voice.addListener(_onParagraph);
+  }
+
+  void _onParagraph() {
+    final session = _voice;
+    if (session.phase == VoicePhase.done &&
+        session.current &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop(session.text);
+    }
   }
 
   @override
   void dispose() {
+    _voice.removeListener(_onParagraph);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -130,21 +210,24 @@ class _VoiceDialogState extends State<_VoiceDialog>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      widget.session.interrupt();
+      _voice.interrupt();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final session = widget.session;
+    final session = _voice;
     return ListenableBuilder(
       listenable: session,
       builder: (context, _) {
         final phase = session.phase;
         final theme = context.zhixin;
         final title = switch (phase) {
-          VoicePhase.idle => '语音输入',
+          VoicePhase.idle => widget.paragraph ? '语音记录' : '语音输入',
+          VoicePhase.preparing || VoicePhase.permission => '正在检查语音服务…',
           VoicePhase.connecting => '正在准备麦克风…',
+          VoicePhase.listening when session.seconds >= 50 =>
+            '还剩 ${60 - session.seconds} 秒',
           VoicePhase.listening => '正在听 · ${session.seconds} 秒',
           VoicePhase.finishing => '正在确认文字…',
           VoicePhase.failed => '语音输入中断',
@@ -158,10 +241,16 @@ class _VoiceDialogState extends State<_VoiceDialog>
             children: [
               if (phase == VoicePhase.idle)
                 const Text('开始后，知新会将这段录音实时发送给火山引擎豆包转成文字。最长 60 秒，不扣积分。知新不保存录音。')
-              else if (phase == VoicePhase.connecting)
+              else if (phase == VoicePhase.connecting ||
+                  phase == VoicePhase.preparing)
                 const Text('看到“正在听”后再说话。')
               else if (session.text.isNotEmpty)
-                Text(session.text, style: theme.text.bodyLarge),
+                Text(
+                  session.active && session.text.characters.length > 80
+                      ? '…${session.text.characters.takeLast(80)}'
+                      : session.text,
+                  style: theme.text.bodyLarge,
+                ),
               if (session.error case final message?) ...[
                 if (session.text.isNotEmpty) SizedBox(height: theme.space.sm),
                 Text(message),
@@ -196,10 +285,27 @@ class _VoiceDialogState extends State<_VoiceDialog>
                 label: '停止录音',
                 onPress: session.finish,
               ),
-            if (!session.active && session.text.isNotEmpty)
+            if (session.permissionDenied)
+              forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                mainAxisSize: MainAxisSize.min,
+                child: const Text('去设置'),
+                onPress: () => openVoiceSettings(context),
+              ),
+            if (phase == VoicePhase.failed &&
+                session.text.isEmpty &&
+                session.canRetry)
+              confirmZhixinButton(context, label: '重新录音', onPress: _retry),
+            if (!session.active &&
+                session.text.isNotEmpty &&
+                (!widget.paragraph || phase == VoicePhase.failed))
               confirmZhixinButton(
                 context,
-                label: widget.replace ? '替换选中内容' : '插入文字',
+                label: widget.paragraph
+                    ? '保留这段文字'
+                    : widget.replace
+                    ? '替换选中内容'
+                    : '插入文字',
                 onPress: () => Navigator.of(context).pop(session.text),
               ),
           ],

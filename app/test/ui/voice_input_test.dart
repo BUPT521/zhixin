@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/platform/voice_session.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/shared/voice_input.dart';
+import 'package:zhixin/ui/shared/voice_question.dart';
 
 class _Socket extends Stream<dynamic> implements WebSocket {
   final incoming = StreamController<dynamic>();
@@ -45,7 +46,7 @@ void main() {
   late VoiceSession session;
   setUp(() {
     socket = _Socket();
-    mic = StreamController<Uint8List>();
+    mic = StreamController<Uint8List>.broadcast();
     draft = TextEditingController(text: '前后')
       ..selection = const TextSelection.collapsed(offset: 1);
     session = VoiceSession(
@@ -61,6 +62,250 @@ void main() {
     await tester.tap(find.text(label));
     await tester.pumpAndSettle();
   }
+
+  final sent = <String>[];
+  Future<TestGesture> hold(WidgetTester tester, {bool review = false}) async {
+    sent.clear();
+    draft.clear();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        builder: (context, child) =>
+            forui.FTheme(data: zhixinForuiTheme, child: child!),
+        home: Scaffold(
+          body: Center(
+            child: VoiceQuestionButton(
+              controller: draft,
+              review: review,
+              onSend: () => sent.add(draft.text),
+              createSession: () => session,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(VoiceQuestionButton));
+    await tester.pumpAndSettle();
+    expect(mic.hasListener, isFalse);
+    expect(find.text('按住说话'), findsOneWidget);
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey('voice-hold'))),
+    );
+    await tester.pump();
+    return gesture;
+  }
+
+  Future<void> speak(WidgetTester tester, TestGesture gesture) async {
+    mic.add(Uint8List(5120));
+    mic.add(Uint8List(5120));
+    await tester.pump();
+    expect(socket.sent, isEmpty);
+    socket.incoming.add('{"type":"ready"}');
+    socket.incoming.add('{"type":"partial","text":"为什么"}');
+    await tester.pump();
+    expect(socket.sent, hasLength(2));
+    expect(sent, isEmpty);
+    await gesture.up();
+    await tester.pump();
+    mic.add(Uint8List(5120));
+    await tester.pump();
+    expect(socket.sent.last, '{"type":"finish"}');
+    expect(sent, isEmpty);
+    socket.incoming.add('{"type":"final","text":"为什么会下雨？"}');
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('按住就说，连接期间的开头仍在，松手仅发送一次最终问题', (tester) async {
+    final gesture = await hold(tester);
+    await speak(tester, gesture);
+    expect(sent, ['为什么会下雨？']);
+    expect(mic.hasListener, isFalse);
+    expect(socket.closed, isTrue);
+  });
+
+  testWidgets('矮屏大字时按住区域位置稳定，网络中断不发送预览', (tester) async {
+    tester.view.physicalSize = const Size(640, 320);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final gesture = await hold(tester);
+    final pad = find.byKey(const ValueKey('voice-hold'));
+    final initial = tester.getCenter(pad);
+    mic.add(Uint8List(5120));
+    mic.add(Uint8List(5120));
+    await tester.pump();
+    socket.incoming.add('{"type":"ready"}');
+    socket.incoming.add('{"type":"partial","text":"${'很长的临时结果' * 40}"}');
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(pad), initial);
+    expect(pad.hitTestable(), findsOneWidget);
+    await gesture.up();
+    mic.add(Uint8List(5120));
+    await tester.pump();
+    socket.incoming.addError(const SocketException('interrupted'));
+    await tester.pumpAndSettle();
+    expect(sent, isEmpty);
+    expect(draft.text, isEmpty);
+    expect(find.text('重试'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('短按误触及系统中断均不发送', (tester) async {
+    final gesture = await hold(tester);
+    session = VoiceSession(
+      connect: () async => _Socket(),
+      microphone: () => mic.stream,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('说话时间太短'), findsOneWidget);
+    expect(mic.hasListener, isFalse);
+    final second = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey('voice-hold'))),
+    );
+    await tester.pump();
+    mic.add(Uint8List(5120));
+    mic.add(Uint8List(5120));
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await second.up();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(mic.hasListener, isFalse);
+    expect(sent, isEmpty);
+    expect(find.text('录音已中断。'), findsOneWidget);
+  });
+
+  testWidgets('上滑取消不等网络，清空开头，不发送问题', (tester) async {
+    final gesture = await hold(tester);
+    mic.add(Uint8List(5120));
+    mic.add(Uint8List(5120));
+    await gesture.moveBy(const Offset(0, -80));
+    await tester.pump();
+    expect(find.text('松开取消'), findsOneWidget);
+    session = VoiceSession(
+      connect: () async => _Socket(),
+      microphone: () => mic.stream,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(socket.closed, isTrue);
+    expect(socket.sent, isEmpty);
+    expect(mic.hasListener, isFalse);
+    expect(sent, isEmpty);
+    expect(draft.text, isEmpty);
+  });
+
+  testWidgets('滑回后松手，需核对的首页引用仍等用户发送', (tester) async {
+    final gesture = await hold(tester, review: true);
+    await gesture.moveBy(const Offset(0, -90));
+    await gesture.moveBy(const Offset(0, 85));
+    await tester.pump();
+    expect(find.text('松开核对'), findsOneWidget);
+    await speak(tester, gesture);
+    expect(draft.text, '为什么会下雨？');
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('按住满一分钟只停止采集，松手前仍可取消', (tester) async {
+    final gesture = await hold(tester);
+    socket.incoming.add('{"type":"ready"}');
+    for (var i = 0; i < 375; i++) {
+      mic.add(Uint8List(5120));
+    }
+    await tester.pump();
+    socket.incoming.add('{"type":"final","text":"不应发送"}');
+    await tester.pump();
+    expect(mic.hasListener, isFalse);
+    expect(sent, isEmpty);
+    session = VoiceSession(
+      connect: () async => _Socket(),
+      microphone: () => mic.stream,
+    );
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(sent, isEmpty);
+    expect(draft.text, isEmpty);
+  });
+
+  testWidgets('录音期间身份变化，后续声音和文字不跨账号', (tester) async {
+    var current = true;
+    session = VoiceSession(
+      connect: () async => socket,
+      microphone: () => mic.stream,
+      isCurrent: () => current,
+    );
+    final gesture = await hold(tester);
+    socket.incoming.add('{"type":"ready"}');
+    await tester.pump();
+    current = false;
+    mic.add(Uint8List(5120));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(socket.sent, isEmpty);
+    expect(sent, isEmpty);
+    expect(mic.hasListener, isFalse);
+    expect(find.textContaining('账号或联网设置已变化'), findsOneWidget);
+  });
+
+  testWidgets('授权完成只显示按住说话，不自动收音', (tester) async {
+    final checks = <bool>[];
+    session = VoiceSession(
+      prepareInput: (request) async {
+        checks.add(request);
+        return request;
+      },
+      connect: () async => socket,
+      microphone: () => mic.stream,
+    );
+    await session.prepare();
+    expect(session.phase, VoicePhase.permission);
+    await session.prepare(request: true);
+    expect(session.phase, VoicePhase.idle);
+    expect(checks, [false, true]);
+    expect(mic.hasListener, isFalse);
+    session.dispose();
+  });
+
+  testWidgets('语音记录停止后返回一段文字供核对，不发送提问', (tester) async {
+    String? text;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        builder: (_, child) =>
+            forui.FTheme(data: zhixinForuiTheme, child: child!),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                text = await recordVoiceParagraph(
+                  context,
+                  createSession: () => session,
+                );
+              },
+              child: const Text('口述'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tap(tester, '口述');
+    await tap(tester, '开始录音');
+    socket.incoming.add('{"type":"ready"}');
+    await tester.pump();
+    mic.add(Uint8List(5120));
+    await tester.pumpAndSettle();
+    await tap(tester, '停止录音');
+    mic.add(Uint8List(5120));
+    await tester.pump();
+    socket.incoming.add('{"type":"final","text":"口述内容。"}');
+    await tester.pumpAndSettle();
+    expect(text, '口述内容。');
+    expect(find.text('语音记录'), findsNothing);
+  });
 
   Future<void> start(WidgetTester tester) async {
     await tester.pumpWidget(

@@ -64,6 +64,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, 403, httpx.CodeContactUnverified, "verify your contact first")
 		return
 	}
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.Method != http.MethodGet || !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, "WebSocket upgrade required")
 		return
@@ -83,6 +87,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Upgraded connections outlive HTTP shutdown unless explicitly cancelled.
 	ctx, cancel := context.WithTimeout(h.shutdown, 85*time.Second)
 	defer cancel()
+	// The user can cancel while the upstream handshake is still in progress.
+	input := readMessages(ctx, client, cancel)
 	upstream, err := h.connect(ctx)
 	if err != nil {
 		send(ctx, client, event{Type: "error", Code: "upstream_failed"})
@@ -92,7 +98,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if send(ctx, client, event{Type: "ready"}) != nil {
 		return
 	}
-	if code := relay(ctx, client, upstream); code != "" {
+	if code := relay(ctx, client, upstream, input); code != "" {
 		send(ctx, client, event{Type: "error", Code: code})
 	}
 }
@@ -116,10 +122,13 @@ type message struct {
 
 // Each direction has one reader. A slow peer applies backpressure rather than
 // queuing an entire recording. Only the relay writes or changes session state.
-func readMessages(ctx context.Context, conn *websocket.Conn) <-chan message {
+func readMessages(ctx context.Context, conn *websocket.Conn, onClose context.CancelFunc) <-chan message {
 	out := make(chan message)
 	go func() {
 		defer close(out)
+		if onClose != nil {
+			defer onClose()
+		}
 		for {
 			kind, data, err := conn.Read(ctx)
 			if err != nil {
@@ -135,9 +144,8 @@ func readMessages(ctx context.Context, conn *websocket.Conn) <-chan message {
 	return out
 }
 
-func relay(ctx context.Context, client, upstream *websocket.Conn) string {
-	input := readMessages(ctx, client)
-	results := readMessages(ctx, upstream)
+func relay(ctx context.Context, client, upstream *websocket.Conn, input <-chan message) string {
+	results := readMessages(ctx, upstream, nil)
 	idle := time.NewTimer(10 * time.Second)
 	defer idle.Stop()
 	frames := 0
