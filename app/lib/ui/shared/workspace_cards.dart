@@ -450,6 +450,7 @@ class GroupRow extends StatelessWidget {
     this.subtitle,
     this.subtitleWidget,
     this.trailingText,
+    this.wrapTrailingText = false,
     required this.onPress,
     this.suffix,
     this.destructive = false,
@@ -478,6 +479,9 @@ class GroupRow extends StatelessWidget {
 
   /// 行尾箭头左侧的简短状态值，例如版本号或数量。
   final String? trailingText;
+
+  /// 标题与状态放不下时，状态另起一行，与标题左对齐。
+  final bool wrapTrailingText;
 
   /// 为空时整行不可点，标题改用次要文字色。
   final VoidCallback? onPress;
@@ -566,7 +570,24 @@ class GroupRow extends StatelessWidget {
                   leadingWidget,
                   SizedBox(width: theme.space.md),
                 ],
-                if (trailingText case final value? when value.isNotEmpty)
+                if (trailingText case final value?
+                    when value.isNotEmpty && wrapTrailingText)
+                  Expanded(
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: theme.space.sm,
+                      runSpacing: theme.space.xs,
+                      children: [
+                        textColumn,
+                        Text(
+                          value,
+                          style: theme.text.bodySmall.copyWith(color: muted),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (trailingText case final value? when value.isNotEmpty)
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, constraints) => Row(

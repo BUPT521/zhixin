@@ -7,11 +7,14 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/active_report_service.dart';
 import 'package:zhixin/application/settings_service.dart';
 import 'package:zhixin/domain/models/write_result.dart';
+import 'package:zhixin/platform/app_info.dart';
+import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_switch.dart';
 import 'package:zhixin/ui/features/legal_document.dart';
 import 'package:zhixin/ui/features/settings_page.dart';
@@ -151,6 +154,75 @@ void main() {
     }
     fail('开关没有落到 $value');
   }
+
+  testWidgets('从我的进入设置，开关与普通入口的标题、图标和箭头沿用同一列', (tester) async {
+    await openApp(tester, size: const Size(390, 1150));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ZhixinBottomBar),
+        matching: find.text('我的'),
+      ),
+    );
+    await settle(tester);
+    final titleLeft = tester.getTopLeft(find.text('设置')).dx;
+    final iconLeft = tester.getTopLeft(find.byIcon(FLucideIcons.settings)).dx;
+    double arrowRight(String title) => tester
+        .getTopRight(
+          find.descendant(
+            of: find.widgetWithText(GroupRow, title),
+            matching: find.byIcon(FLucideIcons.chevronRight),
+          ),
+        )
+        .dx;
+    final right = arrowRight('设置');
+    await tester.tap(find.text('设置'));
+    await waitFor(tester, find.text('拍照使用系统相机'));
+    await settle(tester);
+
+    for (final title in [
+      '拍照使用系统相机',
+      '回答进度通知',
+      '匿名使用统计与崩溃报告',
+      '用户须知与隐私政策',
+      '检查更新',
+      '清空全部记录',
+    ]) {
+      expect(
+        tester.getTopLeft(find.text(title)).dx,
+        closeTo(titleLeft, 0.1),
+        reason: title,
+      );
+    }
+    expect(
+      tester.getTopLeft(find.byIcon(FLucideIcons.camera)).dx,
+      closeTo(iconLeft, 0.1),
+    );
+    for (final title in ['用户须知与隐私政策', '检查更新', '清空全部记录']) {
+      expect(arrowRight(title), closeTo(right, 0.1), reason: title);
+    }
+    expect(find.text('已同意').hitTestable(), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('已同意')).dy,
+      closeTo(tester.getCenter(find.text('用户须知与隐私政策')).dy, 0.5),
+    );
+  });
+
+  testWidgets('窄屏大字号时同意状态和版本号移到标题下方', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openSettings(tester);
+    tester.view.physicalSize = const Size(320, 1700);
+    await tester.pumpAndSettle();
+    for (final (title, value) in [
+      ('用户须知与隐私政策', '已同意'),
+      ('检查更新', appVersionLabel),
+    ]) {
+      final label = tester.getRect(find.text(title));
+      final summary = tester.getRect(find.text(value));
+      expect(summary.left, closeTo(label.left, 0.5), reason: title);
+      expect(summary.top, greaterThanOrEqualTo(label.bottom), reason: title);
+    }
+  });
 
   testWidgets('拍照方式保存之后开关换到新值，保存失败时保持原样并就地说明', (tester) async {
     await openSettings(tester);

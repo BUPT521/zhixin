@@ -455,7 +455,6 @@ class _MinePageState extends State<MinePage>
     ZhixinTheme theme,
     bool signedIn,
   ) {
-    final stackStyle = MediaQuery.textScalerOf(context).scale(14) > 18;
     return TabScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(nested: false, title: Text(tabMine)),
@@ -511,8 +510,8 @@ class _MinePageState extends State<MinePage>
                   GroupRow(
                     icon: FLucideIcons.sparkles,
                     title: '对话与学习风格',
-                    subtitle: stackStyle ? _activeStyleLabel : null,
-                    trailingText: stackStyle ? null : _activeStyleLabel,
+                    trailingText: _activeStyleLabel,
+                    wrapTrailingText: true,
                     onPress: _editStyle,
                   ),
                   GroupRow(
@@ -572,6 +571,7 @@ class _MinePageState extends State<MinePage>
                     trailingText: (appBuildName?.isNotEmpty ?? false)
                         ? appBuildName
                         : null,
+                    wrapTrailingText: true,
                     onPress: () => openAbout(context),
                   ),
                 ],

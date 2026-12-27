@@ -385,167 +385,152 @@ class _SettingsPageState extends State<SettingsPage>
           case final notice?)
         (_) => notice,
       (_) => const SectionHeading(title: '学习'),
-      (_) => forui.FCard(
-        child: Padding(
-          padding: EdgeInsets.all(theme.space.lg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ZhixinSwitch(
-                label: const Text('拍照使用系统相机'),
-                description: const Text('关闭时使用应用内框选拍摄'),
-                value: systemCamera,
-                onChange: (value) async {
-                  try {
-                    await AppScope.of(context).settings.edit
-                        .setUseSystemCamera(value);
-                  } catch (error, stack) {
-                    if (!mounted || !context.mounted) return;
-                    _report(
-                      SettingsArea.learning,
-                      describeFailure(
-                        context,
-                        error,
-                        stack,
-                        action: '保存拍照方式',
-                        kind: 'settings_camera',
-                        kept: '拍照方式保持原样',
-                        next: retryReselect,
-                      ),
-                      failed: true,
-                    );
-                    return;
-                  }
-                  if (!mounted) return;
-                  // 拍照方式写在 app_meta 里，不形成提交、没有表通知；
-                  // 保存成功之后换一条新流，开关随读到的新值更新。
-                  _reloadSettings();
-                },
-              ),
-              const CardDivider(),
-              ZhixinSwitch(
-                label: const Text('回答进度通知'),
-                description: const Text('在通知栏显示生成进度'),
-                value: progressNotification,
-                onChange: (value) async {
-                  try {
-                    await AppScope.of(context).settings.edit
-                        .setProgressNotification(value);
-                  } catch (error, stack) {
-                    if (!mounted || !context.mounted) return;
-                    _report(
-                      SettingsArea.learning,
-                      describeFailure(
-                        context,
-                        error,
-                        stack,
-                        action: '保存回答进度通知',
-                        kind: 'settings_progress_notification',
-                        kept: '回答进度通知保持原样',
-                        next: retryReselect,
-                      ),
-                      failed: true,
-                    );
-                    return;
-                  }
-                  StudySurface.setEnabled(value);
-                  if (!mounted) return;
-                  _reloadSettings();
-                  if (value) unawaited(_refreshNotificationStatus());
-                },
-              ),
-              if (progressNotification &&
-                  notificationStatus?.needsSystemSettings == true) ...[
-                const CardDivider(),
-                GroupRow(
-                  icon: FLucideIcons.bellOff,
-                  title: '系统通知未开启',
-                  subtitle: '前往系统设置开启',
-                  onPress: () =>
-                      unawaited(StudySurface.openNotificationSettings(context)),
-                ),
-              ] else if (progressNotification &&
-                  notificationStatus?.needsPromotionSettings == true) ...[
-                const CardDivider(),
-                GroupRow(
-                  icon: FLucideIcons.bellRing,
-                  title: '实时更新（流体云）',
-                  subtitle: '在状态栏与流体云显示进度',
-                  onPress: () =>
-                      unawaited(StudySurface.openPromotionSettings(context)),
-                ),
-              ],
-            ],
+      (_) => GroupCard(
+        children: [
+          ZhixinSwitch.group(
+            icon: FLucideIcons.camera,
+            title: '拍照使用系统相机',
+            description: const Text('关闭后在应用内框选拍摄'),
+            value: systemCamera,
+            onChange: (value) async {
+              try {
+                await AppScope.of(context).settings.edit
+                    .setUseSystemCamera(value);
+              } catch (error, stack) {
+                if (!mounted || !context.mounted) return;
+                _report(
+                  SettingsArea.learning,
+                  describeFailure(
+                    context,
+                    error,
+                    stack,
+                    action: '保存拍照方式',
+                    kind: 'settings_camera',
+                    kept: '拍照方式保持原样',
+                    next: retryReselect,
+                  ),
+                  failed: true,
+                );
+                return;
+              }
+              if (!mounted) return;
+              // 拍照方式写在 app_meta 里，不形成提交、没有表通知；
+              // 保存成功之后换一条新流，开关随读到的新值更新。
+              _reloadSettings();
+            },
           ),
-        ),
+          ZhixinSwitch.group(
+            icon: FLucideIcons.bell,
+            title: '回答进度通知',
+            description: const Text('在通知栏显示生成进度'),
+            value: progressNotification,
+            onChange: (value) async {
+              try {
+                await AppScope.of(context).settings.edit
+                    .setProgressNotification(value);
+              } catch (error, stack) {
+                if (!mounted || !context.mounted) return;
+                _report(
+                  SettingsArea.learning,
+                  describeFailure(
+                    context,
+                    error,
+                    stack,
+                    action: '保存回答进度通知',
+                    kind: 'settings_progress_notification',
+                    kept: '回答进度通知保持原样',
+                    next: retryReselect,
+                  ),
+                  failed: true,
+                );
+                return;
+              }
+              StudySurface.setEnabled(value);
+              if (!mounted) return;
+              _reloadSettings();
+              if (value) unawaited(_refreshNotificationStatus());
+            },
+          ),
+          if (progressNotification &&
+              notificationStatus?.needsSystemSettings == true)
+            GroupRow(
+              icon: FLucideIcons.bellOff,
+              title: '系统通知未开启',
+              subtitle: '前往系统设置开启',
+              onPress: () =>
+                  unawaited(StudySurface.openNotificationSettings(context)),
+            )
+          else if (progressNotification &&
+              notificationStatus?.needsPromotionSettings == true)
+            GroupRow(
+              icon: FLucideIcons.bellRing,
+              title: '实时更新（流体云）',
+              subtitle: '在状态栏与流体云显示进度',
+              onPress: () =>
+                  unawaited(StudySurface.openPromotionSettings(context)),
+            ),
+        ],
       ),
       if (_notices.resultFor(context, SettingsArea.learning) case final notice?)
         (_) => notice,
       (_) => const SectionHeading(title: '隐私与更新'),
-      (_) => forui.FCard(
-        child: Padding(
-          padding: EdgeInsets.all(theme.space.lg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 一个开关同时控制匿名使用统计与崩溃报告：默认关闭，
-              // 完整口径留在首次说明与《隐私政策》里（ADR-0154 决定 4）。
-              ZhixinSwitch(
-                label: const Text('匿名使用统计与崩溃报告'),
-                description: const Text('仅含匿名活跃与崩溃摘要，不含学习内容，详见隐私政策'),
-                value: _reporting,
-                onChange: (value) async {
-                  final previous = _reporting;
-                  setState(() => _reporting = value);
-                  try {
-                    await AppScope.of(context).accountServices.activeReport
-                        .setEnabled(value);
-                    if (mounted) _notices.clear(SettingsArea.diagnostics);
-                  } catch (_) {
-                    if (!context.mounted) return;
-                    setState(() => _reporting = previous);
-                    _report(
-                      SettingsArea.diagnostics,
-                      '设置没有保存，可以再试一次',
-                      failed: true,
-                    );
-                  }
-                },
-              ),
-              const CardDivider(),
-              GroupRow(
-                icon: FLucideIcons.shieldCheck,
-                title: '用户须知与隐私政策',
-                subtitle: networkAllowed ? null : '未同意，仅可使用本机功能',
-                trailingText: networkAllowed ? '已同意' : null,
-                onPress: () => openUserTerms(context),
-              ),
-              const CardDivider(gap: 0),
-              GroupRow(
-                icon: FLucideIcons.refreshCw,
-                title: '检查更新',
-                subtitle: networkAllowed ? null : '同意用户须知后可用',
-                trailingText: networkAllowed ? appVersionLabel : null,
-                mutedWhenDisabled: !networkAllowed,
-                suffix: _checkingUpdates
-                    ? Semantics(
-                        container: true,
-                        excludeSemantics: true,
-                        label: '正在检查更新',
-                        liveRegion: true,
-                        child: const SizedBox.square(
-                          dimension: 16,
-                          child: forui.FCircularProgress(size: .sm),
-                        ),
-                      )
-                    : null,
-                onPress: !networkAllowed || _checkingUpdates
-                    ? null
-                    : _checkUpdates,
-              ),
-            ],
+      (_) => GroupCard(
+        children: [
+          // 一个开关同时控制匿名使用统计与崩溃报告：默认关闭，
+          // 完整口径留在首次说明与《隐私政策》里（ADR-0154 决定 4）。
+          ZhixinSwitch.group(
+            icon: FLucideIcons.chartColumn,
+            title: '匿名使用统计与崩溃报告',
+            description: const Text('仅含匿名活跃与崩溃摘要，不含学习内容，详见隐私政策'),
+            value: _reporting,
+            onChange: (value) async {
+              final previous = _reporting;
+              setState(() => _reporting = value);
+              try {
+                await AppScope.of(context).accountServices.activeReport
+                    .setEnabled(value);
+                if (mounted) _notices.clear(SettingsArea.diagnostics);
+              } catch (_) {
+                if (!context.mounted) return;
+                setState(() => _reporting = previous);
+                _report(
+                  SettingsArea.diagnostics,
+                  '设置没有保存，可以再试一次',
+                  failed: true,
+                );
+              }
+            },
           ),
-        ),
+          GroupRow(
+            icon: FLucideIcons.shieldCheck,
+            title: '用户须知与隐私政策',
+            subtitle: networkAllowed ? null : '未同意，仅可使用本机功能',
+            trailingText: networkAllowed ? '已同意' : null,
+            wrapTrailingText: true,
+            onPress: () => openUserTerms(context),
+          ),
+          GroupRow(
+            icon: FLucideIcons.refreshCw,
+            title: '检查更新',
+            subtitle: networkAllowed ? null : '同意用户须知后可用',
+            trailingText: networkAllowed ? appVersionLabel : null,
+            wrapTrailingText: true,
+            mutedWhenDisabled: !networkAllowed,
+            suffix: _checkingUpdates
+                ? Semantics(
+                    container: true,
+                    excludeSemantics: true,
+                    label: '正在检查更新',
+                    liveRegion: true,
+                    child: const SizedBox.square(
+                      dimension: 16,
+                      child: forui.FCircularProgress(size: .sm),
+                    ),
+                  )
+                : null,
+            onPress: !networkAllowed || _checkingUpdates ? null : _checkUpdates,
+          ),
+        ],
       ),
       if (_notices.resultFor(context, SettingsArea.diagnostics)
           case final notice?)
