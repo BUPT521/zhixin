@@ -183,11 +183,11 @@ func TestAdminUpdateAndDeleteModel(t *testing.T) {
 
 	// 名称不存在、名称与路径不一致、路径名非法。
 	adminProblem(t, adminCall(t, api.AdminModelInput{Kind: api.Chat, Routes: []api.AdminRouteInput{adminChatRoute("up", "m")}},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "missing") }), http.StatusNotFound, httpx.CodeNotFound)
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "missing", nil) }), http.StatusNotFound, httpx.CodeNotFound)
 	adminProblem(t, adminCall(t, api.AdminModelInput{Kind: api.Chat, Name: strPtr("other"), Routes: []api.AdminRouteInput{adminChatRoute("up", "m")}},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "chat-model") }), http.StatusBadRequest, httpx.CodeInvalidRequest)
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "chat-model", nil) }), http.StatusBadRequest, httpx.CodeInvalidRequest)
 	adminProblem(t, adminCall(t, api.AdminModelInput{Kind: api.Chat, Routes: []api.AdminRouteInput{adminChatRoute("up", "m")}},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "bad/name") }), http.StatusBadRequest, httpx.CodeInvalidRequest)
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "bad/name", nil) }), http.StatusBadRequest, httpx.CodeInvalidRequest)
 
 	// 新增一条备用路由并调整优先级。
 	alias := adminChatRoute("up", "backup")
@@ -195,16 +195,16 @@ func TestAdminUpdateAndDeleteModel(t *testing.T) {
 	rec := adminCall(t, api.AdminModelInput{
 		Kind: api.Chat, Name: strPtr("chat-model"), Enabled: boolPtr(true),
 		Routes: []api.AdminRouteInput{adminChatRoute("up", "m"), alias},
-	}, func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "chat-model") })
+	}, func(w http.ResponseWriter, r *http.Request) { env.admin.PutModel(w, r, "chat-model", nil) })
 	updated := adminResponse[api.AdminModel](t, rec, http.StatusOK)
 	if len(updated.Routes) != 2 || updated.Routes[1].UpstreamModel != "backup" {
 		t.Fatalf("修改应整体替换路由：%+v", updated.Routes)
 	}
 
 	// 删除不存在的模型与成功删除。
-	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "missing") }),
+	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "missing", nil) }),
 		http.StatusNotFound, httpx.CodeNotFound)
-	rec = adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "chat-model") })
+	rec = adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "chat-model", nil) })
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("删除成功应回 204 且没有正文，得到 %d %q", rec.Code, rec.Body.String())
 	}
@@ -230,7 +230,7 @@ func TestAdminModelStorageFailures(t *testing.T) {
 	adminProblem(t, adminCall(t, api.AdminModelInput{
 		Kind: api.Chat, Name: strPtr("new-model"), Routes: []api.AdminRouteInput{adminChatRoute("up", "m")},
 	}, env.admin.CreateModel), http.StatusInternalServerError, httpx.CodeInternal)
-	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "chat-model") }),
+	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "chat-model", nil) }),
 		http.StatusInternalServerError, httpx.CodeInternal)
 
 	// 写模型时存储报来源不存在与一般错误。
@@ -245,9 +245,9 @@ func TestAdminModelStorageFailures(t *testing.T) {
 
 	// 删除时另一个请求先删掉了：DeleteModel 回 404。
 	env.useCatalog(adminFailingCatalog{Catalog: env.catalog, errDeleteModel: ErrNotFound})
-	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "chat-model") }),
+	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "chat-model", nil) }),
 		http.StatusNotFound, httpx.CodeNotFound)
 	env.useCatalog(adminFailingCatalog{Catalog: env.catalog, errDeleteModel: boom})
-	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "chat-model") }),
+	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteModel(w, r, "chat-model", nil) }),
 		http.StatusInternalServerError, httpx.CodeInternal)
 }

@@ -17,6 +17,8 @@ const (
 )
 
 var (
+	// ErrCatalogConflict 表示编号已被占用，或目标记录在读取后发生变化。
+	ErrCatalogConflict = errors.New("llmproxy: catalog entry changed")
 	// ErrNotFound 表示来源或模型不存在。
 	ErrNotFound = errors.New("llmproxy: not found")
 	// ErrProviderInUse 表示还有模型路由指向这个来源，不能删除。
@@ -113,16 +115,16 @@ func (r Route) SameProcurementPrice(other Route) bool {
 	return equal(r.InputPrice, other.InputPrice) && equal(r.CachedInputPrice, other.CachedInputPrice) && equal(r.OutputPrice, other.OutputPrice)
 }
 
-// Catalog 保存管理后台配置的来源与模型。PutModel 整体替换路由；DeleteProvider
-// 在还有路由指向时返回 ErrProviderInUse，由管理员先改模型。
+// Catalog 保存来源与对外模型。Put 接收读取时的更新时间，nil 表示只允许新建。
+// Delete 收到版本时校验后删除，未指定时按编号删除。模型与路由作为整体写入。
 type Catalog interface {
 	Providers(ctx context.Context) ([]ProviderRecord, error)
 	Provider(ctx context.Context, id string) (ProviderRecord, error)
-	PutProvider(ctx context.Context, p ProviderRecord) error
-	DeleteProvider(ctx context.Context, id string) error
+	PutProvider(ctx context.Context, p ProviderRecord, previous *time.Time) error
+	DeleteProvider(ctx context.Context, id string, previous *time.Time) error
 	Models(ctx context.Context) ([]ModelRecord, error)
-	PutModel(ctx context.Context, m ModelRecord) error
-	DeleteModel(ctx context.Context, name string) error
+	PutModel(ctx context.Context, m ModelRecord, previous *time.Time) error
+	DeleteModel(ctx context.Context, name string, previous *time.Time) error
 }
 
 var (

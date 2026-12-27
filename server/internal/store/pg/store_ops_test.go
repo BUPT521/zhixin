@@ -84,7 +84,7 @@ func TestProviderListAndQuotaSchemaCheck(t *testing.T) {
 			APIKeySealed: "v2:B", KeyHint: "sk-…B", Enabled: false, Note: "限流", UpdatedAt: at},
 		{ID: "p-a", Name: "主源", BaseURL: "https://a.example.test/v1", APIKeySealed: "v2:A", Enabled: true, UpdatedAt: at},
 	} {
-		if err := st.PutProvider(ctx, record); err != nil {
+		if err := st.PutProvider(ctx, record, nil); err != nil {
 			t.Fatalf("put %s: %v", record.ID, err)
 		}
 	}

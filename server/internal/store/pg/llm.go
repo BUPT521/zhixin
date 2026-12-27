@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -49,19 +50,42 @@ func (s *Store) Provider(ctx context.Context, id string) (llmproxy.ProviderRecor
 	return providerFromRow(r), nil
 }
 
-// PutProvider 新建或覆盖一个来源。
-func (s *Store) PutProvider(ctx context.Context, p llmproxy.ProviderRecord) error {
+// PutProvider 仅在来源版本与读取时相同的情况下修改。未传入原版本时只允许新建。
+func (s *Store) PutProvider(ctx context.Context, p llmproxy.ProviderRecord, previous *time.Time) error {
 	at, err := pgTime(p.UpdatedAt)
 	if err != nil {
 		return err
 	}
-	return s.q.UpsertLLMProvider(ctx, db.UpsertLLMProviderParams{
-		LimitGroup: p.LimitGroup, MaxConcurrent: int32(p.MaxConcurrent), Rpm: int32(p.RPM), Tpm: p.TPM,
-		ID: p.ID, Name: p.Name, BaseUrl: p.BaseURL,
-		Protocol:     string(normalizeProviderProtocol(p.Protocol)),
-		ApiKeySealed: p.APIKeySealed, KeyHint: p.KeyHint,
-		Enabled: p.Enabled, Note: p.Note, UpdatedAt: at,
-	})
+	var n int64
+	if previous == nil {
+		n, err = s.q.InsertLLMProvider(ctx, db.InsertLLMProviderParams{
+			ID: p.ID, Name: p.Name, BaseUrl: p.BaseURL, Protocol: string(normalizeProviderProtocol(p.Protocol)),
+			ApiKeySealed: p.APIKeySealed, KeyHint: p.KeyHint, Enabled: p.Enabled, Note: p.Note, UpdatedAt: at,
+			LimitGroup: p.LimitGroup, MaxConcurrent: int32(p.MaxConcurrent), Rpm: int32(p.RPM), Tpm: p.TPM,
+		})
+	} else {
+		n, err = s.q.UpdateLLMProvider(ctx, db.UpdateLLMProviderParams{
+			ID: p.ID, Name: p.Name, BaseUrl: p.BaseURL, Protocol: string(normalizeProviderProtocol(p.Protocol)),
+			ApiKeySealed: p.APIKeySealed, KeyHint: p.KeyHint, Enabled: p.Enabled, Note: p.Note, UpdatedAt: at,
+			LimitGroup: p.LimitGroup, MaxConcurrent: int32(p.MaxConcurrent), Rpm: int32(p.RPM), Tpm: p.TPM,
+			ExpectedAt: catalogVersion(previous),
+		})
+	}
+	return catalogResult(n, err)
+}
+
+func catalogVersion(t *time.Time) pgtype.Timestamptz {
+	if t == nil {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: *t, Valid: true}
+}
+
+func catalogResult(rows int64, err error) error {
+	if err == nil && rows == 0 {
+		return llmproxy.ErrCatalogConflict
+	}
+	return err
 }
 
 func normalizeProviderProtocol(protocol llmproxy.ProviderProtocol) llmproxy.ProviderProtocol {
@@ -73,7 +97,7 @@ func normalizeProviderProtocol(protocol llmproxy.ProviderProtocol) llmproxy.Prov
 
 // DeleteProvider 删除一个来源；还有路由指向它时返回 llmproxy.ErrProviderInUse。
 // 先数一遍是为了给出明确的错误，外键（不级联）兜住并发写入的情况。
-func (s *Store) DeleteProvider(ctx context.Context, id string) error {
+func (s *Store) DeleteProvider(ctx context.Context, id string, previous *time.Time) error {
 	n, err := s.q.CountRoutesForProvider(ctx, id)
 	if err != nil {
 		return err
@@ -81,7 +105,7 @@ func (s *Store) DeleteProvider(ctx context.Context, id string) error {
 	if n > 0 {
 		return llmproxy.ErrProviderInUse
 	}
-	deleted, err := s.q.DeleteLLMProvider(ctx, id)
+	deleted, err := s.q.DeleteLLMProvider(ctx, db.DeleteLLMProviderParams{ID: id, ExpectedAt: catalogVersion(previous)})
 	if isForeignKeyViolation(err) {
 		return llmproxy.ErrProviderInUse
 	}
@@ -89,6 +113,9 @@ func (s *Store) DeleteProvider(ctx context.Context, id string) error {
 		return err
 	}
 	if deleted == 0 {
+		if previous != nil {
+			return llmproxy.ErrCatalogConflict
+		}
 		return llmproxy.ErrNotFound
 	}
 	return nil
@@ -138,7 +165,7 @@ func (s *Store) Models(ctx context.Context) ([]llmproxy.ModelRecord, error) {
 
 // PutModel 在一个事务里写模型并整体替换它的路由。路由指向不存在的来源时
 // 返回 llmproxy.ErrUnknownProvider。
-func (s *Store) PutModel(ctx context.Context, m llmproxy.ModelRecord) error {
+func (s *Store) PutModel(ctx context.Context, m llmproxy.ModelRecord, previous *time.Time) error {
 	at, err := pgTime(m.UpdatedAt)
 	if err != nil {
 		return err
@@ -154,11 +181,19 @@ func (s *Store) PutModel(ctx context.Context, m llmproxy.ModelRecord) error {
 	if m.Dimensions > 0 {
 		dims = pgtype.Int4{Int32: int32(m.Dimensions), Valid: true}
 	}
-	if err := q.UpsertLLMModel(ctx, db.UpsertLLMModelParams{
-		ModelVersion: m.ModelVersion,
-		Name:         m.Name, Kind: string(m.Kind), Enabled: m.Enabled,
-		Dimensions: dims, Note: m.Note, UpdatedAt: at,
-	}); err != nil {
+	var n int64
+	if previous == nil {
+		n, err = q.InsertLLMModel(ctx, db.InsertLLMModelParams{
+			Name: m.Name, ModelVersion: m.ModelVersion, Kind: string(m.Kind), Enabled: m.Enabled,
+			Dimensions: dims, Note: m.Note, UpdatedAt: at,
+		})
+	} else {
+		n, err = q.UpdateLLMModel(ctx, db.UpdateLLMModelParams{
+			Name: m.Name, ModelVersion: m.ModelVersion, Kind: string(m.Kind), Enabled: m.Enabled,
+			Dimensions: dims, Note: m.Note, UpdatedAt: at, ExpectedAt: catalogVersion(previous),
+		})
+	}
+	if err := catalogResult(n, err); err != nil {
 		return err
 	}
 	if err := q.DeleteLLMRoutesForModel(ctx, m.Name); err != nil {
@@ -195,12 +230,15 @@ func (s *Store) PutModel(ctx context.Context, m llmproxy.ModelRecord) error {
 }
 
 // DeleteModel 删除一个对外模型，路由随外键级联删除。
-func (s *Store) DeleteModel(ctx context.Context, name string) error {
-	n, err := s.q.DeleteLLMModel(ctx, name)
+func (s *Store) DeleteModel(ctx context.Context, name string, previous *time.Time) error {
+	n, err := s.q.DeleteLLMModel(ctx, db.DeleteLLMModelParams{Name: name, ExpectedAt: catalogVersion(previous)})
 	if err != nil {
 		return err
 	}
 	if n == 0 {
+		if previous != nil {
+			return llmproxy.ErrCatalogConflict
+		}
 		return llmproxy.ErrNotFound
 	}
 	return nil

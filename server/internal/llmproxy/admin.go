@@ -227,9 +227,13 @@ func (a *Admin) CreateProvider(w http.ResponseWriter, r *http.Request) {
 	a.saveProvider(w, r, id, in, ProviderRecord{}, true)
 }
 
+func catalogConflict(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeConflict, "配置已变化或删除，此次操作未生效。请刷新目录后核对。")
+}
+
 // PutProvider 修改一个已有的来源，编号不存在时返回 404。新建来源请用
 // CreateProvider。
-func (a *Admin) PutProvider(w http.ResponseWriter, r *http.Request, id string) {
+func (a *Admin) PutProvider(w http.ResponseWriter, r *http.Request, id string, expected *time.Time) {
 	if !ValidProviderID(id) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "id: lowercase letters, digits, - and _, at most 32")
 		return
@@ -244,11 +248,19 @@ func (a *Admin) PutProvider(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	rec, err := a.catalog.Provider(r.Context(), id)
 	if errors.Is(err, ErrNotFound) {
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+		if expected != nil {
+			catalogConflict(w, r)
+		} else {
+			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+		}
 		return
 	}
 	if err != nil {
 		httpx.WriteInternal(w, r, a.proxy.log, err)
+		return
+	}
+	if expected != nil && !expected.Equal(rec.UpdatedAt) {
+		catalogConflict(w, r)
 		return
 	}
 	a.saveProvider(w, r, id, in, rec, false)
@@ -342,8 +354,17 @@ func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, id string, 
 			rec.APIKeySealed, rec.KeyHint = sealed, keyHint(key)
 		}
 	}
+	var previous *time.Time
+	if !created {
+		at := rec.UpdatedAt
+		previous = &at
+	}
 	rec.UpdatedAt = a.now().UTC()
-	if err := a.catalog.PutProvider(r.Context(), rec); err != nil {
+	if err := a.catalog.PutProvider(r.Context(), rec, previous); err != nil {
+		if errors.Is(err, ErrCatalogConflict) {
+			catalogConflict(w, r)
+			return
+		}
 		httpx.WriteInternal(w, r, a.proxy.log, err)
 		return
 	}
@@ -374,9 +395,12 @@ func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, id string, 
 	httpx.WriteJSON(w, status, a.providerView(saved))
 }
 
-func (a *Admin) DeleteProvider(w http.ResponseWriter, r *http.Request, id string) {
-	err := a.catalog.DeleteProvider(r.Context(), id)
+func (a *Admin) DeleteProvider(w http.ResponseWriter, r *http.Request, id string, expected *time.Time) {
+	err := a.catalog.DeleteProvider(r.Context(), id, expected)
 	switch {
+	case errors.Is(err, ErrCatalogConflict):
+		catalogConflict(w, r)
+		return
 	case errors.Is(err, ErrNotFound):
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
 		return
@@ -600,7 +624,7 @@ func (a *Admin) CreateModel(w http.ResponseWriter, r *http.Request) {
 
 // PutModel 修改一个已有的对外模型，名称不存在时返回 404。新建模型请用
 // CreateModel。
-func (a *Admin) PutModel(w http.ResponseWriter, r *http.Request, name string) {
+func (a *Admin) PutModel(w http.ResponseWriter, r *http.Request, name string, expected *time.Time) {
 	if !ValidModelName(name) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "name: letters, digits, . _ : -, at most 64, no slash")
 		return
@@ -617,7 +641,11 @@ func (a *Admin) PutModel(w http.ResponseWriter, r *http.Request, name string) {
 	if !ok {
 		return
 	}
-	_, exists := snap.model(name)
+	prev, exists := snap.model(name)
+	if expected != nil && (!exists || !expected.Equal(prev.UpdatedAt)) {
+		catalogConflict(w, r)
+		return
+	}
 	if !exists {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
 		return
@@ -642,12 +670,20 @@ func (a *Admin) saveModel(w http.ResponseWriter, r *http.Request, name string, s
 			return
 		}
 	}
-	if prev, ok := snap.model(name); ok && prev.Kind == KindEmbedding &&
-		(rec.Kind != prev.Kind || prev.Dimensions != rec.Dimensions || prev.ModelVersion != "" && prev.ModelVersion != rec.ModelVersion) {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "切换向量空间或维度须新建对外模型并重建索引")
-		return
+	var previous *time.Time
+	if prev, ok := snap.model(name); ok {
+		previous = &prev.UpdatedAt
+		if prev.Kind == KindEmbedding &&
+			(rec.Kind != prev.Kind || prev.Dimensions != rec.Dimensions || prev.ModelVersion != "" && prev.ModelVersion != rec.ModelVersion) {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "切换向量空间或维度须新建对外模型并重建索引")
+			return
+		}
 	}
-	if err := a.catalog.PutModel(r.Context(), rec); err != nil {
+	if err := a.catalog.PutModel(r.Context(), rec, previous); err != nil {
+		if errors.Is(err, ErrCatalogConflict) {
+			catalogConflict(w, r)
+			return
+		}
 		if errors.Is(err, ErrUnknownProvider) {
 			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "routes: provider_id does not exist")
 			return
@@ -799,7 +835,7 @@ func modelRecord(name string, in api.AdminModelInput, now time.Time) (ModelRecor
 	return rec, ""
 }
 
-func (a *Admin) DeleteModel(w http.ResponseWriter, r *http.Request, name string) {
+func (a *Admin) DeleteModel(w http.ResponseWriter, r *http.Request, name string, expected *time.Time) {
 	models, err := a.catalog.Models(r.Context())
 	if err != nil {
 		httpx.WriteInternal(w, r, a.proxy.log, err)
@@ -813,10 +849,18 @@ func (a *Admin) DeleteModel(w http.ResponseWriter, r *http.Request, name string)
 		}
 	}
 	if !found {
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+		if expected != nil {
+			catalogConflict(w, r)
+		} else {
+			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+		}
 		return
 	}
-	if err := a.catalog.DeleteModel(r.Context(), name); err != nil {
+	if err := a.catalog.DeleteModel(r.Context(), name, expected); err != nil {
+		if errors.Is(err, ErrCatalogConflict) {
+			catalogConflict(w, r)
+			return
+		}
 		if errors.Is(err, ErrNotFound) {
 			// 另一个管理请求已经先删掉了：回 404 让调用方知道模型不在。
 			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")

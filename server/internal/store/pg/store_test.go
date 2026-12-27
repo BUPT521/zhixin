@@ -1355,18 +1355,18 @@ func TestPostgresCatalog(t *testing.T) {
 		t.Fatalf("不存在的来源应返回 ErrNotFound，得到 %v", err)
 	}
 	p := llmproxy.ProviderRecord{ID: "sf", Name: "硅基流动", BaseURL: "https://api.siliconflow.cn/v1", Protocol: llmproxy.ProviderProtocolDashScope, APIKeySealed: "v2:xxx", KeyHint: "abcd", Enabled: true, Note: "嵌入", UpdatedAt: now}
-	if err := st.PutProvider(ctx, p); err != nil {
+	if err := st.PutProvider(ctx, p, nil); err != nil {
 		t.Fatalf("put provider: %v", err)
 	}
 	p.Name = "SiliconFlow"
-	if err := st.PutProvider(ctx, p); err != nil {
+	if err := st.PutProvider(ctx, p, &now); err != nil {
 		t.Fatalf("update provider: %v", err)
 	}
 	got, err := st.Provider(ctx, "sf")
-	if err != nil || got.Name != "SiliconFlow" || got.Protocol != llmproxy.ProviderProtocolDashScope || got.APIKeySealed != "v2:xxx" || got.KeyHint != "abcd" || !got.UpdatedAt.Equal(now) {
+	if err != nil || got.Name != "SiliconFlow" || got.Protocol != llmproxy.ProviderProtocolDashScope || got.APIKeySealed != "v2:xxx" || got.KeyHint != "abcd" || !got.UpdatedAt.Equal(now.Add(time.Microsecond)) {
 		t.Fatalf("provider round trip: %+v %v", got, err)
 	}
-	if err := st.PutProvider(ctx, llmproxy.ProviderRecord{ID: "ds", BaseURL: "https://api.deepseek.com/v1", Enabled: true, UpdatedAt: now}); err != nil {
+	if err := st.PutProvider(ctx, llmproxy.ProviderRecord{ID: "ds", BaseURL: "https://api.deepseek.com/v1", Enabled: true, UpdatedAt: now}, nil); err != nil {
 		t.Fatalf("put second provider: %v", err)
 	}
 	if got, err := st.Provider(ctx, "ds"); err != nil || got.Protocol != llmproxy.ProviderProtocolOpenAI {
@@ -1378,12 +1378,12 @@ func TestPostgresCatalog(t *testing.T) {
 		{ProviderID: "sf", UpstreamModel: "BAAI/bge-m3", Priority: 0, Weight: 3, MaxBatch: 32, Enabled: true, InputPrice: &pIn},
 		{ProviderID: "ds", UpstreamModel: "bge-m3", Priority: 1, Weight: 1, Enabled: false, InputPrice: &pIn, CachedInputPrice: &pCached, OutputPrice: &pOut},
 	}}
-	if err := st.PutModel(ctx, m); err != nil {
+	if err := st.PutModel(ctx, m, nil); err != nil {
 		t.Fatalf("put model: %v", err)
 	}
 	bad := m
 	bad.Routes = []llmproxy.Route{{ProviderID: "missing", UpstreamModel: "x", Weight: 1}}
-	if err := st.PutModel(ctx, bad); !errors.Is(err, llmproxy.ErrUnknownProvider) {
+	if err := st.PutModel(ctx, bad, &now); !errors.Is(err, llmproxy.ErrUnknownProvider) {
 		t.Fatalf("指向不存在的来源应报 ErrUnknownProvider，得到 %v", err)
 	}
 	models, err := st.Models(ctx)
@@ -1398,27 +1398,27 @@ func TestPostgresCatalog(t *testing.T) {
 		t.Fatalf("事务失败后应保留原来的路由并按顺序读回：%+v", got2)
 	}
 
-	if err := st.DeleteProvider(ctx, "sf"); !errors.Is(err, llmproxy.ErrProviderInUse) {
+	if err := st.DeleteProvider(ctx, "sf", nil); !errors.Is(err, llmproxy.ErrProviderInUse) {
 		t.Fatalf("被路由引用的来源不能删除，得到 %v", err)
 	}
 	m.Routes = m.Routes[1:]
-	if err := st.PutModel(ctx, m); err != nil {
+	if err := st.PutModel(ctx, m, &now); err != nil {
 		t.Fatalf("replace routes: %v", err)
 	}
-	if err := st.DeleteProvider(ctx, "sf"); err != nil {
+	if err := st.DeleteProvider(ctx, "sf", nil); err != nil {
 		t.Fatalf("没有路由引用之后可以删除：%v", err)
 	}
-	if err := st.DeleteProvider(ctx, "sf"); !errors.Is(err, llmproxy.ErrNotFound) {
+	if err := st.DeleteProvider(ctx, "sf", nil); !errors.Is(err, llmproxy.ErrNotFound) {
 		t.Fatalf("重复删除应返回 ErrNotFound，得到 %v", err)
 	}
-	if err := st.DeleteModel(ctx, "zhixin-embed"); err != nil {
+	if err := st.DeleteModel(ctx, "zhixin-embed", nil); err != nil {
 		t.Fatalf("delete model: %v", err)
 	}
 	var routes int
 	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM llm_route`).Scan(&routes); err != nil || routes != 0 {
 		t.Fatalf("删除模型后路由应级联删除：%d %v", routes, err)
 	}
-	if err := st.DeleteModel(ctx, "zhixin-embed"); !errors.Is(err, llmproxy.ErrNotFound) {
+	if err := st.DeleteModel(ctx, "zhixin-embed", nil); !errors.Is(err, llmproxy.ErrNotFound) {
 		t.Fatalf("重复删除应返回 ErrNotFound，得到 %v", err)
 	}
 }
@@ -1491,5 +1491,54 @@ func TestPostgresPruneUserActiveBefore(t *testing.T) {
 	}
 	if count != 2 {
 		t.Fatalf("保留期外的一行应被删除，留下 2 行，得到 %d", count)
+	}
+}
+
+func TestPostgresCatalogConcurrentWrites(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	// 两个管理员读到同一版本，每次只能有一个写入者成功。
+	compete := func(write func(string) error) {
+		t.Helper()
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		for _, name := range []string{"first", "second"} {
+			go func() { <-start; results <- write(name) }()
+		}
+		close(start)
+		a, b := <-results, <-results
+		if a == nil && errors.Is(b, llmproxy.ErrCatalogConflict) || b == nil && errors.Is(a, llmproxy.ErrCatalogConflict) {
+			return
+		}
+		t.Fatalf("want one write and one conflict, got %v / %v", a, b)
+	}
+	provider := func(name string, prev *time.Time) error {
+		return st.PutProvider(ctx, llmproxy.ProviderRecord{ID: "source", Name: name, BaseURL: "https://example.test/v1", Enabled: true, UpdatedAt: at}, prev)
+	}
+	compete(func(name string) error { return provider(name, nil) })
+	compete(func(name string) error { return provider(name, &at) })
+	if err := st.DeleteProvider(ctx, "source", &at); !errors.Is(err, llmproxy.ErrCatalogConflict) {
+		t.Fatalf("delete stale source: %v", err)
+	}
+	model := func(name string, prev *time.Time) error {
+		return st.PutModel(ctx, llmproxy.ModelRecord{Name: "shared", Kind: llmproxy.KindChat, Enabled: true, Note: name, UpdatedAt: at, Routes: []llmproxy.Route{
+			{ProviderID: "source", UpstreamModel: name, Weight: 1, Enabled: true},
+		}}, prev)
+	}
+	compete(func(name string) error { return model(name, nil) })
+	compete(func(name string) error { return model(name, &at) })
+	if err := st.DeleteModel(ctx, "shared", &at); !errors.Is(err, llmproxy.ErrCatalogConflict) {
+		t.Fatalf("delete stale model: %v", err)
+	}
+	items, err := st.Models(ctx)
+	if err != nil || len(items) != 1 || len(items[0].Routes) != 1 || items[0].Note != items[0].Routes[0].UpstreamModel || !items[0].UpdatedAt.After(at) {
+		t.Fatalf("model and routes must be committed together: %+v %v", items, err)
+	}
+	if err := st.DeleteModel(ctx, "shared", &items[0].UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := model("stale", &items[0].UpdatedAt); !errors.Is(err, llmproxy.ErrCatalogConflict) {
+		t.Fatalf("stale writer recreated deleted model: %v", err)
 	}
 }

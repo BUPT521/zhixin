@@ -9,6 +9,12 @@ function sameProviderConfig(before, after) {
     before.base_url === after.base_url && before.protocol === after.protocol;
 }
 
+// 模型会整体替换路由，保存和删除都应使用打开编辑器时的版本。
+function catalogPath(collection, id, entry) {
+  if (!entry.updated_at) throw new Error('未读到配置版本，请刷新目录后重试。');
+  return '/' + collection + '/' + encodeURIComponent(id) + '?' + new URLSearchParams({ expected_at: entry.updated_at });
+}
+
 let catalogRequest;
 
 function applyCatalog({ providers, models }) {
@@ -400,11 +406,12 @@ providerForm.addEventListener('submit', async (event) => {
   }
   await runSave($('#provider-save'), async () => {
     try {
-      if (editing) await api('PUT', '/providers/' + encodeURIComponent(id), body);
+      if (editing) await api('PUT', catalogPath('providers', id, p), body);
       else await api('POST', '/providers', { ...body, id });
     } catch (err) {
       if (err.data?.code === 'conflict') {
         await refresh();
+        if (editing) throw new Error('来源已被修改或删除，未覆盖最新配置。你填写的内容仍在这里，请核对后重新打开来源。');
         throw new Error(`编号 ${id} 已经被占用；要修改它请关闭弹窗，在列表里点“编辑”，或换一个编号。`);
       }
       throw err;
@@ -433,11 +440,15 @@ async function deleteProvider(p, models) {
   });
   if (!ok) return;
   try {
-    await api('DELETE', '/providers/' + encodeURIComponent(p.id));
+    await api('DELETE', catalogPath('providers', p.id, p));
     state.upstreamNames.delete(p.id);
     toast('已删除来源 ' + p.id);
     refresh();
-  } catch (err) { toast(err.message, { error: true }); }
+  } catch (err) {
+    if (!state.token || err.name === 'AbortError') return;
+    toast(err.message, { error: true });
+    if (err.status === 409) refresh();
+  }
 }
 
 function probeModels(p, names) {
@@ -821,15 +832,13 @@ async function quickUpdate(m, body, message) {
   if (quickBusy.has(m.name)) return;
   quickBusy.add(m.name);
   try {
-    const saved = await api('PUT', '/models/' + encodeURIComponent(m.name), body);
-    const index = state.models.findIndex((item) => item.name === m.name);
-    if (index >= 0) state.models[index] = saved;
-    renderModels();
-    document.dispatchEvent(new CustomEvent('admin:catalog-updated'));
+    await api('PUT', catalogPath('models', m.name, m), body);
     toast(message);
+    await refresh();
   } catch (err) {
+    if (!state.token || err.name === 'AbortError') return;
     toast(err.message, { error: true });
-    refresh();
+    await refresh();
   } finally {
     quickBusy.delete(m.name);
   }
@@ -1263,7 +1272,6 @@ function editModel(m, { copy = false, source, upstream = '' } = {}) {
   clearError('model-error');
   $('#model-dialog').showModal();
   requestAnimationFrame(() => syncSegmented(f.kind));
-  refresh();
   markClean(form);
   f.name.focus();
 }
@@ -1372,10 +1380,11 @@ $('#model-form').addEventListener('submit', async (event) => {
   if (!editing) body.name = name;
   await runSave($('#model-save'), async () => {
     try {
-      await api(editing ? 'PUT' : 'POST', editing ? '/models/' + encodeURIComponent(name) : '/models', body);
+      await api(editing ? 'PUT' : 'POST', editing ? catalogPath('models', name, editing) : '/models', body);
     } catch (err) {
       if (err.data?.code === 'conflict') {
         await refresh();
+        if (editing) throw new Error('模型已被修改或删除，未覆盖最新路由。你填写的内容仍在这里，请核对后重新打开模型。');
         checkModelName();
         throw new Error(`已存在同名模型 ${name}；要修改它请关闭抽屉，在列表里点“编辑”，或换一个名称。`);
       }
@@ -1400,10 +1409,14 @@ async function deleteModel(m) {
   });
   if (!ok) return;
   try {
-    await api('DELETE', '/models/' + encodeURIComponent(m.name));
+    await api('DELETE', catalogPath('models', m.name, m));
     toast('已删除模型 ' + m.name);
     refresh();
-  } catch (err) { toast(err.message, { error: true }); }
+  } catch (err) {
+    if (!state.token || err.name === 'AbortError') return;
+    toast(err.message, { error: true });
+    if (err.status === 409) refresh();
+  }
 }
 
 function previewModel(m) {

@@ -409,7 +409,7 @@ func TestHandlerRejectsUnpricedRoute(t *testing.T) {
 		if err := c.PutModel(context.Background(), ModelRecord{UpdatedAt: time.Now(),
 			Name: "zhixin-chat", Kind: KindChat, Enabled: true,
 			Routes: []Route{{ProviderID: "only", UpstreamModel: "m", Enabled: true, Weight: 1}},
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatal(err)
 		}
 	})

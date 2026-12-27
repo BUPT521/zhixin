@@ -32,7 +32,7 @@ func TestBuildRejectsInvalidStartupConfiguration(t *testing.T) {
 			c.AdminToken, c.DatabaseURL = "", "postgresql://test"
 		}, "no usable model"},
 		{"disabled model", func(t *testing.T, _ *config.Config, catalog llmproxy.Catalog) {
-			if err := catalog.PutModel(t.Context(), llmproxy.ModelRecord{UpdatedAt: time.Now(), Name: "disabled", Kind: llmproxy.KindChat, Enabled: false}); err != nil {
+			if err := catalog.PutModel(t.Context(), llmproxy.ModelRecord{UpdatedAt: time.Now(), Name: "disabled", Kind: llmproxy.KindChat, Enabled: false}, nil); err != nil {
 				t.Fatal(err)
 			}
 		}, "no usable model"},
@@ -91,7 +91,7 @@ func TestModelSetupRepairsCatalogBeforeServing(t *testing.T) {
 
 	mustBuild(t, cfg, stores, log)
 	// An unusable source must fail startup even if another route still works.
-	if err := stores.Catalog.PutProvider(t.Context(), llmproxy.ProviderRecord{UpdatedAt: time.Now(), ID: "broken", APIKeySealed: "invalid-ciphertext"}); err != nil {
+	if err := stores.Catalog.PutProvider(t.Context(), llmproxy.ProviderRecord{UpdatedAt: time.Now(), ID: "broken", APIKeySealed: "invalid-ciphertext"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if handler, err := Build(t.Context(), cfg, stores, log); handler != nil || err == nil || !strings.Contains(err.Error(), `source "broken" key cannot be decrypted`) {
@@ -111,13 +111,14 @@ func TestStartupRejectsEnabledRouteMissingPrices(t *testing.T) {
 	stores := testStores(t, cfg, log)
 	if err := stores.Catalog.PutProvider(t.Context(), llmproxy.ProviderRecord{UpdatedAt: time.Now(),
 		ID: "up", BaseURL: "https://model.example.test/v1", Enabled: true,
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := stores.Catalog.PutModel(t.Context(), llmproxy.ModelRecord{UpdatedAt: time.Now(),
+	modelVersion := time.Now().UTC().Truncate(time.Microsecond)
+	if err := stores.Catalog.PutModel(t.Context(), llmproxy.ModelRecord{UpdatedAt: modelVersion,
 		Name: "chat", Kind: llmproxy.KindChat, Enabled: true,
 		Routes: []llmproxy.Route{{ProviderID: "up", UpstreamModel: "m", Weight: 1, Enabled: true}},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if handler, err := Build(t.Context(), cfg, stores, log); handler != nil || err == nil || !strings.Contains(err.Error(), "chat (up/m)") {
@@ -131,7 +132,7 @@ func TestStartupRejectsEnabledRouteMissingPrices(t *testing.T) {
 			ProviderID: "up", UpstreamModel: "m", Weight: 1, Enabled: true,
 			InputPrice: &p200, CachedInputPrice: &p4, OutputPrice: &p800,
 		}},
-	}); err != nil {
+	}, &modelVersion); err != nil {
 		t.Fatal(err)
 	}
 	// 这里没有读日志，但仍要撤销上下文：不撤销的话启动起的备份对账会一直留着，

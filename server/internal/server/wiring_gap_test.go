@@ -152,17 +152,21 @@ func (c failingCatalog) Provider(context.Context, string) (llmproxy.ProviderReco
 	return llmproxy.ProviderRecord{}, c.err
 }
 
-func (c failingCatalog) PutProvider(context.Context, llmproxy.ProviderRecord) error { return c.err }
+func (c failingCatalog) PutProvider(context.Context, llmproxy.ProviderRecord, *time.Time) error {
+	return c.err
+}
 
-func (c failingCatalog) DeleteProvider(context.Context, string) error { return c.err }
+func (c failingCatalog) DeleteProvider(context.Context, string, *time.Time) error { return c.err }
 
 func (c failingCatalog) Models(context.Context) ([]llmproxy.ModelRecord, error) {
 	return nil, c.err
 }
 
-func (c failingCatalog) PutModel(context.Context, llmproxy.ModelRecord) error { return c.err }
+func (c failingCatalog) PutModel(context.Context, llmproxy.ModelRecord, *time.Time) error {
+	return c.err
+}
 
-func (c failingCatalog) DeleteModel(context.Context, string) error { return c.err }
+func (c failingCatalog) DeleteModel(context.Context, string, *time.Time) error { return c.err }
 
 // TestBuildRejectsUnreadableModelCatalog 核对模型目录读不出来时的启动行为：装配
 // 失败并指出是加载模型目录，而不是带着空路由对外服务、让所有托管请求在运行期

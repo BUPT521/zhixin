@@ -23,11 +23,18 @@ func (q *Queries) CountRoutesForProvider(ctx context.Context, providerID string)
 }
 
 const deleteLLMModel = `-- name: DeleteLLMModel :execrows
-DELETE FROM llm_model WHERE name = $1
+DELETE FROM llm_model
+WHERE name = $1
+  AND ($2::timestamptz IS NULL OR updated_at = $2)
 `
 
-func (q *Queries) DeleteLLMModel(ctx context.Context, name string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteLLMModel, name)
+type DeleteLLMModelParams struct {
+	Name       string
+	ExpectedAt pgtype.Timestamptz
+}
+
+func (q *Queries) DeleteLLMModel(ctx context.Context, arg DeleteLLMModelParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLLMModel, arg.Name, arg.ExpectedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -35,11 +42,18 @@ func (q *Queries) DeleteLLMModel(ctx context.Context, name string) (int64, error
 }
 
 const deleteLLMProvider = `-- name: DeleteLLMProvider :execrows
-DELETE FROM llm_provider WHERE id = $1
+DELETE FROM llm_provider
+WHERE id = $1
+  AND ($2::timestamptz IS NULL OR updated_at = $2)
 `
 
-func (q *Queries) DeleteLLMProvider(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteLLMProvider, id)
+type DeleteLLMProviderParams struct {
+	ID         string
+	ExpectedAt pgtype.Timestamptz
+}
+
+func (q *Queries) DeleteLLMProvider(ctx context.Context, arg DeleteLLMProviderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLLMProvider, arg.ID, arg.ExpectedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -80,6 +94,91 @@ func (q *Queries) GetLLMProvider(ctx context.Context, id string) (LlmProvider, e
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertLLMModel = `-- name: InsertLLMModel :execrows
+INSERT INTO llm_model (name, model_version, kind, enabled, dimensions, note, updated_at)
+VALUES (
+  $1, $2, $3, $4, $5,
+  $6, $7
+)
+ON CONFLICT (name) DO NOTHING
+`
+
+type InsertLLMModelParams struct {
+	Name         string
+	ModelVersion string
+	Kind         string
+	Enabled      bool
+	Dimensions   pgtype.Int4
+	Note         string
+	UpdatedAt    pgtype.Timestamptz
+}
+
+func (q *Queries) InsertLLMModel(ctx context.Context, arg InsertLLMModelParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertLLMModel,
+		arg.Name,
+		arg.ModelVersion,
+		arg.Kind,
+		arg.Enabled,
+		arg.Dimensions,
+		arg.Note,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertLLMProvider = `-- name: InsertLLMProvider :execrows
+INSERT INTO llm_provider (id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at, limit_group, max_concurrent, rpm, tpm)
+VALUES (
+  $1, $2, $3, $4, $5,
+  $6, $7, $8, $9,
+  $10, $11, $12, $13
+)
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertLLMProviderParams struct {
+	ID            string
+	Name          string
+	BaseUrl       string
+	Protocol      string
+	ApiKeySealed  string
+	KeyHint       string
+	Enabled       bool
+	Note          string
+	UpdatedAt     pgtype.Timestamptz
+	LimitGroup    string
+	MaxConcurrent int32
+	Rpm           int32
+	Tpm           int64
+}
+
+// 新建时数据库唯一约束裁定同名冲突。修改只接受读取时的版本，即使两次写入
+// 发生在同一微秒内，updated_at 也要向前推进。模型和来源使用相同的约定。
+func (q *Queries) InsertLLMProvider(ctx context.Context, arg InsertLLMProviderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertLLMProvider,
+		arg.ID,
+		arg.Name,
+		arg.BaseUrl,
+		arg.Protocol,
+		arg.ApiKeySealed,
+		arg.KeyHint,
+		arg.Enabled,
+		arg.Note,
+		arg.UpdatedAt,
+		arg.LimitGroup,
+		arg.MaxConcurrent,
+		arg.Rpm,
+		arg.Tpm,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertLLMRoute = `-- name: InsertLLMRoute :exec
@@ -322,97 +421,98 @@ func (q *Queries) ReencryptProviderKey(ctx context.Context, arg ReencryptProvide
 	return result.RowsAffected(), nil
 }
 
-const upsertLLMModel = `-- name: UpsertLLMModel :exec
-INSERT INTO llm_model (name, model_version, kind, enabled, dimensions, note, updated_at)
-VALUES (
-  $1, $2, $3, $4, $5,
-  $6, $7
-)
-ON CONFLICT (name) DO UPDATE SET
-  model_version = EXCLUDED.model_version,
-  kind = EXCLUDED.kind,
-  enabled = EXCLUDED.enabled,
-  dimensions = EXCLUDED.dimensions,
-  note = EXCLUDED.note,
-  updated_at = EXCLUDED.updated_at
+const updateLLMModel = `-- name: UpdateLLMModel :execrows
+UPDATE llm_model SET
+  model_version = $1,
+  kind = $2,
+  enabled = $3,
+  dimensions = $4,
+  note = $5,
+  updated_at = greatest($6::timestamptz, updated_at + interval '1 microsecond')
+WHERE name = $7 AND updated_at = $8::timestamptz
 `
 
-type UpsertLLMModelParams struct {
-	Name         string
+type UpdateLLMModelParams struct {
 	ModelVersion string
 	Kind         string
 	Enabled      bool
 	Dimensions   pgtype.Int4
 	Note         string
 	UpdatedAt    pgtype.Timestamptz
+	Name         string
+	ExpectedAt   pgtype.Timestamptz
 }
 
-func (q *Queries) UpsertLLMModel(ctx context.Context, arg UpsertLLMModelParams) error {
-	_, err := q.db.Exec(ctx, upsertLLMModel,
-		arg.Name,
+func (q *Queries) UpdateLLMModel(ctx context.Context, arg UpdateLLMModelParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateLLMModel,
 		arg.ModelVersion,
 		arg.Kind,
 		arg.Enabled,
 		arg.Dimensions,
 		arg.Note,
 		arg.UpdatedAt,
+		arg.Name,
+		arg.ExpectedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const upsertLLMProvider = `-- name: UpsertLLMProvider :exec
-INSERT INTO llm_provider (id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at, limit_group, max_concurrent, rpm, tpm)
-VALUES (
-  $1, $2, $3, $4, $5,
-  $6, $7, $8, $9,
-  $10, $11, $12, $13
-)
-ON CONFLICT (id) DO UPDATE SET
-  name = EXCLUDED.name,
-  base_url = EXCLUDED.base_url,
-  protocol = EXCLUDED.protocol,
-  api_key_sealed = EXCLUDED.api_key_sealed,
-  key_hint = EXCLUDED.key_hint,
-  limit_group = EXCLUDED.limit_group,
-  max_concurrent = EXCLUDED.max_concurrent,
-  rpm = EXCLUDED.rpm,
-  tpm = EXCLUDED.tpm,
-  enabled = EXCLUDED.enabled,
-  note = EXCLUDED.note,
-  updated_at = EXCLUDED.updated_at
+const updateLLMProvider = `-- name: UpdateLLMProvider :execrows
+UPDATE llm_provider SET
+  name = $1,
+  base_url = $2,
+  protocol = $3,
+  api_key_sealed = $4,
+  key_hint = $5,
+  limit_group = $6,
+  max_concurrent = $7,
+  rpm = $8,
+  tpm = $9,
+  enabled = $10,
+  note = $11,
+  updated_at = greatest($12::timestamptz, updated_at + interval '1 microsecond')
+WHERE id = $13 AND updated_at = $14::timestamptz
 `
 
-type UpsertLLMProviderParams struct {
-	ID            string
+type UpdateLLMProviderParams struct {
 	Name          string
 	BaseUrl       string
 	Protocol      string
 	ApiKeySealed  string
 	KeyHint       string
-	Enabled       bool
-	Note          string
-	UpdatedAt     pgtype.Timestamptz
 	LimitGroup    string
 	MaxConcurrent int32
 	Rpm           int32
 	Tpm           int64
+	Enabled       bool
+	Note          string
+	UpdatedAt     pgtype.Timestamptz
+	ID            string
+	ExpectedAt    pgtype.Timestamptz
 }
 
-func (q *Queries) UpsertLLMProvider(ctx context.Context, arg UpsertLLMProviderParams) error {
-	_, err := q.db.Exec(ctx, upsertLLMProvider,
-		arg.ID,
+func (q *Queries) UpdateLLMProvider(ctx context.Context, arg UpdateLLMProviderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateLLMProvider,
 		arg.Name,
 		arg.BaseUrl,
 		arg.Protocol,
 		arg.ApiKeySealed,
 		arg.KeyHint,
-		arg.Enabled,
-		arg.Note,
-		arg.UpdatedAt,
 		arg.LimitGroup,
 		arg.MaxConcurrent,
 		arg.Rpm,
 		arg.Tpm,
+		arg.Enabled,
+		arg.Note,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ExpectedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

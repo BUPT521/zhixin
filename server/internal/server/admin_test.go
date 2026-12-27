@@ -707,3 +707,52 @@ func TestAdminKeyUsageFiltersByExactAccount(t *testing.T) {
 		t.Fatalf("expected the report date to be %s: %s to %s", today, report.FromDay, report.ToDay)
 	}
 }
+
+func TestAdminCatalogExpectedVersion(t *testing.T) {
+	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
+	call := func(method, path string, in, out any, want int) {
+		t.Helper()
+		if code := h.json(method, "/admin/v1/"+path, testAdminToken, in, out); code != want {
+			t.Fatalf("%s %s: got %d, want %d", method, path, code, want)
+		}
+	}
+	version := func(at *time.Time) string {
+		t.Helper()
+		if at == nil {
+			t.Fatal("missing updated_at")
+		}
+		return "?expected_at=" + url.QueryEscape(at.Format(time.RFC3339Nano))
+	}
+	var p api.AdminProvider
+	body := map[string]string{"id": "primary", "base_url": "https://primary.example.test/v1"}
+	call("POST", "providers", body, &p, 201)
+	source := "providers/primary" + version(p.UpdatedAt)
+	body["name"] = "当前版本"
+	call("PUT", source, body, &p, 200)
+	body["name"] = "旧编辑"
+	call("PUT", source, body, nil, 409)
+	call("DELETE", source, nil, nil, 409)
+	call("DELETE", "providers/primary?expected_at=bad", nil, nil, 400)
+
+	var m api.AdminModel
+	model := map[string]any{
+		"name": "chat", "kind": "chat", "routes": []map[string]any{{
+			"provider_id": "primary", "upstream_model": "chat", "input_price": 1000000, "cached_input_price": 0, "output_price": 1000000,
+		}},
+	}
+	call("POST", "models", model, &m, 201)
+	path := "models/chat" + version(m.UpdatedAt)
+	model["enabled"] = false
+	call("PUT", path, model, &m, 200)
+	model["enabled"] = true
+	call("PUT", path, model, nil, 409)
+	call("DELETE", path, nil, nil, 409)
+	var current api.AdminCatalog
+	call("GET", "catalog", nil, &current, 200)
+	if len(current.Models) != 1 || current.Models[0].Enabled || len(current.Providers) != 1 || current.Providers[0].Name != "当前版本" {
+		t.Fatal("stale page overwrote current configuration")
+	}
+	call("DELETE", "models/chat"+version(m.UpdatedAt), nil, nil, 204)
+	call("PUT", path, model, nil, 409)
+	call("DELETE", "providers/primary"+version(p.UpdatedAt), nil, nil, 204)
+}

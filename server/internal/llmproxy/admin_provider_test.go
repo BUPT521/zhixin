@@ -174,7 +174,7 @@ func TestAdminUpdateProvider(t *testing.T) {
 		Name:    strPtr("改名后"),
 		Note:    strPtr("note"),
 		Enabled: boolPtr(false),
-	}, func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up") })
+	}, func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up", nil) })
 	updated := adminResponse[api.AdminProvider](t, rec, http.StatusOK)
 	if updated.Name != "改名后" || updated.Note != "note" || updated.Enabled {
 		t.Fatalf("修改来源应保存名称、备注与启用状态：%+v", updated)
@@ -186,19 +186,19 @@ func TestAdminUpdateProvider(t *testing.T) {
 
 	// 编号与路径不一致、路径编号非法、来源不存在。
 	adminProblem(t, adminCall(t, api.AdminProviderInput{Id: strPtr("other"), BaseUrl: "https://api.example.com/v1"},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up") }), http.StatusBadRequest, httpx.CodeInvalidRequest)
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up", nil) }), http.StatusBadRequest, httpx.CodeInvalidRequest)
 	adminProblem(t, adminCall(t, api.AdminProviderInput{BaseUrl: "https://api.example.com/v1"},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "UP") }), http.StatusBadRequest, httpx.CodeInvalidRequest)
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "UP", nil) }), http.StatusBadRequest, httpx.CodeInvalidRequest)
 	adminProblem(t, adminCall(t, api.AdminProviderInput{BaseUrl: "https://api.example.com/v1"},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "missing") }), http.StatusNotFound, httpx.CodeNotFound)
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "missing", nil) }), http.StatusNotFound, httpx.CodeNotFound)
 
 	// 换了地址却没重新填 key：密文绑定了旧地址，解不开，要求重填。
 	adminProblem(t, adminCall(t, api.AdminProviderInput{BaseUrl: "https://new.example.com/v1"},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up") }), http.StatusBadRequest, httpx.CodeInvalidRequest)
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up", nil) }), http.StatusBadRequest, httpx.CodeInvalidRequest)
 
 	// 换地址并重新填 key 之后，密文应当按新地址封装。
 	rec = adminCall(t, api.AdminProviderInput{BaseUrl: "https://new.example.com/v1", ApiKey: strPtr("sk-second-key")},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up") })
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up", nil) })
 	moved := adminResponse[api.AdminProvider](t, rec, http.StatusOK)
 	if moved.BaseUrl != "https://new.example.com/v1" || moved.KeyHint == nil || *moved.KeyHint != "-key" {
 		t.Fatalf("换地址并重填 key 应成功：%+v", moved)
@@ -213,13 +213,13 @@ func TestAdminUpdateProvider(t *testing.T) {
 
 	// 传空字符串表示清除 key。
 	adminProblem(t, adminCall(t, api.AdminProviderInput{BaseUrl: moved.BaseUrl, ApiKey: strPtr(" \t ")},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up") }), http.StatusBadRequest, httpx.CodeInvalidRequest)
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up", nil) }), http.StatusBadRequest, httpx.CodeInvalidRequest)
 	stored, err = env.catalog.Provider(context.Background(), "up")
 	if err != nil || stored.APIKeySealed == "" {
 		t.Fatalf("纯空白输入不能误清除密钥：%v", err)
 	}
 	rec = adminCall(t, api.AdminProviderInput{BaseUrl: "https://new.example.com/v1", ApiKey: strPtr("")},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up") })
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up", nil) })
 	cleared := adminResponse[api.AdminProvider](t, rec, http.StatusOK)
 	if cleared.HasKey || cleared.KeyHint != nil {
 		t.Fatalf("空字符串应清除 key：%+v", cleared)
@@ -240,7 +240,7 @@ func TestAdminUpdateProviderProtocolWithRoutes(t *testing.T) {
 	rec := adminCall(t, api.AdminProviderInput{
 		BaseUrl:  "https://api.example.com/v1",
 		Protocol: apiProtocolPtr(ProviderProtocolDashScope),
-	}, func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up") })
+	}, func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "up", nil) })
 	problem := adminProblem(t, rec, http.StatusBadRequest, httpx.CodeInvalidRequest)
 	if problem.Extra == nil {
 		t.Fatalf("被占用的来源应列出引用它的模型：%+v", problem)
@@ -263,7 +263,7 @@ func TestAdminUpdateProviderProtocolWithoutRoutes(t *testing.T) {
 	rec := adminCall(t, api.AdminProviderInput{
 		BaseUrl:  "https://dashscope.aliyuncs.com/api/v1",
 		Protocol: apiProtocolPtr(ProviderProtocolDashScope),
-	}, func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "dash") })
+	}, func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "dash", nil) })
 	updated := adminResponse[api.AdminProvider](t, rec, http.StatusOK)
 	if updated.Protocol != api.Dashscope {
 		t.Fatalf("没有路由引用时应允许改协议：%+v", updated)
@@ -280,15 +280,15 @@ func TestAdminDeleteProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteProvider(w, r, "missing") }),
+	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteProvider(w, r, "missing", nil) }),
 		http.StatusNotFound, httpx.CodeNotFound)
-	problem := adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteProvider(w, r, "used") }),
+	problem := adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteProvider(w, r, "used", nil) }),
 		http.StatusConflict, httpx.CodeConflict)
 	if problem.Extra == nil {
 		t.Fatalf("被引用的来源应列出模型：%+v", problem)
 	}
 
-	rec := adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteProvider(w, r, "free") })
+	rec := adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteProvider(w, r, "free", nil) })
 	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("删除成功应回 204 且没有正文，得到 %d %q", rec.Code, rec.Body.String())
 	}
@@ -312,14 +312,14 @@ func TestAdminProviderStorageFailures(t *testing.T) {
 	adminProblem(t, adminCall(t, api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1"}, env.admin.CreateProvider),
 		http.StatusInternalServerError, httpx.CodeInternal)
 	adminProblem(t, adminCall(t, api.AdminProviderInput{BaseUrl: "https://api.example.com/v1"},
-		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "p") }), http.StatusInternalServerError, httpx.CodeInternal)
+		func(w http.ResponseWriter, r *http.Request) { env.admin.PutProvider(w, r, "p", nil) }), http.StatusInternalServerError, httpx.CodeInternal)
 
 	env.useCatalog(adminFailingCatalog{Catalog: env.catalog, errPutProvider: boom})
 	adminProblem(t, adminCall(t, api.AdminProviderInput{Id: strPtr("p"), BaseUrl: "https://api.example.com/v1"}, env.admin.CreateProvider),
 		http.StatusInternalServerError, httpx.CodeInternal)
 
 	env.useCatalog(adminFailingCatalog{Catalog: env.catalog, errDeleteProvider: boom})
-	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteProvider(w, r, "p") }),
+	adminProblem(t, adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.DeleteProvider(w, r, "p", nil) }),
 		http.StatusInternalServerError, httpx.CodeInternal)
 }
 

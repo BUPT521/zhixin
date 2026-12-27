@@ -1896,6 +1896,10 @@ paths:
   /admin/v1/providers/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9_-]{0,31}$" } }
+      - name: expected_at
+        in: query
+        description: 从目录读取的 updated_at。若配置已被他人修改或删除，返回 409。
+        schema: { type: string, format: date-time }
     put:
       tags: [admin]
       security: [{ admin: [] }]
@@ -1918,6 +1922,7 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
     delete:
       tags: [admin]
@@ -1926,6 +1931,7 @@ paths:
       description: 还有模型路由指向它时返回 409，`extra.models` 列出这些模型。
       responses:
         "204": { description: 已删除 }
+        "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
@@ -2400,6 +2406,10 @@ paths:
   /admin/v1/models/{name}:
     parameters:
       - { name: name, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$" } }
+      - name: expected_at
+        in: query
+        description: 从目录读取的 updated_at。若配置已被他人修改或删除，返回 409。
+        schema: { type: string, format: date-time }
     put:
       tags: [admin]
       security: [{ admin: [] }]
@@ -2422,14 +2432,17 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
     delete:
       tags: [admin]
       security: [{ admin: [] }]
       summary: 删除一个对外模型
       responses:
         "204": { description: 已删除 }
+        "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /admin/v1/models/{name}/test:
     parameters:
       - { name: name, in: path, required: true, schema: { type: string } }

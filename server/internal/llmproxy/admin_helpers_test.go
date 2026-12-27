@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/config"
@@ -122,30 +123,30 @@ func (c adminFailingCatalog) Models(ctx context.Context) ([]ModelRecord, error) 
 	return c.Catalog.Models(ctx)
 }
 
-func (c adminFailingCatalog) PutProvider(ctx context.Context, p ProviderRecord) error {
+func (c adminFailingCatalog) PutProvider(ctx context.Context, p ProviderRecord, previous *time.Time) error {
 	if c.errPutProvider != nil {
 		return c.errPutProvider
 	}
-	return c.Catalog.PutProvider(ctx, p)
+	return c.Catalog.PutProvider(ctx, p, previous)
 }
 
-func (c adminFailingCatalog) DeleteProvider(ctx context.Context, id string) error {
+func (c adminFailingCatalog) DeleteProvider(ctx context.Context, id string, previous *time.Time) error {
 	if c.errDeleteProvider != nil {
 		return c.errDeleteProvider
 	}
-	return c.Catalog.DeleteProvider(ctx, id)
+	return c.Catalog.DeleteProvider(ctx, id, previous)
 }
 
-func (c adminFailingCatalog) PutModel(ctx context.Context, m ModelRecord) error {
+func (c adminFailingCatalog) PutModel(ctx context.Context, m ModelRecord, previous *time.Time) error {
 	if c.errPutModel != nil {
 		return c.errPutModel
 	}
-	return c.Catalog.PutModel(ctx, m)
+	return c.Catalog.PutModel(ctx, m, previous)
 }
 
-func (c adminFailingCatalog) DeleteModel(ctx context.Context, name string) error {
+func (c adminFailingCatalog) DeleteModel(ctx context.Context, name string, previous *time.Time) error {
 	if c.errDeleteModel != nil {
 		return c.errDeleteModel
 	}
-	return c.Catalog.DeleteModel(ctx, name)
+	return c.Catalog.DeleteModel(ctx, name, previous)
 }

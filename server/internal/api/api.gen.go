@@ -2089,6 +2089,18 @@ type GetAdminV1KeyUsageParams struct {
 	UserId *string `form:"user_id,omitempty" json:"user_id,omitempty"`
 }
 
+// DeleteAdminV1ModelsNameParams defines parameters for DeleteAdminV1ModelsName.
+type DeleteAdminV1ModelsNameParams struct {
+	// ExpectedAt 从目录读取的 updated_at。若配置已被他人修改或删除，返回 409。
+	ExpectedAt *time.Time `form:"expected_at,omitempty" json:"expected_at,omitempty"`
+}
+
+// PutAdminV1ModelsNameParams defines parameters for PutAdminV1ModelsName.
+type PutAdminV1ModelsNameParams struct {
+	// ExpectedAt 从目录读取的 updated_at。若配置已被他人修改或删除，返回 409。
+	ExpectedAt *time.Time `form:"expected_at,omitempty" json:"expected_at,omitempty"`
+}
+
 // PostAdminV1ModelsNameTestParams defines parameters for PostAdminV1ModelsNameTest.
 type PostAdminV1ModelsNameTestParams struct {
 	Preview       *bool   `form:"preview,omitempty" json:"preview,omitempty"`
@@ -2099,6 +2111,18 @@ type PostAdminV1ModelsNameTestParams struct {
 	Session       *string `form:"session,omitempty" json:"session,omitempty"`
 	ProviderId    *string `form:"provider_id,omitempty" json:"provider_id,omitempty"`
 	UpstreamModel *string `form:"upstream_model,omitempty" json:"upstream_model,omitempty"`
+}
+
+// DeleteAdminV1ProvidersIdParams defines parameters for DeleteAdminV1ProvidersId.
+type DeleteAdminV1ProvidersIdParams struct {
+	// ExpectedAt 从目录读取的 updated_at。若配置已被他人修改或删除，返回 409。
+	ExpectedAt *time.Time `form:"expected_at,omitempty" json:"expected_at,omitempty"`
+}
+
+// PutAdminV1ProvidersIdParams defines parameters for PutAdminV1ProvidersId.
+type PutAdminV1ProvidersIdParams struct {
+	// ExpectedAt 从目录读取的 updated_at。若配置已被他人修改或删除，返回 409。
+	ExpectedAt *time.Time `form:"expected_at,omitempty" json:"expected_at,omitempty"`
 }
 
 // GetAdminV1RetentionParams defines parameters for GetAdminV1Retention.
@@ -3080,10 +3104,10 @@ type ServerInterface interface {
 	PostAdminV1Models(w http.ResponseWriter, r *http.Request)
 	// DeleteAdminV1ModelsName 删除一个对外模型
 	// (DELETE /admin/v1/models/{name})
-	DeleteAdminV1ModelsName(w http.ResponseWriter, r *http.Request, name string)
+	DeleteAdminV1ModelsName(w http.ResponseWriter, r *http.Request, name string, params DeleteAdminV1ModelsNameParams)
 	// PutAdminV1ModelsName 修改一个已有的对外模型及其全部路由
 	// (PUT /admin/v1/models/{name})
-	PutAdminV1ModelsName(w http.ResponseWriter, r *http.Request, name string)
+	PutAdminV1ModelsName(w http.ResponseWriter, r *http.Request, name string, params PutAdminV1ModelsNameParams)
 	// PostAdminV1ModelsNameTest 按路由发一次最小请求，检查这个模型能否调用
 	// (POST /admin/v1/models/{name}/test)
 	PostAdminV1ModelsNameTest(w http.ResponseWriter, r *http.Request, name string, params PostAdminV1ModelsNameTestParams)
@@ -3095,10 +3119,10 @@ type ServerInterface interface {
 	PostAdminV1Providers(w http.ResponseWriter, r *http.Request)
 	// DeleteAdminV1ProvidersId 删除一个模型来源
 	// (DELETE /admin/v1/providers/{id})
-	DeleteAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string)
+	DeleteAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string, params DeleteAdminV1ProvidersIdParams)
 	// PutAdminV1ProvidersId 修改一个已有的模型来源
 	// (PUT /admin/v1/providers/{id})
-	PutAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string)
+	PutAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string, params PutAdminV1ProvidersIdParams)
 	// PostAdminV1ProvidersIdTest 用来源的 key 请求一次 /models，检查地址与 key
 	// (POST /admin/v1/providers/{id}/test)
 	PostAdminV1ProvidersIdTest(w http.ResponseWriter, r *http.Request, id string)
@@ -3936,8 +3960,24 @@ func (siw *ServerInterfaceWrapper) DeleteAdminV1ModelsName(w http.ResponseWriter
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAdminV1ModelsNameParams
+
+	// ------------- Optional query parameter "expected_at" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_at", r.URL.Query(), &params.ExpectedAt, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_at"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_at", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteAdminV1ModelsName(w, r, name)
+		siw.Handler.DeleteAdminV1ModelsName(w, r, name, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3962,8 +4002,24 @@ func (siw *ServerInterfaceWrapper) PutAdminV1ModelsName(w http.ResponseWriter, r
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutAdminV1ModelsNameParams
+
+	// ------------- Optional query parameter "expected_at" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_at", r.URL.Query(), &params.ExpectedAt, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_at"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_at", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutAdminV1ModelsName(w, r, name)
+		siw.Handler.PutAdminV1ModelsName(w, r, name, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4149,8 +4205,24 @@ func (siw *ServerInterfaceWrapper) DeleteAdminV1ProvidersId(w http.ResponseWrite
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteAdminV1ProvidersIdParams
+
+	// ------------- Optional query parameter "expected_at" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_at", r.URL.Query(), &params.ExpectedAt, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_at"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_at", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteAdminV1ProvidersId(w, r, id)
+		siw.Handler.DeleteAdminV1ProvidersId(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4175,8 +4247,24 @@ func (siw *ServerInterfaceWrapper) PutAdminV1ProvidersId(w http.ResponseWriter, 
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutAdminV1ProvidersIdParams
+
+	// ------------- Optional query parameter "expected_at" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_at", r.URL.Query(), &params.ExpectedAt, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_at"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_at", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutAdminV1ProvidersId(w, r, id)
+		siw.Handler.PutAdminV1ProvidersId(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

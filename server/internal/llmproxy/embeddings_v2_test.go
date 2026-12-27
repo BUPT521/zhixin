@@ -27,7 +27,7 @@ func setProviderProtocol(t *testing.T, c Catalog, id string, protocol ProviderPr
 		t.Fatal(err)
 	}
 	p.Protocol = protocol
-	if err := c.PutProvider(context.Background(), p); err != nil {
+	if err := c.PutProvider(context.Background(), p, &p.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 }

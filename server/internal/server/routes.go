@@ -250,11 +250,11 @@ func (rt routes) GetAdminV1Providers(w http.ResponseWriter, r *http.Request) {
 func (rt routes) PostAdminV1Providers(w http.ResponseWriter, r *http.Request) {
 	rt.llmAdmin.CreateProvider(w, r)
 }
-func (rt routes) PutAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string) {
-	rt.llmAdmin.PutProvider(w, r, id)
+func (rt routes) PutAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string, params api.PutAdminV1ProvidersIdParams) {
+	rt.llmAdmin.PutProvider(w, r, id, params.ExpectedAt)
 }
-func (rt routes) DeleteAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string) {
-	rt.llmAdmin.DeleteProvider(w, r, id)
+func (rt routes) DeleteAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string, params api.DeleteAdminV1ProvidersIdParams) {
+	rt.llmAdmin.DeleteProvider(w, r, id, params.ExpectedAt)
 }
 func (rt routes) PostAdminV1ProvidersIdTest(w http.ResponseWriter, r *http.Request, id string) {
 	rt.llmAdmin.TestProvider(w, r, id)
@@ -315,11 +315,11 @@ func (rt routes) GetAdminV1FeedbackId(w http.ResponseWriter, r *http.Request, id
 func (rt routes) DeleteAdminV1FeedbackId(w http.ResponseWriter, r *http.Request, id string) {
 	rt.feedbackAdmin.Delete(w, r, id)
 }
-func (rt routes) PutAdminV1ModelsName(w http.ResponseWriter, r *http.Request, name string) {
-	rt.llmAdmin.PutModel(w, r, name)
+func (rt routes) PutAdminV1ModelsName(w http.ResponseWriter, r *http.Request, name string, params api.PutAdminV1ModelsNameParams) {
+	rt.llmAdmin.PutModel(w, r, name, params.ExpectedAt)
 }
-func (rt routes) DeleteAdminV1ModelsName(w http.ResponseWriter, r *http.Request, name string) {
-	rt.llmAdmin.DeleteModel(w, r, name)
+func (rt routes) DeleteAdminV1ModelsName(w http.ResponseWriter, r *http.Request, name string, params api.DeleteAdminV1ModelsNameParams) {
+	rt.llmAdmin.DeleteModel(w, r, name, params.ExpectedAt)
 }
 func (rt routes) PostAdminV1ModelsNameTest(w http.ResponseWriter, r *http.Request, name string, params api.PostAdminV1ModelsNameTestParams) {
 	rt.llmAdmin.TestModel(w, r, name, params)

@@ -149,7 +149,7 @@ func putProvider(t *testing.T, c Catalog, box *config.Box, id, url, key string) 
 	}
 	if err := c.PutProvider(context.Background(), ProviderRecord{
 		ID: id, Name: id, Protocol: ProviderProtocolOpenAI, BaseURL: url, APIKeySealed: sealed, KeyHint: keyHint(key), Enabled: true, UpdatedAt: time.Now(),
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -178,7 +178,7 @@ func putModel(t *testing.T, c Catalog, m ModelRecord) {
 			}
 		}
 	}
-	if err := c.PutModel(context.Background(), m); err != nil {
+	if err := c.PutModel(context.Background(), m, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1465,7 +1465,7 @@ func newHardeningTestServer(t *testing.T, cfg config.LLMConfig, upstreamURL stri
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	catalog := quota
 	ctx := context.Background()
-	if err := catalog.PutProvider(ctx, ProviderRecord{UpdatedAt: time.Now(), ID: "up", Name: "up", BaseURL: upstreamURL, Enabled: true}); err != nil {
+	if err := catalog.PutProvider(ctx, ProviderRecord{UpdatedAt: time.Now(), ID: "up", Name: "up", BaseURL: upstreamURL, Enabled: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	putModel(t, catalog, ModelRecord{Name: "deepseek-flash", Kind: KindChat, Routes: []Route{{ProviderID: "up", UpstreamModel: "deepseek-flash"}}})
