@@ -25,17 +25,41 @@ func providerFromRow(r db.LlmProvider) llmproxy.ProviderRecord {
 	}
 }
 
-// Providers 列出管理后台保存的模型来源。
+// LoadCatalog 与路由器发布的快照范围一致。若在读取来源后恰好新增来源和模型，
+// 本次读取不会将新路由与旧来源配对，下一次读取才会同时看到两者。
+func (s *Store) LoadCatalog(ctx context.Context) ([]llmproxy.ProviderRecord, []llmproxy.ModelRecord, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := s.q.WithTx(tx)
+	providers, err := readProviders(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	models, err := readModels(ctx, q)
+	if err != nil {
+		return nil, nil, err
+	}
+	return providers, models, nil
+}
+
+// Providers 供来源密钥轮换命令单独读取来源，无需加载模型和路由。
 func (s *Store) Providers(ctx context.Context) ([]llmproxy.ProviderRecord, error) {
-	rows, err := s.q.ListLLMProviders(ctx)
+	return readProviders(ctx, s.q)
+}
+
+func readProviders(ctx context.Context, q *db.Queries) ([]llmproxy.ProviderRecord, error) {
+	rows, err := q.ListLLMProviders(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]llmproxy.ProviderRecord, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, providerFromRow(r))
+	providers := make([]llmproxy.ProviderRecord, 0, len(rows))
+	for _, row := range rows {
+		providers = append(providers, providerFromRow(row))
 	}
-	return out, nil
+	return providers, nil
 }
 
 // Provider 读取一个来源；不存在时返回 llmproxy.ErrNotFound。
@@ -129,7 +153,10 @@ func (s *Store) Models(ctx context.Context) ([]llmproxy.ModelRecord, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.q.WithTx(tx)
+	return readModels(ctx, s.q.WithTx(tx))
+}
+
+func readModels(ctx context.Context, q *db.Queries) ([]llmproxy.ModelRecord, error) {
 	models, err := q.ListLLMModels(ctx)
 	if err != nil {
 		return nil, err

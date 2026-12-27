@@ -141,11 +141,11 @@ func TestProductionStoresConfiguresNowPayHandler(t *testing.T) {
 	}
 }
 
-// failingCatalog 让读取模型目录失败；除两个读方法外其余方法不会被启动路径调用。
+// failingCatalog 让读取模型目录失败；启动时只会读取整份目录。
 type failingCatalog struct{ err error }
 
-func (c failingCatalog) Providers(context.Context) ([]llmproxy.ProviderRecord, error) {
-	return nil, c.err
+func (c failingCatalog) LoadCatalog(context.Context) ([]llmproxy.ProviderRecord, []llmproxy.ModelRecord, error) {
+	return nil, nil, c.err
 }
 
 func (c failingCatalog) Provider(context.Context, string) (llmproxy.ProviderRecord, error) {

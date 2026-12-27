@@ -173,11 +173,7 @@ func (r *Router) Reload(ctx context.Context) error {
 	if r.catalog == nil {
 		return nil
 	}
-	providers, err := r.catalog.Providers(ctx)
-	if err != nil {
-		return err
-	}
-	models, err := r.catalog.Models(ctx)
+	providers, models, err := r.catalog.LoadCatalog(ctx)
 	if err != nil {
 		return err
 	}

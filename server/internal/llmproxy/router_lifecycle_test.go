@@ -23,11 +23,12 @@ type failingReloadCatalog struct {
 	models       []ModelRecord
 }
 
-func (c *failingReloadCatalog) Providers(context.Context) ([]ProviderRecord, error) {
+func (c *failingReloadCatalog) LoadCatalog(ctx context.Context) ([]ProviderRecord, []ModelRecord, error) {
 	if c.providersErr != nil {
-		return nil, c.providersErr
+		return nil, nil, c.providersErr
 	}
-	return c.providers, nil
+	models, err := c.Models(ctx)
+	return c.providers, models, err
 }
 
 func (c *failingReloadCatalog) Models(context.Context) ([]ModelRecord, error) {

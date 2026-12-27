@@ -76,12 +76,12 @@ type countedCatalog struct {
 	fail  atomic.Bool
 }
 
-func (c *countedCatalog) Providers(ctx context.Context) ([]llmproxy.ProviderRecord, error) {
+func (c *countedCatalog) LoadCatalog(ctx context.Context) ([]llmproxy.ProviderRecord, []llmproxy.ModelRecord, error) {
 	c.reads.Add(1)
 	if c.fail.Load() {
-		return nil, fmt.Errorf("catalog unavailable")
+		return nil, nil, fmt.Errorf("catalog unavailable")
 	}
-	return c.Catalog.Providers(ctx)
+	return c.Catalog.LoadCatalog(ctx)
 }
 
 func TestAdminSessionAndCatalog(t *testing.T) {

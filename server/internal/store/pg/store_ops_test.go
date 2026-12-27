@@ -75,7 +75,7 @@ func TestProviderListAndQuotaSchemaCheck(t *testing.T) {
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Microsecond)
 
-	providers, err := st.Providers(ctx)
+	providers, _, err := st.LoadCatalog(ctx)
 	if err != nil || len(providers) != 0 {
 		t.Fatalf("空库应返回空列表：%+v %v", providers, err)
 	}
@@ -88,7 +88,7 @@ func TestProviderListAndQuotaSchemaCheck(t *testing.T) {
 			t.Fatalf("put %s: %v", record.ID, err)
 		}
 	}
-	providers, err = st.Providers(ctx)
+	providers, _, err = st.LoadCatalog(ctx)
 	if err != nil || len(providers) != 2 {
 		t.Fatalf("应列出两个来源：%+v %v", providers, err)
 	}

@@ -102,11 +102,14 @@ type adminFailingCatalog struct {
 	errDeleteModel    error
 }
 
-func (c adminFailingCatalog) Providers(ctx context.Context) ([]ProviderRecord, error) {
+func (c adminFailingCatalog) LoadCatalog(ctx context.Context) ([]ProviderRecord, []ModelRecord, error) {
 	if c.errProviders != nil {
-		return nil, c.errProviders
+		return nil, nil, c.errProviders
 	}
-	return c.Catalog.Providers(ctx)
+	if c.errModels != nil {
+		return nil, nil, c.errModels
+	}
+	return c.Catalog.LoadCatalog(ctx)
 }
 
 func (c adminFailingCatalog) Provider(ctx context.Context, id string) (ProviderRecord, error) {

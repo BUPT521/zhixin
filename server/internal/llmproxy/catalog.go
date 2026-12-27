@@ -118,7 +118,8 @@ func (r Route) SameProcurementPrice(other Route) bool {
 // Catalog 保存来源与对外模型。Put 接收读取时的更新时间，nil 表示只允许新建。
 // Delete 收到版本时校验后删除，未指定时按编号删除。模型与路由作为整体写入。
 type Catalog interface {
-	Providers(ctx context.Context) ([]ProviderRecord, error)
+	// LoadCatalog 从同一个数据库快照读取来源、模型及路由。
+	LoadCatalog(ctx context.Context) (providers []ProviderRecord, models []ModelRecord, err error)
 	Provider(ctx context.Context, id string) (ProviderRecord, error)
 	PutProvider(ctx context.Context, p ProviderRecord, previous *time.Time) error
 	DeleteProvider(ctx context.Context, id string, previous *time.Time) error
