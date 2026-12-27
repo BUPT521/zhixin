@@ -1564,7 +1564,12 @@ class EvidenceRepository {
       'mp.content',
       "COALESCE(mp.label, '')",
     ], text);
-    final titleMatch = literalMatchAny(['m.title'], text);
+    // 旧记录的来源栏还可能是路径或分享说明，文件名仅供用户本机查找。
+    final fileName = scope.isUserSearch ? _localFileName : 'NULL';
+    final titleMatch = literalMatchAny([
+      'm.title',
+      if (scope.isUserSearch) fileName,
+    ], text);
     final rows = await _db.selectGenerated((db) async {
       final materials = db.alias(db.materials, 'm');
       final pages = db.alias(db.materialPages, 'mp');
@@ -1575,7 +1580,7 @@ class EvidenceRepository {
       final where = [
         ...before,
         if (scopeSql != null) '(${scopeSql.sql})',
-        // 书名命中只落在这份材料的第一页，避免一本 120 页的书变成 120 条命中；
+        // 书名或文件名命中只落在这份材料的第一页，避免一本书变成几十条命中。
         // 正文或页标签命中的页仍各占一行。
         '(${pageMatch.sql} OR (${titleMatch.sql} AND mp.page_no = ('
             'SELECT MIN(mp2.page_no) FROM material_page mp2 '
@@ -1590,7 +1595,7 @@ class EvidenceRepository {
       return db
           .customSelect(
             'SELECT mp.id, mp.material_id, mp.page_no, mp.label, mp.content, '
-            'mp.updated_at, m.title AS material_title, m.source_file_name '
+            'mp.updated_at, m.title AS material_title, $fileName AS file_name '
             'FROM material_page mp JOIN material m ON m.id = mp.material_id '
             'WHERE ${where.join(' AND ')} '
             'ORDER BY $_materialPageOrder '
@@ -1613,15 +1618,24 @@ class EvidenceRepository {
       final materialTitle = row.read<String>('material_title');
       final updatedAt = row.readNullable<String>('updated_at');
       final offset = _literalOffset(content, label, text);
+      // 页内原文、页标签和标题优先。仅文件名命中时，不借用第一页的内容作摘录。
+      final source = offset == 0 && literalMatchIndex(materialTitle, text) < 0
+          ? row.readNullable<String>('file_name')
+          : null;
       keys.add((materialId: materialId, pageNo: pageNo));
       hits.add(
         EvidenceHit(
           kind: EvidenceKind.materialPage,
           identity: EvidenceId.page(pageId).value,
           title: '《$materialTitle》${materialPosition(pageNo)}',
-          snippet: searchSnippet(content, [text], literal: true),
-          text: content,
-          matchedText: _matchedText(content, text, offset),
+          sourceRef: source,
+          snippet: source == null
+              ? searchSnippet(content, [text], literal: true)
+              : '',
+          text: source == null ? content : '',
+          matchedText: source == null
+              ? _matchedText(content, text, offset)
+              : '',
           literal: true,
           score: literalMatchScore(offset: offset, textLength: content.length),
           location: EvidenceLocation(
@@ -1983,6 +1997,14 @@ class EvidenceRepository {
     return label == null ? 0 : literalMatchIndex(label, text) + 1;
   }
 }
+
+/// 只接受有扩展名且不带目录、盘符或控制字符的文件名。SQLite 的 GLOB
+/// 遇到 NUL 会停止检查，因此单独排除 NUL。
+const _localFileName = r'''
+CASE WHEN m.source_file_name GLOB '?*.?*'
+  AND instr(m.source_file_name, char(0)) = 0
+  AND m.source_file_name NOT GLOB ('*[' || char(1) || '-' || char(31, 127) || ':/\]*')
+  THEN m.source_file_name END''';
 
 /// 材料页的排序键：`(material_id DESC, page_no ASC)`。
 const String _materialPageOrder = 'mp.material_id DESC, mp.page_no';

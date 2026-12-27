@@ -4,9 +4,8 @@
 /// `persona.item.<人格标识>` 一行，`persona.active` 存 `{"id": "<标识>"}`，用户
 /// 主动停用时存 `{"id": null}`。四个内置人格与默认启用的内置“温和讲题”（ADR-0154
 /// 决定 2）留在代码里，启动与读取都不落库：没有 `persona.active` 这一行时只读
-/// 默认值。因此读取路径 [PersonaCatalog.load] 保持只读，每次回答前调它一次也不会
-/// 把一次上下文组装变成一次数据写入；只有用户主动切换、停用或增改自定义人格时
-/// 才写设置。
+/// 默认值。组装和复核提示词时只读当前启用项，只有用户主动切换、停用或增改
+/// 自定义人格时才写设置。
 ///
 /// 禁用或删除某个自定义人格时按行处理，不再整份清单一起改写：读不出来的行跳过
 /// 并记在 [PersonaCatalog.problem] 里，不影响内置人格，也不影响其它行。
@@ -73,7 +72,7 @@ class PersonaCatalog {
   /// 导入或重置的入口；不因为一行坏数据换掉整份清单。
   String? get problem => _problem;
 
-  /// 从设置重读人格清单与启用项；整库恢复、清空、切换或每次回答之前调用。
+  /// 从设置重读人格清单与启用项，供启动、整库恢复、清空和切换空间使用。
   ///
   /// 只读：没有写过设置时只用内置人格与默认启用项，但不补写；读不出来的自定义
   /// 人格行跳过并记下 [problem]，内置人格与其它行照常可用。
@@ -97,14 +96,19 @@ class PersonaCatalog {
     _items = items;
     _unreadableKeys = unreadable;
     _setProblem(unreadable.length);
-    _activeId = _readActive(await store.read(personaActiveKey));
+    _activeId = _find(_readActive(await store.read(personaActiveKey)))?.id;
   }
 
-  /// 每次回答前只读刷新当前启用的人格正文；停用时返回空。
-  Future<String?> loadActiveText() async {
-    await load();
-    return active?.text;
+  /// 每一包只读启用键和它指向的条目，不读取其他自定义人格，也不改设置页状态。
+  Future<Persona?> readActive() async {
+    final id = _readActive(await store.read(personaActiveKey));
+    if (id == null || !_personaItemIdPattern.hasMatch(id)) return null;
+    if (isBuiltinPersonaId(id)) return _find(id);
+    final item = Persona.tryFromJson(await store.read(personaItemKey(id)));
+    return item?.id == id ? item : null;
   }
+
+  Future<String?> loadActiveText() async => (await readActive())?.text;
 
   /// 切换当前启用的人格；传空表示停用。
   ///
@@ -200,7 +204,7 @@ class PersonaCatalog {
     if (value is! String) return defaultPersonaId;
     final id = value.trim();
     if (id.isEmpty) return null;
-    return _find(id)?.id;
+    return id;
   }
 
   Persona? _find(String? id) {

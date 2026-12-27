@@ -9,6 +9,7 @@ import 'ai/ai_chat_service.dart';
 import 'app_composition.dart';
 import 'app_services.dart';
 import 'app_space_coordinator.dart';
+import 'application/context_service.dart' show maxContextEvidenceHits;
 import 'application/service_runtime.dart';
 import 'application/update_check_service.dart';
 import 'data/cloud/device_preferences_store.dart';
@@ -23,7 +24,9 @@ import 'data/repository/material_repository.dart';
 import 'data/repository/memory_repository.dart';
 import 'data/repository/question_repository.dart';
 import 'data/repository/task_repository.dart';
+import 'domain/models/source_excerpt.dart';
 import 'domain/rules/time_policy.dart';
+import 'domain/models/model_usage.dart';
 import 'platform/app_paths.dart';
 import 'platform/first_frame.dart';
 import 'startup_failure_page.dart';
@@ -51,6 +54,7 @@ class AppScope extends StatefulWidget {
     this.waitForData = true,
     this.afterSpaceSwitch = false,
     this.onAccountNotice,
+    this.confirmSpend,
     this.onTakeAccountNotice,
   });
 
@@ -80,6 +84,7 @@ class AppScope extends StatefulWidget {
   final bool afterSpaceSwitch;
 
   final void Function(String notice)? onAccountNotice;
+  final ConfirmSpend? confirmSpend;
   final String Function()? onTakeAccountNotice;
   final Clock? clock;
 
@@ -112,6 +117,7 @@ class AppScopeState extends State<AppScope> {
     ai: widget.ai,
     updates: widget.updates,
     onAccountNotice: widget.onAccountNotice,
+    confirmSpend: widget.confirmSpend,
     syncFirstRoundImmediately: widget.afterSpaceSwitch,
   );
 
@@ -176,6 +182,11 @@ class AppScopeState extends State<AppScope> {
       _spaces.clearAllData(password: password);
 
   Future<void> deleteLocalSpace(String id) => _spaces.deleteLocalSpace(id);
+
+  /// 切换空间时旧页面可能仍在树中，关闭一开始就停止交付旧数据。
+  bool isCurrentData(int version) =>
+      mounted && !_spaces.closing && dataVersion.value == version;
+
   Future<void> closeSpace() => _spaces.closeSpace();
   Future<bool> modelReady() => _composition.modelReady();
 
@@ -394,18 +405,25 @@ class BroughtSources extends ChangeNotifier {
     r'|attempt/[0-9a-z-]+)$',
   );
 
-  final _identities = <String>{};
+  final SelectedSources _selection = {};
   int _revision = 0;
 
-  Set<String> get identities => Set.unmodifiable(_identities);
-  bool get isEmpty => _identities.isEmpty;
-  int get length => _identities.length;
+  Set<String> get identities => Set.unmodifiable(_selection.keys);
+  SelectedSources get selection => Map.unmodifiable(_selection);
+  bool get isEmpty => _selection.isEmpty;
+  int get length => _selection.length;
 
   /// 认得来源标识时才加入；重复加入不增加条数。
-  bool add(String identity) {
+  bool add(String identity, {SourceExcerpt? excerpt}) {
     final value = identity.trim();
     if (!_identity.hasMatch(value)) return false;
-    if (!_identities.add(value)) return false;
+    if (_selection.containsKey(value)) {
+      // 从同一条记录重新选择另一处时，以最后一次选择为准。
+      if (excerpt == null) return false;
+    } else if (length >= maxContextEvidenceHits) {
+      return false;
+    }
+    _selection[value] = excerpt;
     _revision++;
     notifyListeners();
     return true;
@@ -413,28 +431,36 @@ class BroughtSources extends ChangeNotifier {
 
   void remove(String identity) {
     _revision++;
-    if (_identities.remove(identity)) notifyListeners();
+    if (!_selection.containsKey(identity)) return;
+    _selection.remove(identity);
+    notifyListeners();
   }
 
   void clear() {
     _revision++;
     if (isEmpty) return;
-    _identities.clear();
+    _selection.clear();
     notifyListeners();
   }
 
   /// 在第一次异步操作前领取，避免另一条并行提问重复使用同一份授权。
   /// 消息或草稿未能保存时，仅在用户没有重新选择、清空或换库的情况下恢复。
-  ({Set<String> identities, void Function() restoreIfUnsent}) beginSend() {
-    final selected = identities;
+  ({
+    Set<String> identities,
+    SelectedSources sources,
+    void Function() restoreIfUnsent,
+  })
+  beginSend() {
+    final selected = selection;
     clear();
     final revision = _revision;
     return (
-      identities: selected,
+      identities: Set.unmodifiable(selected.keys),
+      sources: selected,
       restoreIfUnsent: () {
         if (_revision != revision || selected.isEmpty) return;
         _revision++;
-        _identities.addAll(selected);
+        _selection.addAll(selected);
         notifyListeners();
       },
     );

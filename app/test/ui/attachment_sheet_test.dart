@@ -31,6 +31,7 @@ void main() {
     expect(find.text('从文件选择'), findsOneWidget);
     expect(find.textContaining('文件先存成材料'), findsOneWidget);
     expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
+    expect(find.textContaining('云端备份也包含原件'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

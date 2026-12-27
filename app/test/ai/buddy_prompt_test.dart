@@ -302,10 +302,13 @@ void main() {
           ),
           const PlanItem(id: 'item-2', title: '整理笔记'),
           const PlanItem(id: 'item-3', title: '随便看看'),
+          PlanItem(id: 'item-4', title: '背单词', startAt: DateTime(2026, 11, 8)),
         ],
       ),
     );
     expect(prompt, contains('重做第 8 题；开始时间：'));
+    expect(prompt, contains('背单词；开始时间：2026-11-08\n'));
+    expect(prompt, isNot(contains('item-1')));
     expect(prompt, isNot(contains('重做第 8 题；截止：')));
     expect(prompt, contains('随便看看'));
   });

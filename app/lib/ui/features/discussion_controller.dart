@@ -120,13 +120,16 @@ class DiscussionController extends ChangeNotifier {
 
   Stream<ConversationView>? _stream;
   ConversationView? _view;
-  List<ChatMessage> _olderMessages = const [];
+  // 历史页只记录已经读到的位置。正文始终来自当前订阅，查找不覆盖分页位置。
+  String? _historyStart;
+  int? _expandedLimit;
+  bool _searchHistory = false;
   List<ChatMessage> _draftMessages = const [];
   String? _initialMessageId;
+  String? _initialSearchQuery;
 
   bool _readFailed = false;
   bool _loadingOlder = false;
-  bool _reachedStart = false;
   bool _retryableNotice = false;
   bool _configured = false;
   bool _initialized = false;
@@ -198,10 +201,7 @@ class DiscussionController extends ChangeNotifier {
   String? get result => _result;
 
   /// 查找读到整条讨论之后不再提示“读取较早讨论”，关闭查找时恢复原状态。
-  bool get hasOlderMessages =>
-      (_search?.open ?? false) && (_search?.ready ?? false)
-      ? false
-      : (!_reachedStart && (_view?.hasOlder ?? false));
+  bool get hasOlderMessages => !_searchHistory && (_view?.hasOlder ?? false);
 
   /// 讨论内查找优先，关闭后恢复进入讨论时定位的原消息。
   String? get highlightedMessageId =>
@@ -214,19 +214,16 @@ class DiscussionController extends ChangeNotifier {
       !_readFailed &&
       _draftMessages.isEmpty;
 
-  // 分页、订阅和草稿都以新列表替换旧列表。同一批消息在查找、定位和
-  // 组装时间线时共享去重结果，任意一路换页都会使缓存失效。
-  (List<ChatMessage>, List<ChatMessage>?, List<ChatMessage>)? _messageSources;
+  // 同一批消息在查找、定位和组装时间线时共享去重结果。
+  (List<ChatMessage>?, List<ChatMessage>)? _messageSources;
   List<ChatMessage> _mergedMessages = const [];
 
-  /// 屏幕上正在显示的消息：更早几页 + 订阅最近一页 + 待回填草稿，按编号去重。
+  /// 屏幕上正在显示的消息：订阅中的连续记录与待回填草稿，按编号去重。
   List<ChatMessage> get messages {
-    final sources = (_olderMessages, _view?.messages, _draftMessages);
+    final sources = (_view?.messages, _draftMessages);
     if (sources == _messageSources) return _mergedMessages;
     final seen = <String>{};
     _mergedMessages = List.unmodifiable([
-      for (final message in _olderMessages)
-        if (seen.add(message.id)) message,
       for (final message in _view?.messages ?? const <ChatMessage>[])
         if (seen.add(message.id)) message,
       for (final message in _draftMessages)
@@ -257,6 +254,14 @@ class DiscussionController extends ChangeNotifier {
 
   void _notifySearch() {
     if (_disposed) return;
+    if (_searchHistory != search.needsHistory) {
+      _searchHistory = search.needsHistory;
+      if (_conversationId == null) {
+        if (search.loading) search.refresh(messages);
+      } else {
+        _setStream(_createStream(_context!));
+      }
+    }
     final changed = _searchWasOpen != search.open;
     _searchWasOpen = search.open;
     if (changed) _headerSignal.fire();
@@ -287,6 +292,7 @@ class DiscussionController extends ChangeNotifier {
     BuildContext context, {
     required String? conversationId,
     String? initialMessageId,
+    String? initialSearchQuery,
     required String initialText,
     String? initialDocumentId,
     required List<XFile> initialImages,
@@ -320,6 +326,8 @@ class DiscussionController extends ChangeNotifier {
     _context = context;
     _conversationId = conversationId;
     _initialMessageId = initialMessageId;
+    _initialSearchQuery = initialMessageId == null ? null : initialSearchQuery;
+    _searchHistory = _initialSearchQuery != null;
     _materialId = initialMaterialId ?? homeDraft?.materialId ?? _materialId;
     _pageNo = initialPageNo ?? homeDraft?.pageNo ?? _pageNo;
 
@@ -329,21 +337,6 @@ class DiscussionController extends ChangeNotifier {
       onChanged: _notifySearch,
       onReveal: onRevealSearchHit,
       isMounted: () => !_disposed && context.mounted,
-      conversationId: () => _conversationId,
-      loadMessages: (id) =>
-          AppScope.of(context).chat.discussion.messagesForSearch(id),
-      describeError: (error, stack) => describeFailure(
-        context,
-        error,
-        stack,
-        action: '在讨论里查找',
-        kind: 'discussion_search',
-        next: '可以再试一次，也可以继续聊天',
-      ),
-      onMessagesLoaded: (loaded) {
-        _olderMessages = loaded;
-        _notify();
-      },
     );
 
     if (_conversationId != null) {
@@ -374,8 +367,9 @@ class DiscussionController extends ChangeNotifier {
     if (id == null) throw StateError('还没有打开任何讨论');
     return AppScope.of(context).chat.discussion.watchConversation(
       id,
-      olderMessages: _olderMessages,
-      throughMessageId: _initialMessageId,
+      expandedLimit: _expandedLimit,
+      throughMessageId: _historyStart ?? _initialMessageId,
+      searchHistory: _searchHistory,
     );
   }
 
@@ -481,11 +475,20 @@ class DiscussionController extends ChangeNotifier {
     final latestId = view.messages.lastOrNull?.id;
     if (firstResult && _initialMessageId != null) {
       if (current != null && ids.contains(_initialMessageId)) {
+        if (_initialSearchQuery case final query?) {
+          search.openAt(view.messages, query, _initialMessageId!);
+          if (!search.open) _resumePagedHistory();
+        }
         onRevealSearchHit();
       } else {
         _initialMessageId = null;
+        _resumePagedHistory();
         showResult(current == null ? '这条讨论已删除' : '没有找到原消息，已打开这条讨论');
       }
+      return;
+    }
+    if (search.needsHistory) {
+      search.refresh(current == null ? const [] : view.messages);
       return;
     }
     if ((firstResult && currentScrollOffset() > 0.5) ||
@@ -504,6 +507,19 @@ class DiscussionController extends ChangeNotifier {
     StackTrace stack,
   ) {
     if (_disposed || !context.mounted) return;
+    if (search.needsHistory) {
+      search.fail(
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '在讨论里查找',
+          kind: 'discussion_search',
+          next: '可以再试一次，也可以继续聊天',
+        ),
+      );
+      return;
+    }
     _readFailed = true;
     final message = describeFailure(
       context,
@@ -527,20 +543,39 @@ class DiscussionController extends ChangeNotifier {
   }
 
   void openSearch() {
-    search.openBar(older: _olderMessages, offset: currentScrollOffset());
+    search.openBar(offset: currentScrollOffset());
+  }
+
+  // 从学习库进入时，原消息或其他命中已经删除，直接恢复分页读取。
+  void _resumePagedHistory() {
+    if (_initialSearchQuery == null) return;
+    _initialSearchQuery = null;
+    _searchHistory = false;
+    final context = _context;
+    if (context != null && context.mounted) {
+      _setStream(_createStream(context));
+    }
   }
 
   void closeSearch() {
     if (!search.open) return;
-    final restore = search.close();
-    _olderMessages = restore.older;
+    final fromLibrary = _initialSearchQuery != null;
+    if (fromLibrary) {
+      _initialMessageId = search.highlightedId ?? _initialMessageId;
+      _initialSearchQuery = null;
+    }
+    final offset = search.close();
     _notify();
-    onJumpToOffset(restore.offset);
+    if (fromLibrary) {
+      onRevealSearchHit();
+      return;
+    }
+    onJumpToOffset(offset);
   }
 
   Future<void> loadOlder(BuildContext context) async {
     final id = _conversationId;
-    final current = messages;
+    final current = _view?.messages ?? const <ChatMessage>[];
     if (id == null ||
         search.open ||
         _loadingOlder ||
@@ -556,9 +591,13 @@ class DiscussionController extends ChangeNotifier {
       final page = await AppScope.of(context).chat.discussion
           .historyPage(id, beforeMessageId: beforeId);
       if (_disposed || !context.mounted) return;
-      _olderMessages = [...page.messages, ..._olderMessages];
-      _reachedStart = !page.hasOlder;
       _loadingOlder = false;
+      if (search.open) {
+        _notify();
+        return;
+      }
+      _historyStart = page.messages.firstOrNull?.id ?? beforeId;
+      _expandedLimit = current.length + page.messages.length;
       _setStream(_createStream(context));
       _notify();
       onJumpToOffset(oldOffset);
@@ -709,7 +748,7 @@ class DiscussionController extends ChangeNotifier {
         materialId: _materialId,
         pageNo: _pageNo,
         tags: _conversationId == null ? _pendingTags : const [],
-        broughtIdentities: brought.identities,
+        selectedSources: brought.sources,
         attachedMaterialIds: documents,
         onUserMessage: handleUserMessage,
         onPartial: reply.showPartial,
@@ -1138,6 +1177,7 @@ class DiscussionController extends ChangeNotifier {
         LlmFailure.auth => '请重新登录后再试',
         LlmFailure.contactUnverified => '请联系服务管理员',
         LlmFailure.quotaExhausted => quotaMessage(error.quotaReason?.name),
+        LlmFailure.taskConflict => '请先在账号页核对积分明细，避免重复发送',
         _ => '可以点下方重试',
       };
       _failReply(context, '重新回答失败（${error.shortText}）；$next。');

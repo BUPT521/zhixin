@@ -70,7 +70,7 @@ void main() {
     expect(readFailed, contains('请点「重试」'));
   });
 
-  test('额度用完按原因给出购买入口，实例预算用完只让稍后再试', () {
+  test('额度用完按原因给出购买入口，超出授权时不引导购买', () {
     String quotaText(QuotaExhaustedReason? reason) => answerNoticeText(
       outcome(
         notices: const [Notice.modelCallFailed],
@@ -91,11 +91,11 @@ void main() {
     expect(points, isNot(contains('等次日恢复')));
     expect(points, contains('再点「重试」。'));
 
-    // 实例预算用完或服务端未提供原因时，购买积分不能解决问题，不写购买入口。
-    for (final reason in [QuotaExhaustedReason.instance, null]) {
+    // 超出消费授权或服务端未提供原因时，购买积分不能解决问题，不写购买入口。
+    for (final reason in [QuotaExhaustedReason.policy, null]) {
       final text = quotaText(reason);
-      expect(text, contains(reason == null ? '今日额度已经用完' : '全站今日免费预算已经用完'));
-      expect(text, contains('请稍后再试'));
+      expect(text, contains(reason == null ? '今日额度已经用完' : '超出消费授权或限额'));
+      expect(text, contains(reason == null ? '请稍后再试' : '调整消费设置'));
       expect(text, isNot(contains('购买积分')));
     }
   });

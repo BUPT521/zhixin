@@ -1,3 +1,4 @@
+import 'selected_sources.dart';
 import 'source_panes.dart';
 
 import 'dart:async' show Timer, unawaited;
@@ -21,10 +22,13 @@ import '../../domain/models/question.dart';
 import '../../domain/models/study.dart' show Tag;
 import '../../domain/rules/notices.dart';
 import '../../domain/rules/text.dart';
+import '../../domain/rules/time_format.dart' show shortTime;
 import '../design/haptics.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_menu.dart';
+import '../design/zhixin_sheet.dart';
+import '../design/zhixin_sheet_options.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
@@ -43,8 +47,10 @@ import 'capture_entry.dart'
 import 'discussion_cards.dart' show MemoryCard, MemoryContentEditorDialog;
 import 'learning_question_parts.dart';
 import 'learning_question_widgets.dart';
+import 'material_picker.dart';
 import 'navigation.dart';
 import 'note_actions.dart';
+import 'question_material_sources.dart';
 import 'records_filter_sheet.dart' show showRecordsMasterySheet;
 
 /// 题目页按左右两栏排的宽度门槛（界面重设计方案第 6 节），按页面自己拿到的
@@ -58,7 +64,7 @@ const double learningMaxWidth = 1120;
 /// 和作答区的展开状态随页面交接，已发起的重做不能再执行一次。
 typedef QuestionPaneHandoff = ({
   AnswerDraft? pendingDraft,
-  Future<AnswerDraft> savedDraft,
+  Future<({String? attemptId, AnswerDraft draft})> savedDraft,
   bool answerExpanded,
   bool freshStarted,
 });
@@ -69,6 +75,7 @@ class LearningPage extends StatefulWidget {
   const LearningPage({
     super.key,
     required this.questionId,
+    this.sourcePageId,
     this.startFreshAttempt = false,
     this.planItemId,
     this.fromDiscussion = false,
@@ -78,6 +85,9 @@ class LearningPage extends StatefulWidget {
   });
 
   final String questionId;
+
+  /// 从“本页题目”进入时，左栏先显示来处；求助仍以题卡标明的出处为准。
+  final String? sourcePageId;
   final String? planItemId;
 
   /// 从“重做”进入时，已有草稿就继续作答，没有草稿才新建。
@@ -105,6 +115,7 @@ class _LearningPageState extends State<LearningPage>
   /// 这道题的一屏订阅：原题、历次尝试、本次帮助与记忆建议都从它读。
   Stream<QuestionView>? _stream;
   QuestionView? _view;
+  final _panes = GlobalKey<SourcePanesState>();
   bool _deletingQuestion = false;
 
   /// 首读失败的原因；页面据此在骨架屏位置显示说明，不再一直转圈。
@@ -236,17 +247,18 @@ class _LearningPageState extends State<LearningPage>
   Stream<QuestionView> _createQuestionStream() =>
       AppScope.of(context).chat.learning.watchQuestion(widget.questionId);
 
-  // 缩窄时上一份图文可能还在写入。等它结束后再核对下一次编辑的起点。
-  Future<AnswerDraft> _savedAfterWrite() async {
+  // 缩窄时上一份图文可能还在写入。转交保存后的作答编号与内容，不能只认正文。
+  Future<({String? attemptId, AnswerDraft draft})> _savedAfterWrite() async {
     await (_savingDraft ?? _startingFreshAnswer);
-    return _lastSavedDraft;
+    return (attemptId: _draftAttemptId, draft: _lastSavedDraft);
   }
 
   Stream<QuestionView> _afterPaneWrite(QuestionPaneHandoff handoff) async* {
     final saved = await handoff.savedDraft;
     if (!mounted) return;
     if (handoff.pendingDraft case final pending?) {
-      _lastSavedDraft = saved;
+      _draftAttemptId = saved.attemptId;
+      _lastSavedDraft = saved.draft;
       _fillDraft(pending);
       _onDraftChanged();
     }
@@ -515,13 +527,16 @@ class _LearningPageState extends State<LearningPage>
     }
     final service = AppScope.of(context).chat.learning;
     try {
-      final attempt = await service.openAttempt(widget.questionId);
+      // 编辑期间别的设备可能新建了另一份草稿。已开始修改的内容只写入原作答。
+      final attemptId = _draftAttemptId ??= (await service.openAttempt(
+        widget.questionId,
+      )).id;
       // 写入期间用户仍可修改或清空草稿，按每次实际写入的快照核对最新内容。
       while (mounted && !_dataReplaced && _draft != _lastSavedDraft) {
         final draft = _draft;
         final conflict = await service.saveDraft(
           expectedDraft: _lastSavedDraft,
-          attemptId: attempt.id,
+          attemptId: attemptId,
           draftText: draft.answer,
           imageHashes: draft.images,
         );
@@ -540,10 +555,7 @@ class _LearningPageState extends State<LearningPage>
         _lastSavedDraft = draft;
       }
       if (!mounted) return true;
-      setState(() {
-        _draftAttemptId = attempt.id;
-        _markDraftSynced();
-      });
+      setState(_markDraftSynced);
       if (notify) showToast(context, '作答已保存');
       return true;
     } catch (error, stack) {
@@ -718,6 +730,7 @@ class _LearningPageState extends State<LearningPage>
   /// 提示与讲解共用一次求助：先落草稿，再调 help。
   Future<void> _askHelp(BuddyMode mode) async {
     if (_busy || _submittedView || _addingDraftImage) return;
+    final source = _view?.helpSource;
     final app = AppScope.of(context);
     final service = app.chat.learning;
     final progress = AnswerProgress();
@@ -754,8 +767,9 @@ class _LearningPageState extends State<LearningPage>
       final result = await service.help(
         questionId: widget.questionId,
         mode: mode,
+        expectedSource: source,
         draftInput: _answerDraft.text,
-        broughtIdentities: brought.identities,
+        selectedSources: brought.sources,
         cancelToken: cancel,
         onText: (text) {
           if (!mounted ||
@@ -862,6 +876,8 @@ class _LearningPageState extends State<LearningPage>
     if (_busy || _submittedView || _addingDraftImage || _leaving) return;
     final selfRated = selfVerdict != null;
     final requested = _draft;
+    final requestedId = _draftAttemptId;
+    final source = _view?.helpSource;
     if (!selfRated && !requested.hasContent) return;
     _autoSaveTimer?.cancel();
     _draftFocus.unfocus();
@@ -890,7 +906,8 @@ class _LearningPageState extends State<LearningPage>
       final attempt = await service.openAttempt(widget.questionId);
       final revealed = await service.loadQuestion(widget.questionId);
       if (!mounted) return;
-      if (revealed.openAttempt?.id != attempt.id ||
+      if ((requestedId != null && requestedId != attempt.id) ||
+          revealed.openAttempt?.id != attempt.id ||
           AnswerDraft.forEditing(revealed.openAttempt) != requested) {
         setState(() {
           _busy = false;
@@ -934,7 +951,7 @@ class _LearningPageState extends State<LearningPage>
       }
       _retryRead();
       _scrollToTop();
-      if (requestGrade) await _grade(form);
+      if (requestGrade) await _grade(form, source: source);
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
@@ -961,7 +978,7 @@ class _LearningPageState extends State<LearningPage>
   }
 
   /// 对开放中的尝试发起模型批改；结论只是建议，用户确认后才随 submit 落库。
-  Future<void> _grade(CorrectionForm form) async {
+  Future<void> _grade(CorrectionForm form, {QuestionHelpSource? source}) async {
     // 确认之后不再重试批改：新结论没有进入这次提交，却会改写模型列、让提交回执
     // 失效，界面还会把未落库的判定显示成已选中。
     if (_confirmed || !_submittedView || _form != form) return;
@@ -996,6 +1013,7 @@ class _LearningPageState extends State<LearningPage>
         mode: BuddyMode.grade,
         draftInput: form.answer,
         expectedGrade: (id: form.attemptId, draft: form.draft),
+        expectedSource: source ?? _view?.helpSource,
         cancelToken: cancel,
         onText: (text) {
           if (!mounted || token != _gradeToken) return;
@@ -1321,6 +1339,96 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
+  Future<void> _manageSources({QuestionView? fromCard}) async {
+    final view = fromCard ?? _view;
+    if (view == null || _busy || _dataReplaced) return;
+    final id = view.question.id;
+    final learning = AppScope.of(context).chat.learning;
+    final sources = view.materialSources.available;
+    if (fromCard != null && sources.isEmpty) return;
+    final action = sources.isEmpty
+        ? const AddQuestionSource()
+        : fromCard != null && sources.length == 1
+        ? OpenQuestionSource(sources.single)
+        : await showQuestionSources(context, sources);
+    if (!mounted || _dataReplaced || action == null || _busy) return;
+    if (action case OpenQuestionSource(:final source)) {
+      try {
+        final current = await learning.questionSourceCurrent(id, source);
+        if (!mounted || _dataReplaced) return;
+        if (!current) {
+          showToast(context, '材料出处已变化，请重新选择');
+          return;
+        }
+      } catch (error, stack) {
+        if (mounted && !_dataReplaced) {
+          showFailureToast(
+            context,
+            error,
+            stack,
+            action: '读取材料出处',
+            kind: 'learning_material_source',
+            next: retryReopen,
+          );
+        }
+        return;
+      }
+      final page = source.pageNo;
+      if (page == null ||
+          _panes.currentState?.locate(source.materialId, page) != true) {
+        await openMaterial(context, source.materialId, pageNo: page);
+      }
+      return;
+    }
+    final MaterialSelection? selected;
+    if (action is AddQuestionSource) {
+      selected = await showMaterialPicker(
+        context,
+        selectionHint: '点选即可添加出处。题目求助时会参考题卡上标明的那一页。',
+      );
+      if (!mounted || _dataReplaced || selected == null || _busy) return;
+    } else {
+      selected = null;
+    }
+    setState(() => _busy = true);
+    try {
+      final result = selected != null
+          ? await learning.addQuestionMaterialPage(
+              id,
+              materialId: selected.materialId,
+              pageNo: selected.pageNo,
+              pageId: selected.pageId,
+            )
+          : await learning.removeQuestionMaterialSource(
+              id,
+              (action as RemoveQuestionSource).source,
+            );
+      if (!mounted || _dataReplaced) return;
+      final receiptId = result.receiptId;
+      if (receiptId == null) {
+        showToast(context, result.skippedReason ?? '材料出处没有变化');
+      } else {
+        showUndoToast(
+          context,
+          selected == null ? '已移除出处，材料仍保留' : '已添加材料出处',
+          receiptId,
+        );
+      }
+    } catch (error, stack) {
+      if (!mounted || _dataReplaced) return;
+      showFailureToast(
+        context,
+        error,
+        stack,
+        action: '修改材料出处',
+        kind: 'learning_material_source',
+        next: retryReopen,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _editQuestion() async {
     if (_busy) return;
     final learning = AppScope.of(context).chat.learning;
@@ -1345,7 +1453,7 @@ class _LearningPageState extends State<LearningPage>
       );
       return;
     }
-    if (!mounted) return;
+    if (!mounted || _dataReplaced) return;
     setState(() => _busy = false);
     final result = await showZhixinDialog<QuestionEditResult>(
       context: context,
@@ -1356,7 +1464,7 @@ class _LearningPageState extends State<LearningPage>
         initialSolution: question.referenceSolution,
       ),
     );
-    if (result == null || !mounted) return;
+    if (result == null || !mounted || _dataReplaced) return;
     setState(() => _busy = true);
     try {
       // 编辑题目写入前后像回执，提示条上可以撤销（清单 B14）。
@@ -1480,13 +1588,23 @@ class _LearningPageState extends State<LearningPage>
     originDeleted: view.originDeleted,
     helpThreadId: view.helpThreadId,
     onOpenHelpThread: () => unawaited(_openHelpThread()),
+    materialSources: view.materialSources,
+    onOpenMaterialSources: _busy
+        ? null
+        : () => unawaited(_manageSources(fromCard: view)),
     history: history,
+    otherDrafts: view.otherDrafts,
     showReference: showReference,
     similar: view.similar,
     onOpenDiscussion: () => unawaited(_openDiscussion()),
     onEditTags: () => unawaited(_editTags(view.question)),
     onRemoveTag: (tag) => unawaited(_removeTag(view.question, tag)),
-    suggestedTagProposals: view.tagProposals,
+    // 本地已修改但尚未自动保存时，旧批改的建议也不能套用到新答案。
+    suggestedTagProposals: !_submittedView && _hasPendingDraft
+        ? view.tagProposals
+              .where((proposal) => proposal.proposalId != _draftAttemptId)
+              .toList(growable: false)
+        : view.tagProposals,
     onAcceptSuggestedTags: (proposal) =>
         unawaited(_acceptSuggestedTags(proposal)),
     onDismissSuggestedTags: (proposal) =>
@@ -1581,11 +1699,53 @@ class _LearningPageState extends State<LearningPage>
     );
   }
 
-  /// 打开本题最近一次作答的求助线程；没有线程时入口不出现。
+  /// 同一道题可能有多次求助。只有一条有内容的讨论时直接打开。
   Future<void> _openHelpThread() async {
-    final threadId = _view?.helpThreadId;
-    if (threadId == null || _busy) return;
+    final threads = _view?.helpThreadPreviews;
+    if (threads == null || threads.isEmpty || _busy) return;
     FocusScope.of(context).unfocus();
+    final threadId = threads.length == 1
+        ? threads.single.conversationId
+        : await showZhixinSheet<String>(
+            context: context,
+            title: '求助记录',
+            builder: (sheet) => ZhixinSheetList(
+              children: [
+                GroupCard(
+                  children: [
+                    for (final message in threads)
+                      ZhixinSheetOption(
+                        key: ValueKey(
+                          'learning-help-${message.conversationId}',
+                        ),
+                        title: [
+                          message.helpKind?.label ?? '讨论',
+                          if (message.createdAt case final time?)
+                            shortTime(time),
+                        ].join(' · '),
+                        subtitle: message.content.trim().isEmpty
+                            ? '图片'
+                            : truncateCodePoints(
+                                message.content.trim().replaceAll(
+                                  RegExp(r'\s+'),
+                                  ' ',
+                                ),
+                                72,
+                              ),
+                        onPress: () =>
+                            Navigator.of(sheet).pop(message.conversationId),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+    if (!mounted || threadId == null) return;
+    if (_view?.helpThreadPreviews.any((m) => m.conversationId == threadId) !=
+        true) {
+      showToast(context, '这条求助记录已删除');
+      return;
+    }
     await openDiscussion(context, threadId, planItemId: widget.planItemId);
   }
 
@@ -1722,9 +1882,17 @@ class _LearningPageState extends State<LearningPage>
       builder: (context, data, loading) {
         // 只用订阅传进来的这一份：页面字段只给回调读，不参与这次渲染。
         final view = data;
+        final sources = view?.materialSources.available;
+        final fromPage = widget.sourcePageId == null
+            ? null
+            : sources
+                  ?.where((s) => s.pageId == widget.sourcePageId)
+                  .firstOrNull;
+        final initialSource = fromPage ?? sources?.firstOrNull;
         return SourcePanes(
-          materialId: view?.question.materialId,
-          page: view?.question.pageNo,
+          key: _panes,
+          materialId: initialSource?.materialId,
+          page: initialSource?.pageNo,
           child: PopScope<void>(
             canPop: _canPop(view),
             onPopInvokedWithResult: (didPop, _) {
@@ -1820,6 +1988,13 @@ class _LearningPageState extends State<LearningPage>
         label: '编辑题目',
         enabled: !_busy,
         onSelected: () => unawaited(_editQuestion()),
+      ),
+      ZhixinMenuItem(
+        label: _view?.materialSources.available.isNotEmpty == true
+            ? '管理材料出处'
+            : '添加材料出处',
+        enabled: !_busy,
+        onSelected: () => unawaited(_manageSources()),
       ),
       if (!_submittedView || _confirmed)
         ZhixinMenuItem(
@@ -2245,12 +2420,10 @@ class _LearningPageState extends State<LearningPage>
     final count = AppScope.of(context).broughtSources.length;
     return Row(
       children: [
-        Icon(FLucideIcons.listChecks, size: 16, color: theme.colors.primary),
-        SizedBox(width: theme.space.xs),
         Expanded(
-          child: Text(
+          child: SelectedSourcesLabel(
             '已加入 $count 条来源，提示或讲解时带入一次。',
-            style: theme.text.bodySmall,
+            onReview: () => reviewSelectedSources(context),
           ),
         ),
         forui.FButton(

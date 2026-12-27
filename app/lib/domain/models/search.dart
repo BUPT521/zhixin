@@ -1,3 +1,4 @@
+import 'chat_message.dart';
 import 'conversation.dart';
 import 'evidence.dart';
 import 'score.dart';
@@ -30,6 +31,24 @@ class SearchEntry {
   final int? semanticRank;
 
   bool get hasLiteral => titleMatch != null || hits.any((hit) => hit.literal);
+
+  /// 两位说话人的摘录分别在首尾。中间可保留同一人再次逐字命中的位置供翻阅。
+  EvidenceHit? get otherSpeaker {
+    if (hits.length < 2 ||
+        hits.any(
+          (h) => h.kind != EvidenceKind.message || h.snippet.trim().isEmpty,
+        )) {
+      return null;
+    }
+    return differentSpeakers(hits.first, hits.last) ? hits.last : null;
+  }
+
+  static bool differentSpeakers(EvidenceHit first, EvidenceHit second) =>
+      switch ((first.messageRole, second.messageRole)) {
+        (MessageRole.user, MessageRole.assistant) ||
+        (MessageRole.assistant, MessageRole.user) => true,
+        _ => false,
+      };
 
   SearchReason get reason {
     if (hasLiteral) return SearchReason.literal;

@@ -21,6 +21,7 @@ import '../domain/models/conversation.dart';
 import '../domain/models/material.dart';
 import '../domain/models/memory.dart';
 import '../domain/models/question.dart';
+import '../domain/models/source_excerpt.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/models/zhixin_link.dart';
@@ -221,32 +222,45 @@ class DiscussionService {
 
   Stream<ConversationView> watchConversation(
     String id, {
-    List<ChatMessage> olderMessages = const [],
+    int? expandedLimit,
     String? throughMessageId,
+    bool searchHistory = false,
   }) => runtime.watch(
     tables: ScreenTables.conversation,
     read: () => conversationView(
       id,
-      olderMessages: olderMessages,
+      expandedLimit: expandedLimit,
       throughMessageId: throughMessageId,
+      searchHistory: searchHistory,
     ),
   );
 
   Future<ConversationView> conversationView(
     String id, {
-    List<ChatMessage> olderMessages = const [],
+    int? expandedLimit,
     String? throughMessageId,
+    bool searchHistory = false,
   }) async {
     final questionsRepo = questions;
     final (record, goals, page, linkedQuestions) = await (
       conversations.byId(id),
       tasks.activeGoals(),
-      conversations.historyPage(id, throughMessageId: throughMessageId),
+      // 仅查找时读完整讨论。平时从最新一条连续读到已展开的位置，
+      // 翻过的旧页也跟随同步更新，避免新消息挤掉两页之间的原话。
+      searchHistory
+          ? messagesForSearch(id)
+                .then((messages) => (messages: messages, hasOlder: false))
+          : conversations.historyPage(
+              id,
+              throughMessageId: throughMessageId,
+              limit: expandedLimit ?? 50,
+              includeContext: expandedLimit == null,
+            ),
       questionsRepo == null
           ? Future<List<Question>>.value(const <Question>[])
           : questionsRepo.ofConversation(id),
     ).wait;
-    final messages = mergeOlderMessages(olderMessages, page.messages);
+    final messages = record == null ? const <ChatMessage>[] : page.messages;
     // 补齐已采纳提案指向但起源不在本讨论的题目（例如“追加到已有题目”），
     // 并让已删除的原题能明确显示为“题目已删除”。
     final resolvedQuestions = <Question>[...linkedQuestions];
@@ -306,7 +320,7 @@ class DiscussionService {
       record: record,
       goals: goals,
       messages: messages,
-      hasOlder: page.hasOlder,
+      hasOlder: record != null && page.hasOlder,
       questions: resolvedQuestions,
       proposals: proposals,
       memoryItems: memoryItems,
@@ -351,19 +365,6 @@ class DiscussionService {
       }
     }
     return result;
-  }
-
-  static List<ChatMessage> mergeOlderMessages(
-    List<ChatMessage> older,
-    List<ChatMessage> latest,
-  ) {
-    final seen = <String>{};
-    return [
-      for (final message in older)
-        if (seen.add(message.id)) message,
-      for (final message in latest)
-        if (seen.add(message.id)) message,
-    ];
   }
 
   Future<List<ChatMessage>> history(String id) => _promptHistory(id);
@@ -423,7 +424,7 @@ class DiscussionService {
     List<Tag> tags = const [],
     String? questionId,
     String? attemptId,
-    Set<String> broughtIdentities = const {},
+    SelectedSources selectedSources = const {},
     Set<String> attachedMaterialIds = const {},
     void Function(ChatMessage message)? onUserMessage,
     void Function(String text)? onPartial,
@@ -437,7 +438,7 @@ class DiscussionService {
         pageNo == null &&
         questionId == null &&
         attemptId == null &&
-        broughtIdentities.isEmpty &&
+        selectedSources.isEmpty &&
         documents.isEmpty;
     if (conversationId == null) {
       if (repeatLast) throw const UserFailure('新讨论没有可以重新回答的问题');
@@ -451,7 +452,7 @@ class DiscussionService {
         tags: tags,
         questionId: questionId,
         attemptId: attemptId,
-        broughtIdentities: broughtIdentities,
+        selectedSources: selectedSources,
         attachedMaterialIds: documents,
         onUserMessage: onUserMessage,
         onPartial: onPartial,
@@ -475,7 +476,7 @@ class DiscussionService {
       pageNo: pageNo,
       questionId: questionId,
       attemptId: attemptId,
-      broughtIdentities: broughtIdentities,
+      selectedSources: selectedSources,
       attachedMaterialIds: documents,
       onUserMessage: onUserMessage,
       onPartial: onPartial,
@@ -493,7 +494,7 @@ class DiscussionService {
     required List<Tag> tags,
     required String? questionId,
     required String? attemptId,
-    required Set<String> broughtIdentities,
+    required SelectedSources selectedSources,
     required Set<String> attachedMaterialIds,
     required void Function(ChatMessage message)? onUserMessage,
     required void Function(String text)? onPartial,
@@ -518,7 +519,7 @@ class DiscussionService {
       pageNo: pageNo,
       questionId: questionId,
       attemptId: attemptId,
-      broughtIdentities: broughtIdentities,
+      selectedSources: selectedSources,
       attachedMaterialIds: attachedMaterialIds,
       onUserMessage: onUserMessage,
       onPartial: onPartial,
@@ -534,7 +535,7 @@ class DiscussionService {
     int? pageNo,
     String? questionId,
     String? attemptId,
-    required Set<String> broughtIdentities,
+    required SelectedSources selectedSources,
     required Set<String> attachedMaterialIds,
     required void Function(ChatMessage message)? onUserMessage,
     required void Function(String text)? onPartial,
@@ -585,7 +586,7 @@ class DiscussionService {
       history: before,
       requestEpoch: requestEpoch,
       userMessage: userMessage,
-      broughtIdentities: broughtIdentities,
+      selectedSources: selectedSources,
       attachedMaterialIds: attachedMaterialIds,
       onPartial: onPartial,
       cancelToken: cancelToken,
@@ -659,7 +660,7 @@ class DiscussionService {
     required List<ChatMessage> history,
     required int requestEpoch,
     required ChatMessage userMessage,
-    Set<String> broughtIdentities = const {},
+    SelectedSources selectedSources = const {},
     Set<String> attachedMaterialIds = const {},
     List<(String, int)> reusedPageKeys = const [],
     LlmConfig? config,
@@ -698,15 +699,11 @@ class DiscussionService {
         mode: BuddyMode.chat,
         goalId: record.goalId,
         materialId: record.materialId,
-        pageNo:
-            pageNo ??
-            record.pageNo ??
-            (record.materialId == activeQuestion?.materialId
-                ? activeQuestion?.pageNo
-                : null),
+        linkedPageNo: record.pageNo,
+        pageNo: pageNo ?? record.pageNo,
         conversationId: conversationId,
         query: text,
-        broughtIdentities: broughtIdentities,
+        selectedSources: selectedSources,
         attachedMaterialIds: attachedMaterialIds,
         reusedPageKeys: reusedPageKeys,
         currentTurnImageHashes: imageRefs,
@@ -973,22 +970,18 @@ class DiscussionService {
       final undo = UndoChanges(txn);
       await undo.capture('question', questionId);
       await undo.capture('message', messageId, only: {'structured_json'});
-      // 模型给出的来源必须成对且能读到当前页：读不到就退回讨论自身的材料，
-      // 不把不存在的页码写进题目。
-      var materialId = saved.materialId ?? record.materialId;
-      var pageNo = saved.pageNo;
-      if (materialId != null &&
-          !await materials.proposalSourceExists(txn, materialId, pageNo)) {
-        materialId = record.materialId;
-        pageNo = null;
-      }
+      // 确认前讨论可以切换材料。只采用这条提案记录的有效出处。
+      final source = saved.materialId;
+      final valid =
+          source != null &&
+          await materials.proposalSourceExists(txn, source, saved.pageNo);
       await qRepo.create(
         id: questionId,
         goalId: record.goalId,
         conversationId: conversationId,
         originMessageId: messageId,
-        materialId: materialId,
-        pageNo: pageNo,
+        materialId: valid ? source : null,
+        pageNo: valid ? saved.pageNo : null,
         title: saved.title,
         stem: saved.stem,
         imageHashes: saved.imageHashes,

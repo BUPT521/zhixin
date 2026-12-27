@@ -10,6 +10,7 @@ import '../../domain/models/backup_error.dart';
 import '../../domain/models/restore_inspection.dart';
 import '../../domain/rules/package_budget.dart';
 import '../../domain/rules/time_format.dart' show backupTimeText;
+import '../../platform/picked_file.dart';
 import '../shared/failure_feedback.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
@@ -82,68 +83,36 @@ Future<String?> runPackageRestore(
   void Function(String message)? onStatus,
 }) async {
   final scope = AppScope.of(context);
-  var packagePath = presetPath;
   var sourceLabel = origin ?? '本地备份包';
 
   while (true) {
-    Directory? copiedDirectory;
     RestoreInspection? inspection;
     try {
-      if (packagePath == null) {
-        if (!context.mounted) return null;
-        final picked = await FilePicker.pickFile(dialogTitle: '选择数据包');
-        if (picked == null) return null;
-        sourceLabel = picked.name;
-        onStatus?.call('正在读取数据包…');
-        final localPath = picked.path;
-        if (localPath != null) {
-          packagePath = localPath;
-        } else {
-          // 选择器没有给出本地路径时按流复制到私有临时文件，不把整包读进内存。
-          copiedDirectory = await Directory.systemTemp.createTemp(
-            'zhixin_restore_pick_',
-          );
-          final copy = File(p.join(copiedDirectory.path, 'package.zip'));
-          try {
-            await _copyPickedPackage(
-              picked,
-              copy,
-              maxBytes: scope.data.packages.budget.maxPackageBytes,
-            );
-          } catch (error, stack) {
-            if (!context.mounted) return null;
-            final message = describeFailure(
-              context,
-              error,
-              stack,
-              action: '读取备份包',
-              kind: 'backup_pick',
-              next: '请选择有效的 .zhixin.zip 备份包',
-            );
-            final retry = await _showRejectedPackage(
-              context,
-              message,
-              allowReselect: true,
-            );
-            if (!retry) return null;
-            packagePath = null;
-            continue;
-          }
-          packagePath = copy.path;
-        }
-      }
       if (!context.mounted) return null;
-      final allowReselect = presetPath == null;
-      final attempt = await _inspectPlainPackage(
-        context,
-        packagePath,
-        allowReselect: allowReselect,
-        onStatus: onStatus,
-      );
+      final _InspectionAttempt? attempt;
+      if (presetPath != null) {
+        attempt = await _inspectPlainPackage(
+          context,
+          presetPath,
+          allowReselect: false,
+          onStatus: onStatus,
+        );
+      } else {
+        final picked = await FilePicker.pickFile(dialogTitle: '选择数据包');
+        attempt = await readPickedFile<_InspectionAttempt>(picked, (
+          file,
+        ) async {
+          if (!context.mounted) return null;
+          sourceLabel = file.name;
+          onStatus?.call('正在读取数据包…');
+          return _inspectPickedPackage(context, file, onStatus: onStatus);
+        });
+      }
+      // 预检已经关闭输入流并生成隔离的暂存库，等待用户确认期间无需保留选择器副本。
+      if (attempt == null) return null;
       inspection = attempt.inspection;
       if (inspection == null) {
         if (!attempt.reselect) return null;
-        packagePath = null;
         continue;
       }
 
@@ -187,13 +156,6 @@ Future<String?> runPackageRestore(
       }
     } finally {
       await inspection?.dispose();
-      if (copiedDirectory != null) {
-        try {
-          await copiedDirectory.delete(recursive: true);
-        } catch (_) {
-          // 选择器复制出的临时包删不掉不影响本次结果，系统会回收临时目录。
-        }
-      }
     }
   }
 }
@@ -260,6 +222,63 @@ Future<void> _copyPickedPackage(
 
 /// 一次预检的结果：成功时给 [inspection]，用户要求重新选择时 [reselect] 为真。
 typedef _InspectionAttempt = ({RestoreInspection? inspection, bool reselect});
+
+Future<_InspectionAttempt?> _inspectPickedPackage(
+  BuildContext context,
+  PlatformFile file, {
+  void Function(String message)? onStatus,
+}) async {
+  final localPath = file.path;
+  if (localPath != null) {
+    return _inspectPlainPackage(
+      context,
+      localPath,
+      allowReselect: true,
+      onStatus: onStatus,
+    );
+  }
+  // 选择器没有给出本地路径时按流复制到私有临时文件，不把整包读进内存。
+  final maxBytes = AppScope.of(context).data.packages.budget.maxPackageBytes;
+  final directory = await Directory.systemTemp.createTemp(
+    'zhixin_restore_pick_',
+  );
+  final copy = File(p.join(directory.path, 'package.zip'));
+  try {
+    try {
+      await _copyPickedPackage(file, copy, maxBytes: maxBytes);
+    } catch (error, stack) {
+      if (!context.mounted) return null;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: '读取备份包',
+        kind: 'backup_pick',
+        next: '请选择有效的 .zhixin.zip 备份包',
+      );
+      final retry = await _showRejectedPackage(
+        context,
+        message,
+        allowReselect: true,
+      );
+      return (inspection: null, reselect: retry);
+    }
+    if (!context.mounted) return null;
+    return await _inspectPlainPackage(
+      context,
+      copy.path,
+      allowReselect: true,
+      onStatus: onStatus,
+    );
+  } finally {
+    try {
+      if (await copy.exists()) await copy.delete();
+      await directory.delete();
+    } catch (_) {
+      // 系统可回收本次复制的临时包，保留预检本身的结果。
+    }
+  }
+}
 
 /// 数据包的预检：失败按统一的失败说明提示，可以重选时交回调用方重新选择。
 Future<_InspectionAttempt> _inspectPlainPackage(

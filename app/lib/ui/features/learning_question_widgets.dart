@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../application/learning_service.dart' show SuggestedTagProposal;
 import '../../application/similar_questions.dart';
+import '../../domain/models/material.dart' show materialPosition;
 import '../../domain/models/question.dart';
 import '../../domain/models/study.dart' show Tag;
 import '../../domain/rules/time_format.dart';
@@ -145,7 +146,10 @@ class QuizQuestionCard extends StatelessWidget {
     this.originDeleted = false,
     this.helpThreadId,
     this.onOpenHelpThread,
+    this.materialSources = const QuestionMaterialSources(),
+    this.onOpenMaterialSources,
     this.history = const [],
+    this.otherDrafts = const [],
     this.showReference = false,
     this.showOrigin = true,
     this.similar = const [],
@@ -169,7 +173,10 @@ class QuizQuestionCard extends StatelessWidget {
   /// 最近一次作答的求助线程；为空表示还没有发起过提示、讲解或批改。
   final String? helpThreadId;
   final VoidCallback? onOpenHelpThread;
+  final QuestionMaterialSources materialSources;
+  final VoidCallback? onOpenMaterialSources;
   final List<Attempt> history;
+  final List<Attempt> otherDrafts;
   final bool showReference;
   final bool showOrigin;
   final List<SimilarQuestion> similar;
@@ -194,6 +201,7 @@ class QuizQuestionCard extends StatelessWidget {
     final body = QuestionBody(title: question.title, stem: stem);
     final reference = question.referenceSolution.trim();
     final origin = originConversationId;
+    final sources = materialSources.available;
     final attempt = history.firstOrNull;
     return Container(
       key: const ValueKey('learning-question-card'),
@@ -250,25 +258,59 @@ class QuizQuestionCard extends StatelessWidget {
                 );
               },
             ),
-          if (question.pageNo != null) ...[
+          if (sources.length > 1) ...[
             const SizedBox(height: 8),
             quizButton(
-              label: '关联材料第 ${question.pageNo} 页',
+              label: '材料出处 · ${sources.length} 处',
               variant: forui.FButtonVariant.ghost,
-              onPress: question.materialId == null
+              onPress: onOpenMaterialSources,
+            ),
+          ] else if (question.pageNo != null ||
+              question.materialId != null) ...[
+            const SizedBox(height: 8),
+            quizButton(
+              label: question.pageNo == null
+                  ? '查看关联材料'
+                  : '关联材料${materialPosition(question.pageNo)}',
+              variant: forui.FButtonVariant.ghost,
+              onPress: sources.isNotEmpty || onOpenMaterialSources != null
+                  ? onOpenMaterialSources
+                  : question.materialId == null
                   ? null
                   : () {
                       final id = question.materialId!;
-                      final n = question.pageNo!;
-                      if (context
-                              .findAncestorStateOfType<SourcePanesState>()
-                              ?.locate(id, n) !=
-                          true) {
+                      final n = question.pageNo;
+                      if (n == null ||
+                          context
+                                  .findAncestorStateOfType<SourcePanesState>()
+                                  ?.locate(id, n) !=
+                              true) {
                         openMaterial(context, id, pageNo: n);
                       }
                     },
             ),
           ],
+          if (sources.isNotEmpty && sources.first.pageNo != null)
+            Text(
+              '题目求助时参考《${sources.first.title}》${materialPosition(sources.first.pageNo)}',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+          if (materialSources.hasDeleted)
+            Text(
+              sources.isEmpty ? '材料出处已删除' : '另有材料出处已删除',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+          if (materialSources.hasUnavailable)
+            Text(
+              sources.isEmpty ? '材料出处暂不可用' : '另有材料出处暂不可用',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
           const SizedBox(height: 10),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -416,6 +458,18 @@ class QuizQuestionCard extends StatelessWidget {
             ),
           ],
           if (history.isNotEmpty) _AttemptHistory(history: history),
+          if (otherDrafts.isNotEmpty)
+            QuizFold(
+              title: '其他草稿',
+              trailing: '${otherDrafts.length} 份',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final draft in otherDrafts)
+                    _HistoryAttemptRow(attempt: draft),
+                ],
+              ),
+            ),
           if (similar.isNotEmpty) ...[
             const SizedBox(height: 4),
             QuizFold(
@@ -1715,7 +1769,7 @@ class _HistoryAttemptRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final at = attempt.submittedAt ?? attempt.createdAt;
+    final at = attempt.submittedAt ?? attempt.updatedAt ?? attempt.createdAt;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
@@ -1734,7 +1788,7 @@ class _HistoryAttemptRow extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  attemptSummary(attempt),
+                  attempt.isOpen ? '未提交' : attemptSummary(attempt),
                   style: theme.text.bodyMedium,
                 ),
               ),

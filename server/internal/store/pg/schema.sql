@@ -269,26 +269,15 @@ CREATE TABLE backup (
 );
 CREATE INDEX backup_user_created ON backup(user_id, created_at DESC);
 
--- 模型代理用量：不记请求与回答正文。聊天与嵌入分开计，各有各的每日额度
--- （ADR-0029）。api_key_id 记录这次调用用的是哪把模型代理密钥，用访问令牌调用
--- 时是空字符串；它不是外键，撤销或清理密钥行不会带走已经发生的用量（ADR-0063）。
---
--- tokens 是计费 token：聊天按缓存命中折算（未命中输入 1、命中输入 1/50、输出 4），
--- 额度判定与已购余额都按它扣；input_tokens 与 cached_tokens 是上游报告的原始
--- 输入量与其中命中缓存的部分，只用于统计命中率，不参与扣减。嵌入没有缓存语义，
--- 三个数一致累加。折算口径见 server/internal/llmproxy/billing.go。
---
--- attempts 是这一天这个账号用这把密钥发出的尝试次数，failures 是其中失败、按 0
--- 结算的次数。两者只为让后台看见失败的调用：失败按 ADR-0070 记 0，成本微元与
--- 在途预留都回到 0，只看成本的话一把一直在失败的密钥与没有用过的密钥分不出来。
--- 它们不参与额度判定、预留与核销（ADR-0083）。
+-- 账号账本保留既有列名，数值均为用户积分的整数子单位，采购成本只进 llm_attempt 和 llm_instance_usage。
+-- api_key_id 为空表示应用请求，撤销密钥不删除历史账目。上游用量和尝试次数只用于统计。
 CREATE TABLE llm_usage (
   user_id             TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   day                 DATE NOT NULL,                  -- ZHIXIN_TIMEZONE 下的自然日
   kind                TEXT NOT NULL DEFAULT 'chat' CHECK (kind IN ('chat', 'embedding', 'pdf')),
   api_key_id          TEXT NOT NULL DEFAULT '',
-  cost_micro_yuan     BIGINT NOT NULL DEFAULT 0,      -- 已结算成本，单位微元（1 元 = 1000000 微元）
-  reserved_micro_yuan BIGINT NOT NULL DEFAULT 0,      -- 在途预留成本，单位微元
+  cost_micro_yuan     BIGINT NOT NULL DEFAULT 0,      -- 已结算的积分子单位
+  reserved_micro_yuan BIGINT NOT NULL DEFAULT 0,      -- 预留的积分子单位
   input_tokens        BIGINT NOT NULL DEFAULT 0,      -- 上游报告的输入量
   cached_tokens       BIGINT NOT NULL DEFAULT 0,      -- 其中命中缓存的部分
   attempts            BIGINT NOT NULL DEFAULT 0,      -- 尝试次数，含失败
@@ -296,14 +285,66 @@ CREATE TABLE llm_usage (
   PRIMARY KEY (user_id, day, kind, api_key_id)
 );
 
--- 实例当天的模型用量：只有自然日与成本微元，不与账号关联，删号与清空云端
--- 数据都不会减少它。实例日预算据此判断，删号因此不会把已经发生的提供方费用重新
--- 变成可用额度（ADR-0036、ADR-0072）。
+-- 采购预算与账号额度相互独立，所有上游请求共用当日采购账。
 CREATE TABLE llm_instance_usage (
-  day             DATE PRIMARY KEY,                     -- ZHIXIN_TIMEZONE 下的自然日
-  cost_micro_yuan BIGINT NOT NULL DEFAULT 0,            -- 免费额度内的成本
-  provider_micro_yuan BIGINT NOT NULL DEFAULT 0         -- 免费与付费合计，含在途预留
+  day                 DATE PRIMARY KEY,
+  provider_micro_yuan BIGINT NOT NULL DEFAULT 0
 );
+
+-- 每个账号独立选择购买积分使用方式。默认需要逐次授权，后台不能动用购买积分。
+CREATE TABLE llm_spending_policy (
+  user_id            TEXT PRIMARY KEY REFERENCES app_user(id) ON DELETE CASCADE,
+  mode               TEXT NOT NULL DEFAULT 'ask' CHECK (mode IN ('ask','never','auto')),
+  daily_paid_limit   BIGINT NOT NULL DEFAULT 0 CHECK (daily_paid_limit >= 0),
+  background_paid    BOOLEAN NOT NULL DEFAULT FALSE,
+  foreground_reserve BIGINT NOT NULL DEFAULT 0 CHECK (foreground_reserve >= 0),
+  key_limits         JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(key_limits) = 'object')
+);
+
+-- 请求摘要仅用于验证幂等，禁止写入原文、附件和凭据。删号后采购成本仍计入全站统计。
+CREATE TABLE llm_attempt (
+  attempt_id          TEXT PRIMARY KEY,
+  user_id             TEXT REFERENCES app_user(id) ON DELETE SET NULL,
+  api_key_id          TEXT NOT NULL DEFAULT '',
+  day                 DATE NOT NULL,
+  task_id             TEXT NOT NULL,
+  step_id             TEXT NOT NULL,
+  request_hash        TEXT NOT NULL,
+  kind                TEXT NOT NULL CHECK (kind IN ('chat','embedding','pdf')),
+  purpose             TEXT NOT NULL,
+  model               TEXT NOT NULL,
+  provider_id         TEXT NOT NULL,
+  route               TEXT NOT NULL,
+  priority            INTEGER NOT NULL,
+  attempt_no          INTEGER NOT NULL,
+  is_backup           BOOLEAN NOT NULL DEFAULT FALSE,
+  route_weight        INTEGER NOT NULL DEFAULT 0 CHECK (route_weight BETWEEN 0 AND 1000),
+  cache_saved_micro_yuan BIGINT NOT NULL DEFAULT 0 CHECK (cache_saved_micro_yuan >= 0),
+  background          BOOLEAN NOT NULL,
+  price_version       TEXT NOT NULL,
+  procurement_version TEXT NOT NULL,
+  reason              TEXT NOT NULL DEFAULT '',
+  failure_scope       TEXT NOT NULL DEFAULT '',
+  failure_reason      TEXT NOT NULL DEFAULT '',
+  outcome             TEXT NOT NULL DEFAULT 'pending',
+  cost_status         TEXT NOT NULL DEFAULT 'unknown',
+  reserved_units      BIGINT NOT NULL CHECK (reserved_units >= 0),
+  reserved_free       BIGINT NOT NULL DEFAULT 0 CHECK (reserved_free BETWEEN 0 AND reserved_units),
+  billed_units        BIGINT NOT NULL DEFAULT 0 CHECK (billed_units >= 0),
+  free_units          BIGINT NOT NULL DEFAULT 0 CHECK (free_units BETWEEN 0 AND billed_units),
+  provider_reserved   BIGINT NOT NULL CHECK (provider_reserved >= 0),
+  provider_actual     BIGINT NOT NULL DEFAULT 0 CHECK (provider_actual >= 0),
+  input_tokens        BIGINT NOT NULL DEFAULT 0,
+  cached_tokens       BIGINT NOT NULL DEFAULT 0,
+  output_tokens       BIGINT NOT NULL DEFAULT 0,
+  cached_reported     BOOLEAN NOT NULL DEFAULT FALSE,
+  latency_ms          BIGINT NOT NULL DEFAULT 0,
+  first_token_ms      BIGINT NOT NULL DEFAULT 0,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+  settled_at          TIMESTAMPTZ
+);
+CREATE INDEX llm_attempt_task_idx ON llm_attempt (user_id, api_key_id, task_id, step_id);
+CREATE INDEX llm_attempt_day_idx ON llm_attempt (day, user_id, created_at DESC);
 
 -- 按请求编号记录在途预留及结算失败后待释放的额度，提交确认丢失时只允许原编号释放一次。
 CREATE TABLE llm_settlement_failure (
@@ -313,8 +354,9 @@ CREATE TABLE llm_settlement_failure (
   day                 DATE NOT NULL,                -- ZHIXIN_TIMEZONE 下的自然日
   kind                TEXT NOT NULL CHECK (kind IN ('chat', 'embedding', 'pdf')),
   api_key_id          TEXT NOT NULL DEFAULT '',
-  reserved_micro_yuan BIGINT NOT NULL CHECK (reserved_micro_yuan > 0),
-  cost_micro_yuan     BIGINT NOT NULL DEFAULT 0,    -- 这次没有记进已结算用量的成本微元
+  reserved_micro_yuan BIGINT NOT NULL CHECK (reserved_micro_yuan >= 0),
+  provider_actual BIGINT NOT NULL DEFAULT 0,
+  cost_micro_yuan     BIGINT NOT NULL DEFAULT 0,    -- 这次没有记进已结算用量的积分子单位
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- 按账号及创建时间分别检索待补退记录。
@@ -324,7 +366,7 @@ CREATE INDEX llm_settlement_failure_created_idx ON llm_settlement_failure (creat
 -- 结算之后还没有申请核销的用量（ADR-0087）。结算把用量提交进 llm_usage，申请核销
 -- 另起一步，进程在两步之间退出、或者申请那一步读失败时，这一段用量只有当天之后的
 -- 结算按累计差额补；跨日之后没有结算再写这一天，用量就收不到了。结算事务里同时写
--- 下这一天该收的成本微元，每十分钟一次的补查按它重新申请，收齐之后删除。
+-- 下这一天该收的积分子单位，每十分钟一次的补查按它重新申请，收齐之后删除。
 CREATE TABLE llm_charge_pending (
   user_id               TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   day                   DATE NOT NULL,              -- ZHIXIN_TIMEZONE 下的自然日
@@ -390,7 +432,7 @@ CREATE TABLE install_feature_active (
 );
 
 -- 按账号调整每日免费积分：没有行或者 daily_points 为空时用 ZHIXIN_LLM_DAILY_FREE_POINTS。
--- 单位是积分，额度判定时乘积分面值折成成本微元（docs/积分规则.md 第 2 条、ADR-0104）。
+-- 额度按整积分配置，每 1 积分对应 2000 个整数单位（ADR-0182）。
 -- 管理后台的账号管理页读写这张表，下一次模型请求生效，不重启服务；后台不可用时
 -- 仍可直接改库（ADR-0078）。
 CREATE TABLE llm_quota (
@@ -402,7 +444,7 @@ CREATE TABLE llm_quota (
 
 -- 即刻收积分核销流水（ADR-0067）。id 同时是提交给即刻收的 out_request_no：结果
 -- 未知时只能用原号查询或重试，换号会多扣一次，所以幂等号必须落在本地。points 按
--- 「1 积分 = 配置的成本微元」向上取整折算，只对超出免费额度的部分申请；
+-- 应用超出免费额度的部分与个人 API 用量之和逐日向上取整，每 2000 个单位合 1 积分。
 -- status 为 failed 的流水不再计入当天已申请量，下一次结算重新算差额。账号删除时
 -- 解除关联而不删行，留作对账。终态行的 updated_at 视为确认时间，副本据此判断哪些
 -- 核销还没有被余额快照反映（ADR-0073）。
@@ -521,6 +563,10 @@ CREATE TABLE llm_provider (
   protocol       TEXT NOT NULL DEFAULT 'openai' CHECK (protocol IN ('openai', 'dashscope')),
   api_key_sealed TEXT NOT NULL DEFAULT '',
   key_hint       TEXT NOT NULL DEFAULT '',
+  limit_group    TEXT NOT NULL DEFAULT '',
+  max_concurrent INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrent BETWEEN 0 AND 10000),
+  rpm            INTEGER NOT NULL DEFAULT 0 CHECK (rpm BETWEEN 0 AND 10000000),
+  tpm            BIGINT NOT NULL DEFAULT 0 CHECK (tpm BETWEEN 0 AND '1000000000000'::bigint),
   enabled        BOOLEAN NOT NULL DEFAULT true,
   note           TEXT NOT NULL DEFAULT '',
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -529,6 +575,7 @@ CREATE TABLE llm_provider (
 -- 对外模型：客户端请求里写的名字。dimensions 只用于嵌入模型。
 CREATE TABLE llm_model (
   name        TEXT PRIMARY KEY,
+  model_version TEXT NOT NULL DEFAULT '',
   kind        TEXT NOT NULL CHECK (kind IN ('chat', 'embedding')),
   enabled     BOOLEAN NOT NULL DEFAULT true,
   dimensions  INTEGER CHECK (dimensions BETWEEN 1 AND 8192),
@@ -536,11 +583,21 @@ CREATE TABLE llm_model (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 同一个模型的每个优先级只有一份采购报价，单位为微元每百万 Token。
+CREATE TABLE llm_route_group (
+  model              TEXT NOT NULL REFERENCES llm_model(name) ON DELETE CASCADE,
+  priority           INTEGER NOT NULL CHECK (priority BETWEEN 0 AND 100),
+  cached_input_price BIGINT CHECK (cached_input_price >= 0),
+  input_price        BIGINT CHECK (input_price >= 0),
+  output_price       BIGINT CHECK (output_price >= 0),
+  PRIMARY KEY (model, priority)
+);
+
 -- 路由：对外模型到某个来源上的模型名。priority 小的先试，同一优先级按 weight
 -- 分流；max_batch 是嵌入一次发给来源的最多条数，0 表示不拆分。删除来源前要先
 -- 删掉指向它的路由，所以外键不级联。
 CREATE TABLE llm_route (
-  model           TEXT NOT NULL REFERENCES llm_model(name) ON DELETE CASCADE,
+  model           TEXT NOT NULL,
   provider_id     TEXT NOT NULL REFERENCES llm_provider(id),
   upstream_model  TEXT NOT NULL,
   priority        INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN 0 AND 100),
@@ -550,12 +607,13 @@ CREATE TABLE llm_route (
   -- 管理员核对实际调用后才启用对应能力。
   supports_tools  BOOLEAN NOT NULL DEFAULT false,
   supports_images BOOLEAN NOT NULL DEFAULT false,
-  -- 路由单价，单位微元每百万 token（1 元 = 1000000 微元，ADR-0072）。聊天路由填
-  -- input_price、cached_input_price 与 output_price；嵌入路由只填 input_price。
-  cached_input_price BIGINT CHECK (cached_input_price >= 0),
-  input_price        BIGINT CHECK (input_price >= 0),
-  output_price       BIGINT CHECK (output_price >= 0),
+  limit_group     TEXT NOT NULL DEFAULT '',
+  max_concurrent  INTEGER NOT NULL DEFAULT 0 CHECK (max_concurrent BETWEEN 0 AND 10000),
+  rpm             INTEGER NOT NULL DEFAULT 0 CHECK (rpm BETWEEN 0 AND 10000000),
+  tpm             BIGINT NOT NULL DEFAULT 0 CHECK (tpm BETWEEN 0 AND '1000000000000'::bigint),
+  context_window  INTEGER NOT NULL DEFAULT 0 CHECK (context_window BETWEEN 0 AND 100000000),
   position        INTEGER NOT NULL,              -- 管理后台里的排列顺序
+  FOREIGN KEY (model, priority) REFERENCES llm_route_group(model, priority) ON DELETE CASCADE,
   PRIMARY KEY (model, provider_id, upstream_model)
 );
 CREATE INDEX llm_route_provider ON llm_route(provider_id);
@@ -566,6 +624,8 @@ CREATE TABLE llm_health (
   failures INTEGER NOT NULL DEFAULT 0,
   cooling_until TIMESTAMPTZ,
   probe_until TIMESTAMPTZ,
+  recovered_at TIMESTAMPTZ,
+  capacity TEXT NOT NULL DEFAULT '',
   generation BIGINT NOT NULL DEFAULT 0,
   last_error TEXT NOT NULL DEFAULT '',
   last_error_at TIMESTAMPTZ,
@@ -585,4 +645,28 @@ CREATE TABLE account_transfer_day (
   user_id TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   used_bytes BIGINT NOT NULL CHECK (used_bytes >= 0),
   PRIMARY KEY (day, direction, user_id)
+);
+
+-- ADR-0182 tariff and tasks. 用户价目按版本只追加，采购报价在路由组。
+CREATE TABLE llm_tariff (
+  version TEXT PRIMARY KEY,
+  input_points BIGINT NOT NULL CHECK (input_points BETWEEN 1 AND 1000000),
+  output_points BIGINT NOT NULL CHECK (output_points BETWEEN 1 AND 1000000),
+  embedding_points BIGINT NOT NULL CHECK (embedding_points BETWEEN 1 AND 1000000),
+  pdf_page_units BIGINT NOT NULL CHECK (pdf_page_units BETWEEN 1 AND 2000000),
+  activated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+INSERT INTO llm_tariff(version,input_points,output_points,embedding_points,pdf_page_units)
+VALUES ('v1',500,1000,50,2000);
+
+CREATE TABLE llm_task (
+  user_id TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  api_key_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  model TEXT NOT NULL,
+  day DATE NOT NULL,
+  price_version TEXT NOT NULL REFERENCES llm_tariff(version),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY(user_id,api_key_id,task_id)
 );

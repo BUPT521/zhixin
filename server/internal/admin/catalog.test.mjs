@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+const kind = Object.assign(new EventTarget(), { value: 'chat' });
+const form = Object.assign(new EventTarget(), { elements: { kind, name: new EventTarget() } });
+globalThis.sessionStorage = { getItem: () => null };
+globalThis.ResizeObserver = class {};
+globalThis.document = Object.assign(new EventTarget(), {
+  querySelector: (selector) => selector === '#model-form' ? form : new EventTarget(),
+  querySelectorAll: () => [],
+});
+
+const { routeGroups, candidateGroups, modelInput, readRouteRow, updateAliasCheck } = await import('./ui/catalog.js');
+
+function controls(values) {
+  const fields = {};
+  for (const [name, value] of Object.entries(values)) {
+    fields['[name="' + name + '"]'] = { value: String(value), checked: value === true, validity: { valid: true }, dataset: {} };
+  }
+  return { querySelector: (name) => fields[name] };
+}
+
+test('同组编辑与快速启停沿用一份采购价，保留路由独立的限额和版本核验', () => {
+  const group = controls({ input_price: 8, cached_input_price: 0, output_price: 25 });
+  const routes = ['a', 'b'].map((source, i) => {
+    const row = controls({
+      provider_id: source, upstream_model: source + '-alias', priority: 1, weight: 3,
+      route_enabled: true, supports_tools: true, supports_images: false,
+      limit_group: 'pool', max_concurrent: 2 + i, rpm: 50, tpm: 1000, context_window: 8192,
+    });
+    row.closest = (selector) => selector === '.route-edit-group' ? group : null;
+    return readRouteRow(row);
+  });
+  const body = modelInput({ routes, kind: 'chat', model_version: 'v1' }, { enabled: false });
+  assert.equal(body.model_version, 'v1');
+  assert.equal(body.enabled, false);
+  for (const [i, r] of body.routes.entries()) {
+    assert.equal(r.verified_version, 'v1');
+    assert.deepEqual([r.input_price, r.cached_input_price, r.output_price], [8, 0, 25]);
+    assert.deepEqual([r.limit_group, r.max_concurrent, r.rpm, r.tpm, r.context_window], ['pool', 2 + i, 50, 1000, 8192]);
+  }
+});
+
+test('模型版本变化时别名需要重新核验，直接使用版本名时隐藏核验框', () => {
+  const box = { checked: true, dataset: {} };
+  const label = {};
+  const row = { querySelector: (selector) => selector === '.route-alias' ? label : box };
+  updateAliasCheck(row, 'alias', 'v1');
+  assert.equal(box.checked, true);
+  assert.equal(label.hidden, false);
+  updateAliasCheck(row, 'alias', 'v2');
+  assert.equal(box.checked, false);
+  updateAliasCheck(row, 'v2', 'v2');
+  assert.equal(label.hidden, true);
+});
+
+test('候选组按优先级排序，主组全部冷却时保留备用组的待试探来源', () => {
+  const routes = [
+    { priority: 2, state: 'probe_ready' }, { priority: 0, state: 'cooling' },
+    { priority: 0, state: 'disabled' }, { priority: 3, state: 'ready' },
+  ];
+  const groups = routeGroups(routes).map(([name, routes]) => ({ name, routes }));
+  assert.deepEqual(groups.map((g) => g.routes.length), [2, 1, 1]);
+  assert.deepEqual(candidateGroups(groups).map((g) => g.name), [2, 3]);
+});

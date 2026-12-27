@@ -13,6 +13,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/features/model_api_keys_page.dart';
+import 'package:zhixin/ui/features/model_usage_page.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
@@ -52,6 +53,13 @@ class _ApiKeyBackend {
 
   final FakeServer server;
   final List<_KeyRecord> keys = [];
+  Map<String, Object?> policy = {
+    'mode': 'ask',
+    'daily_paid_limit': 0,
+    'foreground_reserve': 2,
+    'background_paid': false,
+    'key_limits': {'key-a': 12},
+  };
 
   /// 签发时回一份没有完整密钥的响应，走“没有拿到完整密钥”的说明。
   bool issueWithoutKey = false;
@@ -62,6 +70,37 @@ class _ApiKeyBackend {
   int _nextId = 1;
 
   http.Client get client => MockClient((request) async {
+    if (request.url.path == '/v1/llm/usage') {
+      return _json({
+        'policy': policy,
+        'free_remaining': 3.5,
+        'paid_used_points': 1.1,
+        'reserved_points': 2,
+        'prices': {
+          'version': 'v1',
+          'input_points': 10,
+          'output_points': 20,
+          'embedding_points': 5,
+          'pdf_page_points': 1.25,
+          'image_tokens': 500,
+        },
+        'tasks': [
+          {
+            'task_id': 'task-a',
+            'purpose': 'chat',
+            'outcome': 'success',
+            'points': 1.25,
+            'free_points': 1,
+            'paid_points': 0.25,
+            'created_at': '2026-12-10T09:00:00Z',
+          },
+        ],
+      });
+    }
+    if (request.url.path == '/v1/llm/policy' && request.method == 'PUT') {
+      policy = jsonDecode(request.body) as Map<String, Object?>;
+      return _json(policy);
+    }
     if (request.url.path.startsWith('/v1/me/api-keys')) {
       return _apiKeys(request);
     }
@@ -149,7 +188,11 @@ void main() {
   });
 
   /// 装应用根，（可选）登录之后推入 API Key 页，等首读结束。
-  Future<void> openKeys(WidgetTester tester, {required bool signIn}) async {
+  Future<void> openKeys(
+    WidgetTester tester, {
+    required bool signIn,
+    bool usage = false,
+  }) async {
     final navigator = GlobalKey<NavigatorState>();
     final appScope = await pumpAppScope(
       tester,
@@ -169,9 +212,16 @@ void main() {
       );
     }
     navigator.currentState!.push(
-      MaterialPageRoute<void>(builder: (_) => const ModelApiKeysPage()),
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            usage ? const ModelUsagePage() : const ModelApiKeysPage(),
+      ),
     );
-    await waitFor(tester, find.text('模型代理密钥'), rounds: 200);
+    await waitFor(
+      tester,
+      find.text(usage ? '积分明细与消费设置' : '模型代理密钥'),
+      rounds: 200,
+    );
   }
 
   Finder button(String label) => find.widgetWithText(forui.FButton, label);
@@ -181,6 +231,45 @@ void main() {
     of: find.byType(ZhixinDialogLayout),
     matching: find.byType(EditableText),
   );
+
+  testWidgets('积分明细显示本次用量、统一价目与任务回执，保存时保留密钥限额', (tester) async {
+    await openKeys(tester, signIn: true, usage: true);
+    await waitFor(tester, find.text('免费剩余 3.5 分'), rounds: 200);
+    expect(find.text('已使用购买积分 1.1 分 · 预留 2 分'), findsOneWidget);
+    expect(find.text('PDF 每个新识别成功的页面 1.25 分'), findsOneWidget);
+    expect(find.text('问答 · 已完成 · 1.25 分'), findsOneWidget);
+    final daily = find.descendant(
+      of: find.widgetWithText(forui.FTextField, '每日购买积分上限（0 表示不限）'),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(daily).controller.text, '0');
+    await tester.enterText(daily, '20');
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(daily).controller.text, '20');
+    await tester.tap(button('保存消费设置'));
+    await waitFor(tester, find.text('消费设置已保存'), rounds: 200);
+    expect(backend.policy['daily_paid_limit'], 20);
+    expect(backend.policy['foreground_reserve'], 2);
+    expect(backend.policy['key_limits'], {'key-a': 12});
+  });
+
+  testWidgets('密钥每日上限能读取并修改，应用消费授权保持原样', (tester) async {
+    backend.keys.add(
+      _KeyRecord(id: 'key-a', name: '测试脚本', prefix: 'zk_live_aa'),
+    );
+    await openKeys(tester, signIn: true);
+    await waitFor(tester, find.text('测试脚本'), rounds: 200);
+    await tester.tap(find.text('测试脚本'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('每日消费上限'));
+    await waitFor(tester, dialogFields(), rounds: 200);
+    expect(tester.widget<EditableText>(dialogFields()).controller.text, '12');
+    await tester.enterText(dialogFields(), '25');
+    await tester.tap(button('保存'));
+    await waitFor(tester, find.text('已设置这把密钥的每日上限'), rounds: 200);
+    expect(backend.policy['key_limits'], {'key-a': 25});
+    expect(backend.policy['mode'], 'ask');
+  });
 
   testWidgets('未登录时说明要先登录，列表与密钥操作都不出现', (tester) async {
     await openKeys(tester, signIn: false);

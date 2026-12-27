@@ -26,13 +26,14 @@ Future<List<Citation>> verifiedAnswerCitations(
     }
     final page = pages[key];
     if (page == null ||
-        _normalize(page.content) != _normalize(source.content)) {
+        normalizeCitationText(page.content) !=
+            normalizeCitationText(source.content)) {
       continue;
     }
-    final normalizedQuote = _normalize(draft.quote);
+    final normalizedQuote = normalizeCitationText(draft.quote);
     final verified =
         normalizedQuote.isNotEmpty &&
-        _normalize(page.content).contains(normalizedQuote);
+        normalizeCitationText(page.content).contains(normalizedQuote);
     result.add(
       Citation(
         materialId: draft.materialId,
@@ -92,8 +93,6 @@ Map<(String, int), CitationSource> _citationSources(
   }
   return sources;
 }
-
-String _normalize(String text) => text.replaceAll(RegExp(r'\s+'), '').trim();
 
 /// 从消息里读出应当展示的记忆卡：已驳回与状态不明的不出现，已记下的永久保留
 /// 并携带回执状态（有效可撤销、已过期隐藏撤销、已撤销标明已撤销）。

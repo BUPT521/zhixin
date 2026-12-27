@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
+import 'package:zhixin/domain/rules/query_shape.dart';
 import 'package:zhixin/domain/rules/search_terms.dart';
 
 /// 检索规则：查询切词、全文查询串、摘要与切块位置。
@@ -8,6 +11,46 @@ import 'package:zhixin/domain/rules/search_terms.dart';
 /// 改动时不必先跑一遍索引。
 void main() {
   group('查询切词', () {
+    test('查找比较问句保留两个对象，字面查询与原话不改写', () {
+      expect(shapeQuery('请问，宽度与高度到底有什么区别？').libraryKeywords, '宽度 高度');
+      expect(shapeQuery('怎样区分动词和名词').libraryKeywords, '动词 名词');
+      expect(shapeQuery('熵与秩的关系').libraryKeywords, '熵 秩');
+      expect(shapeQuery('和平与战争有何不同').libraryKeywords, '和平 战争');
+      for (final raw in [
+        '“动词和名词有什么区别”',
+        'a_b',
+        '例 3-2',
+        'f(x) 与 g(x) 的区别',
+        '对称关系',
+      ]) {
+        final shape = shapeQuery(raw);
+        expect(shape.libraryKeywords, shape.text);
+      }
+      expect(containsSearchTerms('编号 3-20 第一题', ['3-2', '第一题']), isFalse);
+    });
+
+    test('比较问句保留词内的连接字，单独的连接词不要求在原文出现', () {
+      for (final (raw, terms) in [
+        ('互斥 与 独立 有什么区别？', ['互斥', '独立']),
+        ('如何区分互斥 和 独立？', ['互斥', '独立']),
+        ('请问，共和制与君主制的区别？', ['共和制', '君主制']),
+        ('参与和旁观有何差别？', ['参与', '旁观']),
+        ('如何区分参与、旁观？', ['参与', '旁观']),
+        ('共和制 以及 代议制的关系', ['共和制', '代议制']),
+      ]) {
+        final shape = shapeQuery(raw);
+        expect(shape.text, raw);
+        expect(shape.libraryKeywords, terms.join(' '), reason: raw);
+        expect(searchTerms(shape.libraryKeywords), terms, reason: raw);
+      }
+      final terms = searchTerms(shapeQuery('互斥 与 独立 有什么区别？').libraryKeywords);
+      expect(containsSearchTerms('两个事件若互斥，就不可能相互独立。', terms), isTrue);
+      for (final raw in ['分子和分母与比值的关系', '“参与和旁观有何差别？”']) {
+        final shape = shapeQuery(raw);
+        expect(shape.libraryKeywords, shape.text);
+      }
+    });
+
     test('长问句按虚词切开，短词原样保留', () {
       expect(searchTerms('熵增与时间箭头有关系吗'), ['熵增', '时间箭头', '关系']);
       expect(searchTerms('矩阵'), ['矩阵']);
@@ -40,6 +83,30 @@ void main() {
       expect(snippet, contains('阻抗匹配'));
       expect(snippet, startsWith('…'));
       expect(snippet, endsWith('…'));
+    });
+
+    test('长原话能完整放进摘要时保留末尾，摘录两侧不截断扩展汉字', () {
+      const query = '条件改变以后结论还成立吗';
+      final source = '${'𠮷' * 9}$query${'𠮷' * 9}';
+      final snippet = searchSnippet(source, [query], literal: true, limit: 15);
+      expect(snippet, contains(query));
+      expect(snippet, utf8.decode(utf8.encode(snippet)));
+    });
+
+    test('本机比较查找跳过近似编号，窗口边缘仍容纳两项，其他摘要沿用原顺序', () {
+      const terms = ['例3-2', '独立'];
+      const phrase = '独立之后再看例3-2';
+      final text = '例3-20和独立。${'前文。' * 20}$phrase。${'后文。' * 20}';
+      final snippet = searchSnippet(
+        text,
+        terms,
+        limit: phrase.length,
+        preferShared: true,
+      );
+      expect(snippet, '…$phrase…');
+      expect(materialSearchPhrase(text, snippet, terms), phrase);
+      expect(materialSearchPhrase('只有例3-20。', snippet, terms), isNull);
+      expect(searchSnippet(text, terms, limit: 12), startsWith('例3-20'));
     });
 
     test('短文本和已有关键词命中的长文本无需重新切片', () {

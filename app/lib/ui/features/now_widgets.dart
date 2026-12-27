@@ -652,6 +652,7 @@ class NowComposerBar extends StatelessWidget {
     required this.onCamera,
     this.selected,
     this.onClearSelections,
+    this.sourceReview,
     this.busy = false,
   });
 
@@ -663,6 +664,7 @@ class NowComposerBar extends StatelessWidget {
   final VoidCallback onCamera;
   final HomeQuestionDraft? selected;
   final VoidCallback? onClearSelections;
+  final Widget? sourceReview;
   final bool busy;
 
   @override
@@ -685,7 +687,7 @@ class NowComposerBar extends StatelessWidget {
             : const ValueKey('now-composer-resume'),
         onPickImage: onAdd,
         onSend: onSend,
-        sendTooltip: pending == null ? '发送' : '查看并继续编辑',
+        sendTooltip: pending == null && sourceReview == null ? '发送' : '查看并继续编辑',
         emptyIcon: pending == null ? null : FLucideIcons.arrowRight,
         emptyTooltip: pending == null ? null : '查看并继续编辑',
         onEmptyAction: pending == null ? onCamera : onSend,
@@ -695,9 +697,18 @@ class NowComposerBar extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        pending == null
-            ? const SizedBox.shrink()
-            : _selectionRow(context, pending),
+        if (sourceReview case final review?)
+          Row(
+            children: [
+              if (pending != null)
+                Expanded(flex: 5, child: _selectionRow(context, pending)),
+              Flexible(flex: 4, child: review),
+            ],
+          )
+        else
+          pending == null
+              ? const SizedBox.shrink()
+              : _selectionRow(context, pending),
         input,
       ],
     );
@@ -727,7 +738,7 @@ class NowComposerBar extends StatelessWidget {
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: Text(
-                      '继续编辑 · $label',
+                      sourceReview == null ? '继续编辑 · $label' : label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.text.bodySmall.copyWith(
@@ -742,7 +753,7 @@ class NowComposerBar extends StatelessWidget {
         ),
         ZhixinIconButton(
           key: const ValueKey('now-draft-remove'),
-          tooltip: '移除已选内容，保留文字',
+          tooltip: sourceReview == null ? '移除已选内容，保留文字' : '移除草稿的已选内容，保留文字和查找来源',
           onPressed: busy ? null : onClearSelections,
           icon: FLucideIcons.x,
         ),

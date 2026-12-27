@@ -13,6 +13,7 @@ import '../../application/pptx_import.dart';
 import '../../application/text_import.dart';
 import '../../application/user_failure.dart';
 import '../../domain/rules/text.dart';
+import '../../platform/picked_file.dart';
 import '../shared/copy.dart' show materialFileSyncNotice;
 import '../shared/failure_feedback.dart';
 import '../shared/workspace_widgets.dart';
@@ -92,9 +93,9 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
   final scope = AppScope.of(context);
   final material = scope.library.material;
   final epoch = material.dataEpoch;
-  final PlatformFile? file;
+  final PlatformFile? picked;
   try {
-    file = await FilePicker.pickFile(
+    picked = await FilePicker.pickFile(
       dialogTitle: '选择文件',
       type: FileType.custom,
       allowedExtensions: documentExtensions,
@@ -114,44 +115,50 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
     );
     return null;
   }
-  if (file == null || !context.mounted) return null;
-  final title = _materialTitle(file.name);
+  if (picked == null) return null;
+  final title = _materialTitle(picked.name);
   try {
-    if (isPdfFile(file.name) && (await file.length() ?? 0) > maxPdfBytes) {
-      throw const UserFormatException('PDF 文件超过 512 MB 上限');
-    }
-    if (isPptxFile(file.name) && (await file.length() ?? 0) > maxPptxBytes) {
-      throw const UserFormatException('PPTX 文件超过 16 MB 上限');
-    }
-    final String id;
-    if (isDocxFile(file.name)) {
-      id = await material.importDocx(
-        document: await DocxImport.read(file.name, file.readAsByteStream()),
-        title: title,
-        expectedEpoch: epoch,
-      );
-    } else if (isPdfFile(file.name)) {
-      id = (await material.importPdf(
-        fileName: file.name,
-        stream: file.readAsByteStream(),
-        title: title,
-        expectedEpoch: epoch,
-      )).materialId;
-    } else if (isPptxFile(file.name)) {
-      id = await material.importPptx(
-        document: await PptxImport.read(file.name, file.readAsByteStream()),
-        title: title,
-        expectedEpoch: epoch,
-      );
-    } else {
-      id = await _importText(
+    final id = await readPickedFile(picked, (file) async {
+      if (!context.mounted) return null;
+      if (isPdfFile(file.name) && (await file.length() ?? 0) > maxPdfBytes) {
+        throw const UserFormatException('PDF 文件超过 512 MB 上限');
+      }
+      if (isPptxFile(file.name) && (await file.length() ?? 0) > maxPptxBytes) {
+        throw const UserFormatException('PPTX 文件超过 16 MB 上限');
+      }
+      if (isDocxFile(file.name)) {
+        return material.importDocx(
+          document: await DocxImport.read(file.name, file.readAsByteStream()),
+          title: title,
+          expectedEpoch: epoch,
+        );
+      }
+      if (isPdfFile(file.name)) {
+        return (await material.importPdf(
+          fileName: file.name,
+          stream: file.readAsByteStream(),
+          title: title,
+          expectedEpoch: epoch,
+        )).materialId;
+      }
+      if (isPptxFile(file.name)) {
+        return material.importPptx(
+          document: await PptxImport.read(file.name, file.readAsByteStream()),
+          title: title,
+          expectedEpoch: epoch,
+        );
+      }
+      return _importText(
         material: material,
         file: file,
         title: title,
         epoch: epoch,
       );
-    }
-    if (!context.mounted || !scope.mounted || epoch != material.dataEpoch) {
+    });
+    if (id == null ||
+        !context.mounted ||
+        !scope.mounted ||
+        epoch != material.dataEpoch) {
       return null;
     }
     showToast(context, '已存为材料《${truncateCodePoints(title, 16)}》，本次提问可查找相关页');

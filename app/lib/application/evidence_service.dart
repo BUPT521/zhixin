@@ -1,8 +1,11 @@
 import '../data/repository/evidence_repository.dart';
 import '../domain/models/evidence.dart';
+import '../domain/models/source_excerpt.dart';
 import '../domain/rules/query_shape.dart';
+import '../domain/rules/search_terms.dart';
 import 'cross_session_service.dart';
 import 'search_index_service.dart';
+import 'user_failure.dart';
 
 /// 用户查找读到的一段候选；[more] 为真表示还有更早的命中没有读进来。
 class SearchWindow {
@@ -60,12 +63,39 @@ class EvidenceService {
       batchSize: batchSize,
       includeIndex: includeIndex,
     );
+    final merged = EvidenceBundle.merge(shape.text, scope, loaded.hits).hits;
+    final keywords = shape.libraryKeywords;
+    final terms = shape.literal
+        ? const <String>[]
+        : searchTerms(keywords, maxTerms: 16);
     return SearchWindow(
       query: shape.text,
       scope: scope,
-      hits: EvidenceBundle.merge(shape.text, scope, loaded.hits).hits,
+      hits: prioritizeSharedTerms(merged, terms),
       more: loaded.more,
     );
+  }
+
+  /// 保留逐字命中和各组内部原有的排序。多词查找优先列出能在一段摘录里
+  /// 核对全部词的结果，不改变模型检索的打分或读取范围。
+  static List<EvidenceHit> prioritizeSharedTerms(
+    List<EvidenceHit> hits,
+    List<String> terms,
+  ) {
+    if (terms.length < 2) return hits;
+    final exact = <EvidenceHit>[];
+    final shared = <EvidenceHit>[];
+    final others = <EvidenceHit>[];
+    for (final hit in hits) {
+      if (hit.literal) {
+        exact.add(hit);
+      } else if (!hit.semantic && containsSearchTerms(hit.snippet, terms)) {
+        shared.add(hit);
+      } else {
+        others.add(hit);
+      }
+    }
+    return [...exact, ...shared, ...others];
   }
 
   /// 回答前检索：候选限制在本次范围里，并排除当前材料页。
@@ -76,6 +106,7 @@ class EvidenceService {
   Future<EvidenceBundle> forAnswer({
     required String query,
     required EvidenceScope scope,
+    SelectedSources selectedSources = const {},
     int perKindLimit = 6,
     int? limit,
     (String, int)? excludePage,
@@ -83,6 +114,7 @@ class EvidenceService {
     String? stem,
     String? excludeAttemptId,
   }) async {
+    final brought = await _broughtHits(scope, selectedSources);
     final bundle = await _lookup(
       query,
       scope: scope,
@@ -94,7 +126,6 @@ class EvidenceService {
       stem: stem,
       excludeAttemptId: excludeAttemptId,
     );
-    final brought = await _broughtHits(scope);
     if (brought.isEmpty) return bundle;
     final hits = <EvidenceHit>[...brought];
     final seen = {for (final hit in brought) hit.identity};
@@ -114,15 +145,29 @@ class EvidenceService {
     );
   }
 
-  /// 本轮带入的来源按标识逐条读取当前记录；已删除或页码不存在的跳过。
-  Future<List<EvidenceHit>> _broughtHits(EvidenceScope scope) async {
-    if (!scope.isAnswerContext || scope.broughtIdentities.isEmpty) {
-      return const [];
-    }
+  /// 先核对本轮明确选中的片段。原文有变时停止，避免相同编号的新内容
+  /// 通过随后按范围进行的检索重新进入回答。
+  Future<List<EvidenceHit>> _broughtHits(
+    EvidenceScope scope,
+    SelectedSources selectedSources,
+  ) async {
+    if (!scope.isAnswerContext) return const [];
     final hits = <EvidenceHit>[];
-    for (final identity in scope.broughtIdentities) {
+    for (final identity in {
+      ...selectedSources.keys,
+      ...scope.broughtIdentities,
+    }) {
       final hit = await repository.currentByIdentity(identity);
-      if (hit != null) hits.add(hit);
+      final anchor = selectedSources[identity];
+      if (anchor == null) {
+        if (hit != null) hits.add(hit);
+        continue;
+      }
+      final excerpt = hit == null ? null : anchor.resolve(hit);
+      if (excerpt == null) {
+        throw const UserFailure('选中的原文已变更或无法查看，本次未发送。请重新选择来源。');
+      }
+      hits.add(excerpt);
     }
     return hits;
   }
@@ -243,14 +288,15 @@ class EvidenceService {
     // 普通查找不发送搜索词。只有用户选择“按意思找”时才另行请求远程向量。
     // 本机候选受 maxHits 限制，不再分批翻页。
     // 带下划线或符号的未加引号查询仍优先按字面匹配（避免 `a_b` 混入 `a_bc`）；
-    // 只有字面查询一条也没命中时才回退到全文索引，兼顾 `Corrected_Marker` 这类
-    // 被连写进更长标识符里的词项。
+    // 文件名独自命中时也允许回退到全文索引，避免漏掉 `Corrected_Marker` 这类
+    // 被连写进更长标识符里的正文词项。
     final service = index;
     if (includeIndex &&
         service != null &&
-        (!shape.literal || (hits.isEmpty && !shape.quoted))) {
+        (!shape.literal ||
+            (!shape.quoted && hits.every((hit) => hit.fileNameOnly)))) {
       final result = await service.search(
-        shape.text,
+        shape.libraryKeywords,
         scope: scope,
         limit: maxHits,
         localOnly: true,

@@ -10,49 +10,93 @@ import (
 )
 
 type attemptPlan struct {
-	model      *liveModel
-	candidates []liveRoute
-	reserve    attemptBudget
-	targeted   bool
-	trace      *[]api.AdminProbeAttempt
+	// Health and capacity belong to the provider. Only the account charge waits
+	// for the HTTP writer to accept the full non-streaming response.
+	waitForWrite    bool
+	pendingDelivery func(bool)
+	deniedGroups    map[int]bool
+	providerRefusal error
+	model           *liveModel
+	candidates      []liveRoute
+	reserve         attemptBudget
+	targeted        bool
+	trace           *[]api.AdminProbeAttempt
 	// session 是这条讨论的调度键；首次尝试失败、后面的来源接住时，按它记住接手的
 	// 路由，短时间内同一条讨论继续从那里开始。
 	session string
 	// background 表示这次请求可以等，只能用没有留给前台的内存与并发名额。
-	background bool
+	background       bool
+	inputCount       int
+	contextTokens    int64
+	capacityBusy     bool
+	deferredPriority int
+	reason           string
 
 	started     int
 	skipSources map[string]bool
 }
 
 type routeAttempt struct {
-	lease  routeLease
-	settle finishAttempt
+	capacity capacityLease
+	rt       liveRoute
+	lease    routeLease
+	settle   finishAttempt
 }
 
 func (p *Proxy) beginAttempt(ctx context.Context, plan *attemptPlan, rt liveRoute, estimate Usage) (routeAttempt, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return routeAttempt{}, false, err
 	}
-	if plan.skipSources[rt.Provider.ID] {
+	if plan.skipSources[rt.Provider.ID] || plan.deniedGroups[rt.Priority] {
+		return routeAttempt{}, false, nil
+	}
+	if plan.background && plan.capacityBusy && rt.Priority > plan.deferredPriority {
 		return routeAttempt{}, false, nil
 	}
 	lease, ok := p.router.health.acquire(plan.model, rt, plan.targeted)
 	if !ok {
+		plan.reason = "health"
 		return routeAttempt{}, false, nil
+	}
+	capacity, ok := p.router.health.reserveCapacity(plan.model, rt, plan.demand(rt, estimate))
+	if !ok {
+		p.router.health.complete(lease, false, healthOutcome{})
+		plan.capacityBusy, plan.deferredPriority, plan.reason = true, rt.Priority, "capacity"
+		return routeAttempt{}, false, nil
+	}
+	if lease.probing() {
+		rt.SelectionReason = "recovery_probe"
+	} else if plan.started > 0 {
+		rt.SelectionReason = "failover"
+	} else if plan.reason != "" {
+		rt.SelectionReason = plan.reason
 	}
 	settle, err := plan.reserve.start(rt, estimate, plan.started == 0)
 	if err != nil {
+		p.releaseCapacity(capacity, true, 0)
 		p.router.health.complete(lease, false, healthOutcome{})
+		var quota *QuotaExceededError
+		if errors.As(err, &quota) && quota.Reason == QuotaReasonProvider {
+			// 采购预留跟分组走，未发出时不计为一次尝试，也不影响来源健康。
+			plan.providerRefusal = err
+			if plan.deniedGroups == nil {
+				plan.deniedGroups = make(map[int]bool)
+			}
+			plan.deniedGroups[rt.Priority] = true
+			plan.reason = "procurement"
+			return routeAttempt{}, false, nil
+		}
 		return routeAttempt{}, false, err
 	}
+	plan.providerRefusal = nil
 	if err := ctx.Err(); err != nil {
+		p.releaseCapacity(capacity, true, 0)
 		p.router.health.complete(lease, false, healthOutcome{})
 		settle(attemptResult{notSent: true})
 		return routeAttempt{}, false, err
 	}
 	plan.started++
-	return routeAttempt{lease, settle}, true, nil
+	return routeAttempt{lease: lease, settle: settle, capacity: capacity, rt: rt}, true, nil
 }
 
 func (p *Proxy) attemptsRemain(plan *attemptPlan) bool {
@@ -60,10 +104,30 @@ func (p *Proxy) attemptsRemain(plan *attemptPlan) bool {
 }
 
 func (p *Proxy) finishAttempt(plan *attemptPlan, attempt routeAttempt, result attemptResult, status int, outcome healthOutcome) {
+	p.releaseCapacity(attempt.capacity, result.notSent, result.usage.Total())
+	if !result.success && attempt.rt.Provider != nil {
+		rt := attempt.rt
+		switch status {
+		case http.StatusUnauthorized:
+			outcome.sharedFailure = rt.Provider.credentialScope
+		case http.StatusPaymentRequired:
+			if rt.Provider.LimitGroup != "" {
+				outcome.sharedFailure = "#provider/" + rt.Provider.LimitGroup
+			}
+		case http.StatusTooManyRequests:
+			if rt.LimitGroup != "" {
+				outcome.sharedFailure = "#route/" + rt.LimitGroup
+			} else if rt.Provider.LimitGroup != "" {
+				outcome.sharedFailure = "#provider/" + rt.Provider.LimitGroup
+			}
+		}
+		if outcome.sharedFailure != "" && outcome.retryAfter == "" {
+			outcome.retryAfter = "30"
+		}
+	}
 	p.router.health.complete(attempt.lease, result.success, outcome)
-	if result.success && plan.started > 1 {
-		// 首次尝试失败之后的成功说明这条来源接住了这轮请求。短时间内让同一条讨论
-		// 继续从它开始，避免主来源恢复后马上回切，把备用来源上已经热起来的前缀丢掉。
+	if result.success && attempt.rt.SelectionReason != "sticky" {
+		// 同一讨论优先复用上次成功来源。正常命中不续期，避免一直压住已恢复的主组。
 		p.router.rememberTakeover(plan.session, attempt.lease.route.key)
 	}
 	if outcome.scope == sourceFailure {
@@ -76,7 +140,7 @@ func (p *Proxy) finishAttempt(plan *attemptPlan, attempt routeAttempt, result at
 		key := attempt.lease.route.key
 		trace := api.AdminProbeAttempt{
 			ProviderId: key.provider, UpstreamModel: key.upstream, Ok: result.success,
-			RecoveryProbe: attempt.lease.source.probe || attempt.lease.route.probe,
+			RecoveryProbe: attempt.lease.probing(),
 		}
 		if status != 0 {
 			trace.Status = &status
@@ -86,7 +150,42 @@ func (p *Proxy) finishAttempt(plan *attemptPlan, attempt routeAttempt, result at
 		}
 		*plan.trace = append(*plan.trace, trace)
 	}
+	if !result.success {
+		result.failureReason = outcome.reason
+		switch {
+		case outcome.sharedFailure != "":
+			result.failureScope = "shared"
+		case outcome.scope == sourceFailure:
+			result.failureScope = "source"
+		case outcome.scope == routeFailure:
+			result.failureScope = "route"
+		default:
+			result.failureScope = "request"
+		}
+	}
+	if plan.waitForWrite && (result.success || result.outputLimited) {
+		plan.pendingDelivery = func(delivered bool) {
+			if !delivered {
+				result.success = false
+				result.outputLimited = false
+				result.clientCanceled = true
+				result.delivered = delivery{}
+				result.firstMS = 0
+				result.failureScope = "request"
+				result.failureReason = "write_failed"
+			}
+			attempt.settle(result)
+		}
+		return
+	}
 	attempt.settle(result)
+}
+
+func (plan *attemptPlan) finishDelivery(ok bool) {
+	if finish := plan.pendingDelivery; finish != nil {
+		plan.pendingDelivery = nil
+		finish(ok)
+	}
 }
 
 // 401 说明这把共用的凭据被上游拒绝，402 说明凭据背后的账户没有余额或额度，

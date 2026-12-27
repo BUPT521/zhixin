@@ -98,7 +98,7 @@ func TestResponsesValidationAndBudgetPaths(t *testing.T) {
 	}
 
 	// 额度不足回 429，预留系统错误回 500，路由缺价回 503。
-	q.reserveErr = &QuotaExceededError{Reason: QuotaReasonInstance}
+	q.reserveErr = &QuotaExceededError{Reason: QuotaReasonProvider}
 	if rec := callResponses(t.Context(), p, `{"model":"chat","input":[]}`, RequestOptions{}); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("额度不足期望 429，得到 %d", rec.Code)
 	}

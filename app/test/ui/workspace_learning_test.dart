@@ -760,16 +760,16 @@ void main() {
     final questionId = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(stem: '写出条件概率公式');
       final attempt = await scope!.chat.learning.openAttempt(id);
+      await scope!.chat.learning.saveDraft(
+        attemptId: attempt.id,
+        draftText: '',
+        approach: '旧思路',
+      );
       await scope!.testing.attempts.setModelAssessment(
         attempt.id,
         result: AttemptModelResult.wrong,
         modelBasis: '漏掉条件',
         feedback: '模型批改反馈',
-      );
-      await scope!.chat.learning.saveDraft(
-        attemptId: attempt.id,
-        draftText: '',
-        approach: '旧思路',
       );
       return id;
     }))!;
@@ -789,6 +789,8 @@ void main() {
     ))!.openAttempt!;
     expect(draft.answerText, '先写出 P(A|B)=P(AB)/P(B)');
     expect(draft.approach, isEmpty);
+    expect(draft.feedback, isEmpty);
+    expect(draft.grading, isNull);
     expect(draft.submitted, isFalse);
 
     // 草稿里的换行原样保存。
@@ -833,8 +835,8 @@ void main() {
     expect(submitted.submitted, isTrue);
     expect(submitted.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
     expect(submitted.isCorrect, isFalse);
-    expect(submitted.feedback, '模型批改反馈');
-    expect(submitted.modelResult, AttemptModelResult.wrong);
+    expect(submitted.feedback, isEmpty);
+    expect(submitted.grading, isNull);
     expect(submitted.approach, isEmpty);
     expect(
       (await tester.runAsync(
@@ -868,6 +870,7 @@ void main() {
     expect(undone.openAttempt, isNotNull);
     expect(undone.openAttempt!.submitted, isFalse);
     expect(undone.openAttempt!.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
+    expect(undone.openAttempt!.grading, isNull);
     expect(undone.question.mastery, QuestionMastery.unrated);
     expect(tester.takeException(), isNull);
   });

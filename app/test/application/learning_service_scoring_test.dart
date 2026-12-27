@@ -128,6 +128,15 @@ void main() {
     final question = await learning.capture(stem: '求 1 + 1');
     final draft = await learning.openAttempt(question);
     await learning.saveDraft(attemptId: draft.id, draftText: '相加\n2');
+    await expectLater(
+      learning.help(
+        questionId: question,
+        mode: BuddyMode.grade,
+        draftInput: '旧内容',
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(rig.ai.calls, 0);
     await rig.db.db.execute(
       'UPDATE attempt SET grading_json = ? WHERE id = ?',
       ['{"extension":42}', draft.id],
@@ -138,6 +147,7 @@ void main() {
         attemptId: draft.id,
         modelResult: AttemptModelResult.wrong,
         modelBasis: '加法结果错误',
+        feedback: '第二行有误。',
         firstErrorPoint: '相加',
         errorLine: 2,
         suggestedMastery: QuestionMastery.unmastered,
@@ -147,6 +157,7 @@ void main() {
     await learning.help(questionId: question, mode: BuddyMode.grade);
     final original = await learning.loadQuestion(question);
     expect(original.tagProposals.single.tags, ['加法']);
+    expect(original.recentMessages.single.content, '第二行有误。\n\n相加\n\n加法结果错误');
     rig.ai.reply = BuddyReply(
       text: '重新核对后答案正确。',
       gradeResult: GradeAttemptDraft(
@@ -233,6 +244,86 @@ void main() {
     expect((await learning.receipts.active()).map((item) => item.actionKind), [
       'grade_attempt',
     ]);
+  });
+
+  test('直接提交换图后的作答不沿用旧批改，撤销同时还原原图和批改', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final learning = rig.learning;
+    final question = await learning.capture(stem: '核对图片中的列式');
+    final draft = await learning.openAttempt(question);
+    final old = 'a' * 64, next = 'b' * 64;
+    await learning.saveDraft(
+      attemptId: draft.id,
+      draftText: '我的列式',
+      imageHashes: [old],
+    );
+    await rig.attempts.setModelAssessment(
+      draft.id,
+      result: AttemptModelResult.wrong,
+      errorLine: 2,
+      feedback: '原图中第二项的符号有误',
+      suggestedMastery: QuestionMastery.unmastered,
+    );
+    final result = await learning.submit(
+      attemptId: draft.id,
+      answerText: '我的列式',
+      imageHashes: [next],
+      isCorrect: null,
+    );
+    final submitted = (await rig.attempts.byId(draft.id))!;
+    expect(submitted.submitted, isTrue);
+    expect(submitted.grading, isNull);
+    expect(submitted.feedback, isEmpty);
+    expect(submitted.imageHashes, [next]);
+    final undo = UndoService(
+      receipts: learning.receipts,
+      transactions: rig.db.transactions,
+    );
+    await undo.undoReceipt(result.receiptId!);
+    final restored = (await rig.attempts.openFor(question))!;
+    expect(restored.imageHashes, [old]);
+    expect(restored.modelResult, AttemptModelResult.wrong);
+    expect(restored.feedback, '原图中第二项的符号有误');
+  });
+
+  test('同步先收到题目删除时，不再修改残留草稿、发起批改或另建草稿', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final learning = rig.learning;
+    final id = await learning.capture(stem: '即将删除的题');
+    final attempt = await learning.openAttempt(id);
+    await learning.saveDraft(attemptId: attempt.id, draftText: '原作答');
+    await rig.db.db.execute(
+      'UPDATE question SET deleted_at = updated_at WHERE id = ?',
+      [id],
+    );
+    expect(await rig.attempts.openFor(id), isNull);
+    expect(await rig.attempts.openByQuestion([id]), isEmpty);
+    await expectLater(
+      learning.saveDraft(attemptId: attempt.id, draftText: '来自旧页面的输入'),
+      throwsA(isA<UserFailure>()),
+    );
+    await expectLater(
+      learning.help(questionId: id, mode: BuddyMode.grade),
+      throwsA(isA<UserFailure>()),
+    );
+    await expectLater(
+      learning.submit(attemptId: attempt.id, answerText: '提交', isCorrect: true),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(rig.ai.calls, 0);
+    expect(
+      (await selectRows(rig.db.db, 'attempt')).single['answer_text'],
+      '原作答',
+    );
+    await rig.attempts.delete(attempt.id);
+    await expectLater(learning.openAttempt(id), throwsStateError);
+    await expectLater(learning.openAttempt(id, fresh: true), throwsStateError);
+    expect(
+      (await selectRows(rig.db.db, 'attempt')).single['deleted_at'],
+      isNotNull,
+    );
   });
 
   test('提交作答区分保留原有建议和主动调整掌握度', () async {

@@ -84,16 +84,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(await tester.runAsync(account.developerMode), isFalse);
 
-    // 第七次点按之后写入设备。
+    // 等写入完成的提示再读设备文件，避免轮询读取与替换同一个文件同时发生。
     await tester.tap(version);
-    await tester.pump(const Duration(milliseconds: 40));
-    bool? mode;
-    for (var round = 0; round < 600; round++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      mode = await tester.runAsync(account.developerMode);
-      if (mode == true) break;
-    }
-    expect(mode, isTrue);
+    await _waitUntil(
+      tester,
+      () => find.text('已开启开发者模式，可以在设置页底部进入').evaluate().isNotEmpty,
+    );
+    expect(await tester.runAsync(account.developerMode), isTrue);
 
     // 回到“我的”再进设置，页底出现一行入口。
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));

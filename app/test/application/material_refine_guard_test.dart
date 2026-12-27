@@ -159,7 +159,7 @@ void main() {
     );
   });
 
-  test('解析前遇到 401 只刷新一次令牌，计费解析仍只发一次', () async {
+  test('精细解析须核对确认时的原件和正文，重新确认后遇到 401 也只发一次计费请求', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);
     final server = FakeServer();
@@ -210,6 +210,37 @@ void main() {
       ),
     );
     server.blobs[user.session!.userId] = <String, Uint8List>{};
+    final beforeEdit = (await repository.page(materialId, 1))!;
+    final beforeRequests = counting.paths.length;
+    await service.correctPage(page: beforeEdit, corrected: '我已更正本页。');
+    final afterEdit = (await repository.page(materialId, 1))!;
+    for (final confirmed in [
+      (hash: hash, page: beforeEdit),
+      (hash: 'a' * 64, page: afterEdit),
+    ]) {
+      await expectLater(
+        service.refinePdfPage(
+          materialId: materialId,
+          pageNo: 1,
+          expectedEpoch: 0,
+          confirmed: confirmed,
+        ),
+        throwsA(
+          isA<UserFailure>().having(
+            (error) => error.message,
+            '提示重新确认',
+            contains('核对后重新发起'),
+          ),
+        ),
+      );
+    }
+    expect(
+      counting.paths,
+      hasLength(beforeRequests),
+      reason: '原件或正文变化后，上传和解析都需要重新确认',
+    );
+    expect((await repository.page(materialId, 1))!.content, '我已更正本页。');
+
     // 下一次带令牌的请求返回 401：客户端应刷新一次后重试，而不是重复计费。
     server.expireAccess = true;
 
@@ -217,6 +248,7 @@ void main() {
       materialId: materialId,
       pageNo: 1,
       expectedEpoch: 0,
+      confirmed: (hash: hash, page: afterEdit),
     );
 
     expect(result.page.content, '精细正文第 1 页');

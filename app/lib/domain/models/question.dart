@@ -7,6 +7,7 @@ import '../rules/coded_enum.dart';
 import '../rules/mastery_rules.dart';
 import '../rules/time_format.dart';
 import 'chat_message.dart';
+import 'material.dart' show MaterialSourceKind;
 import 'study.dart' show Tag, orderedTags;
 import 'zhixin_link.dart';
 
@@ -173,6 +174,32 @@ abstract final class QuestionText {
     }
     return (title: '', stem: text);
   }
+}
+
+/// 题目详情可打开的一处材料。版本用于移除前核对用户看到的那条关联。
+/// 求助只读取 [Question] 指定的材料页，其他出处不进入提问上下文。
+typedef QuestionMaterialSource = ({
+  String linkId,
+  String linkUpdatedAt,
+  String materialId,
+  String title,
+  MaterialSourceKind sourceKind,
+  String? pageId,
+  int? pageNo,
+  String label,
+});
+
+/// 失效的关联只说明状态，不展示原文，也不参与求助。
+class QuestionMaterialSources {
+  const QuestionMaterialSources({
+    this.available = const [],
+    this.hasDeleted = false,
+    this.hasUnavailable = false,
+  });
+
+  final List<QuestionMaterialSource> available;
+  final bool hasDeleted;
+  final bool hasUnavailable;
 }
 
 /// 独立题目与错题实体（01 `question`）。

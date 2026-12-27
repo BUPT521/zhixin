@@ -108,7 +108,7 @@ func TestStreamAttemptSwitchesBeforeFirstOutput(t *testing.T) {
 	if slowHits.Load() != 1 || fastHits.Load() != 1 {
 		t.Fatalf("每个来源应各尝试一次，得到 slow=%d fast=%d", slowHits.Load(), fastHits.Load())
 	}
-	checkChatPoints(t, env, token, 5)
+	checkChatPoints(t, env, token, 49+1*2)
 
 	records := env.log.routeUsage(t)
 	if len(records) != 2 {

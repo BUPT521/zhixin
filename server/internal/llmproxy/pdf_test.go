@@ -729,7 +729,7 @@ func TestPDFUpdateAppliesToNextRequest(t *testing.T) {
 	defer upstream.Close()
 	proxy.UpdatePDF(config.LLMConfig{PDFParserProvider: "http", PDFParserURL: upstream.URL, PDFParserKey: "example", PDFParserPageMicroYuan: 1200, PDFParserTimeout: 3 * time.Second})
 	body := map[string]any{"sha256": hash, "page_from": 1, "page_to": 1}
-	if rec := callPDFTestHandler(t, proxy, body); rec.Code != 200 || quota.used != 1200 {
+	if rec := callPDFTestHandler(t, proxy, body); rec.Code != 200 || quota.used != 2000 {
 		t.Fatalf("in-flight request: %d %s cost %d", rec.Code, rec.Body.String(), quota.used)
 	}
 	if rec := callPDFTestHandler(t, proxy, body); rec.Code != 503 {

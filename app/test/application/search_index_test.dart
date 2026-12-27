@@ -323,6 +323,7 @@ void main() {
       // 整句没有字面命中，仍可用本机的全文索引找到原文。
       expect(keywords.items, isNotEmpty);
       await search.searchPage(query, offset: 1);
+      await search.searchPage('互斥和独立到底有什么区别？');
       for (final kind in RecordSearchKind.values) {
         await search.searchGroupPage(query, kind: kind);
       }

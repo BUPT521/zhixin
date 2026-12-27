@@ -9,6 +9,7 @@ import '../../app_scope.dart';
 import '../../application/failure_notice.dart';
 import '../../application/legal_document_service.dart';
 import '../../platform/legal_assets.dart';
+import '../../platform/onboarding_store.dart' show kTermsVersion;
 import '../shared/failure_feedback.dart';
 import 'legal_links.dart';
 import '../shared/markdown_text.dart';
@@ -90,6 +91,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
       _source = injected;
     } else {
       final service = LegalDocumentService(
+        minimumVersion: kTermsVersion,
         serverBaseUrl: AppScope.of(context).serverBaseUrl,
         bundled: loadBundledLegalDocument,
       );
@@ -295,6 +297,16 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
         bottom: 48,
       ),
       children: [
+        if (_source case LegalDocumentService(usingBundled: true))
+          Padding(
+            padding: EdgeInsets.only(bottom: theme.space.sm),
+            child: Text(
+              '当前显示应用内置的第 $kTermsVersion 版。',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
+            ),
+          ),
         MarkdownText(_withoutRepeatedTitle(_text!, widget.kind.title)),
         if (widget.showsPrivacyLink) ...[
           SizedBox(height: theme.space.lg),

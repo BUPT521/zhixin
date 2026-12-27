@@ -5,6 +5,7 @@ import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/rules/discussion_search.dart';
+import 'package:zhixin/ui/features/buddy_timeline.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/discussion_search.dart';
@@ -124,6 +125,15 @@ void main() {
     final list = tester.widget<ListView>(find.byType(ListView).first);
     return list.controller!.offset;
   }
+
+  BuddyTimelineAdapter timeline(WidgetTester tester) =>
+      tester.widget<BuddyTimeline>(find.byType(BuddyTimeline)).adapter;
+
+  List<ChatMessage> shown(WidgetTester tester) =>
+      timeline(tester).entries
+          .whereType<BuddyMessageEntry>()
+          .map((entry) => entry.message)
+          .toList();
 
   group('讨论内查找规则', () {
     ChatMessage message(String id, MessageRole role, String content) =>
@@ -348,6 +358,111 @@ void main() {
       rounds: 480,
     );
     expect(highlighted(tester).single.message.content, contains('最早这一条'));
+    expect(shown(tester), hasLength(52));
+    await typeQuery(tester, '');
+    await settle(tester);
+    expect(shown(tester), hasLength(50));
+    await typeQuery(tester, '最早这一条');
+    await waitFor(tester, find.text('第 1 处 / 共 1 处'));
+    expect(shown(tester), hasLength(52));
+    await tester.tap(find.byKey(const ValueKey('discussion-search-close')));
+    await settle(tester);
+    expect(shown(tester), hasLength(50));
+    expect(timeline(tester).hasOlder, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('手动查找跟随消息删除、讨论清空和恢复，命中与正文同步', (tester) async {
+    await openApp(tester);
+    final id = await seedConversation(tester, const [
+      (MessageRole.user, '分母要看所有人吗？'),
+      (MessageRole.assistant, '分母按已知条件计算。'),
+    ]);
+    await openDiscussion(tester, id);
+    await openSearch(tester);
+    await typeQuery(tester, '分母');
+    await waitFor(tester, find.text('第 1 处 / 共 2 处'));
+    final repo = scope!.testing.conversations;
+    final removed = shown(tester).first;
+    await tester.runAsync(() => repo.deleteMessage(removed.id));
+    await settle(tester);
+    expect(find.text('第 1 处 / 共 1 处'), findsOneWidget);
+    expect(shown(tester).single.content, '分母按已知条件计算。');
+    expect(highlighted(tester).single.message.role, MessageRole.assistant);
+
+    await tester.runAsync(() => repo.delete(id));
+    await settle(tester);
+    expect(shown(tester), isEmpty);
+    expect(find.text('没有找到匹配的消息'), findsOneWidget);
+    await tester.runAsync(() => repo.restore(id));
+    await settle(tester);
+    expect(find.text('第 1 处 / 共 1 处'), findsOneWidget);
+    expect(shown(tester).single.content, '分母按已知条件计算。');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('翻到早页后新消息不挤掉中间一条，删去早页原话不会再显示', (tester) async {
+    await openApp(tester);
+    final id = await seedConversation(tester, [
+      for (var index = 1; index <= 55; index++)
+        (MessageRole.user, '第 $index 条'),
+    ]);
+    await openDiscussion(tester, id);
+    await waitFor(tester, find.text('第 55 条', findRichText: true));
+    expect(shown(tester), hasLength(50));
+    expect(timeline(tester).hasOlder, isTrue);
+    await tester.runAsync(() => timeline(tester).loadOlder());
+    await settle(tester);
+    expect(shown(tester), hasLength(55));
+    final repo = scope!.testing.conversations;
+    final first = shown(tester).first;
+    await tester.runAsync(() async {
+      await repo.append(id, role: MessageRole.user, content: '第 56 条');
+      await repo.deleteMessage(first.id);
+    });
+    await settle(tester);
+    expect(shown(tester).map((message) => message.content), [
+      for (var index = 2; index <= 56; index++) '第 $index 条',
+    ]);
+    expect(timeline(tester).hasOlder, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('手动查找关闭后只订阅先前展开的区间，继续翻页仍能读完整段', (tester) async {
+    await openApp(tester);
+    final id = await seedConversation(tester, [
+      for (var index = 1; index <= 110; index++)
+        (MessageRole.user, '历史第 $index 条'),
+    ]);
+    await openDiscussion(tester, id);
+    await waitFor(tester, find.text('历史第 110 条', findRichText: true));
+    await tester.runAsync(() => timeline(tester).loadOlder());
+    await settle(tester);
+    expect(shown(tester).first.content, '历史第 11 条');
+    await openSearch(tester);
+    await typeQuery(tester, '历史第 1 条');
+    await waitFor(tester, find.text('第 1 处 / 共 1 处'));
+    expect(shown(tester), hasLength(110));
+    await tester.tap(find.byKey(const ValueKey('discussion-search-close')));
+    await settle(tester);
+    expect(shown(tester), hasLength(100));
+    await tester.runAsync(
+      () => scope!.testing.conversations.append(
+        id,
+        role: MessageRole.user,
+        content: '历史第 111 条',
+      ),
+    );
+    await settle(tester);
+    expect(shown(tester).map((m) => m.content), [
+      for (var index = 11; index <= 111; index++) '历史第 $index 条',
+    ]);
+    expect(timeline(tester).hasOlder, isTrue);
+    await tester.runAsync(() => timeline(tester).loadOlder());
+    await settle(tester);
+    expect(shown(tester), hasLength(111));
+    expect(shown(tester).first.content, '历史第 1 条');
+    expect(timeline(tester).hasOlder, isFalse);
     expect(tester.takeException(), isNull);
   });
 

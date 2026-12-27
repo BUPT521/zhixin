@@ -178,9 +178,11 @@ func seedUsableModel(t *testing.T, pool *pgxpool.Pool) {
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO llm_provider (id, base_url, api_key_sealed, key_hint, enabled)
 		VALUES ('p1', 'https://llm.example.test/v1', '', '', true);
-		INSERT INTO llm_model (name, kind, enabled) VALUES ('chat-default', 'chat', true);
-		INSERT INTO llm_route (model, provider_id, upstream_model, position, input_price, cached_input_price, output_price)
-		VALUES ('chat-default', 'p1', 'gpt-test', 0, 0, 0, 0);
+		INSERT INTO llm_model (name, kind, model_version, enabled) VALUES ('chat-default', 'chat', 'gpt-test', true);
+		INSERT INTO llm_route_group (model, priority, input_price, cached_input_price, output_price)
+		VALUES ('chat-default', 0, 0, 0, 0);
+		INSERT INTO llm_route (model, provider_id, upstream_model, priority, position)
+		VALUES ('chat-default', 'p1', 'gpt-test', 0, 0);
 	`); err != nil {
 		t.Fatalf("seed model catalog: %v", err)
 	}

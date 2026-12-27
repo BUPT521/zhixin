@@ -23,7 +23,7 @@ func TestPostgresQuotaReserveAndSettle(t *testing.T) {
 			t.Fatalf("user %s: %v", id, err)
 		}
 	}
-	// 实例预算为 0 表示不限制，先只验账号额度。
+	// 采购预算为 0 表示不限制，先只验账号额度。
 	st.SetQuotaLimits(100, 0, 1)
 	const day = "2026-11-18"
 
@@ -74,11 +74,11 @@ func TestPostgresQuotaReserveAndSettle(t *testing.T) {
 	}
 
 	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 1100 {
-		t.Fatalf("实例用量应为两个账号合计 1100，得到 %d %v", used, err)
+		t.Fatalf("采购用量应为两个账号合计 1100，得到 %d %v", used, err)
 	}
 }
 
-// TestPostgresQuotaInstanceBudget 核对实例预算：所有账号的合计达到上限之后任何
+// TestPostgresQuotaInstanceBudget 核对采购预算：所有账号的合计达到上限之后任何
 // 账号都预留不到，结算退回的部分重新变成可用预算。
 func TestPostgresQuotaInstanceBudget(t *testing.T) {
 	st := newTestStore(t)
@@ -88,32 +88,33 @@ func TestPostgresQuotaInstanceBudget(t *testing.T) {
 			t.Fatalf("user %s: %v", id, err)
 		}
 	}
-	st.SetQuotaLimits(1000, 250, 1)
+	st.SetQuotaLimits(1000, 0, 1)
+	st.SetProviderBudget(250)
 	const day = "2026-11-18"
 
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 200); err != nil || got != 200 {
 		t.Fatalf("第一次预留应为 200，得到 %d %v", got, err)
 	}
-	// 实例只剩 50：放不下整份 100，返回实例预算原因，也不写入预留。
+	// 采购预算只剩 50：放不下整份 100，返回采购预算原因，也不写入预留。
 	var quota *llmproxy.QuotaExceededError
-	if _, err := st.Reserve(ctx, "u2", day, llmproxy.KindEmbedding, "", 100); !errors.As(err, &quota) || quota.Reason != llmproxy.QuotaReasonInstance {
-		t.Fatalf("实例只剩 50 时应返回 instance，得到 %v", err)
+	if _, err := st.Reserve(ctx, "u2", day, llmproxy.KindEmbedding, "", 100); !errors.As(err, &quota) || quota.Reason != llmproxy.QuotaReasonProvider {
+		t.Fatalf("采购预算只剩 50 时应返回 provider，得到 %v", err)
 	}
 	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 200 {
-		t.Fatalf("只有成功的那笔进实例账本，应为 200，得到 %d %v", used, err)
+		t.Fatalf("只有成功的那笔进采购账本，应为 200，得到 %d %v", used, err)
 	}
-	// 再占满剩下的 50，实例预算用完之后谁都预留不到。
+	// 再占满剩下的 50，采购预算用完之后谁都预留不到。
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 50); err != nil || got != 50 {
-		t.Fatalf("实例还剩 50 时应能预留 50，得到 %d %v", got, err)
+		t.Fatalf("采购预算还剩 50 时应能预留 50，得到 %d %v", got, err)
 	}
 	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 1); !errors.Is(err, llmproxy.ErrQuotaExceeded) {
-		t.Fatalf("实例预算用完应返回 ErrQuotaExceeded，得到 %v", err)
+		t.Fatalf("采购预算用完应返回 ErrQuotaExceeded，得到 %v", err)
 	}
 	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 250 {
-		t.Fatalf("实例用量应为 250，得到 %d %v", used, err)
+		t.Fatalf("采购用量应为 250，得到 %d %v", used, err)
 	}
 
-	// 结算退回 30，实例预算重新有 30 可用。
+	// 结算退回 30，采购预算重新有 30 可用。
 	if err := st.Settle(ctx, "u1", day, llmproxy.KindChat, "", 200, 170, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
@@ -121,14 +122,14 @@ func TestPostgresQuotaInstanceBudget(t *testing.T) {
 		t.Fatalf("settle: %v", err)
 	}
 	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 220 {
-		t.Fatalf("退回之后实例用量应为 220，得到 %d %v", used, err)
+		t.Fatalf("退回之后采购用量应为 220，得到 %d %v", used, err)
 	}
 	if got, err := st.Reserve(ctx, "u2", day, llmproxy.KindEmbedding, "", 30); err != nil || got != 30 {
 		t.Fatalf("退回之后应能再预留 30，得到 %d %v", got, err)
 	}
 }
 
-// TestPostgresQuotaInstanceLedgerSurvivesDelete 核对实例账本不随账号删除减少：删号
+// TestPostgresQuotaInstanceLedgerSurvivesDelete 核对采购账本不随账号删除减少：删号
 // 级联删掉账号当天的用量行，实例当天的预算仍然按已经发生的用量计算（ADR-0036）。
 func TestPostgresQuotaInstanceLedgerSurvivesDelete(t *testing.T) {
 	st := newTestStore(t)
@@ -138,7 +139,8 @@ func TestPostgresQuotaInstanceLedgerSurvivesDelete(t *testing.T) {
 			t.Fatalf("user %s: %v", id, err)
 		}
 	}
-	st.SetQuotaLimits(1000, 300, 1)
+	st.SetQuotaLimits(1000, 0, 1)
+	st.SetProviderBudget(300)
 	const day = "2026-11-18"
 
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 300); err != nil || got != 300 {
@@ -151,10 +153,10 @@ func TestPostgresQuotaInstanceLedgerSurvivesDelete(t *testing.T) {
 		t.Fatalf("删号之后账号用量应为 0，得到 %d %v", used, err)
 	}
 	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 300 {
-		t.Fatalf("删号不应减少实例用量，仍应为 300，得到 %d %v", used, err)
+		t.Fatalf("删号不应减少采购用量，仍应为 300，得到 %d %v", used, err)
 	}
 	if _, err := st.Reserve(ctx, "u2", day, llmproxy.KindChat, "", 1); !errors.Is(err, llmproxy.ErrQuotaExceeded) {
-		t.Fatalf("实例预算已被占满，应返回 ErrQuotaExceeded，得到 %v", err)
+		t.Fatalf("采购预算已被占满，应返回 ErrQuotaExceeded，得到 %v", err)
 	}
 }
 
@@ -205,9 +207,8 @@ func TestPostgresQuotaReserveIsAtomic(t *testing.T) {
 	}
 }
 
-// TestPostgresQuotaInstanceCountsFreePortionOnly 核对实例账本只累计免费额度内的
-// 部分：结算超出免费额度的用量由积分承担，不再占用实例预算（ADR-0070）。
-func TestPostgresQuotaInstanceCountsFreePortionOnly(t *testing.T) {
+// 付费请求和免费请求的采购费用采用同一预算。
+func TestPostgresProviderCountsBothPaidAndFree(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
 	if err := createAccount(ctx, st, auth.User{ID: "u1", PasswordHash: "h"}, "free@b.cn"); err != nil {
@@ -225,8 +226,8 @@ func TestPostgresQuotaInstanceCountsFreePortionOnly(t *testing.T) {
 	if used, err := st.Used(ctx, "u1", day, llmproxy.KindChat); err != nil || used != 250 {
 		t.Fatalf("账号用量应为 250，得到 %d %v", used, err)
 	}
-	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 100 {
-		t.Fatalf("实例账本只应记免费额度内的 100，得到 %d %v", used, err)
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 250 {
+		t.Fatalf("采购账本应记整笔 250，得到 %d %v", used, err)
 	}
 }
 
@@ -302,9 +303,7 @@ func TestPostgresQuotaAttributesUsageToKey(t *testing.T) {
 	}
 }
 
-// TestPostgresOpenGateUsesPurchasedPointsOnly 核对开放门的额度口径（ADR-0156
-// 决定 3、4）：开放门不享每日免费额度、整额由购买积分放行；它的用量与结算都不进
-// 实例的免费成本预算；核销时免费额度只冲抵应用门用量。
+// 开放门的购买用量与应用内免费用量分开核算，供应商费用统一累计。
 func TestPostgresOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
@@ -314,11 +313,11 @@ func TestPostgresOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 	enablePaidQuota(t, st)
 	recorder := &fakeRecorder{perPoint: 1}
 	st.SetNowPay(recorder)
-	// 免费额度 300 微元、实例预算 1000 微元；一个积分折一微元，便于逐微元核对。
+	// 免费额度 300 微元、采购预算 1000 微元；一个积分折一微元，便于逐微元核对。
 	st.SetQuotaLimits(300, 1000, 1)
 	const day = "2026-12-01"
 
-	// 没有购买积分副本时开放门一律回 points，不动免费额度与实例账本。
+	// 没有购买积分副本时开放门一律回 points，不动免费额度与采购账本。
 	var quota *llmproxy.QuotaExceededError
 	if _, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "key-a", 200); !errors.As(err, &quota) || quota.Reason != llmproxy.QuotaReasonPoints {
 		t.Fatalf("没有购买积分时开放门应回 points，得到 %v", err)
@@ -327,7 +326,7 @@ func TestPostgresOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 		t.Fatalf("被拒的开放门请求不应留下用量，得到 %d %v", used, err)
 	}
 	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 0 {
-		t.Fatalf("被拒的开放门请求不应占实例预算，得到 %d %v", used, err)
+		t.Fatalf("被拒的开放门请求不应占采购预算，得到 %d %v", used, err)
 	}
 
 	// 写入 1000 个积分的余额副本之后，开放门按购买积分放行，整额不进免费额度。
@@ -337,29 +336,29 @@ func TestPostgresOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "key-a", 200); err != nil || got != 200 {
 		t.Fatalf("有购买积分时开放门应放行 200，得到 %d %v", got, err)
 	}
-	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 0 {
-		t.Fatalf("开放门的在途预留不应进实例账本，得到 %d %v", used, err)
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 200 {
+		t.Fatalf("开放门应计入采购账本，得到 %d %v", used, err)
 	}
 	// 应用门仍能用完整的免费额度：开放门的用量不从这一份里扣。
 	if got, err := st.Reserve(ctx, "u1", day, llmproxy.KindChat, "", 300); err != nil || got != 300 {
 		t.Fatalf("应用门应能预留完整的免费额度 300，得到 %d %v", got, err)
 	}
-	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 300 {
-		t.Fatalf("实例账本只记应用门免费额度内的 300，得到 %d %v", used, err)
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 500 {
+		t.Fatalf("采购账本应包含两扇门合计 500，得到 %d %v", used, err)
 	}
 
-	// 结算开放门：实例账本不动；结算应用门：按实际用量多退少补。
+	// 结算开放门：采购账本不动；结算应用门：按实际用量多退少补。
 	if err := st.Settle(ctx, "u1", day, llmproxy.KindChat, "key-a", 200, 200, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
 		t.Fatalf("settle open: %v", err)
 	}
-	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 300 {
-		t.Fatalf("开放门结算后实例账本仍只记应用门的 300，得到 %d %v", used, err)
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 500 {
+		t.Fatalf("开放门结算后采购账本应记 500，得到 %d %v", used, err)
 	}
 	if err := st.Settle(ctx, "u1", day, llmproxy.KindChat, "", 300, 100, llmproxy.Usage{}, llmproxy.SettleAttempt{Attempts: 1}); err != nil {
 		t.Fatalf("settle app: %v", err)
 	}
-	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 100 {
-		t.Fatalf("应用门退回之后实例账本应为 100，得到 %d %v", used, err)
+	if used, err := st.InstanceUsed(ctx, day); err != nil || used != 300 {
+		t.Fatalf("应用门退回之后采购账本应为 300，得到 %d %v", used, err)
 	}
 
 	// 核销口径：应用门的 100 微元仍在免费额度（300）之内，开放门的 200 微元整额
@@ -381,19 +380,9 @@ func TestPostgresOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 	}
 }
 
-// TestPostgresQuotaInstanceReserveIsAtomicAcrossUsers 核对改为按账号锁加实例单行
-// 原子条件更新后，10 个不同账号并发各自预留 20、实例上限 100 时，恰好 5 个成功、
-// 其余 5 个返回 instance 原因且不留下账号预留。
-func TestPostgresQuotaInstanceReserveIsAtomicAcrossUsers(t *testing.T) {
-	testAtomicBudget(t, 100, 0, llmproxy.QuotaReasonInstance)
-}
-
 func TestPostgresProviderBudgetIsAtomicAcrossUsers(t *testing.T) {
-	testAtomicBudget(t, 0, 100, llmproxy.QuotaReasonProvider)
-}
-
-func testAtomicBudget(t *testing.T, free, total int64, reason llmproxy.QuotaReason) {
-	t.Helper()
+	const total = 100
+	const reason = llmproxy.QuotaReasonProvider
 	st := newTestStore(t)
 	ctx := context.Background()
 	const n = 10
@@ -405,7 +394,7 @@ func testAtomicBudget(t *testing.T, free, total int64, reason llmproxy.QuotaReas
 			t.Fatalf("user %s: %v", id, err)
 		}
 	}
-	st.SetQuotaLimits(100, free, 1)
+	st.SetQuotaLimits(100, 0, 1)
 	st.SetProviderBudget(total)
 	const day = "2026-12-21"
 
@@ -487,8 +476,8 @@ func TestPostgresProviderBudgetIncludesPaidAndPDF(t *testing.T) {
 	}
 	reserve(llmproxy.KindEmbedding, "", 40, false)
 	reserve(llmproxy.KindChat, "key", 1, true)
-	if got, err := st.InstanceUsed(ctx, day); err != nil || got != 40 {
-		t.Fatalf("free usage=%d, err=%v", got, err)
+	if got, err := st.InstanceUsed(ctx, day); err != nil || got != 100 {
+		t.Fatalf("provider usage=%d, err=%v", got, err)
 	}
 	if got, err := st.Reserve(ctx, user, "2026-12-24", llmproxy.KindPDF, "", 40); err != nil || got != 40 {
 		t.Fatalf("next day: %d %v", got, err)

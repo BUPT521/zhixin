@@ -139,6 +139,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('带入新讨论'), findsOneWidget);
     expect(find.text('导入为材料'), findsOneWidget);
+    expect(find.textContaining('同步账号数据时一并上传'), findsNothing);
 
     await tester.ensureVisible(find.text('导入为材料'));
     await tester.tap(find.text('导入为材料'));
@@ -400,7 +401,9 @@ void main() {
     await pumpShell(tester);
     await waitFor(tester, find.text('导入 PPT 演示文稿'));
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text('无归属').last);
+    expect(find.text('无归属'), findsNothing);
+    expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
+    await tester.tap(find.widgetWithText(forui.FButton, '导入材料'));
     await waitFor(tester, find.byType(MaterialDetailPage));
     final materials = await tester.runAsync(
       () => scope!.library.material.list(),
@@ -428,6 +431,7 @@ void main() {
     await pumpShell(tester);
     await waitFor(tester, find.text('预览 Word 材料'));
     expect(find.byType(ZhixinDialogLayout), findsOneWidget);
+    expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
     expect(find.textContaining('条件概率的定义是'), findsOneWidget);
     // 解析完成后即清除临时副本。
     expect(docxFile.existsSync(), isFalse);
@@ -810,7 +814,8 @@ void main() {
 
     expect(find.text('概率讲义.pdf'), findsOneWidget);
     expect(find.textContaining('大小 '), findsOneWidget);
-    expect(find.text('本机解析，不上传、不消耗积分。'), findsOneWidget);
+    expect(find.textContaining('文件在本机解析，不消耗积分'), findsOneWidget);
+    expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
     // 确认前保留磁盘副本，避免将整本 PDF 长时间放在内存里。
     expect(pdfFile.existsSync(), isTrue);
 

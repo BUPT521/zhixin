@@ -35,6 +35,7 @@ import 'materials_page.dart';
 import 'memory_page.dart';
 import '../shared/search_page_frame.dart';
 import 'model_api_keys_page.dart';
+import 'model_usage_page.dart';
 import 'search_page.dart';
 import 'question_crop_page.dart';
 import 'settings_page.dart';
@@ -160,6 +161,7 @@ Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) {
 Future<void> openLearning(
   BuildContext context,
   String questionId, {
+  String? sourcePageId,
   String? planItemId,
   bool fromDiscussion = false,
   QuestionPaneHandoff? paneHandoff,
@@ -167,6 +169,7 @@ Future<void> openLearning(
   context,
   (_) => LearningPage(
     questionId: questionId,
+    sourcePageId: sourcePageId,
     planItemId: planItemId,
     fromDiscussion: fromDiscussion,
     paneHandoff: paneHandoff,
@@ -193,12 +196,14 @@ Future<void> openDiscussion(
   String conversationId, {
   String? planItemId,
   String? initialMessageId,
+  String? initialSearchQuery,
 }) => _pushConversation(
   context,
   (_) => DiscussionPage(
     conversationId: conversationId,
     planItemId: planItemId,
     initialMessageId: initialMessageId,
+    initialSearchQuery: initialSearchQuery,
   ),
 );
 
@@ -304,6 +309,9 @@ Future<void> openSettings(BuildContext context) =>
 Future<void> openDeveloperSettings(BuildContext context) =>
     _push<void>(context, (_) => const DeveloperPage());
 
+Future<void> openModelUsage(BuildContext context) =>
+    _push<void>(context, (_) => const ModelUsagePage());
+
 Future<void> openModelApiKeys(BuildContext context) =>
     _push<void>(context, (_) => const ModelApiKeysPage());
 
@@ -384,8 +392,12 @@ Future<void> openSearchPage(
     initialGoal: initialGoal,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
-    onOpenMessage: (id, messageId) =>
-        openDiscussion(route, id, initialMessageId: messageId),
+    onOpenMessage: (id, messageId, query) => openDiscussion(
+      route,
+      id,
+      initialMessageId: messageId,
+      initialSearchQuery: query,
+    ),
     onOpenFreshAttempt:
         onOpenFreshAttempt ?? (id) => openFreshAttempt(route, id),
   ),

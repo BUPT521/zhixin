@@ -55,10 +55,10 @@ void main() {
       problemReasonOf(
         jsonEncode({
           'code': 'quota_exceeded',
-          'extra': {'reason': 'instance', 'day': '2026-11-25'},
+          'extra': {'reason': 'consent', 'day': '2026-11-25'},
         }),
       ),
-      'instance',
+      'consent',
     );
     expect(problemReasonOf(jsonEncode({'code': 'quota_exceeded'})), isNull);
     expect(
@@ -285,12 +285,12 @@ void main() {
     expect(points.failure, LlmFailure.quotaExhausted);
     expect(points.quotaReason, QuotaExhaustedReason.points);
 
-    final instance = await failureOf({
+    final consent = await failureOf({
       'code': 'quota_exceeded',
-      'extra': {'reason': 'instance'},
+      'extra': {'reason': 'consent'},
     });
-    expect(instance.failure, LlmFailure.quotaExhausted);
-    expect(instance.quotaReason, QuotaExhaustedReason.instance);
+    expect(consent.failure, LlmFailure.quotaExhausted);
+    expect(consent.quotaReason, QuotaExhaustedReason.consent);
 
     // 积分余额副本缺失或过期：服务端已经排了查询，客户端只让稍后重试。
     final syncing = await failureOf({

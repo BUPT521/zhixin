@@ -151,6 +151,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('录题期间材料页被删除，保留题干与参考解法，不挂到整份材料', (tester) async {
+    await openCapture(tester);
+    final id = await tester.runAsync(() async {
+      final book = await scope!.testing.materials.create(title: '课堂笔记');
+      await scope!.testing.materials.addPage(
+        materialId: book,
+        pageNo: 1,
+        content: '计算方法',
+      );
+      return book;
+    });
+    await fill(tester, stem: '求交集的概率', solution: '先判断是否独立');
+    await tester.tap(find.text('选择材料页'));
+    await waitFor(tester, find.text('查找材料'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('课堂笔记'));
+    await waitFor(tester, find.text('《课堂笔记》的哪一页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第 1 页'));
+    await waitFor(tester, find.text('《课堂笔记》第 1 页'));
+    await tester.pumpAndSettle();
+    final deletion = await tester.runAsync(
+      () => scope!.testing.materials.delete(id!),
+    );
+    await submit(tester);
+    await waitFor(tester, find.textContaining('所选材料页已失效'));
+    await tester.runAsync(
+      () => scope!.testing.materials.restore(id!, deletionId: deletion),
+    );
+    final question = (await storedQuestions(tester)).single;
+    expect(question.stem, '求交集的概率');
+    expect(question.referenceSolution, '先判断是否独立');
+    expect(question.materialId, isNull);
+    expect(opened.single, question.id);
+    await clearToasts(tester);
+  });
+
   testWidgets('待办已经移除时说明题目仍在题库中，不提示重复录入', (tester) async {
     await openCapture(tester, planItemId: 'removed');
     await fill(tester, stem: '求三角形面积');

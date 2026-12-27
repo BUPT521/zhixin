@@ -23,7 +23,13 @@ class ConversationRepository {
   final RawDatabase _db;
   final Clock _clock;
 
-  Future<bool> messagesCurrentForAnswer(Iterable<ChatMessage> selected) async {
+  Future<bool> messagesCurrentForAnswer(
+    Iterable<ChatMessage> selected, {
+    String? userMessageId,
+    String? goalId,
+    String? materialId,
+    int? linkedPageNo,
+  }) async {
     final expected = {for (final item in selected) item.id: item};
     if (expected.isEmpty) return true;
     final rows = await _db.selectGenerated(
@@ -37,6 +43,21 @@ class ConversationRepository {
           item.role.value != row.role ||
           item.content != row.content) {
         return false;
+      }
+      // 本轮引用的标签或材料可能仍在学习库，但用户已解除与讨论的关联。
+      if (item.id == userMessageId &&
+          ((goalId != null && goalId != row.goalId) ||
+              (materialId != null && materialId != row.materialId))) {
+        return false;
+      }
+      // 同一份材料的另一页不能延续原页的授权。按打开讨论时的关联顺序核对。
+      if (item.id == userMessageId && materialId != null) {
+        final id = item.conversationId;
+        final related = await links.relations(_db, 'conversation', [id]);
+        final source = related[id]?.materials
+            .where((entry) => entry.$1 == materialId)
+            .firstOrNull;
+        if (source != (materialId, linkedPageNo)) return false;
       }
     }
     return true;
@@ -169,16 +190,7 @@ class ConversationRepository {
     ];
   }
 
-  /// 沿调用方给出的作答顺序，返回首个仍可访问的求助线程编号。
-  Future<String?> firstHelpThreadId(Iterable<String> attemptIds) async {
-    final ids = attemptIds.toList(growable: false);
-    if (ids.isEmpty) return null;
-    return _db.selectGenerated(
-      (db) => db.firstHelpThreadId(jsonEncode(ids)).getSingleOrNull(),
-    );
-  }
-
-  /// 某次作答的专属求助线程；还没有时为 `null`。
+  /// 某次作答最早一条未删除的求助线程；还没有时为 `null`。
   Future<ConversationRecord?> byAttempt(
     String attemptId, {
     WriteTransaction? transaction,
@@ -459,14 +471,16 @@ class ConversationRepository {
     String conversationId, {
     String? beforeMessageId,
     String? throughMessageId,
+    bool includeContext = true,
     int limit = 50,
   }) async {
-    // 从命中的原话向前多读两条，既保留问题的来由，也能连续阅读后来补充的条件。
+    // 查找命中的原话向前多读两条。已展开的较早一页从原有起点读起。
     if (throughMessageId != null && beforeMessageId == null) {
       final depth = await _db.selectGenerated(
         (db) => db.messageDepth(conversationId, throughMessageId).getSingle(),
       );
-      if (depth > 0 && depth + 2 > limit) limit = depth + 2;
+      final requested = depth + (includeContext ? 2 : 0);
+      if (depth > 0 && requested > limit) limit = requested;
     }
     final rows = await _db.selectGenerated(
       (db) => db.messagesPage(conversationId, beforeMessageId, limit + 1).get(),
@@ -568,10 +582,8 @@ class ConversationRepository {
     ];
   }
 
-  /// 几次作答各自收到的帮助消息档位，按作答编号分组、按时间先后排列。
-  ///
-  /// 回答里判断“后来有没有独立做对”时要看那次求助是提示、讲解还是批改；
-  /// 这里只读档位，既不读正文，也不用按作答逐条查线程。
+  /// 按作答编号分组读取应用内提示、讲解和批改记录，只取类型与时间。
+  /// 没有提示或讲解记录时，不能据此认定用户独立完成了这次作答。
   Future<Map<String, List<MessageHelpKind>>> helpKindsForAttempts(
     Iterable<String> attemptIds,
   ) async {

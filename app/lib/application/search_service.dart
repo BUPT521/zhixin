@@ -1,5 +1,6 @@
 import '../application/evidence_service.dart';
 import '../data/repository/material_repository.dart';
+import '../domain/models/chat_message.dart';
 import '../domain/models/conversation.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/evidence_id.dart';
@@ -102,6 +103,21 @@ class SearchService {
             await evidence.repository.inScope(current, scope));
   }
 
+  /// 翻页时只复用本次查询的候选，不重复发起语义请求。重新核对范围和原文
+  /// 版本，文件名由本次本机查询提供，不能从缓存读出第一页正文。
+  Future<List<EvidenceHit>> _verifiedHits(
+    Iterable<EvidenceHit> hits,
+    EvidenceScope scope,
+  ) async {
+    final candidates = hits.where((hit) => !hit.fileNameOnly).toList();
+    final verified = await evidence.repository.verify(
+      candidates,
+      scope: scope,
+      limit: candidates.length,
+    );
+    return verified.hits;
+  }
+
   /// 记录页与全库检索：取去重后的第 [offset] 条学习记录起的一页。
   Future<PagedResult<SearchEntry>> searchPage(
     String query, {
@@ -119,7 +135,8 @@ class SearchService {
         maxHits: fusionWindow,
         includeIndex: false,
       );
-      final fused = fuseSearch(_entries(window.hits), semanticHits);
+      final indexed = await _verifiedHits(semanticHits, scope);
+      final fused = fuseSearch(_entries(window.hits), indexed);
       final page = fused.skip(offset).take(pageSize).toList(growable: false);
       return PagedResult(
         items: page,
@@ -169,24 +186,46 @@ class SearchService {
     if (trimmed.isEmpty || pageSize <= 0) {
       return const PagedResult<SearchEntry>();
     }
-    final titles = kind == RecordSearchKind.discussion
+    final shape = shapeQuery(trimmed);
+    final terms = shape.literal
+        ? const <String>[]
+        : searchTerms(shape.libraryKeywords, maxTerms: 16);
+    final discussion = kind == RecordSearchKind.discussion;
+    final titles = discussion
         ? await evidence.repository.discussionTitles(
-            shapeQuery(trimmed).text,
+            shape.text,
             scope: scope,
             limit: semanticHits.isEmpty ? _largestWindow : fusionWindow,
           )
         : const <ConversationRecord>[];
+    // 一条讨论可以关联多道题。融合前只保留当前组的来源，题目和每次提交
+    // 分别参与排名，展示时再按题目合并，避免第一条消息占去整组的位置。
+    bool selected(EvidenceHit hit) => switch (kind) {
+      RecordSearchKind.discussion => hit.kind == EvidenceKind.message,
+      RecordSearchKind.material => hit.kind == EvidenceKind.materialPage,
+      RecordSearchKind.question => _questionResult(hit, shape.text),
+    };
+    String keyOf(EvidenceHit hit) =>
+        discussion ? searchEntryKey(hit) : hit.identity;
+
+    final verified = await _verifiedHits(semanticHits.where(selected), scope);
+    final indexed = EvidenceService.prioritizeSharedTerms(verified, terms);
     List<SearchEntry> grouped(List<EvidenceHit> hits) {
-      // 题目和讨论可能有相同的会话键。只在讨论组里先筛选消息，避免由题目
-      // 代替这条原话参加排序、打开或加入下一次回答。
-      Iterable<EvidenceHit> selected(Iterable<EvidenceHit> values) =>
-          kind == RecordSearchKind.discussion
-          ? values.where((hit) => hit.kind == EvidenceKind.message)
-          : values;
-      final entries = _entries(selected(hits));
-      final fused = semanticHits.isEmpty
+      final entries = _entries(
+        hits.where(selected),
+        keyOf: keyOf,
+        discussionTerms: discussion ? terms : null,
+      );
+      final fused = indexed.isEmpty
           ? entries
-          : fuseSearch(entries, selected(semanticHits).toList());
+          : fuseSearch(entries, indexed, keyOf: keyOf);
+      if (discussion && indexed.isNotEmpty && terms.length >= 2) {
+        // 融合只记每条讨论的最高排名，其余命中的消息仍按普通查找的规则选取原话。
+        final byKey = {for (final entry in fused) entry.key: entry.hits};
+        for (final hit in indexed) {
+          _keepDiscussionMatch(byKey[searchEntryKey(hit)]!, hit, terms);
+        }
+      }
       return _groupEntries(fused, kind, titles);
     }
 
@@ -289,12 +328,28 @@ class SearchService {
     return MaterialMatch(material: material, kind: MaterialMatchKind.title);
   }
 
-  /// 按学习记录去重：同一条记录的题目、消息与作答只占一个位置。
-  static List<SearchEntry> _entries(Iterable<EvidenceHit> hits) {
+  /// 题名以 Markdown 前缀和题干一起保存。业务库与索引都可能命中存储前缀，
+  /// 这时只保留能在题名、题干或参考解法中找到同一原文的题目。
+  static bool _questionResult(EvidenceHit hit, String query) {
+    if (hit.kind == EvidenceKind.answer) return true;
+    if (hit.kind != EvidenceKind.question) return false;
+    if (!hit.questionFields.containsKey(QuestionField.title)) return true;
+    if (!hit.literal && literalMatchIndex(hit.text, query) < 0) return true;
+    return hit.questionFields.values.any(
+      (text) => literalMatchIndex(text, query) >= 0,
+    );
+  }
+
+  /// 混合查找按学习记录去重，按类别查找由 [keyOf] 指定合并范围。
+  static List<SearchEntry> _entries(
+    Iterable<EvidenceHit> hits, {
+    String Function(EvidenceHit) keyOf = searchEntryKey,
+    List<String>? discussionTerms,
+  }) {
     final index = <String, SearchEntry>{};
     final order = <String>[];
     for (final hit in hits) {
-      final key = searchEntryKey(hit);
+      final key = keyOf(hit);
       final entry = index[key];
       if (entry == null) {
         index[key] = SearchEntry(
@@ -307,11 +362,56 @@ class SearchService {
       }
       if (hit.kind == EvidenceKind.message &&
           entry.hits.any((item) => item.kind == EvidenceKind.message)) {
+        if (discussionTerms != null) {
+          _keepDiscussionMatch(entry.hits, hit, discussionTerms);
+        }
         continue;
       }
       entry.hits.add(hit);
     }
     return [for (final key in order) index[key]!];
+  }
+
+  /// 一条讨论只占一个位置。两人分别说过相关的话时，各保留一段原文，
+  /// 不把同一讨论中未命中的相邻消息当成解释或总结。
+  static void _keepDiscussionMatch(
+    List<EvidenceHit> hits,
+    EvidenceHit candidate,
+    List<String> terms,
+  ) {
+    final first = hits.first;
+    if (first.location.messageId == candidate.location.messageId) return;
+    if (hits.length > 1 && SearchEntry.differentSpeakers(first, hits.last)) {
+      return;
+    }
+    final repeated = candidate.literal && first.literal;
+    if (!repeated) {
+      if (candidate.semantic ||
+          terms.length < 2 ||
+          !containsSearchTerms(candidate.snippet, terms)) {
+        return;
+      }
+      // 索引排名靠前的片段可能只提到一个词，仍然优先展示实词齐全的原话。
+      if (!first.literal &&
+          (first.semantic || !containsSearchTerms(first.snippet, terms))) {
+        hits.first = candidate;
+        return;
+      }
+    }
+    if (!SearchEntry.differentSpeakers(first, candidate)) {
+      // 同一人多次命中时只显示第一处，保留第二处以便打开讨论后继续翻阅。
+      if (repeated && hits.length == 1) hits.add(candidate);
+      return;
+    }
+    // 另一人的原话也逐字命中时可以替换第二个位置。只命中关键词时仍需
+    // 保留这个位置，才能从原问句翻到同一人另一次逐字命中的原话。
+    if (repeated && hits.length == 2) hits.removeLast();
+    // 逐字命中优先。两人都只命中关键词时，先读自己的原话。
+    if (!first.literal && candidate.messageRole == MessageRole.user) {
+      hits.insert(0, candidate);
+    } else {
+      hits.add(candidate);
+    }
   }
 
   /// 把融合后的记录列表按来源拆开；一组里各条仍保持融合后的先后。

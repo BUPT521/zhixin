@@ -697,7 +697,7 @@ function pane(top,body,dock='',tab='',classes='') {
   </div>`;
 }
 function composer(text) {
-  return `<div class="dock"><small class="sign">未登录 · 登录后发送</small>
+  return `<div class="dock"><small class="sign">未登录 · 提问仅保存到本机</small>
     <div class="composer">${round('attach','plus','添加附件')}
     <input id="ask" aria-label="输入问题" placeholder="问点什么，或拍一道题" value="${esc(text)}" autocomplete="off">
     <span id="send">${sendButton(text)}</span></div></div>`;

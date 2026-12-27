@@ -1,5 +1,23 @@
 import 'format.dart';
 
+const pointLimitError = '请输入 0 到 1,000,000 之间的整数。';
+
+int? parsePointLimit(String text) {
+  final input = text.trim();
+  if (!RegExp(r'^[0-9]+$').hasMatch(input)) return null;
+  final amount = int.tryParse(input);
+  return amount != null && amount <= 1000000 ? amount : null;
+}
+
+String pointAmount(num value) {
+  if (value == value.truncate()) return groupDigits(value.truncate());
+  if (value > 0 && value < 0.000001) return '<0.000001';
+  return value
+      .toStringAsFixed(6)
+      .replaceFirst(RegExp(r'0+$'), '')
+      .replaceFirst(RegExp(r'\.$'), '');
+}
+
 /// 每日免费额度的说法：服务端以 0 表示不限。
 String freeQuotaText(int freePoints) =>
     freePoints > 0 ? '每日免费额度 ${groupDigits(freePoints)} 积分' : '每日免费额度不限';
@@ -17,9 +35,8 @@ String modelUsageText({
 ///
 /// 两个数字各按自己的可用性显示：服务端没有开通收款时两个都不给，调用方按空串
 /// 处理、不显示这一行；开通了收款但余额副本还没建好或账号还没有副本时只给已扣
-/// 积分，这一行仍然要说明今天扣了多少，不因为缺少剩余而整行藏掉。核销只在当天
-/// 用量超过免费额度之后发生，所以当天没有超额时已扣积分是 0，这一行写成“还没有
-/// 从积分扣除”。
+/// 积分，这一行仍然要说明今天扣了多少，不因为缺少剩余而整行藏掉。个人 API
+/// 直接使用购买积分，应用内免费额度还有剩余时也可能已经核销。
 String pointsQuotaText({
   required int? chargedPoints,
   required int? remainingPoints,

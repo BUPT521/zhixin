@@ -16,11 +16,15 @@ import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
+import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/domain/models/source_excerpt.dart';
+import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/rules/builtin_personas.dart';
+import 'package:zhixin/domain/rules/question_search.dart';
 import 'package:zhixin/platform/app_paths.dart';
 
 import '../support/fake_server.dart' show MemorySecretStore;
@@ -276,6 +280,364 @@ void main() {
     });
   }
 
+  test('普通题目不读待办，明确问安排时只发送请求范围内的标题和开始时间', () async {
+    now = DateTime(2026, 12, 3, 0, 15);
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final personalId = await app.tasks.createItem(
+      title: '给家人取包裹',
+      startAt: DateTime(2026, 12, 3, 19),
+    );
+    for (final (title, start) in [
+      ('复习英语听力', DateTime(2026, 12, 3, 20)),
+      ('复习数学错题', DateTime(2026, 12, 3, 21)),
+      ('复习英语写作', DateTime(2026, 12, 4, 8)),
+      ('复习英语语法', DateTime(2026, 12, 3, 8)),
+      ('复习英语阅读', DateTime(2026, 12, 3, 17, 30)),
+    ]) {
+      await app.tasks.createItem(title: title, startAt: start);
+    }
+    await app.tasks.createItem(title: '取眼镜');
+    await app.tasks.createItem(title: '旧事项', status: PlanItemStatus.done);
+
+    Future<String> ask(String question) async {
+      await discussion.reply(text: question);
+      final body = sent.last.toString();
+      expect(body, isNot(contains(personalId)));
+      expect(body, isNot(contains('旧事项')));
+      return body;
+    }
+
+    for (final text in ['请用5分钟解释运算顺序', '不要查看待办，帮我安排这周的复习', '计划']) {
+      final body = await ask(text);
+      expect(body, contains('当前时间：${now.toUtc().toIso8601String()}'));
+      expect(body, isNot(contains('设备本地时间')));
+      expect(body, isNot(contains('当前未完成的待办事项')));
+      expect(body, isNot(contains('取包裹')));
+      expect(body, isNot(contains('英语听力')));
+    }
+    final tonight = await ask('今晚还有哪些事情没做？');
+    expect(tonight, contains('当前时间：2026-12-03 00:15（设备本地时间）'));
+    expect(tonight, contains('设备本地时间 2026-12-03 18:00 至 2026-12-04 00:00'));
+    expect(tonight, contains('用户另有时间约定时以其说明为准'));
+    expect(tonight, contains('复习英语听力；开始时间：2026-12-03 20:00'));
+    expect(tonight, contains('给家人取包裹'));
+    expect(tonight, contains('复习英语听力'));
+    expect(tonight, isNot(contains('取眼镜')));
+    expect(tonight, isNot(contains('复习英语写作')));
+    expect(tonight, isNot(contains('复习英语语法')));
+    expect(tonight, isNot(contains('复习英语阅读')));
+    final earlier = await ask('今晚17:00到20:00有哪些待办？');
+    expect(earlier, contains('设备本地时间 2026-12-03 17:00 至 2026-12-03 20:00'));
+    expect(earlier, contains('复习英语阅读'));
+    expect(earlier, isNot(contains('复习英语听力')));
+    expect(earlier, isNot(contains('复习英语写作')));
+    expect(earlier, isNot(contains('复习英语语法')));
+    final tomorrow = await ask('明天的安排');
+    expect(tomorrow, contains('当前时间：2026-12-03 00:15（设备本地时间）'));
+    expect(tomorrow, contains('设备本地时间 2026-12-04 00:00 至 2026-12-05 00:00'));
+    expect(tomorrow, contains('复习英语写作；开始时间：2026-12-04 08:00'));
+    expect(tomorrow, isNot(contains('复习英语语法')));
+    expect(tomorrow, isNot(contains('给家人取包裹')));
+    final study = await ask('今晚只有二十分钟，先复习什么');
+    expect(study, contains('复习数学错题'));
+    expect(study, contains('复习英语听力'));
+    expect(study, isNot(contains('给家人取包裹')));
+    expect(study, isNot(contains('复习英语写作')));
+    final scoped = await ask('帮我安排今晚的英语复习');
+    expect(scoped, contains('复习英语听力'));
+    expect(scoped, isNot(contains('复习英语写作')));
+    expect(scoped, isNot(contains('复习数学错题')));
+    expect(scoped, isNot(contains('给家人取包裹')));
+    expect(await ask('目前哪项最急'), contains('取眼镜'));
+    final empty = await ask('我的物理待办有哪些？');
+    expect(empty, contains('本轮未选到匹配的待办'));
+    expect(empty, isNot(contains('给家人取包裹')));
+  });
+
+  test('询问先做哪道题只发送关联待办，原题删除后停止续发', () async {
+    final app = await openApp();
+    final id = await app.questions.create(stem: '不应发送的完整题干');
+    await app.tasks.createItem(title: '看看第二部分', questionId: id);
+    await app.tasks.createItem(title: '整理资料袋');
+    onRequest = () async {
+      await app.questions.delete(id);
+      return continueWithTool();
+    };
+    await expectLater(
+      app.services.chat.discussion.reply(text: '我先做哪道题？'),
+      stopped,
+    );
+    final body = sent.single['input'].toString();
+    expect(body, contains('看看第二部分'));
+    expect(body, isNot(contains('整理资料袋')));
+    expect(body, isNot(contains('不应发送的完整题干')));
+  });
+
+  for (final change in ['删除', '完成', '改名', '改期']) {
+    test('已列出的待办$change后，不再重发原安排', () async {
+      final app = await openApp();
+      final id = await app.tasks.createItem(title: '整理实验报告');
+      onRequest = () async {
+        switch (change) {
+          case '删除':
+            await app.tasks.deleteItem(id);
+          case '完成':
+            await app.tasks.setItemStatus(id, PlanItemStatus.done);
+          case '改名':
+            await app.tasks.updateItem(id, title: '交实验报告');
+          case '改期':
+            await app.tasks.updateItem(id, title: '整理实验报告', startAt: now);
+        }
+        return change == '删除'
+            ? http.Response('retry', 503)
+            : continueWithTool();
+      };
+      await expectLater(
+        app.services.chat.discussion.reply(text: '我的待办有哪些？'),
+        stopped,
+      );
+      expect(sent.single['input'].toString(), contains('整理实验报告'));
+    });
+  }
+
+  test('跨过设备本地零点后，不再按今晚的名义续发上一天的安排', () async {
+    now = DateTime(2026, 12, 31, 23, 55);
+    final app = await openApp();
+    await app.tasks.createItem(title: '完成作业', startAt: now);
+    onRequest = () async {
+      now = DateTime(2027, 1, 1, 0, 1);
+      return continueWithTool();
+    };
+    await expectLater(
+      app.services.chat.discussion.reply(text: '今晚有哪些待办？'),
+      stopped,
+    );
+    expect(sent.single['input'].toString(), contains('完成作业'));
+  });
+
+  test('先筛选再取八项，无关事项的变动不打断受限请求', () async {
+    final app = await openApp();
+    final unrelated = await app.tasks.createItem(title: '外出取件');
+    for (var i = 0; i < 9; i++) {
+      await app.tasks.createItem(title: '整理数学错题第$i页', startAt: now);
+    }
+    await app.tasks.createItem(title: '背英语单词');
+    onRequest = () async {
+      if (sent.length > 1) return null;
+      await app.tasks.deleteItem(unrelated);
+      return continueWithTool();
+    };
+    await app.services.chat.discussion.reply(text: '请查看我的英语待办');
+    expect(sent, hasLength(2));
+    for (final request in sent) {
+      expect(request.toString(), contains('背英语单词'));
+      expect(request.toString(), isNot(contains('数学错题')));
+      expect(request.toString(), isNot(contains('外出取件')));
+    }
+  });
+
+  Persona style({
+    String id = 'local-persona',
+    String name = '实验课风格',
+    String text = '请用文字列出所依据的实验条件。',
+    String description = '本地模拟',
+  }) => Persona(
+    id: id,
+    name: name,
+    text: text,
+    description: description,
+    author: '测试',
+  );
+
+  for (final change in ['停用', '改名', '修改正文', '删除']) {
+    test('发出请求后$change当前人格，不向模型继续提交旧内容', () async {
+      final app = await openApp();
+      final personas = app.services.settings.personas;
+      final active = style();
+      await personas.save(active);
+      await personas.setActive(active.id);
+      onRequest = () async {
+        switch (change) {
+          case '停用':
+            await personas.setActive(null);
+          case '改名':
+            await personas.save(style(name: '修改后的名称'));
+          case '修改正文':
+            await personas.save(style(text: '先列已知条件。'));
+          case '删除':
+            await personas.delete(active.id);
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        app.services.chat.discussion.reply(text: '请解释这一步。'),
+        stopped,
+      );
+      expect(sent.single['instructions'], contains(active.name));
+      expect(sent.single['instructions'], contains(active.text));
+    });
+  }
+
+  for (final change in ['改名', '修改截止日期', '删除']) {
+    test('用户$change时不重发已失效的标签和日期', () async {
+      final app = await openApp();
+      final pinned = change == '修改截止日期';
+      final id = await app.tasks.createGoal(
+        title: '期末复习组',
+        pinned: pinned,
+        targetDate: '2027-01-19',
+      );
+      onRequest = () async {
+        switch (change) {
+          case '改名':
+            await app.tasks.updateGoal(id, title: '新的名称');
+          case '修改截止日期':
+            await app.tasks.updateGoal(
+              id,
+              title: '期末复习组',
+              targetDate: '2027-01-21',
+            );
+          case '删除':
+            await app.tasks.deleteGoal(id);
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        app.services.chat.discussion.reply(text: '请解释这一步。'),
+        stopped,
+      );
+      expect(sent.single['instructions'], contains('期末复习组'));
+      expect(
+        sent.single['instructions'],
+        pinned ? contains('2027-01-19') : isNot(contains('2027-01-19')),
+      );
+    });
+  }
+
+  for (final source in ['标签', '材料']) {
+    test('讨论解除与$source的关联后，记录本身仍在也不能重发旧依据', () async {
+      final app = await openApp();
+      final discussion = app.services.chat.discussion;
+      final tag = source == '标签';
+      final goal = await app.tasks.createGoal(title: '期末小组', pinned: true);
+      final file = await app.materials.create(title: '条件概率讲义');
+      await app.materials.addPage(
+        materialId: file,
+        pageNo: 1,
+        content: '第一节原文',
+      );
+      final id = await app.conversations.create(
+        goalId: tag ? goal : null,
+        materialId: tag ? null : file,
+      );
+      onRequest = () async {
+        if (tag) {
+          await discussion.setGoal(id, null);
+        } else {
+          await discussion.setMaterial(id, materialId: null);
+        }
+        return continueWithTool();
+      };
+      await expectLater(
+        discussion.reply(
+          conversationId: id,
+          text: '解释一下',
+          pageNo: tag ? null : 1,
+        ),
+        stopped,
+      );
+      expect(sent.single.toString(), contains(tag ? '本次标签：期末小组' : '第一节原文'));
+      expect(await app.tasks.goalById(goal), isNotNull);
+      expect((await app.materials.byId(file))!.deleted, isFalse);
+    });
+  }
+
+  test('讨论改为关联同一讲义的另一页时，不再续发原页', () async {
+    final app = await openApp();
+    final file = await app.materials.create(title: '两节讲义');
+    for (final page in [1, 2]) {
+      await app.materials.addPage(
+        materialId: file,
+        pageNo: page,
+        content: '原文第 $page 节',
+      );
+    }
+    final id = await app.conversations.create(materialId: file, pageNo: 1);
+    final discussion = app.services.chat.discussion;
+    onRequest = () async {
+      await discussion.setMaterial(id, materialId: file, pageNo: 2);
+      return continueWithTool();
+    };
+    await expectLater(
+      discussion.reply(conversationId: id, text: '说明这里的条件'),
+      stopped,
+    );
+    expect(sent.single.toString(), contains('原文第 1 节'));
+    expect(sent.single.toString(), isNot(contains('原文第 2 节')));
+    expect((await app.conversations.byId(id))!.pageNo, 2);
+  });
+
+  test('题目解除与普通标签的关联，不再沿用原关联', () async {
+    final app = await openApp();
+    final id = await app.questions.create(stem: '三分之一加二分之一', tags: ['通分练习']);
+    onRequest = () async {
+      await app.questions.setTags(id, const []);
+      return continueWithTool();
+    };
+    await expectLater(
+      app.services.chat.learning.help(questionId: id, mode: BuddyMode.explain),
+      stopped,
+    );
+    expect(sent.single['input'].toString(), contains('通分练习'));
+  });
+
+  test('未发出的普通标签日期、人格说明、其他人格和讨论新增普通标签均不干扰续问', () async {
+    final app = await openApp();
+    final id = await app.tasks.createGoal(
+      title: '计算练习',
+      pinned: false,
+      targetDate: '2027-01-16',
+    );
+    final focus = await app.tasks.createGoal(title: '代数自习', pinned: true);
+    final conversationId = await app.conversations.create(goalId: focus);
+    final personas = app.services.settings.personas;
+    final active = style();
+    await personas.save(active);
+    await personas.setActive(active.id);
+    onRequest = () async {
+      if (sent.length > 1) return null;
+      await personas.save(style(description: '未发送的说明'));
+      await personas.save(style(id: 'other-style', text: '未启用的风格'));
+      await app.tasks.updateGoal(id, title: '计算练习', targetDate: '2027-01-17');
+      final added = await app.tasks.createGoal(title: '刚刚新建的标签', pinned: false);
+      await app.services.chat.discussion.addTag(
+        conversationId,
+        (await app.tasks.goalById(added))!,
+      );
+      return continueWithTool();
+    };
+    await app.services.chat.discussion.reply(
+      conversationId: conversationId,
+      text: '请解释这一步。',
+    );
+    expect(sent, hasLength(2));
+    for (final request in sent) {
+      expect(request['instructions'], contains('本次标签：代数自习'));
+      expect(request['instructions'], contains('计算练习'));
+      expect(request['instructions'], contains(active.text));
+      for (final text in [
+        '未启用的风格',
+        '未发送的说明',
+        '2027-01-16',
+        '2027-01-17',
+        '刚刚新建的标签',
+      ]) {
+        expect(request.toString(), isNot(contains(text)));
+      }
+    }
+  });
+
   test('首包发出前删除了已选的记忆，不能再发送旧提示', () async {
     final app = await openApp();
     final id = await app.memories.create(content: '使用简短回答', isPinned: true);
@@ -510,7 +872,7 @@ void main() {
     await expectLater(
       app.services.chat.discussion.reply(
         text: '请读这道题',
-        broughtIdentities: {EvidenceId.question(question).value},
+        selectedSources: {EvidenceId.question(question).value: null},
       ),
       stopped,
     );
@@ -542,13 +904,14 @@ void main() {
     final memory = await app.memories.create(content: '使用简洁说明', isPinned: true);
     final id = await app.questions.create(stem: '比较两个分数');
     final earlier = await app.attempts.ensureOpen(id);
+    await app.attempts.submit(earlier.id, answerText: '旧答案', isCorrect: true);
     await app.attempts.setModelAssessment(
       earlier.id,
       result: AttemptModelResult.partial,
       feedback: '当时给出的建议',
     );
-    await app.attempts.submit(earlier.id, answerText: '旧答案', isCorrect: true);
     final active = await app.attempts.ensureOpen(id);
+    await app.attempts.saveDraft(active.id, draftText: '这一步我先通分');
     onRequest = () async {
       await app.memories.delete(memory);
       return null;
@@ -568,7 +931,7 @@ void main() {
     final after = (await app.attempts.byId(active.id))!;
     expect(after.usedHint, isFalse);
     expect(after.grading, isNull);
-    expect(after.answerText, isEmpty);
+    expect(after.answerText, '这一步我先通分');
   });
 
   test('只在紧邻的文字追问和该追问的重答中沿用题图，新图优先', () async {
@@ -717,6 +1080,280 @@ void main() {
     expectAttachments();
   });
 
+  test('按查找页的摘录发送消息末尾和材料末尾，不把开头的旧结论当成选中内容', () async {
+    final app = await openApp();
+    final id = await app.conversations.create(title: '课堂讨论');
+    const query = '参考范围改变了';
+    await app.conversations.append(
+      id,
+      role: MessageRole.user,
+      content: '旧结论仍待核对。${'推导过程。' * 44}\n\n$query，应重新选取分母。',
+    );
+    final material = await app.materials.create(title: '本周讲义');
+    await app.materials.addPage(
+      materialId: material,
+      pageNo: 1,
+      content: '讲义导言。${'前一章节。' * 42}\n$query，先明确样本空间。',
+    );
+    final found = await app.services.library.search.evidence.userSearchWindow(
+      query,
+      includeIndex: false,
+    );
+    expect(found.hits, hasLength(2));
+    await app.services.chat.discussion.reply(
+      text: '请核对我选的这两句话',
+      selectedSources: {
+        for (final hit in found.hits) hit.identity: SourceExcerpt.capture(hit)!,
+      },
+    );
+    final input = sent.single['input'].toString();
+    expect(
+      input,
+      allOf([
+        contains('应重新选取分母。'),
+        contains('先明确样本空间。'),
+        isNot(contains('旧结论仍待核对。')),
+        isNot(contains('讲义导言。')),
+      ]),
+    );
+  });
+
+  test('无题名的长题只带入参考解法摘录，题干不随标题一起发出', () async {
+    final app = await openApp();
+    const selected = '先检查分母不为零';
+    await app.questions.create(
+      stem: '题干首行的限定。${'过程。' * 80}题干末行的限定。',
+      referenceSolution: selected,
+    );
+    final result = await app.services.library.search.evidence.userSearchWindow(
+      selected,
+      includeIndex: false,
+    );
+    final match = questionMatches(result.hits, selected).single;
+    expect(match.field, QuestionField.referenceSolution);
+    await app.services.chat.discussion.reply(
+      text: '解释我选的这一句',
+      selectedSources: {
+        match.hit.identity: SourceExcerpt.capture(
+          match.hit,
+          field: match.field,
+          excerpt: match.excerpt,
+        )!,
+      },
+    );
+    expect(
+      jsonEncode(sent.single),
+      allOf(
+        contains('【参考解法】$selected'),
+        isNot(contains('题干首行的限定')),
+        isNot(contains('题干末行的限定')),
+      ),
+    );
+  });
+
+  test('无标签讨论只带入一句题干，get_attempts 不能借此取回同题作答和反馈', () async {
+    final app = await openApp();
+    const selected = '比较两个分数的大小';
+    final question = await app.questions.create(title: '分数练习', stem: selected);
+    final attempt = await app.attempts.ensureOpen(question);
+    await app.attempts.submit(attempt.id, answerText: '第一次的原始答案');
+    await app.attempts.setModelAssessment(
+      attempt.id,
+      result: AttemptModelResult.partial,
+      feedback: '上次搭子给出的反馈',
+    );
+    final other = await app.attempts.ensureOpen(question);
+    await app.attempts.submit(other.id, answerText: '第二次的原始答案');
+    final result = await app.services.library.search.evidence.userSearchWindow(
+      selected,
+      includeIndex: false,
+    );
+    final match = questionMatches(result.hits, selected).single;
+    expect(match.field, QuestionField.stem);
+    onRequest = () async => sent.length == 1
+        ? continueWithTool(
+            name: getAttemptsTool,
+            arguments: {'question_id': question},
+          )
+        : null;
+    await app.services.chat.discussion.reply(
+      text: '解释我选的这一句',
+      selectedSources: {
+        match.hit.identity: SourceExcerpt.capture(
+          match.hit,
+          field: match.field,
+          excerpt: match.excerpt,
+        )!,
+      },
+    );
+    expect(sent, hasLength(2));
+    expect(jsonEncode(sent.first), contains('【题干】$selected'));
+    expect(
+      jsonEncode(sent),
+      allOf(
+        isNot(contains('第一次的原始答案')),
+        isNot(contains('第二次的原始答案')),
+        isNot(contains('上次搭子给出的反馈')),
+      ),
+    );
+  });
+
+  const selectedLine = '核对最后一步的成立条件';
+  const pageStarts = ['未选中的前页文字', '未选中的本页开头', '未选中的后页文字'];
+  Future<({String file, String page, SelectedSources sources})> selectedPage(
+    AppComposition app,
+  ) async {
+    final file = await app.materials.create(title: '推导笔记');
+    for (final pageNo in [1, 3]) {
+      await app.materials.addPage(
+        materialId: file,
+        pageNo: pageNo,
+        content: pageStarts[pageNo - 1],
+      );
+    }
+    final page = await app.materials.addPage(
+      materialId: file,
+      pageNo: 2,
+      content: '${pageStarts[1]}。${'计算步骤。' * 40}$selectedLine。',
+    );
+    final result = await app.services.library.search.evidence.userSearchWindow(
+      selectedLine,
+      includeIndex: false,
+    );
+    final hit = result.hits.single;
+    expect(hit.identity, EvidenceId.materialPage(file, 2).value);
+    return (
+      file: file,
+      page: page,
+      sources: {hit.identity: SourceExcerpt.capture(hit)!},
+    );
+  }
+
+  for (final pageNo in [1, 2, 3]) {
+    test('无标签讨论只带入第二页末句，补读第$pageNo页不能取得未选中的文字', () async {
+      final app = await openApp();
+      final picked = await selectedPage(app);
+      onRequest = () async => sent.length == 1
+          ? continueWithTool(
+              name: readMaterialPageTool,
+              arguments: {'material_id': picked.file, 'page_no': pageNo},
+            )
+          : null;
+      await app.services.chat.discussion.reply(
+        text: '帮我核对选中的这句话',
+        selectedSources: picked.sources,
+      );
+      expect(sent, hasLength(2));
+      expect(jsonEncode(sent.first), contains(selectedLine));
+      for (final text in pageStarts) {
+        expect(jsonEncode(sent), isNot(contains(text)));
+      }
+    });
+  }
+
+  for (final edited in [false, true]) {
+    test('只选页末摘录，重答时不自动附上${edited ? "改过的页面" : "原页开头"}', () async {
+      final app = await openApp();
+      final picked = await selectedPage(app);
+      final discussion = app.services.chat.discussion;
+      final first = await discussion.reply(
+        text: '帮我核对选中的这句话',
+        selectedSources: picked.sources,
+      );
+      expect(jsonEncode(sent.single), contains(selectedLine));
+      expect(jsonEncode(sent.single), isNot(contains(pageStarts[1])));
+      const changed = '更正后未选中的新内容';
+      if (edited) {
+        await app.materials.replacePageContent(
+          pageId: picked.page,
+          content: changed,
+        );
+      }
+      await discussion.reply(
+        conversationId: first.userMessage.conversationId,
+        repeatLast: true,
+      );
+      expect(sent, hasLength(2));
+      expect(
+        jsonEncode(sent.last),
+        allOf(
+          isNot(contains(pageStarts[1])),
+          isNot(contains(changed)),
+          isNot(contains(selectedLine)),
+        ),
+      );
+    });
+  }
+
+  test('同一句话同时出现在作答和反馈时，第一次请求只注明选中的那一栏', () async {
+    final app = await openApp();
+    final question = await app.questions.create(stem: '整理推导中的条件');
+    final attempt = await app.attempts.ensureOpen(question);
+    const sentence = '先检查非零条件';
+    await app.attempts.submit(attempt.id, answerText: '$sentence，然后直接约分。');
+    await app.attempts.setModelAssessment(
+      attempt.id,
+      result: AttemptModelResult.partial,
+      feedback: '要补充推导步骤。${'复核。' * 70}$sentence，再确认符号。',
+    );
+    final result = await app.services.library.search.evidence.userSearchWindow(
+      sentence,
+      includeIndex: false,
+    );
+    final matches = questionMatches(result.hits, sentence);
+    expect(matches.map((m) => m.field), [
+      QuestionField.answer,
+      QuestionField.feedback,
+    ]);
+    for (final picked in matches) {
+      final anchor = SourceExcerpt.capture(
+        picked.hit,
+        field: picked.field,
+        excerpt: picked.excerpt,
+      )!;
+      await app.services.chat.discussion.reply(
+        text: '核对选中的原文',
+        selectedSources: {picked.hit.identity: anchor},
+      );
+      final input = sent.last['input'].toString();
+      if (picked.field == QuestionField.answer) {
+        expect(input, contains('【用户作答】$sentence，然后直接约分。'));
+        expect(input, isNot(contains('再确认符号。')));
+      } else {
+        expect(input, contains('【搭子反馈】'));
+        expect(input, contains('$sentence，再确认符号。'));
+        expect(input, isNot(contains('然后直接约分。')));
+      }
+    }
+  });
+
+  test('查找后到第一包之前原文已被改写，停止并提示重新选择', () async {
+    final app = await openApp();
+    final id = await app.materials.create(title: '校对中的讲义');
+    final page = await app.materials.addPage(
+      materialId: id,
+      pageNo: 1,
+      content: '待确认的断言',
+    );
+    final found = await app.services.library.search.evidence.userSearchWindow(
+      '待确认的断言',
+      includeIndex: false,
+    );
+    final hit = found.hits.single;
+    final anchor = SourceExcerpt.capture(hit)!;
+    await app.materials.replacePageContent(pageId: page, content: '另一份尚未选中的原稿');
+    await expectLater(
+      app.services.chat.discussion.reply(
+        text: '这段话是否准确',
+        selectedSources: {hit.identity: anchor},
+      ),
+      throwsA(
+        isA<UserFailure>().having((e) => e.message, '说明', contains('重新选择')),
+      ),
+    );
+    expect(sent, isEmpty);
+  });
+
   test('普通讨论只发送选中记录的摘要，区分用户作答、思路、搭子反馈和题目原文', () async {
     final app = await openApp();
     final question = await app.questions.create(
@@ -725,22 +1362,25 @@ void main() {
       referenceSolution: '分母不为零',
     );
     final attempt = await app.attempts.ensureOpen(question);
-    await app.attempts.setModelAssessment(
-      attempt.id,
-      result: AttemptModelResult.partial,
-      feedback: '要说明非零条件。${'补充' * 100}摘要外的反馈',
-    );
     await app.attempts.submit(
       attempt.id,
       answerText: '我先约掉公因式。',
       approach: '再检查符号。',
+    );
+    await app.attempts.setModelAssessment(
+      attempt.id,
+      result: AttemptModelResult.partial,
+      feedback: '要说明非零条件。${'补充' * 100}摘要外的反馈',
     );
     final other = await app.attempts.ensureOpen(question);
     await app.attempts.submit(other.id, answerText: '另一次未选的作答');
     final source = EvidenceId.attempt(attempt.id).value;
     await app.services.chat.discussion.reply(
       text: '我当时怎么写的？',
-      broughtIdentities: {source, EvidenceId.question(question).value},
+      selectedSources: {
+        source: null,
+        EvidenceId.question(question).value: null,
+      },
     );
     final input = sent.single['input'].toString();
     expect(
@@ -866,7 +1506,7 @@ void main() {
         conversationId: id,
         text: '这一步呢？',
         questionId: origin == 'question' ? question : null,
-        broughtIdentities: {if (origin == 'record') 'question/$question'},
+        selectedSources: {if (origin == 'record') 'question/$question': null},
         attachedMaterialIds: {if (origin == 'document') material},
       );
       expectAttachments();
@@ -919,16 +1559,36 @@ void main() {
 
   test('中途切换求助方式时，题目页只提供当轮模式所需的工具', () async {
     for (final mode in [BuddyMode.hint, BuddyMode.explain, BuddyMode.grade]) {
-      await playback('已收到本轮请求。').ask(
+      final grading = mode == BuddyMode.grade;
+      final service = playback(
+        grading ? '计算无误。' : '已收到本轮请求。',
+        calls: [
+          if (grading)
+            {
+              'type': 'function_call',
+              'call_id': 'grade',
+              'name': gradeAttemptTool,
+              'arguments': jsonEncode({
+                'model_result': 'correct',
+                'model_basis': '计算无误',
+              }),
+            },
+        ],
+      );
+      final result = await service.ask(
         context: BuddyContext(
           now: now,
           mode: mode,
           question: Question(id: 'q', imageHashes: [picture.id]),
-          attempt: const Attempt(id: 'a', questionId: 'q'),
+          attempt: const Attempt(id: 'a', questionId: 'q', answerText: '1'),
         ),
         history: const [],
         text: modePrompt(mode),
         images: [picture],
+      );
+      expect(
+        result.gradeResult?.modelResult,
+        grading ? AttemptModelResult.correct : null,
       );
       final body = sent.last;
       expect(body['instructions'], isNot(contains('普通求解直接给出答案')));

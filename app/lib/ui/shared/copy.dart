@@ -29,7 +29,10 @@ const recordsTabMaterials = '材料';
 const recordsTabDiscussions = '讨论';
 
 /// 用户在选取或确认保存文件前就能看到原件的去向。
-const materialFileSyncNotice = '原件随材料保存在本机，同步账号数据时一并上传。';
+const materialFileSyncNotice = '原件保存在本机，同步账号数据时一并上传，云端备份也包含原件。';
+
+/// 本机解析和账号同步是两次不同的操作。只有导入文件才会保留原件。
+const materialFileImportNotice = '文件在本机解析，不消耗积分。$materialFileSyncNotice';
 
 /// 实体与筛选口径的界面叫法：底层表名不动，只在字符串层统一。
 ///

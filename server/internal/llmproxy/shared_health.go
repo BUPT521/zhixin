@@ -8,6 +8,8 @@ import (
 
 // HealthRecord 只包含路由健康信息，不含请求、凭据或会话标识。
 type HealthRecord struct {
+	Capacity                   string
+	RecoveredAt                time.Time
 	Failures                   int
 	CoolingUntil, ProbeUntil   time.Time
 	Generation                 int64
@@ -15,7 +17,7 @@ type HealthRecord struct {
 	LastErrorAt, LastSuccessAt time.Time
 }
 
-// HealthStore 的更新回调在同一事务内持有两个范围的行锁，返回后一起提交。
+// HealthStore 的更新回调在同一事务内持有相关范围的行锁，返回后一起提交。
 type HealthStore interface {
 	ReadHealth(context.Context, []string) (map[string]HealthRecord, error)
 	UpdateHealth(context.Context, []string, func(time.Time, map[string]HealthRecord)) error
@@ -41,6 +43,7 @@ func scopeKeys(keys []healthKey) []string {
 
 func (v HealthRecord) state() healthState {
 	return healthState{
+		capacity: v.Capacity, recoveredAt: v.RecoveredAt,
 		failures:      v.Failures,
 		coolingUntil:  v.CoolingUntil,
 		probeUntil:    v.ProbeUntil,
@@ -53,6 +56,7 @@ func (v HealthRecord) state() healthState {
 
 func (s healthState) record() HealthRecord {
 	return HealthRecord{
+		Capacity: s.capacity, RecoveredAt: s.recoveredAt,
 		Failures:      s.failures,
 		CoolingUntil:  s.coolingUntil,
 		ProbeUntil:    s.probeUntil,
@@ -63,22 +67,24 @@ func (s healthState) record() HealthRecord {
 	}
 }
 
+// 首次读写可能需要新建数据库连接。读失败时不能凭空构造健康快照，
+// 否则没有共享状态的新实例会在冷却或试探期间放行第二次请求。
+func (h *healthBook) storageTimeout(keys []healthKey) time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, key := range keys {
+		if _, known := h.m[key]; !known {
+			return time.Second
+		}
+	}
+	return healthStoreTimeout
+}
+
 func (h *healthBook) refresh(keys []healthKey) []healthState {
 	if h.shared == nil || len(keys) == 0 {
 		return nil
 	}
-	// 首次读取可能需要新建数据库连接，此时本机还没有可供降级的快照。
-	// 仅首次为建连留出额外时间，已有状态的读写仍使用短时限。
-	limit := healthStoreTimeout
-	h.mu.Lock()
-	for _, key := range keys {
-		if _, known := h.m[key]; !known {
-			limit = time.Second
-			h.m[key] = healthState{}
-		}
-	}
-	h.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	ctx, cancel := context.WithTimeout(context.Background(), h.storageTimeout(keys))
 	defer cancel()
 	ids := scopeKeys(keys)
 	rows, err := h.shared.ReadHealth(ctx, ids)
@@ -98,7 +104,7 @@ func (h *healthBook) refresh(keys []healthKey) []healthState {
 // 事务使用独立副本，复用本地状态机。只有提交成功才更新降级用的快照，
 // 等待连接与行锁时不占用本地互斥锁。
 func (h *healthBook) update(keys []healthKey, apply func(*healthBook)) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), healthStoreTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), h.storageTimeout(keys))
 	defer cancel()
 	ids := scopeKeys(keys)
 	var snapshot *healthBook
@@ -131,21 +137,23 @@ func (h *healthBook) acquire(m *liveModel, rt liveRoute, targeted bool) (routeLe
 	if h.shared == nil {
 		return h.acquireLocal(m, rt, targeted)
 	}
-	keys := []healthKey{{provider: rt.Provider.ID}, routeHealthKey(m, rt)}
+	keys := healthKeys(m, rt)
 	if states := h.refresh(keys); states != nil {
 		// 健康路由只读。进入试探前必须在行锁下重新判断来源与路由。
-		source, route := states[0], states[1]
-		if source.coolingUntil.IsZero() && route.coolingUntil.IsZero() {
-			return routeLease{
-				source: healthLease{key: keys[0], generation: source.generation},
-				route:  healthLease{key: keys[1], generation: route.generation},
-				shared: true,
-			}, true
-		}
-		// 已明确有试探在途时不再排队申请行锁。
 		now := h.now()
-		if source.phase(now) == healthProbing || route.phase(now) == healthProbing {
-			return routeLease{}, false
+		healthy := true
+		for _, s := range states {
+			if s.phase(now) == healthProbing {
+				return routeLease{}, false
+			}
+			healthy = healthy && s.coolingUntil.IsZero()
+		}
+		if healthy {
+			l := routeLease{source: healthLease{key: keys[0], generation: states[0].generation}, route: healthLease{key: keys[1], generation: states[1].generation}, shared: true}
+			for i, key := range keys[2:] {
+				l.groups = append(l.groups, healthLease{key: key, generation: states[i+2].generation})
+			}
+			return l, true
 		}
 		var lease routeLease
 		var ok bool
@@ -153,15 +161,23 @@ func (h *healthBook) acquire(m *liveModel, rt liveRoute, targeted bool) (routeLe
 			lease.shared = true
 			return lease, ok
 		}
-		// 申请超时可能发生在其他实例提交之后，也可能是本次提交未收到确认。
-		// 降级前重新读取，避免用排队前的快照放行第二次试探。
+		// 已知共享范围处于冷却时，只有持有行锁的事务可以放行恢复试探。
+		// 如果锁等待超时，不能再退回本地争抢同一个试探名额。
 		h.refresh(keys)
+		return routeLease{}, false
 	}
 	return h.acquireLocal(m, rt, targeted)
 }
 
 func (h *healthBook) complete(lease routeLease, success bool, outcome healthOutcome) {
-	if lease.shared && h.update([]healthKey{lease.source.key, lease.route.key}, func(tx *healthBook) {
+	if !success && !outcome.sourceReached && outcome.scope == noHealthFailure && outcome.sharedFailure == "" && !lease.probing() {
+		return
+	}
+	keys := []healthKey{lease.source.key, lease.route.key}
+	for _, g := range lease.groups {
+		keys = append(keys, g.key)
+	}
+	if lease.shared && h.update(keys, func(tx *healthBook) {
 		tx.completeLocal(lease, success, outcome)
 	}) {
 		return

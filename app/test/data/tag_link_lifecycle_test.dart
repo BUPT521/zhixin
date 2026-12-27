@@ -186,6 +186,8 @@ void main() {
     await questions.updateContent(questionId, stem: '再改一次');
     updated = (await questions.byId(questionId))!;
     expect(updated.stem, '再改一次');
+    expect(updated.materialId, materialId);
+    expect(updated.pageNo, 2);
     expect(updated.tagNames, ['积分'], reason: '不传标签时保留原有标签');
     expect(
       updated.originLink?.conversationId,

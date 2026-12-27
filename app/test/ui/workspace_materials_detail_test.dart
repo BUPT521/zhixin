@@ -191,7 +191,9 @@ void main() {
 
     await tester.tap(find.text('精细解析这一页'));
     await pumpUntil(tester, find.text('开始精细解析'));
-    expect(find.textContaining('将上传原 PDF'), findsOneWidget);
+    expect(find.textContaining('没有原件时会上传整份 PDF'), findsOneWidget);
+    expect(find.textContaining('复用已有结果不扣积分'), findsOneWidget);
+    expect(find.textContaining('替换本页正文，可在“更正记录”中撤销'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await finishTransition(tester);
     expect(find.byType(forui.FDialog), findsNothing);

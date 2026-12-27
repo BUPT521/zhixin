@@ -4,6 +4,11 @@ import '../domain/models/evidence.dart';
 /// 保留原文，并给出从零开始的码位偏移。两者都只截取 [excerpt] 内的文字。
 String evidenceExcerpt(EvidenceHit hit, String excerpt, {int? runeOffset}) {
   if (hit.questionFields.isEmpty || excerpt.isEmpty) return excerpt;
+  if (runeOffset == null &&
+      hit.snippetField != null &&
+      excerpt == hit.snippet) {
+    return '【${_speakerLabel(hit.snippetField!)}】$excerpt';
+  }
   final unknown = '【归属未核实】$excerpt';
   String normalize(String value) =>
       runeOffset == null ? value.replaceAll(RegExp(r'\s+'), ' ').trim() : value;
@@ -55,12 +60,7 @@ String evidenceExcerpt(EvidenceHit hit, String excerpt, {int? runeOffset}) {
       (cursor - start).clamp(0, body.length),
     );
     if (piece.trim().isEmpty) continue;
-    final label = switch (field) {
-      QuestionField.answer => '用户作答',
-      QuestionField.approach => '用户思路',
-      _ => field.label,
-    };
-    parts.add('【$label】$piece');
+    parts.add('【${_speakerLabel(field)}】$piece');
   }
   return parts.isEmpty ? unknown : '$prefix${parts.join('\n')}$suffix';
 }
@@ -88,3 +88,9 @@ int _snippetStart(EvidenceHit hit, String source, String body) {
   final next = source.indexOf(body, start + 1);
   return next >= 0 && next <= anchor ? -1 : start;
 }
+
+String _speakerLabel(QuestionField field) => switch (field) {
+  QuestionField.answer => '用户作答',
+  QuestionField.approach => '用户思路',
+  _ => field.label,
+};

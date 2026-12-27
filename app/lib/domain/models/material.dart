@@ -51,6 +51,10 @@ String materialPosition(int? from, {int? to}) {
   return '第 $position 页';
 }
 
+/// 核对回答引文时，忽略排版空白，保留原文的文字、数字和标点。
+String normalizeCitationText(String text) =>
+    text.replaceAll(RegExp(r'\s+'), '').trim();
+
 /// 一份按页或按节组织的学习材料（01 `material`）。
 class Material {
   const Material({

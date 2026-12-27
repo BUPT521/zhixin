@@ -2,9 +2,11 @@ import '../domain/models/buddy_protocol.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/evidence_id.dart';
 import '../domain/models/question.dart';
+import '../domain/models/time_values.dart' show ClockTime;
 import '../domain/rules/content_identity.dart';
 import '../domain/rules/text.dart';
 import '../domain/rules/time_format.dart';
+import '../domain/rules/time_policy.dart' show naturalDay;
 import 'buddy_capabilities.dart';
 import 'evidence_excerpt.dart';
 import 'material_page_tool.dart';
@@ -19,6 +21,7 @@ BuddyPrompt buildBuddyPrompt(
   final text = PromptText.instance;
   final capabilities = BuddyCapabilities.of(context.mode);
   final discussion = context.mode == BuddyMode.chat;
+  final planRequested = capabilities.planContext && context.openItems != null;
   final currentGoal = context.goal;
   final goals = uniqueById(
     context.goals,
@@ -68,7 +71,7 @@ BuddyPrompt buildBuddyPrompt(
     if (persona != null) ...[
       '',
       text.format('system.persona_header', {'name': persona.name}),
-      truncateCodePoints(persona.text, personaTextLimit),
+      persona.promptText,
     ],
     '',
     text.format('system.goal', {
@@ -126,7 +129,11 @@ BuddyPrompt buildBuddyPrompt(
   final splitAt = lines.length;
   lines
     ..add('')
-    ..add(text.format('system.time', {'time': formatDateTime(context.now)}));
+    ..add(
+      planRequested
+          ? text.format('system.plan_time', {'time': _localMinute(context.now)})
+          : text.format('system.time', {'time': formatDateTime(context.now)}),
+    );
   if (capabilities.proposeQuestion) {
     final images = context.visibleTurnImages(attachedImageHashes);
     if (images.isNotEmpty) {
@@ -282,8 +289,16 @@ BuddyPrompt buildBuddyPrompt(
   );
 
   // 没读待办的轮次（`openItems` 为 null）不写这一段，避免把“没读”说成“没有”。
-  if (capabilities.planContext && context.openItems != null) {
+  if (planRequested) {
     lines.add(text['system.plan_items']);
+    if (context.planWindow case final range?) {
+      lines.add(
+        text.format('system.plan_window', {
+          'from': _localMinute(range.start),
+          'until': _localMinute(range.endExclusive),
+        }),
+      );
+    }
     final openItems = context.openItems!;
     if (openItems.isEmpty) {
       lines.add(text['system.plan_none']);
@@ -291,14 +306,12 @@ BuddyPrompt buildBuddyPrompt(
       for (final item in uniqueById(openItems, (item) => item.id)) {
         lines.add(
           text.format('system.plan_line', {
-            'id': item.id,
             'title': item.title,
             'due': item.startAt == null
                 ? ''
                 : text.format('system.plan_start', {
-                    'date': formatDateTime(item.startAt!),
+                    'date': _planStart(item.startAt!),
                   }),
-            'note': '',
           }),
         );
       }
@@ -370,6 +383,15 @@ BuddyPrompt buildBuddyPrompt(
 
 String buildBuddySystemPrompt(BuddyContext context) =>
     buildBuddyPrompt(context).text;
+
+/// 仅选日期的待办以本地零点读回，不能凭空指定开始时刻或换算成另一日。
+String _planStart(DateTime at) =>
+    !at.isUtc && at == naturalDay(at) ? formatDate(at) : _localMinute(at);
+
+String _localMinute(DateTime at) {
+  final local = at.toLocal();
+  return '${formatDate(local)} ${ClockTime(local.hour, local.minute).format()}';
+}
 
 /// 只描述本次作答在应用内收到的帮助，缺少记录时无法判断是否独立完成。
 String _helpCondition(AttemptWithQuestion entry) {

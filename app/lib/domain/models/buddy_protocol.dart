@@ -1,4 +1,5 @@
 import '../rules/content_identity.dart' as identity;
+import '../rules/text.dart' show personaTextLimit, truncateCodePoints;
 import 'chat_message.dart';
 import 'conversation.dart';
 import 'evidence.dart';
@@ -48,6 +49,8 @@ class BuddyPersona {
 
   final String name;
   final String text;
+
+  String get promptText => truncateCodePoints(text, personaTextLimit);
 }
 
 /// 本轮实际选入历史、提示与工具结果的内容。重发原请求时仍须核对这些来源。
@@ -73,7 +76,8 @@ class BuddyContext {
     this.goal,
     this.goals = const [],
     this.availableTags = const [],
-    this.openItems = const [],
+    this.openItems,
+    this.planWindow,
     this.recentAttempts = const [],
     this.memories = const [],
     this.question,
@@ -106,6 +110,7 @@ class BuddyContext {
   /// 未完成的待办；为 null 表示这一轮没有读取，与“读取后没有待办”的
   /// 空列表区分开，提示词不会在没读的时候写成“没有”。
   final List<PlanItem>? openItems;
+  final ({DateTime start, DateTime endExclusive})? planWindow;
   final List<AttemptWithQuestion> recentAttempts;
   final List<Memory> memories;
 

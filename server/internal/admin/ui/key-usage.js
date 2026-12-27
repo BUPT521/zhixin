@@ -1,5 +1,6 @@
-import { $, api, el, svgEl, number, percent, moment, formatCostYuan, copyChip, openTab, setBanner, clearBanner, syncSearchField } from './shared.js';
+import { $, api, el, svgEl, number, percent, moment, copyChip, openTab, setBanner, clearBanner, syncSearchField } from './shared.js';
 
+const asPoints = units => String(units / report.micro_yuan_per_point);
 let request;
 let userID = '';
 let selectedDay = '';
@@ -96,7 +97,7 @@ function keySparkline(key, dates, peak) {
       class: cost ? 'chart-bar-chat' : 'chart-grid-line',
     });
     const title = svgEl('title');
-    title.textContent = `${day}：${number.format(cost)} 微元（${formatCostYuan(cost)}）`;
+    title.textContent = `${day}：${asPoints(cost)} 分`;
     rect.append(title);
     svg.append(rect);
   });
@@ -139,19 +140,18 @@ function keyUsageRow(key, usage, dates, peak, perPoint) {
       ),
     ),
     el('td', { class: 'numeric' },
-      number.format(usage.chat.cost_micro_yuan),
-      el('div', { class: 'sub' }, formatCostYuan(usage.chat.cost_micro_yuan) + (cacheText ? ` · ${cacheText}` : '')),
+      asPoints(usage.chat.cost_micro_yuan),
+      el('div', { class: 'sub' }, cacheText),
     ),
     el('td', { class: 'numeric' }, points),
     el('td', { class: 'numeric' },
-      number.format(usage.embedding.cost_micro_yuan),
-      el('div', { class: 'sub' }, formatCostYuan(usage.embedding.cost_micro_yuan)),
+      asPoints(usage.embedding.cost_micro_yuan),
     ),
     el('td', { class: 'numeric' }, number.format(attempts)),
     el('td', { class: 'numeric' },
       failures > 0 ? el('span', { class: 'badge bad' }, number.format(failures)) : '0',
     ),
-    el('td', { class: 'numeric' }, number.format(reserved)),
+    el('td', { class: 'numeric' }, asPoints(reserved)),
     el('td', { class: 'numeric' }, keySparkline(key, dates, peak)),
     el('td', { class: 'nowrap' }, key.last_used_at ? moment(key.last_used_at) : '—'),
     el('td', {}, statusBadge),
@@ -214,12 +214,11 @@ function renderKeyUsage() {
     body.append(el('tr', {}, el('td', { class: 'empty', colspan: 11 }, '所选范围内没有调用记录。')));
   }
 
-  $('#key-usage-chat').textContent = number.format(chat);
-  $('#key-usage-embedding').textContent = number.format(embedding);
+  $('#key-usage-chat').textContent = asPoints(chat);
+  $('#key-usage-embedding').textContent = asPoints(embedding);
   $('#key-usage-attempts').textContent = number.format(attempts);
-  $('#key-usage-ratio').textContent = `${formatCostYuan(chat)} · ` +
-    (perPoint > 0 ? `每积分 ${number.format(perPoint)} 微元` : '未配置积分比例');
-  $('#key-usage-reserved').textContent = `${formatCostYuan(embedding)} · 共 ${number.format(reserved)} 微元在途`;
+  $('#key-usage-ratio').textContent = '含免费与购买用量';
+  $('#key-usage-reserved').textContent = `共 ${asPoints(reserved)} 分在途`;
   $('#key-usage-failures').textContent = `${number.format(failures)} 次未成功`;
 }
 

@@ -13,6 +13,7 @@ import '../data/cloud/server_client.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/model_api_key.dart';
 import '../domain/models/quota_purchase.dart';
+import '../domain/models/model_usage.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'embedding_client.dart';
 
@@ -820,6 +821,21 @@ class AccountService {
       return null;
     }
   }
+
+  Future<ModelUsage> modelUsage() =>
+      _callForCurrentIdentity((client, token) => client.modelUsage(token));
+
+  Future<TaskReceipt?> taskReceipt(String taskId) async {
+    final usage = await _callForCurrentIdentity(
+      (client, token) => client.modelUsage(token, taskId: taskId),
+    );
+    return usage.tasks.where((t) => t.id == taskId).firstOrNull;
+  }
+
+  Future<SpendingPolicy> saveSpendingPolicy(SpendingPolicy policy) =>
+      _callForCurrentIdentity(
+        (client, token) => client.saveSpendingPolicy(token, policy),
+      );
 
   Future<ServerQuota> quota() =>
       call<ServerQuota>((client, token) => client.quota(token));

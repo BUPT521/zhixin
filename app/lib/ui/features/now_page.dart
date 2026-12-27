@@ -27,6 +27,7 @@ import 'navigation.dart';
 import 'now_greeting.dart';
 import 'now_widgets.dart';
 import 'plan_actions.dart';
+import 'selected_sources.dart';
 
 /// 对话首屏保留随时可用的输入条，空库时提供三种起步动作。
 /// 个人待办和复习建议共用 [mergeTodoRows] 的关联规则，分组展示。
@@ -701,6 +702,7 @@ class _NowPageState extends State<NowPage>
     required bool bounded,
     required int maxLines,
   }) {
+    final sources = AppScope.of(context).broughtSources;
     return _KeyboardRidingComposer(
       activeTab: widget.activeTab,
       tabIndex: widget.tabIndex,
@@ -710,7 +712,7 @@ class _NowPageState extends State<NowPage>
           ? Padding(
               padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
               child: Text(
-                '未登录 · 登录后发送',
+                '未登录 · 提问仅保存到本机',
                 key: const ValueKey('now-signed-out-note'),
                 textAlign: TextAlign.center,
                 style: theme.text.bodySmall.copyWith(
@@ -719,16 +721,31 @@ class _NowPageState extends State<NowPage>
               ),
             )
           : null,
-      child: NowComposerBar(
-        maxLines: maxLines,
-        controller: _input,
-        focusNode: _inputFocus,
-        busy: _opening,
-        onSend: _sendFromComposer,
-        onAdd: _pickForDiscussion,
-        onCamera: _openCamera,
-        selected: _pending,
-        onClearSelections: _clearSelections,
+      child: ListenableBuilder(
+        listenable: sources,
+        builder: (context, _) => NowComposerBar(
+          maxLines: maxLines,
+          controller: _input,
+          focusNode: _inputFocus,
+          busy: _opening,
+          onSend: _sendFromComposer,
+          onAdd: _pickForDiscussion,
+          onCamera: _openCamera,
+          selected: _pending,
+          onClearSelections: _clearSelections,
+          sourceReview: sources.isEmpty
+              ? null
+              : SelectedSourcesLabel(
+                  _pending == null
+                      ? '下次回答 · ${sources.length} 条来源'
+                      : '${sources.length} 条来源',
+                  key: const ValueKey('now-review-sources'),
+                  onReview: _opening
+                      ? null
+                      : () => reviewSelectedSources(context),
+                  compact: true,
+                ),
+        ),
       ),
     );
   }

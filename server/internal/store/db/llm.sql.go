@@ -47,7 +47,7 @@ func (q *Queries) DeleteLLMProvider(ctx context.Context, id string) (int64, erro
 }
 
 const deleteLLMRoutesForModel = `-- name: DeleteLLMRoutesForModel :exec
-DELETE FROM llm_route WHERE model = $1
+DELETE FROM llm_route_group WHERE model = $1
 `
 
 func (q *Queries) DeleteLLMRoutesForModel(ctx context.Context, model string) error {
@@ -56,7 +56,7 @@ func (q *Queries) DeleteLLMRoutesForModel(ctx context.Context, model string) err
 }
 
 const getLLMProvider = `-- name: GetLLMProvider :one
-SELECT id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at
+SELECT id, name, base_url, protocol, api_key_sealed, key_hint, limit_group, max_concurrent, rpm, tpm, enabled, note, updated_at
 FROM llm_provider
 WHERE id = $1
 `
@@ -71,6 +71,10 @@ func (q *Queries) GetLLMProvider(ctx context.Context, id string) (LlmProvider, e
 		&i.Protocol,
 		&i.ApiKeySealed,
 		&i.KeyHint,
+		&i.LimitGroup,
+		&i.MaxConcurrent,
+		&i.Rpm,
+		&i.Tpm,
 		&i.Enabled,
 		&i.Note,
 		&i.UpdatedAt,
@@ -79,28 +83,30 @@ func (q *Queries) GetLLMProvider(ctx context.Context, id string) (LlmProvider, e
 }
 
 const insertLLMRoute = `-- name: InsertLLMRoute :exec
-INSERT INTO llm_route (model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, cached_input_price, input_price, output_price, position)
+INSERT INTO llm_route (model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, limit_group, max_concurrent, rpm, tpm, context_window, position)
 VALUES (
   $1, $2, $3, $4,
   $5, $6, $7, $8,
-  $9, $10, $11, $12, $13
+  $9, $10, $11, $12, $13, $14, $15
 )
 `
 
 type InsertLLMRouteParams struct {
-	Model            string
-	ProviderID       string
-	UpstreamModel    string
-	Priority         int32
-	Weight           int32
-	MaxBatch         int32
-	Enabled          bool
-	SupportsTools    bool
-	SupportsImages   bool
-	CachedInputPrice pgtype.Int8
-	InputPrice       pgtype.Int8
-	OutputPrice      pgtype.Int8
-	Position         int32
+	Model          string
+	ProviderID     string
+	UpstreamModel  string
+	Priority       int32
+	Weight         int32
+	MaxBatch       int32
+	Enabled        bool
+	SupportsTools  bool
+	SupportsImages bool
+	LimitGroup     string
+	MaxConcurrent  int32
+	Rpm            int32
+	Tpm            int64
+	ContextWindow  int32
+	Position       int32
 }
 
 func (q *Queries) InsertLLMRoute(ctx context.Context, arg InsertLLMRouteParams) error {
@@ -114,16 +120,42 @@ func (q *Queries) InsertLLMRoute(ctx context.Context, arg InsertLLMRouteParams) 
 		arg.Enabled,
 		arg.SupportsTools,
 		arg.SupportsImages,
-		arg.CachedInputPrice,
-		arg.InputPrice,
-		arg.OutputPrice,
+		arg.LimitGroup,
+		arg.MaxConcurrent,
+		arg.Rpm,
+		arg.Tpm,
+		arg.ContextWindow,
 		arg.Position,
 	)
 	return err
 }
 
+const insertLLMRouteGroup = `-- name: InsertLLMRouteGroup :exec
+INSERT INTO llm_route_group (model, priority, cached_input_price, input_price, output_price)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertLLMRouteGroupParams struct {
+	Model            string
+	Priority         int32
+	CachedInputPrice pgtype.Int8
+	InputPrice       pgtype.Int8
+	OutputPrice      pgtype.Int8
+}
+
+func (q *Queries) InsertLLMRouteGroup(ctx context.Context, arg InsertLLMRouteGroupParams) error {
+	_, err := q.db.Exec(ctx, insertLLMRouteGroup,
+		arg.Model,
+		arg.Priority,
+		arg.CachedInputPrice,
+		arg.InputPrice,
+		arg.OutputPrice,
+	)
+	return err
+}
+
 const listLLMModels = `-- name: ListLLMModels :many
-SELECT name, kind, enabled, dimensions, note, updated_at
+SELECT name, model_version, kind, enabled, dimensions, note, updated_at
 FROM llm_model
 ORDER BY name
 `
@@ -139,6 +171,7 @@ func (q *Queries) ListLLMModels(ctx context.Context) ([]LlmModel, error) {
 		var i LlmModel
 		if err := rows.Scan(
 			&i.Name,
+			&i.ModelVersion,
 			&i.Kind,
 			&i.Enabled,
 			&i.Dimensions,
@@ -157,7 +190,7 @@ func (q *Queries) ListLLMModels(ctx context.Context) ([]LlmModel, error) {
 
 const listLLMProviders = `-- name: ListLLMProviders :many
 
-SELECT id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at
+SELECT id, name, base_url, protocol, api_key_sealed, key_hint, limit_group, max_concurrent, rpm, tpm, enabled, note, updated_at
 FROM llm_provider
 ORDER BY id
 `
@@ -183,6 +216,10 @@ func (q *Queries) ListLLMProviders(ctx context.Context) ([]LlmProvider, error) {
 			&i.Protocol,
 			&i.ApiKeySealed,
 			&i.KeyHint,
+			&i.LimitGroup,
+			&i.MaxConcurrent,
+			&i.Rpm,
+			&i.Tpm,
 			&i.Enabled,
 			&i.Note,
 			&i.UpdatedAt,
@@ -198,9 +235,9 @@ func (q *Queries) ListLLMProviders(ctx context.Context) ([]LlmProvider, error) {
 }
 
 const listLLMRoutes = `-- name: ListLLMRoutes :many
-SELECT model, provider_id, upstream_model, priority, weight, max_batch, enabled, supports_tools, supports_images, cached_input_price, input_price, output_price
-FROM llm_route
-ORDER BY model, position
+SELECT r.model, r.provider_id, r.upstream_model, r.priority, r.weight, r.max_batch, r.enabled, r.supports_tools, r.supports_images, r.limit_group, r.max_concurrent, r.rpm, r.tpm, r.context_window, r.position, g.cached_input_price, g.input_price, g.output_price
+FROM llm_route r JOIN llm_route_group g USING (model, priority)
+ORDER BY r.model, r.position
 `
 
 type ListLLMRoutesRow struct {
@@ -213,6 +250,12 @@ type ListLLMRoutesRow struct {
 	Enabled          bool
 	SupportsTools    bool
 	SupportsImages   bool
+	LimitGroup       string
+	MaxConcurrent    int32
+	Rpm              int32
+	Tpm              int64
+	ContextWindow    int32
+	Position         int32
 	CachedInputPrice pgtype.Int8
 	InputPrice       pgtype.Int8
 	OutputPrice      pgtype.Int8
@@ -237,6 +280,12 @@ func (q *Queries) ListLLMRoutes(ctx context.Context) ([]ListLLMRoutesRow, error)
 			&i.Enabled,
 			&i.SupportsTools,
 			&i.SupportsImages,
+			&i.LimitGroup,
+			&i.MaxConcurrent,
+			&i.Rpm,
+			&i.Tpm,
+			&i.ContextWindow,
+			&i.Position,
 			&i.CachedInputPrice,
 			&i.InputPrice,
 			&i.OutputPrice,
@@ -274,12 +323,13 @@ func (q *Queries) ReencryptProviderKey(ctx context.Context, arg ReencryptProvide
 }
 
 const upsertLLMModel = `-- name: UpsertLLMModel :exec
-INSERT INTO llm_model (name, kind, enabled, dimensions, note, updated_at)
+INSERT INTO llm_model (name, model_version, kind, enabled, dimensions, note, updated_at)
 VALUES (
-  $1, $2, $3, $4,
-  $5, $6
+  $1, $2, $3, $4, $5,
+  $6, $7
 )
 ON CONFLICT (name) DO UPDATE SET
+  model_version = EXCLUDED.model_version,
   kind = EXCLUDED.kind,
   enabled = EXCLUDED.enabled,
   dimensions = EXCLUDED.dimensions,
@@ -288,17 +338,19 @@ ON CONFLICT (name) DO UPDATE SET
 `
 
 type UpsertLLMModelParams struct {
-	Name       string
-	Kind       string
-	Enabled    bool
-	Dimensions pgtype.Int4
-	Note       string
-	UpdatedAt  pgtype.Timestamptz
+	Name         string
+	ModelVersion string
+	Kind         string
+	Enabled      bool
+	Dimensions   pgtype.Int4
+	Note         string
+	UpdatedAt    pgtype.Timestamptz
 }
 
 func (q *Queries) UpsertLLMModel(ctx context.Context, arg UpsertLLMModelParams) error {
 	_, err := q.db.Exec(ctx, upsertLLMModel,
 		arg.Name,
+		arg.ModelVersion,
 		arg.Kind,
 		arg.Enabled,
 		arg.Dimensions,
@@ -309,10 +361,11 @@ func (q *Queries) UpsertLLMModel(ctx context.Context, arg UpsertLLMModelParams) 
 }
 
 const upsertLLMProvider = `-- name: UpsertLLMProvider :exec
-INSERT INTO llm_provider (id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at)
+INSERT INTO llm_provider (id, name, base_url, protocol, api_key_sealed, key_hint, enabled, note, updated_at, limit_group, max_concurrent, rpm, tpm)
 VALUES (
   $1, $2, $3, $4, $5,
-  $6, $7, $8, $9
+  $6, $7, $8, $9,
+  $10, $11, $12, $13
 )
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
@@ -320,21 +373,29 @@ ON CONFLICT (id) DO UPDATE SET
   protocol = EXCLUDED.protocol,
   api_key_sealed = EXCLUDED.api_key_sealed,
   key_hint = EXCLUDED.key_hint,
+  limit_group = EXCLUDED.limit_group,
+  max_concurrent = EXCLUDED.max_concurrent,
+  rpm = EXCLUDED.rpm,
+  tpm = EXCLUDED.tpm,
   enabled = EXCLUDED.enabled,
   note = EXCLUDED.note,
   updated_at = EXCLUDED.updated_at
 `
 
 type UpsertLLMProviderParams struct {
-	ID           string
-	Name         string
-	BaseUrl      string
-	Protocol     string
-	ApiKeySealed string
-	KeyHint      string
-	Enabled      bool
-	Note         string
-	UpdatedAt    pgtype.Timestamptz
+	ID            string
+	Name          string
+	BaseUrl       string
+	Protocol      string
+	ApiKeySealed  string
+	KeyHint       string
+	Enabled       bool
+	Note          string
+	UpdatedAt     pgtype.Timestamptz
+	LimitGroup    string
+	MaxConcurrent int32
+	Rpm           int32
+	Tpm           int64
 }
 
 func (q *Queries) UpsertLLMProvider(ctx context.Context, arg UpsertLLMProviderParams) error {
@@ -348,6 +409,10 @@ func (q *Queries) UpsertLLMProvider(ctx context.Context, arg UpsertLLMProviderPa
 		arg.Enabled,
 		arg.Note,
 		arg.UpdatedAt,
+		arg.LimitGroup,
+		arg.MaxConcurrent,
+		arg.Rpm,
+		arg.Tpm,
 	)
 	return err
 }

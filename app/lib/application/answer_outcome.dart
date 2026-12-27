@@ -170,7 +170,7 @@ class SavedAnswerStatus {
 
   /// 额度用完且购买积分可以继续：账号额度与积分不足才给购买入口。
   ///
-  /// 实例预算用完与余额副本同步中都不在此列，买积分解决不了这两件事。
+  /// 消费限额与余额副本同步中都不在此列，买积分解决不了这两件事。
   bool get canPurchasePoints =>
       failure == LlmFailure.quotaExhausted &&
       (quotaReason == QuotaExhaustedReason.account ||

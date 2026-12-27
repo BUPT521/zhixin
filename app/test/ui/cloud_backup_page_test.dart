@@ -1,15 +1,16 @@
-// 云端备份页：上传、下载恢复与删除的失败说明与列表状态。
-//
-// 页面的上传、下载、删除都直接改服务端状态，失败之后最容易留下“界面说失败、
-// 实际已经改了一半”的印象。这里用假服务端在页面层走一遍：失败时说明里要有
-// 保留状态与下一步，列表与服务端都没有多出或少掉记录，本机数据不动。
+// 用假服务端核对上传、另存、恢复与删除。另存原包不得启动恢复或修改云端备份。
 
+import 'dart:io';
+
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/domain/rules/schema_version.dart';
 import 'package:zhixin/ui/features/cloud_backup_page.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
@@ -120,8 +121,12 @@ void main() {
   }
 
   /// 打开应用根并登录：先挂一个空白根页，登录之后再把云端备份页换上去。
-  Future<void> openPage(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(390, 900);
+  Future<void> openPage(
+    WidgetTester tester, {
+    int? initialSchema,
+    Size size = const Size(390, 900),
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -136,12 +141,30 @@ void main() {
         password: 'password123',
         code: '123456',
       );
+      if (initialSchema != null) {
+        await scope!.accountServices.backups.upload();
+        server.backups[server.userIdOf(email)]!.single.meta
+          ..['schema_version'] = initialSchema
+          ..['app_version'] = '0.0.1';
+      }
     });
     await tester.runAsync(() async {
       await tester.pumpWidget(host(const CloudBackupPage()));
     });
     await settleFrames(tester, scope);
     await pumpUntil(tester, find.textContaining('整库快照'));
+  }
+
+  void mockSave(String? Function(File source, String name) save) {
+    const channel = MethodChannel('com.zhixin.app/data_package');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'save');
+      final args = (call.arguments as Map).cast<String, String>();
+      return save(File(args['path']!), args['fileName']!);
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
   }
 
   Future<void> openMoreMenu(WidgetTester tester) async {
@@ -212,6 +235,143 @@ void main() {
     await pumpUntil(tester, find.textContaining('已上传备份'));
     expect(server.backups[server.userIdOf(email)], hasLength(1));
     expect(find.textContaining('点“重试”重新上传'), findsNothing);
+  });
+
+  testWidgets('应用版本不同但结构相同时可选另存或恢复，另存只交付原包', (tester) async {
+    await openPage(tester, initialSchema: zhixinSchemaVersion);
+    final record = server.backups[server.userIdOf(email)]!.single;
+    File? temporary;
+    List<int>? saved;
+    mockSave((source, name) {
+      temporary = source;
+      saved = source.readAsBytesSync();
+      expect(
+        name,
+        matches(r'^zhixin-backup-\d{4}-\d\d-\d\d-\d{6}\.zhixin\.zip$'),
+      );
+      return 'content://test/backup';
+    });
+
+    expect(find.textContaining('未加密'), findsOneWidget);
+    expect(find.textContaining('下载会使用网络流量'), findsOneWidget);
+    await openMoreMenu(tester);
+    expect(find.text('下载并恢复'), findsOneWidget);
+    await tester.tap(find.text('另存到设备'));
+    await pumpUntil(tester, find.textContaining('已另存备份包'));
+
+    expect(saved, record.bytes);
+    expect(temporary!.existsSync(), isFalse);
+    expect(find.text('确认整库恢复？'), findsNothing);
+    expect(server.backups[server.userIdOf(email)]!.single, same(record));
+  });
+
+  testWidgets('旧结构备份点按只另存，取消后保留原包并清理临时文件', (tester) async {
+    await openPage(tester, initialSchema: zhixinSchemaVersion - 1);
+    final record = server.backups[server.userIdOf(email)]!.single;
+    File? temporary;
+    mockSave((source, name) {
+      temporary = source;
+      expect(source.readAsBytesSync(), record.bytes);
+      return null;
+    });
+
+    await tester.tap(find.textContaining('数据版本不同，仅可另存'));
+    await pumpUntil(
+      tester,
+      find.byWidgetPredicate(
+        (widget) =>
+            temporary != null &&
+            widget is ZhixinIconButton &&
+            widget.tooltip == '更多',
+      ),
+    );
+    expect(temporary!.existsSync(), isFalse);
+    expect(find.textContaining('已另存备份包'), findsNothing);
+    expect(find.text('确认整库恢复？'), findsNothing);
+    expect(find.text('重试'), findsNothing);
+    expect(server.backups[server.userIdOf(email)]!.single, same(record));
+    await openMoreMenu(tester);
+    expect(find.text('下载并恢复'), findsNothing);
+    expect(find.text('另存到设备'), findsOneWidget);
+  });
+
+  testWidgets('小屏大字时长按旧版备份也能另存原包', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openPage(
+      tester,
+      initialSchema: zhixinSchemaVersion - 1,
+      size: const Size(320, 640),
+    );
+    final record = server.backups[server.userIdOf(email)]!.single;
+    List<int>? saved;
+    mockSave((source, name) {
+      saved = source.readAsBytesSync();
+      return 'content://test/old-backup';
+    });
+    final row = find.textContaining('数据版本不同，仅可另存');
+    await tester.scrollUntilVisible(
+      row,
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await settleFrames(tester, scope);
+    await tester.longPress(row);
+    await settleFrames(tester, scope);
+
+    expect(find.text('下载并恢复'), findsNothing);
+    await tester.tap(find.text('另存到设备'));
+    await pumpUntil(tester, find.textContaining('已另存备份包'));
+    expect(saved, record.bytes);
+    expect(find.text('确认整库恢复？'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('系统写入失败后重试仍然只另存，失败与成功都清理临时原包', (tester) async {
+    await openPage(tester, initialSchema: zhixinSchemaVersion);
+    final temporaries = <File>[];
+    mockSave((source, name) {
+      temporaries.add(source);
+      if (temporaries.length == 1) {
+        throw PlatformException(code: 'export_write_failed');
+      }
+      return 'content://test/backup';
+    });
+    await openMoreMenu(tester);
+    await tester.tap(find.text('另存到设备'));
+    await pumpUntil(tester, find.textContaining('本机数据和云端备份没有改动'));
+    expect(temporaries.single.existsSync(), isFalse);
+    await pumpUntil(tester, find.text('重试').hitTestable());
+    await tester.tap(find.text('重试'));
+    await pumpUntil(tester, find.textContaining('已另存备份包'));
+
+    expect(temporaries, hasLength(2));
+    expect(temporaries.last.existsSync(), isFalse);
+    expect(find.text('确认整库恢复？'), findsNothing);
+    expect(server.backups[server.userIdOf(email)]!, hasLength(1));
+  });
+
+  testWidgets('菜单打开后退出登录，旧列表不能再另存', (tester) async {
+    await openPage(tester, initialSchema: zhixinSchemaVersion);
+    mockSave((_, _) => fail('退出账号后不应打开系统保存器'));
+    await openMoreMenu(tester);
+    await tester.runAsync(() => scope!.accountServices.account.logout());
+    await tester.tap(find.text('另存到设备'));
+    await pumpUntil(tester, find.text('去登录'));
+    expect(find.textContaining('共 1 份'), findsNothing);
+    expect(server.backups[server.userIdOf(email)]!, hasLength(1));
+  });
+
+  testWidgets('没有 Android 系统保存器的平台不显示另存操作', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      await openPage(tester, initialSchema: zhixinSchemaVersion);
+      await openMoreMenu(tester);
+      expect(find.text('另存到设备'), findsNothing);
+      expect(find.text('下载并恢复'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('删除成功后页面与服务端一起清空', (tester) async {

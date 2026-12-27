@@ -32,6 +32,7 @@ abstract final class ScreenTables {
     'conversation',
     'message',
     'material',
+    'material_page',
     'memory',
     'tag',
     'link',

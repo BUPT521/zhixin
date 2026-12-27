@@ -108,6 +108,10 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 当前时间：{{time}}
 
+## system.plan_time
+
+当前时间：{{time}}（设备本地时间）
+
 ## system.turn_images
 
 本轮用户消息附带 {{count}} 张图片（索引 0 至 {{max_index}}）。调用 propose_questions 时请在对应题目的 image_indices 中指明图片索引；无关或纯文字题可省略。
@@ -262,15 +266,19 @@ propose_citations 只在确实依据了材料页原文时提交，quote 必须�
 
 ## system.plan_items
 
-当前未完成的待办事项：
+当前未完成的待办事项（仅列出本轮范围内的部分记录，开始时间按设备本地时间显示，不代表截止时间）：
+
+## system.plan_window
+
+本轮按设备本地时间 {{from}} 至 {{until}}（不含结束时刻）筛选。不能据此断定全天的安排，用户另有时间约定时以其说明为准。
 
 ## system.plan_none
 
-（没有）
+（本轮未选到匹配的待办，仍可根据用户提供的条件给出建议。）
 
 ## system.plan_line
 
-- id={{id}} {{title}}{{note}}{{due}}
+- {{title}}{{due}}
 
 ## system.plan_start
 

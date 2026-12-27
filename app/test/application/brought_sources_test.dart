@@ -3,6 +3,15 @@ import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
 
 void main() {
+  test('五处来源都可交给下一问，第六处不能显示已加入', () {
+    final picked = BroughtSources();
+    for (var n = 0; n < 5; n++) {
+      expect(picked.add('message/$n'), isTrue);
+    }
+    expect(picked.add('message/5'), isFalse);
+    expect(picked.beginSend().identities, hasLength(5));
+  });
+
   test('带入来源按对象引用记录，只保留认得的写法且不重复', () {
     final sources = BroughtSources();
     final pageKey = EvidenceId.materialPage('material-3', 7).value;

@@ -80,19 +80,20 @@ func TestRegisterUIServesAllAssets(t *testing.T) {
 	}
 
 	assets := map[string]string{
-		"/admin/":             "text/html; charset=utf-8",
-		"/admin/app.css":      "text/css; charset=utf-8",
-		"/admin/mark.png":     "image/png",
-		"/admin/app.js":       "text/javascript; charset=utf-8",
-		"/admin/icons.js":     "text/javascript; charset=utf-8",
-		"/admin/shared.js":    "text/javascript; charset=utf-8",
-		"/admin/catalog.js":   "text/javascript; charset=utf-8",
-		"/admin/key-usage.js": "text/javascript; charset=utf-8",
-		"/admin/accounts.js":  "text/javascript; charset=utf-8",
-		"/admin/retention.js": "text/javascript; charset=utf-8",
-		"/admin/feedback.js":  "text/javascript; charset=utf-8",
-		"/admin/settings.js":  "text/javascript; charset=utf-8",
-		"/admin/errors.js":    "text/javascript; charset=utf-8",
+		"/admin/":              "text/html; charset=utf-8",
+		"/admin/app.css":       "text/css; charset=utf-8",
+		"/admin/mark.png":      "image/png",
+		"/admin/app.js":        "text/javascript; charset=utf-8",
+		"/admin/icons.js":      "text/javascript; charset=utf-8",
+		"/admin/shared.js":     "text/javascript; charset=utf-8",
+		"/admin/catalog.js":    "text/javascript; charset=utf-8",
+		"/admin/statistics.js": "text/javascript; charset=utf-8",
+		"/admin/key-usage.js":  "text/javascript; charset=utf-8",
+		"/admin/accounts.js":   "text/javascript; charset=utf-8",
+		"/admin/retention.js":  "text/javascript; charset=utf-8",
+		"/admin/feedback.js":   "text/javascript; charset=utf-8",
+		"/admin/settings.js":   "text/javascript; charset=utf-8",
+		"/admin/errors.js":     "text/javascript; charset=utf-8",
 	}
 	for path, wantType := range assets {
 		r := httptest.NewRecorder()

@@ -5,11 +5,13 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/application/learning_service.dart';
+import 'package:zhixin/application/undo_service.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/attempt_repository.dart';
 import 'package:zhixin/data/repository/conversation_repository.dart';
+import 'package:zhixin/data/repository/link_repository.dart' as links;
 import 'package:zhixin/data/repository/material_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
@@ -107,6 +109,223 @@ Future<Map<String, Object?>> _receipt(TestRig rig, String id) async =>
     )).single;
 
 void main() {
+  test('修改题干不清除另一设备添加的出处，也不移除暂在回收站的材料页', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final materials = MaterialRepository(rig.db.db);
+    final book = await materials.create(title: '概率论教材');
+    final notes = await materials.create(title: '课堂讲义');
+    final bookPage = await materials.addPage(
+      materialId: book,
+      pageNo: 7,
+      content: '事件的关系',
+    );
+    final page = await materials.addPage(
+      materialId: notes,
+      pageNo: 3,
+      content: '独立与互斥',
+    );
+    final id = await rig.questions.create(
+      stem: '事件独立吗',
+      materialId: book,
+      pageNo: 7,
+    );
+    await rig.db.transactions.run(
+      (txn) =>
+          links.putLink(txn, 'about', 'question', id, 'material_page', page),
+    );
+    final stamp = await materials.delete(book);
+    final during = await rig.learning.loadQuestion(id);
+    expect(during.materialSources.available.single.materialId, notes);
+    expect(during.materialSources.hasDeleted, isTrue);
+    expect(during.materialSources.hasUnavailable, isFalse);
+    expect(await rig.learning.questionsForMaterialPage(bookPage), isEmpty);
+    await rig.learning.updateQuestionContent(id, stem: '怎样判断两个事件是否独立？');
+    expect(await materials.restore(book, deletionId: stamp), isTrue);
+    final linked = await links.relations(rig.db.db, 'question', [id]);
+    expect(linked[id]?.materials, unorderedEquals([(book, 7), (notes, 3)]));
+    final restored = await rig.learning.loadQuestion(id);
+    expect(restored.materialSources.hasDeleted, isFalse);
+    expect(
+      (await rig.learning.questionsForMaterialPage(bookPage)).single.id,
+      id,
+    );
+    expect(
+      restored.materialSources.available.map((s) => s.title),
+      unorderedEquals(['概率论教材', '课堂讲义']),
+    );
+    expect(
+      restored.materialSources.available.first.materialId,
+      restored.question.materialId,
+    );
+    expect(
+      restored.materialSources.available.first.pageNo,
+      restored.question.pageNo,
+    );
+  });
+
+  test('只有关联到达本机时保留未知，不能认作已删除或用于求助', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final id = await rig.questions.create(stem: '计算余项');
+    await rig.db.transactions.run(
+      (txn) => links.putLink(
+        txn,
+        'about',
+        'question',
+        id,
+        'material_page',
+        'pending-page',
+      ),
+    );
+    final partial = await rig.learning.loadQuestion(id);
+    expect(partial.materialSources.hasUnavailable, isTrue);
+    expect(partial.materialSources.hasDeleted, isFalse);
+    expect(partial.materialSources.available, isEmpty);
+    expect(partial.helpSource.materialId, isNull);
+  });
+
+  test('只增删指定出处，撤销时保留后来关联的其他页面、整份材料与标签', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final materials = MaterialRepository(rig.db.db);
+    final undo = UndoService(
+      receipts: ActionReceiptRepository(rig.db.db),
+      transactions: rig.db.transactions,
+    );
+    final book = await materials.create(title: '概率论教材');
+    final pages = [
+      for (final n in [1, 2, 3])
+        await materials.addPage(materialId: book, pageNo: n, content: '例 $n'),
+    ];
+    final id = await rig.questions.create(
+      stem: '求交集概率',
+      materialId: book,
+      tags: ['事件'],
+    );
+    Future<List<QuestionMaterialSource>> sources() async =>
+        (await rig.questions.materialSources(id)).available;
+    expect((await sources()).single.pageNo, isNull);
+    final first = await rig.learning.addQuestionMaterialPage(
+      id,
+      materialId: book,
+      pageNo: 1,
+      pageId: pages.first,
+    );
+    final duplicate = await rig.learning.addQuestionMaterialPage(
+      id,
+      materialId: book,
+      pageNo: 1,
+      pageId: pages.first,
+    );
+    expect(duplicate.changed, isFalse);
+    expect(duplicate.receiptId, isNull);
+    final before = (await sources()).singleWhere((s) => s.pageNo == 1);
+    await rig.learning.addQuestionMaterialPage(
+      id,
+      materialId: book,
+      pageNo: 2,
+      pageId: pages[1],
+    );
+    final removed = await rig.learning.removeQuestionMaterialSource(id, before);
+    expect((await sources()).map((s) => s.pageNo), unorderedEquals([2, null]));
+    await rig.learning.addQuestionMaterialPage(
+      id,
+      materialId: book,
+      pageNo: 3,
+      pageId: pages.last,
+    );
+    await undo.undoReceipt(removed.receiptId!);
+    expect(
+      (await sources()).map((s) => s.pageNo),
+      unorderedEquals([1, 2, 3, null]),
+    );
+    expect((await rig.questions.load(id))!.tagNames, ['事件']);
+    expect(first.receiptId, isNotNull);
+    final whole = (await sources()).singleWhere((s) => s.pageNo == null);
+    await rig.learning.removeQuestionMaterialSource(id, whole);
+    expect((await sources()).map((s) => s.pageNo), unorderedEquals([1, 2, 3]));
+    expect(await materials.byId(book), isNotNull);
+  });
+
+  test('已重建、已删除或跨题的出处不沿用旧选择，新增不回落到整份材料', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final materials = MaterialRepository(rig.db.db);
+    final book = await materials.create(title: '习题集');
+    final page = await materials.addPage(
+      materialId: book,
+      pageNo: 7,
+      content: '原题',
+    );
+    final id = await rig.questions.create(stem: '求概率');
+    final other = await rig.questions.create(stem: '另一题');
+    Future<List<QuestionMaterialSource>> sources() async =>
+        (await rig.questions.materialSources(id)).available;
+    Future<void> add() async {
+      await rig.learning.addQuestionMaterialPage(
+        id,
+        materialId: book,
+        pageNo: 7,
+        pageId: page,
+      );
+    }
+
+    await expectLater(
+      rig.learning.addQuestionMaterialPage(
+        id,
+        materialId: book,
+        pageNo: 7,
+        pageId: 'another-page',
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(await sources(), isEmpty);
+    await add();
+    final old = (await sources()).single;
+    expect(
+      (await rig.learning.removeQuestionMaterialSource(other, old)).changed,
+      isFalse,
+    );
+    expect(
+      (await rig.learning.removeQuestionMaterialSource(id, old)).changed,
+      isTrue,
+    );
+    await add();
+    expect(
+      (await rig.learning.removeQuestionMaterialSource(id, old)).changed,
+      isFalse,
+    );
+    final deleted = await materials.delete(book);
+    expect(await sources(), isEmpty);
+    await expectLater(add(), throwsA(isA<UserFailure>()));
+    expect(await materials.restore(book, deletionId: deleted), isTrue);
+    final current = (await sources()).single;
+    expect(current.pageNo, 7);
+    await rig.questions.delete(id);
+    await expectLater(add(), throwsA(isA<UserFailure>()));
+    await expectLater(
+      rig.learning.removeQuestionMaterialSource(id, current),
+      throwsA(isA<UserFailure>()),
+    );
+  });
+
+  test('只编辑参考解法时保留题目的所有常用和非常用标签', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final id = await rig.questions.create(stem: '求条件概率');
+    final first = await rig.tasks.createGoal(title: '概率论');
+    final second = await rig.tasks.createGoal(title: '考前复习');
+    await rig.questions.setTagList(id, [
+      Tag(id: first, title: '概率论', isPinned: true),
+      Tag(id: second, title: '考前复习', isPinned: true),
+      const Tag(id: '', title: '条件概率'),
+    ]);
+    await rig.learning.updateQuestionContent(id, referenceSolution: '先核对分母。');
+    final question = (await rig.questions.load(id))!;
+    expect(question.tagNames, unorderedEquals(['概率论', '考前复习', '条件概率']));
+  });
+
   test('编辑题干时内容没变不写回执，只有传了标签才改标签', () async {
     final rig = await _buildRig();
     addTearDown(rig.close);

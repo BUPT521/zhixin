@@ -1,14 +1,12 @@
 import 'package:flutter/widgets.dart';
 
-import '../../application/request_gate.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/rules/discussion_search.dart';
 
 /// 讨论页的会话内查找：查询、命中、当前一处与读取整条讨论的状态。
 ///
-/// 页面原来把这些字段、请求编号与三次 `setState` 都写在 State 里，打开、关闭、
-/// 换查询与跳转各写一遍复位；现在收进一个普通控制器。页面只提供读取整条讨论
-/// 与失败说明，并处理需要滚动与定位的两步：跳到当前一处、关闭时恢复列表。
+/// 首次输入时请求完整讨论，后续输入复用相同的订阅。消息与命中共用同一份
+/// 当前正文，关闭或清空查询时由讨论页恢复原来的读取范围。
 class DiscussionSearch {
   DiscussionSearch({
     required this.input,
@@ -16,10 +14,6 @@ class DiscussionSearch {
     required this.onChanged,
     required this.onReveal,
     required this.isMounted,
-    required this.conversationId,
-    required this.loadMessages,
-    required this.describeError,
-    required this.onMessagesLoaded,
   }) {
     input.addListener(_onTextChanged);
   }
@@ -35,26 +29,14 @@ class DiscussionSearch {
 
   final bool Function() isMounted;
 
-  /// 当前讨论的编号；还没有记录时为空，查找只在已经读到的消息里进行。
-  final String? Function() conversationId;
-
-  final Future<List<ChatMessage>> Function(String conversationId) loadMessages;
-
-  /// 读取整条讨论失败时的说明；页面用 `describeFailure` 生成。
-  final String Function(Object error, StackTrace stack) describeError;
-
-  /// 读到整条讨论之后交给页面：时间线要接上全部消息，跳到较早的命中才有那一条。
-  final void Function(List<ChatMessage> messages) onMessagesLoaded;
-
-  /// 每次查询换一个编号，晚到的旧结果直接丢弃。
-  final RequestGate _requests = RequestGate();
   String _lastText = '';
-  (String, Future<List<ChatMessage>>)? _pendingRead;
+  bool _requireBoundary = false;
 
   bool open = false;
   bool loading = false;
   bool ready = false;
   String? failure;
+  bool get needsHistory => open && (loading || ready);
 
   /// 整条讨论的消息快照；查找覆盖已经翻到与没有翻到的全部消息。
   List<ChatMessage> allMessages = const [];
@@ -63,18 +45,58 @@ class DiscussionSearch {
   /// 当前是第几处，从 0 起；没有命中时为 -1。
   int index = -1;
 
-  /// 打开查找之前已经读到的更早几页与滚动位置，关闭时原位恢复。
-  List<ChatMessage> savedOlder = const [];
+  /// 关闭手动查找时恢复打开前的滚动位置。
   double savedOffset = 0;
 
   /// 查找命中的当前一条；查找关闭或没有命中时为空。
   String? get highlightedId =>
       !open || index < 0 || index >= hits.length ? null : hits[index].id;
 
-  /// 打开查找条：记下当前列表与滚动位置，关闭时原样恢复。
-  void openBar({required List<ChatMessage> older, required double offset}) {
+  /// 从学习库点开原话时，沿用查找词和被点中的消息，保留键盘收起的状态。
+  /// 读取期间可能发生同步或删除，若只剩一处原话，直接定位即可。
+  void openAt(List<ChatMessage> messages, String query, String messageId) {
     if (open) return;
-    savedOlder = older;
+    final matches = searchDiscussionMessages(
+      messages,
+      query,
+      requireBoundary: true,
+    );
+    final selected = matches.indexWhere((message) => message.id == messageId);
+    if (selected < 0 || matches.length < 2) return;
+    _clearHits();
+    input.text = query;
+    _lastText = query;
+    _requireBoundary = true;
+    allMessages = messages;
+    hits = matches;
+    index = selected;
+    ready = true;
+    open = true;
+    onChanged();
+  }
+
+  /// 用户没有切换位置时，新到的消息不应改变他正在读的那一句。
+  void refresh(List<ChatMessage> messages) {
+    if (!needsHistory) return;
+    final selected = highlightedId;
+    ready = true;
+    loading = false;
+    failure = null;
+    allMessages = messages;
+    hits = searchDiscussionMessages(
+      messages,
+      input.text,
+      requireBoundary: _requireBoundary,
+    );
+    index = hits.indexWhere((message) => message.id == selected);
+    if (index < 0 && hits.isNotEmpty) index = 0;
+    onChanged();
+    if (highlightedId != null && selected != highlightedId) onReveal();
+  }
+
+  /// 打开查找条时只记录位置，输入后才读取整条讨论。
+  void openBar({required double offset}) {
+    if (open) return;
     savedOffset = offset;
     input.clear();
     open = true;
@@ -85,23 +107,20 @@ class DiscussionSearch {
     });
   }
 
-  /// 关闭查找并返回打开之前的列表与滚动位置；还在读取的那次结果不再回填。
-  ({List<ChatMessage> older, double offset}) close() {
-    if (!open) return (older: savedOlder, offset: savedOffset);
-    final restore = (older: savedOlder, offset: savedOffset);
-    _requests.start();
+  /// 关闭查找并返回打开前的滚动位置。
+  double close() {
+    if (!open) return savedOffset;
     focus.unfocus();
     open = false;
     _clearHits();
-    savedOlder = const [];
     onChanged();
     input.clear();
-    return restore;
+    return savedOffset;
   }
 
   void _clearHits() {
     _lastText = '';
-    _pendingRead = null;
+    _requireBoundary = false;
     loading = false;
     ready = false;
     failure = null;
@@ -114,72 +133,43 @@ class DiscussionSearch {
     // 编辑器移动光标、调整选区也会通知，保留用户当前选中的命中。
     if (!open || input.text == _lastText) return;
     _lastText = input.text;
+    _requireBoundary = false;
     run(input.text);
   }
 
   void retry() {
-    if (!isMounted()) return;
-    failure = null;
-    ready = false;
-    onChanged();
+    if (!isMounted() || !open) return;
     run(input.text);
   }
 
-  /// 查询变化只保留最后一次结果；第一次查询先读整条讨论的消息。
-  Future<void> run(String text) async {
-    final query = text.trim();
-    final request = _requests.start();
-    if (query.isEmpty) {
-      loading = false;
-      failure = null;
-      hits = const [];
-      index = -1;
-      onChanged();
-      return;
-    }
-    if (ready) {
-      _apply(query);
-      return;
-    }
-    final id = conversationId();
-    if (id == null) {
-      _apply(query);
-      return;
-    }
-    loading = true;
-    failure = null;
+  void fail(String message) {
+    if (!needsHistory) return;
+    _clearHits();
+    _lastText = input.text;
+    failure = message;
     onChanged();
-    try {
-      // 查找读取的是整条讨论，连续输入时共享尚未完成的读取。
-      // 请求编号仍逐次更新，只有最后一次查询可以回填与滚动。
-      final pending = _pendingRead;
-      final read = pending != null && pending.$1 == id
-          ? pending.$2
-          : loadMessages(id);
-      _pendingRead = (id, read);
-      final List<ChatMessage> messages;
-      try {
-        messages = await read;
-      } finally {
-        if (identical(_pendingRead?.$2, read)) _pendingRead = null;
-      }
-      if (!isMounted() || !_requests.isCurrent(request)) return;
-      ready = true;
-      allMessages = messages;
-      loading = false;
-      // 查找覆盖整条讨论：时间线先接上全部消息，跳到较早的命中才有那一条。
-      onMessagesLoaded(messages);
-      _apply(input.text.trim());
-    } catch (error, stack) {
-      if (!isMounted() || !_requests.isCurrent(request)) return;
-      loading = false;
-      failure = describeError(error, stack);
-      onChanged();
-    }
   }
 
-  void _apply(String query) {
-    final result = searchDiscussionMessages(allMessages, query);
+  /// 订阅返回之前只更新输入，返回之后再按最后的查询定位。
+  void run(String text) {
+    if (!open) return;
+    final query = text.trim();
+    if (query.isEmpty) {
+      _clearHits();
+      onChanged();
+      return;
+    }
+    if (!ready) {
+      loading = true;
+      failure = null;
+      onChanged();
+      return;
+    }
+    final result = searchDiscussionMessages(
+      allMessages,
+      query,
+      requireBoundary: _requireBoundary,
+    );
     if (!isMounted()) return;
     hits = result;
     index = result.isEmpty ? -1 : 0;
@@ -198,8 +188,6 @@ class DiscussionSearch {
   }
 
   void dispose() {
-    _requests.start();
-    _pendingRead = null;
     input.removeListener(_onTextChanged);
     input.dispose();
     focus.dispose();

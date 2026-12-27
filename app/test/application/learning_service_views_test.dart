@@ -105,6 +105,61 @@ Future<_Rig> _buildRig({TimePolicy Function()? policy}) async {
 }
 
 void main() {
+  test('同一作答的多条求助记录按最后消息汇总，空记录和已删除的父项不参与', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final question = await rig.learning.capture(stem: '核对化简过程');
+    final attempt = await rig.learning.openAttempt(question);
+    final conversations = rig.conversations;
+    Future<String> thread() =>
+        conversations.create(title: '化简过程', attemptId: attempt.id);
+    final first = await thread(),
+        second = await thread(),
+        empty = await thread();
+    await conversations.append(
+      first,
+      role: MessageRole.assistant,
+      content: '第一条提示',
+      helpKind: MessageHelpKind.hint,
+    );
+    await conversations.append(
+      second,
+      role: MessageRole.assistant,
+      content: '另一台设备上的批改',
+      helpKind: MessageHelpKind.grade,
+    );
+    await conversations.append(
+      first,
+      role: MessageRole.user,
+      imageHashes: ['c' * 64],
+    );
+    await conversations.append(
+      empty,
+      role: MessageRole.assistant,
+      payload: const ChatMessagePayload(stopped: true),
+    );
+    final visible = (await rig.learning.loadQuestion(question))
+        .helpThreadPreviews;
+    expect(visible.map((m) => m.conversationId), [first, second]);
+    expect(visible.first.hasImages, isTrue);
+    // 同步先到父级的删除记录，不能靠子项恰好同时删除来保证过滤。
+    await rig.db.db.execute(
+      'UPDATE conversation SET deleted_at = updated_at WHERE id = ?',
+      [first],
+    );
+    final single = await rig.learning.loadQuestion(question);
+    expect(single.helpThreadPreviews.single.content, '另一台设备上的批改');
+    expect(
+      (await conversations.helpKindsForAttempts([attempt.id]))[attempt.id],
+      [MessageHelpKind.grade],
+    );
+    await rig.attempts.delete(attempt.id);
+    final removed = await rig.learning.loadQuestion(question);
+    expect(removed.recentMessages, isEmpty);
+    expect(removed.helpThreadPreviews, isEmpty);
+    expect(await conversations.helpKindsForAttempts([attempt.id]), isEmpty);
+  });
+
   test('作答与建议标签增加时，最近求助和撤销状态的查询次数不变', () async {
     final rig = await _buildRig();
     addTearDown(rig.close);

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../domain/models/chat_message.dart';
+import '../domain/models/model_usage.dart';
 import '../domain/models/result.dart';
 import '../domain/rules/content_identity.dart';
 import 'agent_loop.dart';
@@ -99,11 +100,15 @@ class AiChatService implements BuddyAi {
   AiChatService({
     required this.store,
     this.configSource,
+    this.confirmSpend,
+    this.lookupTask,
     http.Client? httpClient,
   }) : _httpClient = httpClient,
        _ownsHttpClient = httpClient == null;
 
   final LlmConfigStore store;
+  final ConfirmSpend? confirmSpend;
+  final LookupTask? lookupTask;
 
   /// 当前的模型配置；为空时直接读 [store]。
   ///
@@ -194,6 +199,7 @@ class AiChatService implements BuddyAi {
     final budget = LlmRequestBudget.answer(
       cancelToken: cancelToken,
       sessionId: context.conversationId,
+      purpose: context.mode.value,
     );
     Future<String> validate() async {
       final check = context.sourcesCurrent;
@@ -225,6 +231,9 @@ class AiChatService implements BuddyAi {
         system: system,
         messages: messages,
         tools: tools.registry,
+        requiredResult: BuddyCapabilities.of(context.mode).requiresToolResult
+            ? (name: gradeAttemptTool, summary: tools.gradeSummary)
+            : null,
         budget: budget,
         contextBudget: LlmContextBudget(current),
         onText: onText,
@@ -326,6 +335,8 @@ class AiChatService implements BuddyAi {
       httpClient: _http,
       budget: budget,
       beforeSend: beforeSend,
+      confirmSpend: confirmSpend,
+      lookupTask: lookupTask,
     );
   }
 

@@ -15,5 +15,5 @@ SELECT clock_timestamp()::timestamptz;
 
 -- name: SaveLLMHealth :exec
 UPDATE llm_health SET failures = $2, cooling_until = $3, probe_until = $4,
-generation = $5, last_error = $6, last_error_at = $7, last_success_at = $8
+recovered_at = $5, capacity = $6, generation = $7, last_error = $8, last_error_at = $9, last_success_at = $10
 WHERE scope_key = $1;

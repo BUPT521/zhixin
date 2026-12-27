@@ -27,6 +27,10 @@ ORDER BY l.created_at DESC, l.id;
 itemById:
 SELECT * FROM plan_item WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
+openItemsForAnswer:
+SELECT * FROM plan_item WHERE deleted_at IS NULL AND status = 'todo'
+  AND id IN (SELECT value FROM json_each(:ids));
+
 items(
   REQUIRED :statusFilter AS TEXT OR NULL,
   REQUIRED :includeDone AS INT,

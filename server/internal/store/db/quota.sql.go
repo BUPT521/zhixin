@@ -43,35 +43,6 @@ func (q *Queries) AccountQuotasByUsers(ctx context.Context, userIds []string) ([
 	return items, nil
 }
 
-const addInstanceCostMicroYuan = `-- name: AddInstanceCostMicroYuan :one
-INSERT INTO llm_instance_usage (day, cost_micro_yuan, provider_micro_yuan)
-VALUES ($1::date, GREATEST($2::bigint, 0), GREATEST($3::bigint, 0))
-ON CONFLICT (day)
-DO UPDATE SET cost_micro_yuan = GREATEST(llm_instance_usage.cost_micro_yuan + $2::bigint, 0),
-              provider_micro_yuan = GREATEST(llm_instance_usage.provider_micro_yuan + $3::bigint, 0)
-RETURNING cost_micro_yuan, provider_micro_yuan
-`
-
-type AddInstanceCostMicroYuanParams struct {
-	Day           pgtype.Date
-	Delta         int64
-	ProviderDelta int64
-}
-
-type AddInstanceCostMicroYuanRow struct {
-	CostMicroYuan     int64
-	ProviderMicroYuan int64
-}
-
-// 预留和结算在同一行调整免费成本和提供方总成本。调用方按返回值检查两项预算，
-// 预留超过任一上限时回滚整个事务，实际结算按差额入账。
-func (q *Queries) AddInstanceCostMicroYuan(ctx context.Context, arg AddInstanceCostMicroYuanParams) (AddInstanceCostMicroYuanRow, error) {
-	row := q.db.QueryRow(ctx, addInstanceCostMicroYuan, arg.Day, arg.Delta, arg.ProviderDelta)
-	var i AddInstanceCostMicroYuanRow
-	err := row.Scan(&i.CostMicroYuan, &i.ProviderMicroYuan)
-	return i, err
-}
-
 const addReservedCostMicroYuan = `-- name: AddReservedCostMicroYuan :exec
 INSERT INTO llm_usage (user_id, day, kind, api_key_id, reserved_micro_yuan)
 VALUES (
@@ -104,6 +75,69 @@ func (q *Queries) AddReservedCostMicroYuan(ctx context.Context, arg AddReservedC
 	return err
 }
 
+const adjustProviderUsage = `-- name: AdjustProviderUsage :one
+INSERT INTO llm_instance_usage (day, provider_micro_yuan)
+VALUES ($1::date, GREATEST($2::bigint, 0))
+ON CONFLICT (day) DO UPDATE SET
+  provider_micro_yuan = GREATEST(llm_instance_usage.provider_micro_yuan + $2::bigint, 0)
+RETURNING provider_micro_yuan
+`
+
+type AdjustProviderUsageParams struct {
+	Day   pgtype.Date
+	Delta int64
+}
+
+func (q *Queries) AdjustProviderUsage(ctx context.Context, arg AdjustProviderUsageParams) (int64, error) {
+	row := q.db.QueryRow(ctx, adjustProviderUsage, arg.Day, arg.Delta)
+	var provider_micro_yuan int64
+	err := row.Scan(&provider_micro_yuan)
+	return provider_micro_yuan, err
+}
+
+const anonymizeAttempts = `-- name: AnonymizeAttempts :exec
+WITH tasks AS MATERIALIZED (
+  SELECT a.api_key_id, a.task_id, gen_random_uuid()::text AS anonymous_task
+  FROM llm_attempt a WHERE a.user_id=$1::text
+  GROUP BY a.api_key_id, a.task_id
+), steps AS MATERIALIZED (
+  SELECT b.api_key_id, b.task_id, b.step_id, gen_random_uuid()::text AS anonymous_step
+  FROM llm_attempt b WHERE b.user_id=$1::text
+  GROUP BY b.api_key_id, b.task_id, b.step_id
+)
+UPDATE llm_attempt dst SET user_id=NULL, task_id=t.anonymous_task, step_id=s.anonymous_step, request_hash='',
+  api_key_id=CASE WHEN dst.api_key_id='' THEN '' ELSE 'key' END,
+  outcome=CASE WHEN dst.outcome='pending' THEN 'interrupted' ELSE dst.outcome END,
+  settled_at=COALESCE(dst.settled_at,now())
+FROM tasks t JOIN steps s ON (s.api_key_id,s.task_id)=(t.api_key_id,t.task_id)
+WHERE dst.user_id=$1::text
+  AND (dst.api_key_id,dst.task_id,dst.step_id)=(s.api_key_id,s.task_id,s.step_id)
+`
+
+// 注销后只保留同一任务内的尝试关系。调用方提供的任务、步骤与密钥编号均不能保留。
+func (q *Queries) AnonymizeAttempts(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, anonymizeAttempts, userID)
+	return err
+}
+
+const apiKeyUsageUnits = `-- name: ApiKeyUsageUnits :one
+SELECT COALESCE(SUM(reserved_micro_yuan + cost_micro_yuan), 0)::bigint
+FROM llm_usage WHERE user_id=$1 AND day=$2 AND api_key_id=$3
+`
+
+type ApiKeyUsageUnitsParams struct {
+	UserID   string
+	Day      pgtype.Date
+	ApiKeyID string
+}
+
+func (q *Queries) ApiKeyUsageUnits(ctx context.Context, arg ApiKeyUsageUnitsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, apiKeyUsageUnits, arg.UserID, arg.Day, arg.ApiKeyID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteAccountQuota = `-- name: DeleteAccountQuota :exec
 DELETE FROM llm_quota
 WHERE user_id = $1
@@ -114,58 +148,216 @@ func (q *Queries) DeleteAccountQuota(ctx context.Context, userID string) error {
 	return err
 }
 
-const heldPointsOtherDays = `-- name: HeldPointsOtherDays :one
-WITH costs AS (
+const failPendingAttempt = `-- name: FailPendingAttempt :one
+UPDATE llm_attempt SET outcome='failed', reason='settlement_failed', cost_status='unknown', settled_at=now(),
+  provider_actual=$1
+WHERE attempt_id=$2 AND user_id=$3::text AND outcome='pending'
+RETURNING provider_reserved
+`
+
+type FailPendingAttemptParams struct {
+	ProviderActual int64
+	AttemptID      string
+	UserID         string
+}
+
+func (q *Queries) FailPendingAttempt(ctx context.Context, arg FailPendingAttemptParams) (int64, error) {
+	row := q.db.QueryRow(ctx, failPendingAttempt, arg.ProviderActual, arg.AttemptID, arg.UserID)
+	var provider_reserved int64
+	err := row.Scan(&provider_reserved)
+	return provider_reserved, err
+}
+
+const finishAttempt = `-- name: FinishAttempt :one
+UPDATE llm_attempt SET outcome=$1, cost_status=$2,
+  cache_saved_micro_yuan=$3,
+  failure_scope=$4, failure_reason=$5,
+  reason=CASE WHEN $6::text='' THEN reason ELSE $6 END,
+  billed_units=$7,free_units=$8,provider_actual=$9,
+  input_tokens=$10,cached_tokens=$11,output_tokens=$12,
+  cached_reported=$13,latency_ms=$14,first_token_ms=$15,
+  settled_at=clock_timestamp()
+WHERE attempt_id=$16 AND user_id=$17::text AND api_key_id=$18
+  AND day=$19 AND kind=$20 AND outcome='pending' AND reserved_units=$21
+RETURNING provider_reserved,reserved_free
+`
+
+type FinishAttemptParams struct {
+	Outcome             string
+	CostStatus          string
+	CacheSavedMicroYuan int64
+	FailureScope        string
+	FailureReason       string
+	Reason              string
+	BilledUnits         int64
+	FreeUnits           int64
+	ProviderActual      int64
+	InputTokens         int64
+	CachedTokens        int64
+	OutputTokens        int64
+	CachedReported      bool
+	LatencyMs           int64
+	FirstTokenMs        int64
+	AttemptID           string
+	UserID              string
+	ApiKeyID            string
+	Day                 pgtype.Date
+	Kind                string
+	ReservedUnits       int64
+}
+
+type FinishAttemptRow struct {
+	ProviderReserved int64
+	ReservedFree     int64
+}
+
+func (q *Queries) FinishAttempt(ctx context.Context, arg FinishAttemptParams) (FinishAttemptRow, error) {
+	row := q.db.QueryRow(ctx, finishAttempt,
+		arg.Outcome,
+		arg.CostStatus,
+		arg.CacheSavedMicroYuan,
+		arg.FailureScope,
+		arg.FailureReason,
+		arg.Reason,
+		arg.BilledUnits,
+		arg.FreeUnits,
+		arg.ProviderActual,
+		arg.InputTokens,
+		arg.CachedTokens,
+		arg.OutputTokens,
+		arg.CachedReported,
+		arg.LatencyMs,
+		arg.FirstTokenMs,
+		arg.AttemptID,
+		arg.UserID,
+		arg.ApiKeyID,
+		arg.Day,
+		arg.Kind,
+		arg.ReservedUnits,
+	)
+	var i FinishAttemptRow
+	err := row.Scan(&i.ProviderReserved, &i.ReservedFree)
+	return i, err
+}
+
+const getSpendingPolicy = `-- name: GetSpendingPolicy :one
+SELECT user_id, mode, daily_paid_limit, background_paid, foreground_reserve, key_limits FROM llm_spending_policy WHERE user_id = $1
+`
+
+func (q *Queries) GetSpendingPolicy(ctx context.Context, userID string) (LlmSpendingPolicy, error) {
+	row := q.db.QueryRow(ctx, getSpendingPolicy, userID)
+	var i LlmSpendingPolicy
+	err := row.Scan(
+		&i.UserID,
+		&i.Mode,
+		&i.DailyPaidLimit,
+		&i.BackgroundPaid,
+		&i.ForegroundReserve,
+		&i.KeyLimits,
+	)
+	return i, err
+}
+
+const hasAttemptConflict = `-- name: HasAttemptConflict :one
+SELECT EXISTS (
+ SELECT 1 FROM llm_attempt
+ WHERE user_id=$1::text AND api_key_id=$2 AND task_id=$3
+ AND (kind <> $4
+      OR (kind='chat' AND (outcome IN ('pending','success') OR billed_units>0))
+      OR (step_id=$5 AND (request_hash<>$6
+          OR outcome IN ('pending','success','step') OR billed_units>0)))
+)::boolean
+`
+
+type HasAttemptConflictParams struct {
+	UserID      string
+	ApiKeyID    string
+	TaskID      string
+	Kind        string
+	StepID      string
+	RequestHash string
+}
+
+func (q *Queries) HasAttemptConflict(ctx context.Context, arg HasAttemptConflictParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasAttemptConflict,
+		arg.UserID,
+		arg.ApiKeyID,
+		arg.TaskID,
+		arg.Kind,
+		arg.StepID,
+		arg.RequestHash,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const heldPointsOtherDays = `-- name: HeldPointsOtherDays :many
+WITH amounts AS (
   SELECT u.day,
-    SUM(CASE WHEN u.api_key_id <> '' THEN u.reserved_micro_yuan + u.cost_micro_yuan ELSE 0 END)
-    + CASE WHEN $3::bigint > 0 THEN GREATEST(0,
-       SUM(CASE WHEN u.api_key_id = '' THEN u.reserved_micro_yuan + u.cost_micro_yuan ELSE 0 END)
-       - $3::bigint) ELSE 0 END AS due
+    COALESCE(SUM(u.cost_micro_yuan + u.reserved_micro_yuan) FILTER (WHERE u.api_key_id = ''), 0)::bigint AS app_micro_yuan,
+    COALESCE(SUM(u.cost_micro_yuan + u.reserved_micro_yuan) FILTER (WHERE u.api_key_id <> ''), 0)::bigint AS key_micro_yuan
   FROM llm_usage AS u
-  WHERE u.user_id = $2 AND u.day <> $4::date
+  WHERE u.user_id = $1::text AND u.day <> $2::date
     AND (EXISTS (SELECT 1 FROM llm_charge_pending p WHERE p.user_id = u.user_id AND p.day = u.day)
       OR EXISTS (SELECT 1 FROM llm_usage r WHERE r.user_id = u.user_id AND r.day = u.day AND r.reserved_micro_yuan > 0))
   GROUP BY u.day
 )
-SELECT COALESCE(SUM(GREATEST(0, ceil(costs.due / $1::bigint) - COALESCE(
-  (SELECT SUM(c.points) FROM nowpay_charge c WHERE c.user_id = $2 AND c.day = costs.day AND c.status <> 'failed'),0))),0)::bigint AS held
-FROM costs
+SELECT amounts.day, amounts.app_micro_yuan, amounts.key_micro_yuan, allocation.app_free, allocation.app_paid,
+  COALESCE((SELECT SUM(c.points) FROM nowpay_charge c
+    WHERE c.user_id = $1 AND c.day = amounts.day AND c.status <> 'failed'),0)::bigint AS applied
+FROM amounts CROSS JOIN LATERAL (
+  SELECT
+    GREATEST(COALESCE(SUM(free_units),0),
+             COALESCE(SUM(CASE WHEN outcome='pending' THEN reserved_free
+                               ELSE LEAST(billed_units,reserved_free) END),0))::bigint AS app_free,
+    COALESCE(SUM(CASE WHEN outcome='pending' THEN reserved_units-reserved_free
+                      ELSE billed_units-free_units END),0)::bigint AS app_paid
+  FROM llm_attempt a
+  WHERE a.user_id = $1 AND a.day = amounts.day AND a.api_key_id = ''
+) AS allocation
 `
 
 type HeldPointsOtherDaysParams struct {
-	PerPoint   int64
 	UserID     pgtype.Text
-	FreeLimit  int64
 	CurrentDay pgtype.Date
 }
 
-// 跨日未核销部分也占用同一钱包。以整积分为单位逐日向上取整，已申请量由余额账本处理。
-func (q *Queries) HeldPointsOtherDays(ctx context.Context, arg HeldPointsOtherDaysParams) (int64, error) {
-	row := q.db.QueryRow(ctx, heldPointsOtherDays,
-		arg.PerPoint,
-		arg.UserID,
-		arg.FreeLimit,
-		arg.CurrentDay,
-	)
-	var held int64
-	err := row.Scan(&held)
-	return held, err
+type HeldPointsOtherDaysRow struct {
+	Day          pgtype.Date
+	AppMicroYuan int64
+	KeyMicroYuan int64
+	AppFree      int64
+	AppPaid      int64
+	Applied      int64
 }
 
-const instanceCostMicroYuan = `-- name: InstanceCostMicroYuan :one
-SELECT COALESCE(
-  (SELECT cost_micro_yuan FROM llm_instance_usage WHERE day = $1::date),
-  0
-)::bigint
-`
-
-// 实例当天已经占用的成本微元。账本行不存在时返回 0，调用方不必区分“没有行”
-// 与“用量为零”。
-func (q *Queries) InstanceCostMicroYuan(ctx context.Context, day pgtype.Date) (int64, error) {
-	row := q.db.QueryRow(ctx, instanceCostMicroYuan, day)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+// 跨日未核销部分也占用同一钱包。以整积分为单位逐日向上取整，已申请量由余额账本处理。
+func (q *Queries) HeldPointsOtherDays(ctx context.Context, arg HeldPointsOtherDaysParams) ([]HeldPointsOtherDaysRow, error) {
+	rows, err := q.db.Query(ctx, heldPointsOtherDays, arg.UserID, arg.CurrentDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HeldPointsOtherDaysRow{}
+	for rows.Next() {
+		var i HeldPointsOtherDaysRow
+		if err := rows.Scan(
+			&i.Day,
+			&i.AppMicroYuan,
+			&i.KeyMicroYuan,
+			&i.AppFree,
+			&i.AppPaid,
+			&i.Applied,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lLMQuotaOverride = `-- name: LLMQuotaOverride :one
@@ -180,6 +372,183 @@ func (q *Queries) LLMQuotaOverride(ctx context.Context, userID string) (pgtype.I
 	var daily_points pgtype.Int8
 	err := row.Scan(&daily_points)
 	return daily_points, err
+}
+
+const limitedKeyCount = `-- name: LimitedKeyCount :one
+SELECT COUNT(*)::bigint FROM api_key WHERE user_id = $1 AND revoked_at IS NULL AND id=ANY($2::text[])
+`
+
+type LimitedKeyCountParams struct {
+	UserID string
+	KeyIds []string
+}
+
+func (q *Queries) LimitedKeyCount(ctx context.Context, arg LimitedKeyCountParams) (int64, error) {
+	row := q.db.QueryRow(ctx, limitedKeyCount, arg.UserID, arg.KeyIds)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const otherTaskUnits = `-- name: OtherTaskUnits :one
+SELECT COALESCE(SUM(CASE WHEN outcome='pending' THEN reserved_units ELSE billed_units END),0)::bigint
+FROM llm_attempt WHERE user_id=$1::text AND api_key_id=$2
+  AND task_id=$3 AND attempt_id<>$4
+`
+
+type OtherTaskUnitsParams struct {
+	UserID    string
+	ApiKeyID  string
+	TaskID    string
+	AttemptID string
+}
+
+func (q *Queries) OtherTaskUnits(ctx context.Context, arg OtherTaskUnitsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, otherTaskUnits,
+		arg.UserID,
+		arg.ApiKeyID,
+		arg.TaskID,
+		arg.AttemptID,
+	)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const providerUsed = `-- name: ProviderUsed :one
+SELECT COALESCE((SELECT provider_micro_yuan FROM llm_instance_usage WHERE day = $1::date), 0)::bigint
+`
+
+// 采购费用按自然日单行原子更新，预留超出采购上限时由调用方回滚。
+func (q *Queries) ProviderUsed(ctx context.Context, day pgtype.Date) (int64, error) {
+	row := q.db.QueryRow(ctx, providerUsed, day)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const recentTaskReceipts = `-- name: RecentTaskReceipts :many
+SELECT task_id, (api_key_id<>'')::boolean AS is_key, (array_agg(purpose ORDER BY created_at DESC))[1]::text AS purpose,
+       CASE WHEN bool_or(outcome='pending') THEN 'pending' ELSE (array_agg(outcome ORDER BY created_at DESC))[1] END::text AS outcome,
+       SUM(billed_units)::bigint AS billed_units, SUM(free_units)::bigint AS free_units,
+       MIN(created_at)::timestamptz AS created_at,
+       CASE WHEN bool_or(outcome='pending') THEN NULL::timestamptz ELSE MAX(settled_at) END::timestamptz AS settled_at
+FROM llm_attempt WHERE user_id=$1::text
+  AND (($2::text='' AND day=$3) OR task_id=$2)
+GROUP BY task_id, api_key_id ORDER BY MIN(created_at) DESC, task_id LIMIT 50
+`
+
+type RecentTaskReceiptsParams struct {
+	UserID     string
+	TaskFilter string
+	Day        pgtype.Date
+}
+
+type RecentTaskReceiptsRow struct {
+	TaskID      string
+	IsKey       bool
+	Purpose     string
+	Outcome     string
+	BilledUnits int64
+	FreeUnits   int64
+	CreatedAt   pgtype.Timestamptz
+	SettledAt   pgtype.Timestamptz
+}
+
+func (q *Queries) RecentTaskReceipts(ctx context.Context, arg RecentTaskReceiptsParams) ([]RecentTaskReceiptsRow, error) {
+	rows, err := q.db.Query(ctx, recentTaskReceipts, arg.UserID, arg.TaskFilter, arg.Day)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RecentTaskReceiptsRow{}
+	for rows.Next() {
+		var i RecentTaskReceiptsRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.IsKey,
+			&i.Purpose,
+			&i.Outcome,
+			&i.BilledUnits,
+			&i.FreeUnits,
+			&i.CreatedAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const restoreReservedFree = `-- name: RestoreReservedFree :exec
+WITH eligible AS (
+  SELECT source.attempt_id, source.free_units - source.reserved_free AS excess,
+    COALESCE(SUM(source.free_units - source.reserved_free) OVER (ORDER BY source.settled_at DESC, source.attempt_id
+      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)::bigint AS previous
+  FROM llm_attempt source
+  JOIN llm_attempt target ON target.attempt_id=$2
+  WHERE source.settled_at >= target.created_at AND source.user_id=$3::text AND source.day=$4 AND source.api_key_id='' AND source.free_units>source.reserved_free
+), moved AS (
+  UPDATE llm_attempt a
+  SET free_units=a.free_units-LEAST(e.excess, $1::bigint-e.previous)
+  FROM eligible e
+  WHERE a.attempt_id=e.attempt_id AND e.previous<$1
+)
+UPDATE llm_attempt target SET free_units=target.free_units+$1::bigint
+WHERE target.attempt_id=$2
+`
+
+type RestoreReservedFreeParams struct {
+	Needed    int64
+	AttemptID string
+	UserID    string
+	Day       pgtype.Date
+}
+
+// 并发请求可能按相反的顺序结算。先结算的付费请求暂时享受剩余的免费额度，直到
+// 持有免费预留的请求结算。只从期间结算的回执中调回超过其免费预留的部分。
+// 额度调低时即使没有可调回的回执，原请求在预留范围内仍按免费结算。
+func (q *Queries) RestoreReservedFree(ctx context.Context, arg RestoreReservedFreeParams) error {
+	_, err := q.db.Exec(ctx, restoreReservedFree,
+		arg.Needed,
+		arg.AttemptID,
+		arg.UserID,
+		arg.Day,
+	)
+	return err
+}
+
+const saveSpendingPolicy = `-- name: SaveSpendingPolicy :exec
+INSERT INTO llm_spending_policy(user_id, mode, daily_paid_limit, background_paid, foreground_reserve, key_limits)
+VALUES ($1,$2,$3,$4,$5,$6)
+ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, daily_paid_limit = EXCLUDED.daily_paid_limit,
+  background_paid = EXCLUDED.background_paid, foreground_reserve = EXCLUDED.foreground_reserve,
+  key_limits = EXCLUDED.key_limits
+`
+
+type SaveSpendingPolicyParams struct {
+	UserID            string
+	Mode              string
+	DailyPaidLimit    int64
+	BackgroundPaid    bool
+	ForegroundReserve int64
+	KeyLimits         []byte
+}
+
+func (q *Queries) SaveSpendingPolicy(ctx context.Context, arg SaveSpendingPolicyParams) error {
+	_, err := q.db.Exec(ctx, saveSpendingPolicy,
+		arg.UserID,
+		arg.Mode,
+		arg.DailyPaidLimit,
+		arg.BackgroundPaid,
+		arg.ForegroundReserve,
+		arg.KeyLimits,
+	)
+	return err
 }
 
 const settleCost = `-- name: SettleCost :exec
@@ -218,12 +587,12 @@ type SettleCostParams struct {
 	Reserved     int64
 }
 
-// 结算一次预留：把 reserved 从在途预留里扣掉，把 actual 记进已结算成本微元。行一定
+// 结算一次预留：把 reserved 从在途预留里扣掉，把 actual 记进已结算积分子单位。行一定
 // 已经由 Reserve 写好，这里仍然用 upsert，重复结算或异常顺序都不会写坏数据；插入
 // 与更新两个分支都把结果限在 0 以上，异常参数也不会留下负用量。行按签发这次调用
 // 的密钥分开记，api_key_id 为空字符串表示访问令牌（ADR-0063）。
 //
-// cost_micro_yuan 是已结算成本微元，reserved_micro_yuan 是在途预留成本微元：
+// cost_micro_yuan 是已结算积分子单位，reserved_micro_yuan 是预留积分子单位：
 // 额度判定看两者之和，核销只看 cost_micro_yuan（ADR-0071、ADR-0072）。
 // input_tokens 与 cached_tokens 是上游报告的原始输入量与其中命中缓存的部分，只为
 // 统计命中率，按差额累加。attempts 与 failures 记录这一次尝试与它是否失败：失败的
@@ -257,7 +626,7 @@ type SettledCostMicroYuanParams struct {
 	Kind   string
 }
 
-// 账号当天已经结算的成本微元，核销只按这一份算：在途预留还没有产生实际用量，
+// 账号当天已经结算的积分子单位，核销只按这一份算：在途预留还没有产生实际用量，
 // 算进去会在并发时多扣积分（ADR-0071、ADR-0072）。
 func (q *Queries) SettledCostMicroYuan(ctx context.Context, arg SettledCostMicroYuanParams) (int64, error) {
 	row := q.db.QueryRow(ctx, settledCostMicroYuan, arg.UserID, arg.Day, arg.Kind)
@@ -267,12 +636,22 @@ func (q *Queries) SettledCostMicroYuan(ctx context.Context, arg SettledCostMicro
 }
 
 const settledCostMicroYuanBySource = `-- name: SettledCostMicroYuanBySource :one
-SELECT
-  COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
-  COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
-FROM llm_usage
-WHERE user_id = $1 AND day = $2::date
-  AND ($3::text = '' OR kind = $3)
+WITH amounts AS (
+  SELECT
+    COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
+    COALESCE(SUM(cost_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
+  FROM llm_usage u
+  WHERE u.user_id = $1 AND u.day = $2::date
+    AND ($3::text = '' OR u.kind = $3)
+), allocation AS (
+  SELECT
+    COALESCE(SUM(free_units),0)::bigint AS app_free,
+    COALESCE(SUM(billed_units-free_units),0)::bigint AS app_paid
+  FROM llm_attempt a
+  WHERE a.user_id = $1 AND a.day = $2::date AND a.api_key_id = ''
+    AND ($3::text = '' OR a.kind = $3)
+)
+SELECT amounts.app_micro_yuan, amounts.key_micro_yuan, allocation.app_free, allocation.app_paid FROM amounts CROSS JOIN allocation
 `
 
 type SettledCostMicroYuanBySourceParams struct {
@@ -284,16 +663,84 @@ type SettledCostMicroYuanBySourceParams struct {
 type SettledCostMicroYuanBySourceRow struct {
 	AppMicroYuan int64
 	KeyMicroYuan int64
+	AppFree      int64
+	AppPaid      int64
 }
 
-// 账号当天已经结算的成本微元，按调用凭据拆成应用门与开放门两份；核销与余额
+// 账号当天已经结算的积分子单位，按调用凭据拆成应用门与开放门两份；核销与余额
 // 放行用这一份：免费额度只冲抵应用门用量，开放门用量整额由购买积分承担
 // （ADR-0156 决定 4）。用途为空时汇总全部用途。
 func (q *Queries) SettledCostMicroYuanBySource(ctx context.Context, arg SettledCostMicroYuanBySourceParams) (SettledCostMicroYuanBySourceRow, error) {
 	row := q.db.QueryRow(ctx, settledCostMicroYuanBySource, arg.UserID, arg.Day, arg.Kind)
 	var i SettledCostMicroYuanBySourceRow
-	err := row.Scan(&i.AppMicroYuan, &i.KeyMicroYuan)
+	err := row.Scan(
+		&i.AppMicroYuan,
+		&i.KeyMicroYuan,
+		&i.AppFree,
+		&i.AppPaid,
+	)
 	return i, err
+}
+
+const startAttempt = `-- name: StartAttempt :exec
+INSERT INTO llm_attempt(attempt_id,user_id,api_key_id,day,task_id,step_id,request_hash,kind,purpose,model,
+  provider_id,route,priority,attempt_no,background,price_version,procurement_version,reason,reserved_units,provider_reserved,is_backup,reserved_free,route_weight)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+`
+
+type StartAttemptParams struct {
+	AttemptID          string
+	UserID             pgtype.Text
+	ApiKeyID           string
+	Day                pgtype.Date
+	TaskID             string
+	StepID             string
+	RequestHash        string
+	Kind               string
+	Purpose            string
+	Model              string
+	ProviderID         string
+	Route              string
+	Priority           int32
+	AttemptNo          int32
+	Background         bool
+	PriceVersion       string
+	ProcurementVersion string
+	Reason             string
+	ReservedUnits      int64
+	ProviderReserved   int64
+	IsBackup           bool
+	ReservedFree       int64
+	RouteWeight        int32
+}
+
+func (q *Queries) StartAttempt(ctx context.Context, arg StartAttemptParams) error {
+	_, err := q.db.Exec(ctx, startAttempt,
+		arg.AttemptID,
+		arg.UserID,
+		arg.ApiKeyID,
+		arg.Day,
+		arg.TaskID,
+		arg.StepID,
+		arg.RequestHash,
+		arg.Kind,
+		arg.Purpose,
+		arg.Model,
+		arg.ProviderID,
+		arg.Route,
+		arg.Priority,
+		arg.AttemptNo,
+		arg.Background,
+		arg.PriceVersion,
+		arg.ProcurementVersion,
+		arg.Reason,
+		arg.ReservedUnits,
+		arg.ProviderReserved,
+		arg.IsBackup,
+		arg.ReservedFree,
+		arg.RouteWeight,
+	)
+	return err
 }
 
 const upsertAccountQuota = `-- name: UpsertAccountQuota :exec
@@ -323,21 +770,37 @@ func (q *Queries) UpsertAccountQuota(ctx context.Context, arg UpsertAccountQuota
 
 const usedCostMicroYuan = `-- name: UsedCostMicroYuan :one
 
-SELECT
-  COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
-  COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
-FROM llm_usage
-WHERE user_id = $1 AND day = $2::date
+WITH amounts AS (
+  SELECT
+    COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan) FILTER (WHERE api_key_id = ''), 0)::bigint AS app_micro_yuan,
+    COALESCE(SUM(cost_micro_yuan + reserved_micro_yuan) FILTER (WHERE api_key_id <> ''), 0)::bigint AS key_micro_yuan
+  FROM llm_usage u
+  WHERE u.user_id = $1 AND u.day = $2::date
+), allocation AS (
+  SELECT
+    GREATEST(COALESCE(SUM(free_units),0),
+             COALESCE(SUM(CASE WHEN outcome='pending' THEN reserved_free
+                               ELSE LEAST(billed_units,reserved_free) END),0))::bigint AS app_free,
+    COALESCE(SUM(CASE WHEN outcome='pending' THEN reserved_units-reserved_free
+                      ELSE billed_units-free_units END),0)::bigint AS app_paid
+  FROM llm_attempt a
+  WHERE a.user_id = $1 AND a.day = $2::date AND a.api_key_id = ''
+    AND a.attempt_id <> $3::text
+)
+SELECT amounts.app_micro_yuan, amounts.key_micro_yuan, allocation.app_free, allocation.app_paid FROM amounts CROSS JOIN allocation
 `
 
 type UsedCostMicroYuanParams struct {
-	UserID string
-	Day    pgtype.Date
+	UserID         string
+	Day            pgtype.Date
+	ExcludeAttempt string
 }
 
 type UsedCostMicroYuanRow struct {
 	AppMicroYuan int64
 	KeyMicroYuan int64
+	AppFree      int64
+	AppPaid      int64
 }
 
 // 模型代理额度的实例日账本与结算（internal/store/schema.sql 的 llm_usage 与
@@ -354,9 +817,16 @@ type UsedCostMicroYuanRow struct {
 // 按调用凭据拆成两份：应用门（访问令牌，api_key_id 为空）与开放门（模型代理
 // 密钥，api_key_id 非空）。每日免费额度只冲抵应用门这一份，开放门的用量全部
 // 由购买积分承担（ADR-0156 决定 4）。
+// 任务明细分别保留已承诺的免费量与已授权的购买量。反序结算时同一份免费额度
+// 可能暂时出现在一笔回执和另一笔预留中，取两种分配的较大值，不能累加。
 func (q *Queries) UsedCostMicroYuan(ctx context.Context, arg UsedCostMicroYuanParams) (UsedCostMicroYuanRow, error) {
-	row := q.db.QueryRow(ctx, usedCostMicroYuan, arg.UserID, arg.Day)
+	row := q.db.QueryRow(ctx, usedCostMicroYuan, arg.UserID, arg.Day, arg.ExcludeAttempt)
 	var i UsedCostMicroYuanRow
-	err := row.Scan(&i.AppMicroYuan, &i.KeyMicroYuan)
+	err := row.Scan(
+		&i.AppMicroYuan,
+		&i.KeyMicroYuan,
+		&i.AppFree,
+		&i.AppPaid,
+	)
 	return i, err
 }

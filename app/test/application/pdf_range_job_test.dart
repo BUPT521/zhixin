@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:zhixin/application/account_service.dart';
 import 'package:zhixin/application/material_service.dart';
+import 'package:zhixin/domain/models/model_usage.dart';
 import 'package:zhixin/application/service_runtime.dart';
 import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/asset_store.dart';
@@ -30,7 +31,9 @@ class _ParseClient extends http.BaseClient {
     this.status = 200,
     this.reason,
     this.onImageDownload,
+    this.onPdfRequest,
   });
+  final void Function(http.BaseRequest request)? onPdfRequest;
   final String? reason;
   final void Function(int parseRequests)? onImageDownload;
   static final _imageHash = sha256.convert([7, 8, 9]).toString();
@@ -46,7 +49,20 @@ class _ParseClient extends http.BaseClient {
       onImageDownload?.call(parseRequests);
       return http.StreamedResponse(const Stream.empty(), 404);
     }
+    if (request.url.path == '/v1/materials/pdf/estimate') {
+      onPdfRequest?.call(request);
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(
+            jsonEncode({'new_pages': 2, 'reused_pages': 1, 'max_points': 2.5}),
+          ),
+        ),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
     if (request.url.path == '/v1/materials/pdf/parse') {
+      onPdfRequest?.call(request);
       parseRequests++;
       final body = status == 200
           ? {
@@ -91,6 +107,8 @@ Future<void> _withPdfJob(
   body, {
   int Function()? dataEpoch,
   int parseStatus = 200,
+  ConfirmSpend? confirmSpend,
+  void Function(http.BaseRequest request)? onPdfRequest,
   void Function(int parseRequests)? onImageDownload,
   String? reason,
 }) async {
@@ -99,6 +117,7 @@ Future<void> _withPdfJob(
   final parse = _ParseClient(
     server.client,
     status: parseStatus,
+    onPdfRequest: onPdfRequest,
     onImageDownload: onImageDownload,
     reason: reason,
   );
@@ -111,6 +130,7 @@ Future<void> _withPdfJob(
   );
   final repository = MaterialRepository(rig.raw, assets: rig.assets);
   final service = MaterialService(
+    confirmSpend: confirmSpend,
     materials: repository,
     transactions: rig.transactions,
     assets: rig.assets,
@@ -161,6 +181,48 @@ Future<void> _withPdfJob(
 }
 
 void main() {
+  test('按完整范围先估算可复用页与费用，拒绝时跳过解析，允许后整轮受上限约束', () async {
+    for (final accepted in [false, true]) {
+      final requests = <http.BaseRequest>[];
+      final prompts = <SpendRequest>[];
+      await _withPdfJob(
+        (_, job, id) async {
+          await job.run(1, 3);
+          expect(prompts, hasLength(1));
+          expect(prompts.single.newPages, 2);
+          expect(prompts.single.reusedPages, 1);
+          expect(prompts.single.needPaid, isFalse);
+          expect(prompts.single.estimate, 2.5);
+          expect(requests.first.url.path, endsWith('/estimate'));
+          if (!accepted) {
+            expect(requests, hasLength(1));
+            expect(job.completed, 0);
+            return;
+          }
+          expect(requests.length, greaterThan(1));
+          expect(
+            requests.map((r) => r.headers['X-Zhixin-Task-Id']).toSet(),
+            hasLength(1),
+          );
+          expect(
+            requests.map((r) => r.headers['X-Zhixin-Purpose']),
+            everyElement('pdf'),
+          );
+          for (final r in requests.skip(1)) {
+            expect(r.url.path, endsWith('/parse'));
+            expect(r.headers['X-Zhixin-Max-Points'], '3');
+            expect(r.headers['X-Zhixin-Allow-Paid'], isNull);
+          }
+        },
+        confirmSpend: (request) async {
+          prompts.add(request);
+          return accepted;
+        },
+        onPdfRequest: requests.add,
+      );
+    }
+  });
+
   test('下载页图时取消保留轻量正文，继续时复用已付费回执', () async {
     late PdfRangeJob active;
     final requests = <int>[];
@@ -245,7 +307,7 @@ void main() {
   for (final (reason, message, purchase) in [
     ('points', '购买积分余额不足', true),
     ('account', '今日免费额度已经用完', true),
-    ('instance', '全站今日免费预算已经用完', false),
+    ('policy', '超出消费授权或限额', false),
     ('syncing', '积分余额正在同步，请稍后重试', false),
   ]) {
     test('PDF 额度提示与购买入口：$reason', () async {

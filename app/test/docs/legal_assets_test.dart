@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:zhixin/application/legal_document_service.dart';
 import 'package:zhixin/platform/legal_assets.dart';
 import 'package:zhixin/platform/onboarding_store.dart';
@@ -34,6 +36,25 @@ void main() {
       expect(asset.readAsStringSync(), contains('第 $kTermsVersion 版'));
     });
   }
+
+  test('当前服务端的两份正文都能通过应用内的标题和版本核对', () async {
+    final service = LegalDocumentService(
+      minimumVersion: kTermsVersion,
+      serverBaseUrl: () async => 'https://server.test',
+      httpClient: MockClient((request) async {
+        final name = request.url.pathSegments.last;
+        final bytes = File('../server/internal/server/$name.md')
+            .readAsBytesSync();
+        return http.Response.bytes(bytes, 200);
+      }),
+    );
+    addTearDown(service.dispose);
+    for (final kind in LegalDocumentKind.values) {
+      final text = await service.load(kind);
+      expect(text, File(kind.assetPath).readAsStringSync());
+      expect(service.usingBundled, isFalse);
+    }
+  });
 
   test('两份副本都在 pubspec.yaml 的 assets 声明目录里', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();

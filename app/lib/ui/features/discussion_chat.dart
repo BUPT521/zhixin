@@ -26,6 +26,7 @@ import 'discussion_cards.dart' show AcceptedProposalAsset, tagProposalNames;
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
 import 'discussion_draft.dart';
+import 'selected_sources.dart';
 import 'source_panes.dart';
 import 'discussion_header.dart';
 import 'discussion_search.dart';
@@ -47,6 +48,7 @@ class DiscussionChat extends StatefulWidget {
     super.key,
     this.conversationId,
     this.initialMessageId,
+    this.initialSearchQuery,
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
@@ -61,6 +63,7 @@ class DiscussionChat extends StatefulWidget {
 
   final String? conversationId;
   final String? initialMessageId;
+  final String? initialSearchQuery;
   final String? planItemId;
   final bool startNew;
 
@@ -129,6 +132,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       context,
       conversationId: widget.conversationId,
       initialMessageId: widget.initialMessageId,
+      initialSearchQuery: widget.initialSearchQuery,
       initialText: widget.initialText,
       initialDocumentId: widget.initialDocumentId,
       initialImages: widget.initialImages,
@@ -727,6 +731,21 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                               pickingPhotos:
                                                   _controller.composerBusy,
                                               sending: _controller.generating,
+                                              onReviewBroughtSources: () =>
+                                                  reviewSelectedSources(
+                                                    context,
+                                                    documents: _controller
+                                                        .attachments
+                                                        .documents,
+                                                    removeDocument: (id) {
+                                                      final files = _controller
+                                                          .attachments;
+                                                      if (files.documents
+                                                          .remove(id)) {
+                                                        files.onChanged();
+                                                      }
+                                                    },
+                                                  ),
                                               onClearBroughtSources: () =>
                                                   _controller
                                                       .clearBroughtSources(

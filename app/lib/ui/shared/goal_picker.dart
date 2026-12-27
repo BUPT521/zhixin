@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/study.dart';
+import '../design/theme.dart';
+import '../design/zhixin_dialog.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
+import 'copy.dart' show materialFileImportNotice;
 import 'workspace_widgets.dart';
 
 /// 没有归属时的统一写法；00 与 02 文档都写“无归属”，界面不再写“单独记录”。
@@ -62,42 +65,61 @@ Map<GoalChoice, String> goalChoiceOptionsFrom(
     if (goal.active) GoalChoice(goal.id): goal.title,
 };
 
-/// 让用户选择这次内容的归属；列表里始终保留“无归属”。
-///
-/// 返回空表示没有选择、直接关掉，调用方不写入任何归属。这一种单选入口只留给
-/// 导入与新建表单的默认标签；材料、讨论与题目的改标签入口用 多选标签页。
-Future<GoalChoice?> showGoalChoice(
+/// 选好文件后确认导入。取消返回 null，直接导入返回 [GoalChoice.unassigned]。
+/// 标签筛选只决定用户正在看的列表，不能替用户给新材料加标签。
+Future<GoalChoice?> showFileImportSheet(
   BuildContext context, {
   required List<Tag> goals,
-  String? initialGoalId,
-  String title = '选择标签',
-  String note = '可选，也可暂不归属。',
+  required String title,
+  required String fileName,
+  required String summary,
 }) {
+  final tags = goals.where((tag) => tag.active).toList();
   return showZhixinSheet<GoalChoice>(
     context: context,
     title: title,
-    subtitle: note,
+    trailing: Builder(builder: cancelZhixinButton),
     builder: (context) {
+      final theme = context.zhixin;
+      final secondary = theme.text.bodySmall.copyWith(
+        color: theme.colors.onSurfaceVariant,
+      );
+      // 文件名和告知与操作一起滚动，矮屏或放大字体时仍可读完再确认。
       return ZhixinSheetList(
+        padding: EdgeInsets.zero,
         children: [
-          GroupCard(
-            children: [
-              ZhixinSheetOption(
-                title: goalUnassigned,
-                selected: initialGoalId == null,
-                onPress: () => Navigator.of(context).pop(GoalChoice.unassigned),
-              ),
-              for (final goal in goals)
-                ZhixinSheetOption(
-                  title: goal.title,
-                  subtitle: goal.targetDate == null
-                      ? null
-                      : '截止 ${goal.targetDate}',
-                  selected: initialGoalId == goal.id,
-                  onPress: () => Navigator.of(context).pop(GoalChoice(goal.id)),
-                ),
-            ],
+          Text(fileName, style: theme.text.labelLarge),
+          SizedBox(height: theme.space.xs),
+          Text(summary, style: secondary),
+          SizedBox(height: theme.space.sm),
+          Text(materialFileImportNotice, style: secondary),
+          SizedBox(height: theme.space.lg),
+          confirmZhixinButton(
+            context,
+            label: tags.isEmpty ? '导入材料' : '不加标签导入',
+            onPress: () => Navigator.of(context).pop(GoalChoice.unassigned),
           ),
+          if (tags.isNotEmpty) ...[
+            const ZhixinSheetSection(title: '选择标签并导入'),
+            for (final (index, tag) in tags.indexed)
+              GroupCardSlice(
+                index: index,
+                count: tags.length,
+                child: GroupRow(
+                  title: tag.title,
+                  subtitle: tag.targetDate == null
+                      ? null
+                      : '截止 ${tag.targetDate}',
+                  suffix: Text(
+                    '导入',
+                    style: theme.text.labelLarge.copyWith(
+                      color: theme.colors.primary,
+                    ),
+                  ),
+                  onPress: () => Navigator.of(context).pop(GoalChoice(tag.id)),
+                ),
+              ),
+          ],
         ],
       );
     },

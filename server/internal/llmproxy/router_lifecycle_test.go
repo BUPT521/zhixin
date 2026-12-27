@@ -230,18 +230,34 @@ func TestSharedHealthSetProbeTimeoutAndFallback(t *testing.T) {
 	rt := liveRoute{Route: Route{ProviderID: "p1", UpstreamModel: "m1", Enabled: true}, Provider: &liveProvider{ProviderRecord: ProviderRecord{ID: "p1", Enabled: true}}}
 	keys := []healthKey{{provider: "p1"}, routeHealthKey(m, rt)}
 	ids := scopeKeys(keys)
-	// 冷却已到期但 UpdateHealth 失败：应再次 refresh 后降级本地获取。
+	// 锁等待超时可能意味着另一实例正在试探，不能自行发放第二份租约。
 	store.readRows = map[string]HealthRecord{
 		ids[0]: {Failures: 1, CoolingUntil: now.Add(-time.Second)},
 		ids[1]: {},
 	}
 	store.updateErr = errors.New("lock timeout")
 	lease, ok := r.health.acquire(m, rt, false)
-	if !ok || lease.shared {
-		t.Fatalf("UpdateHealth 失败后应降级本地租约: ok=%v shared=%v", ok, lease.shared)
+	if ok || lease.shared {
+		t.Fatalf("没有取得共享试探名额，不应放行: ok=%v shared=%v", ok, lease.shared)
 	}
 	if store.reads.Load() != 2 || store.updates.Load() != 1 {
 		t.Fatalf("期望读 2 次、更新 1 次，得到 reads=%d updates=%d", store.reads.Load(), store.updates.Load())
+	}
+	store.readErr = errors.New("unavailable")
+	if _, ok := r.health.acquire(m, rt, false); ok {
+		t.Fatal("读取失效时也不能依据过期冷却记录放行试探")
+	}
+	store.readRows, store.readErr = nil, nil
+	if _, ok := r.health.acquire(m, rt, false); !ok {
+		t.Fatal("共享记录恢复健康后应允许正常请求")
+	}
+	store.readErr = errors.New("unavailable")
+	if local, ok := r.health.acquire(m, rt, false); !ok || local.shared {
+		t.Fatal("已知健康的来源可使用本地快照")
+	}
+	cold := NewRouter(store, nil, slog.Default())
+	if _, ok := cold.health.acquire(m, rt, false); ok {
+		t.Fatal("冷启动时不能将没有读到的记录当成健康状态")
 	}
 }
 

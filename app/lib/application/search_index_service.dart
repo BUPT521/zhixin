@@ -12,6 +12,7 @@ import '../data/vector/vector_store.dart';
 import '../data/vector/vector_store_isolate.dart';
 import '../domain/models/evidence.dart';
 import '../domain/rules/embedding.dart';
+import '../domain/rules/query_shape.dart';
 import '../domain/rules/search_terms.dart';
 import '../domain/rules/time_format.dart';
 import '../domain/rules/time_policy.dart';
@@ -459,10 +460,14 @@ class SearchIndexService {
     final k = math.min(400, math.max(limit, candidateLimit));
     final indexStarted = Stopwatch()..start();
 
+    // 用户主动按意思找时仍用原问句生成向量，全文和摘要沿用本机查找的实词。
+    final keywords = scope.isUserSearch
+        ? shapeQuery(query).libraryKeywords
+        : query;
     final textFuture = _textCandidates(
       generation: generation,
       spec: spec,
-      query: ftsQuery(query),
+      query: ftsQuery(keywords),
       k: k,
       prefilter: prefilter,
     );
@@ -684,7 +689,7 @@ class SearchIndexService {
         for (final match in vectorCandidates) match.sourceKey,
       };
       return await _finishSearch(
-        query: query,
+        query: keywords,
         cancelToken: cancelToken,
         scope: scope,
         limit: limit,
@@ -747,7 +752,7 @@ class SearchIndexService {
     required IndexFailure vectorFailure,
     required IndexFailure textFailure,
   }) async {
-    final terms = searchTerms(query);
+    final terms = searchTerms(query, maxTerms: scope.isUserSearch ? 16 : null);
     final stubs = <EvidenceHit>[];
     var verifiedOut = 0;
     final seenSources = <String>{};
@@ -781,6 +786,7 @@ class SearchIndexService {
           fresh.text,
           terms,
           limit: 100,
+          preferShared: scope.isUserSearch && !fresh.semantic,
           // 只有长正文缺少字面命中时才需要重新切片定位。
           fallbackAt: chunk == null
               ? null
@@ -890,13 +896,16 @@ class SearchIndexService {
     var vectorFailure = IndexFailure.none;
     var textFailure = IndexFailure.none;
     var routed = false;
+    final keywords = scope.isUserSearch
+        ? shapeQuery(query).libraryKeywords
+        : query;
     final queryVector = vector;
     if (queryVector != null && embedding != null) {
       try {
         final found = await _hybridCandidates(
           generation: generation,
           spec: spec,
-          text: ftsQuery(query),
+          text: ftsQuery(keywords),
           vector: queryVector,
           k: k,
           prefilter: prefilter,
@@ -949,7 +958,7 @@ class SearchIndexService {
         final text = await _textCandidates(
           generation: generation,
           spec: spec,
-          query: ftsQuery(query),
+          query: ftsQuery(keywords),
           k: k,
           prefilter: prefilter,
         ).timeout(_remainingBudget(total, effectiveTimeout));
@@ -1022,7 +1031,7 @@ class SearchIndexService {
 
     try {
       return await _finishSearch(
-        query: query,
+        query: keywords,
         cancelToken: cancelToken,
         scope: scope,
         limit: limit,

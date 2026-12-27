@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -119,7 +120,12 @@ class CloudBackupService {
   }
 
   /// 下载一份备份到临时文件，边收边核对校验值，超过本机接收上限时提前停下。
-  Future<File> download(String id, {ServerBackup? expected}) async {
+  Future<File> download(
+    String id, {
+    ServerBackup? expected,
+    RequestCancelToken? cancelToken,
+  }) async {
+    final epoch = account.identityEpoch;
     if (expected != null && expected.id != id) {
       throw const FormatException("备份编号不匹配");
     }
@@ -129,16 +135,19 @@ class CloudBackupService {
     _activePaths.add(key);
     try {
       transferActivity?.call(key, true);
-      await account.call(
-        (client, token) => client.backupDownloadTo(
+      await account.call((client, token) {
+        _checkOwner(epoch);
+        return client.backupDownloadTo(
           token,
           id,
           file,
           maxBytes: dataPackageMaxBytes,
           expected: expected,
           resumeDir: _parts,
-        ),
-      );
+          cancelToken: cancelToken,
+        );
+      });
+      _checkOwner(epoch);
       return file;
     } catch (_) {
       await _deleteQuietly(file);
@@ -146,6 +155,49 @@ class CloudBackupService {
     } finally {
       transferActivity?.call(key, false);
       _activePaths.remove(key);
+    }
+  }
+
+  void _checkOwner(int epoch) {
+    if (account.disposed || account.identityEpoch != epoch) {
+      throw const AccountSignedOut();
+    }
+  }
+
+  /// 另存和恢复都只使用列表里选中的原包。系统选好位置后才会打开源文件，
+  /// 等待期间切换账号时撤掉临时文件，避免继续交付上一个账号的数据。
+  Future<T> withDownloadedPackage<T>(
+    ServerBackup backup,
+    Future<T> Function(String path) use,
+  ) async {
+    final epoch = account.identityEpoch;
+    final cancel = RequestCancelToken();
+    File? source;
+    final changes = account.syncSettingsChanges.listen((_) {
+      if (epoch == account.identityEpoch) return;
+      cancel.cancel();
+      final file = source;
+      if (file != null) unawaited(_deleteQuietly(file));
+    });
+    try {
+      final file = await download(
+        backup.id,
+        expected: backup,
+        cancelToken: cancel,
+      );
+      source = file;
+      _activePaths.add(_pathKey(file.path));
+      _checkOwner(epoch);
+      final result = await use(file.path);
+      _checkOwner(epoch);
+      return result;
+    } finally {
+      await changes.cancel();
+      final file = source;
+      if (file != null) {
+        await _deleteQuietly(file);
+        _activePaths.remove(_pathKey(file.path));
+      }
     }
   }
 

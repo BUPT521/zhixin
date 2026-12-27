@@ -16,7 +16,9 @@ import '../domain/models/answer_draft.dart';
 import '../domain/models/chat_message.dart';
 import '../domain/models/chat_message_payload.dart';
 import '../domain/models/conversation.dart';
+import '../domain/models/material.dart' show MaterialPageUnavailable;
 import '../domain/models/question.dart';
+import '../domain/models/source_excerpt.dart';
 import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/notices.dart';
@@ -34,24 +36,52 @@ import 'service_runtime.dart';
 import 'similar_questions.dart';
 import 'user_failure.dart';
 
+/// 点击求助时标明的材料位置。三个字段都为空表示当时未关联材料。
+typedef QuestionHelpSource = ({
+  String? materialId,
+  int? pageNo,
+  String? pageId,
+});
+
 /// 一道题的当前视图：原题、历史尝试、当前草稿与帮助线程消息。
 class QuestionView {
   const QuestionView({
     required this.question,
     required this.attempts,
+    this.materialSources = const QuestionMaterialSources(),
     this.openAttempt,
     this.recentMessages = const [],
     this.memoryItems = const [],
     this.tagProposals = const [],
     this.originConversationId,
     this.originDeleted = false,
-    this.helpThreadId,
+    this.helpThreadPreviews = const [],
     this.similar = const [],
   });
 
   final Question question;
+  final QuestionMaterialSources materialSources;
+
+  QuestionHelpSource get helpSource {
+    final current = materialSources.available.firstOrNull;
+    return (
+      materialId: current?.materialId,
+      pageNo: current?.pageNo,
+      pageId: current?.pageId,
+    );
+  }
+
   final List<Attempt> attempts;
   final Attempt? openAttempt;
+
+  /// 离线并行作答后，较早的草稿仍可只读查看，不计为已提交的练习。
+  List<Attempt> get otherDrafts => [
+    for (final attempt in attempts)
+      if (attempt.isOpen &&
+          attempt.id != openAttempt?.id &&
+          AnswerDraft.from(attempt).hasContent)
+        attempt,
+  ];
 
   /// 本题各次作答的求助线程消息；自由讨论里提到本题的消息不再汇入（ADR-0155）。
   final List<ChatMessage> recentMessages;
@@ -67,8 +97,9 @@ class QuestionView {
   /// 题目记着来源链接，但链接指向的讨论已经不在了；界面显示“来源已删除”。
   final bool originDeleted;
 
-  /// 最近一次作答的求助线程；还没有发起过提示、讲解或批改时为空。
-  final String? helpThreadId;
+  /// 各求助线程最近一条有内容的消息，按消息时间倒序排列。
+  final List<ChatMessage> helpThreadPreviews;
+  String? get helpThreadId => helpThreadPreviews.firstOrNull?.conversationId;
 
   /// 只读相似题关联，按同标签交集与题干相似度排序。
   final List<SimilarQuestion> similar;
@@ -302,9 +333,17 @@ class LearningService {
     // 题目页只显示本题各次作答的求助线程；自由讨论里提到本题的消息不汇入
     // （ADR-0155），因此不再按来源讨论回读最近消息。
     final threadMessages = await conversations.messagesForQuestion(questionId);
+    final threadIds = <String>{};
+    final previews = [
+      for (final message in threadMessages.reversed)
+        if ((message.content.trim().isNotEmpty || message.hasImages) &&
+            threadIds.add(message.conversationId))
+          message,
+    ];
     final memoryItems = await _memoryItemsFromMessages(threadMessages);
     return QuestionView(
       question: loaded,
+      materialSources: await questions.materialSources(questionId),
       attempts: recordAttempts,
       openAttempt: open,
       recentMessages: threadMessages,
@@ -312,9 +351,7 @@ class LearningService {
       tagProposals: await _tagProposalsOf(threadMessages, recordAttempts),
       originConversationId: origin.conversationId,
       originDeleted: origin.deleted,
-      helpThreadId: await conversations.firstHelpThreadId(
-        recordAttempts.map((attempt) => attempt.id),
-      ),
+      helpThreadPreviews: previews,
       similar: await _similarOf(loaded),
     );
   }
@@ -393,6 +430,14 @@ class LearningService {
 
   /// 相似题一次最多比较多少道候选；本机题库规模不大，单条查询取完即可。
   static const int similarCandidateLimit = 200;
+
+  Future<List<Question>> questionsForMaterialPage(String pageId) =>
+      questions.forMaterialPage(pageId);
+
+  Future<bool> questionSourceCurrent(
+    String id,
+    QuestionMaterialSource source,
+  ) => questions.sourceCurrent(id, source);
 
   Future<List<Question>> listQuestions({
     String? goalId,
@@ -505,6 +550,8 @@ class LearningService {
     String? originMessageId,
     String? materialId,
     int? pageNo,
+    String? expectedPageId,
+    void Function()? onSourceUnavailable,
     String referenceSolution = '',
     List<String> tagNames = const [],
     List<String> imagePaths = const [],
@@ -529,7 +576,8 @@ class LearningService {
           }
         }
       }
-      return await transactions.run((txn) async {
+      var sourceUnavailable = false;
+      final saved = await transactions.run((txn) async {
         ensureAnswerEpoch(runtime, requestEpoch);
         if (reuse != null && reuse.isNotEmpty) {
           final target = await questions.byId(reuse, transaction: txn);
@@ -544,8 +592,7 @@ class LearningService {
           goalId: goalId,
           conversationId: conversationId,
           originMessageId: originMessageId,
-          materialId: materialId,
-          pageNo: pageNo,
+          materialId: pageNo == null ? materialId : null,
           title: title,
           stem: text,
           imageHashes: ingested.refs,
@@ -553,9 +600,25 @@ class LearningService {
           tags: tagNames,
           transaction: txn,
         );
+        // 出处是可选内容。查重期间原页可能失效，仍保存题干和图片。
+        if (pageNo != null && materialId != null) {
+          try {
+            await questions.addMaterialPage(
+              questionId,
+              materialId: materialId,
+              pageNo: pageNo,
+              pageId: expectedPageId,
+              transaction: txn,
+            );
+          } on MaterialPageUnavailable {
+            sourceUnavailable = true;
+          }
+        }
         await attempts.ensureOpen(questionId, transaction: txn);
         return questionId;
       });
+      if (sourceUnavailable) onSourceUnavailable?.call();
+      return saved;
     } finally {
       ingested.markSettled();
     }
@@ -621,13 +684,21 @@ class LearningService {
     required BuddyMode mode,
     String draftInput = '',
     ({String id, AnswerDraft draft})? expectedGrade,
-    Set<String> broughtIdentities = const {},
+    QuestionHelpSource? expectedSource,
+    SelectedSources selectedSources = const {},
     void Function(String text)? onText,
     LlmCancelToken? cancelToken,
   }) async {
     final requestEpoch = runtime.dataEpoch;
     final loaded = await questions.load(questionId);
     if (loaded == null) throw const UserFailure('未找到这道题');
+
+    // 点击与发送之间会保存草稿，不让这期间同步来的新出处随本轮发送。
+    if (expectedSource != null &&
+        (expectedSource.materialId != loaded.materialId ||
+            expectedSource.pageNo != loaded.pageNo)) {
+      throw const UserFailure('题目的材料出处已变化，请核对后再求助');
+    }
 
     // 订正页只批改用户刚看到的那份作答，避免为已失效的请求调用模型。
     final gradeTarget = mode == BuddyMode.grade
@@ -647,27 +718,31 @@ class LearningService {
           ensureAnswerEpoch(runtime, requestEpoch);
           return attempts.ensureOpen(questionId, transaction: txn);
         });
-    final effectiveDraft = draftInput.trim().isNotEmpty
-        ? draftInput.trim()
-        : storedAttempt.answerText;
-    final activeAttempt = storedAttempt.copyWith(answerText: effectiveDraft);
+    // 只用同一份已保存作答的图文，避免把页面中的旧文字和新同步的图片拼在一起。
+    if (draftInput.trim().isNotEmpty &&
+        draftInput.trim() != storedAttempt.fullAnswerText) {
+      throw const UserFailure('作答已更新，请返回草稿核对后再求助');
+    }
 
     final reusedPages = await _usedPagesOfLatestHelp(storedAttempt.id);
     final facts = await context.load(
       ContextRequest(
         question: loaded,
-        attempt: activeAttempt,
-        storedAttempt: storedAttempt,
+        attempt: storedAttempt,
         mode: mode,
         goalId: loaded.goalId,
         materialId: loaded.materialId,
         pageNo: loaded.pageNo,
         conversationId: loaded.conversationId,
         query: loaded.displayStem,
-        broughtIdentities: broughtIdentities,
+        selectedSources: selectedSources,
         reusedPageKeys: reusedPages,
       ),
     );
+    if (expectedSource != null &&
+        expectedSource.pageId != facts.materialPage?.id) {
+      throw const UserFailure('题目的材料页已变化，请核对后再求助');
+    }
 
     final prompt = modePrompt(mode);
     // 题干为空、只有题图的题目，一张图都发不出去就没有可核对的内容：按“未发送”
@@ -706,9 +781,10 @@ class LearningService {
         outcome.omittedImages.isNotEmpty &&
         (imageOnly || mode == BuddyMode.grade);
     var usedHint = false;
-    var gradeResult = run.usable && !imagesBlocked
+    final replyGrade = run.usable && !imagesBlocked
         ? run.answer?.gradeResult
         : null;
+    var gradeResult = replyGrade;
     final skipped = <MemorySkip>[];
     final cards = memoryCards(
       run.usable && !imagesBlocked
@@ -739,24 +815,47 @@ class LearningService {
             target.questionId != questionId) {
           throw const UserFailure('题目或作答已删除，无法保存回答');
         }
-        // 模型返回前，同一条作答的正文或照片也可能已更新。保留原回复，
-        // 但不给新答案写入旧批改、标签建议或批改回执。
+        // 模型返回前，同一条作答的图文可能已变，也可能同步了另一份更新的草稿。
+        // 迟到的批改只留在原求助线程，不能通过更新写入时间改变当前草稿。
         if (mode == BuddyMode.grade &&
             gradeResult != null &&
             (gradeResult!.attemptId != target.id ||
                 storedAttempt.submitted != target.submitted ||
                 AnswerDraft.forEditing(storedAttempt) !=
-                    AnswerDraft.forEditing(target))) {
+                    AnswerDraft.forEditing(target) ||
+                (!target.submitted &&
+                    (await attempts.openFor(
+                          questionId,
+                          transaction: txn,
+                        ))?.id !=
+                        target.id))) {
           gradeResult = null;
         }
         // 每次作答的求助消息都写进它的专属线程；线程经 attempt_id 显式归属。
-        var thread = await conversations.byAttempt(target.id, transaction: txn);
+        final thread = await conversations.byAttempt(
+          target.id,
+          transaction: txn,
+        );
+        // 模型返回前出处可能已变化。新线程只沿用本轮实际参考且仍有效的
+        // 位置；已有线程保留它自己的选择。
+        final source = thread == null && facts.material != null
+            ? (await questions.materialSources(questionId, transaction: txn))
+                  .available
+                  .where(
+                    (s) =>
+                        s.materialId == facts.material!.id &&
+                        s.pageNo == loaded.pageNo &&
+                        s.pageId == facts.materialPage?.id,
+                  )
+                  .firstOrNull
+            : null;
         final convId =
             thread?.id ??
             await conversations.create(
               title: current.displayTitle,
               goalId: current.goalId,
-              materialId: current.materialId,
+              materialId: source?.materialId,
+              pageNo: source?.pageNo,
               attemptId: target.id,
               transaction: txn,
             );
@@ -822,6 +921,23 @@ class LearningService {
             tags: suggestedTags,
           );
         }
+        // 批改工具给出的错点和依据可能没有写进回复正文。答题内容改变后，
+        // 这些说明留在原求助记录中，不再成为当前答案的批改和建议。
+        final paragraphs = [deliveredText];
+        if (mode == BuddyMode.grade &&
+            replyGrade != null &&
+            replyGrade.attemptId == target.id) {
+          for (final detail in [
+            replyGrade.feedback,
+            replyGrade.firstErrorPoint,
+            replyGrade.modelBasis,
+          ]) {
+            final text = detail?.trim() ?? '';
+            if (text.isNotEmpty && !paragraphs.any((p) => p.contains(text))) {
+              paragraphs.add(text);
+            }
+          }
+        }
         return conversations.append(
           convId,
           role: MessageRole.assistant,
@@ -832,7 +948,7 @@ class LearningService {
             BuddyMode.grade => MessageHelpKind.grade,
             BuddyMode.chat => null,
           },
-          content: outcome.text,
+          content: paragraphs.join('\n\n'),
           payload: payload,
           transaction: txn,
         );
@@ -840,7 +956,11 @@ class LearningService {
       // 模型发起的记忆写入一律保留在待确认卡片，不再按 source 自动落库（ADR-0166）。
     }
 
-    final refreshed = await attempts.byId(storedAttempt.id);
+    // 订正页据此识别批改期间换过的草稿，即使两次作答的内容恰好相同。
+    final latestDraft = expectedGrade == null
+        ? null
+        : await attempts.openFor(questionId);
+    final refreshed = latestDraft ?? await attempts.byId(storedAttempt.id);
     return HelpResult(
       outcome: outcome,
       attempt: refreshed ?? storedAttempt,
@@ -891,6 +1011,13 @@ class LearningService {
       if (before == null) throw const UserFailure('未找到这次作答');
       if (before.submitted) {
         throw const UserFailure('这次作答已经提交，请新建一次作答');
+      }
+      final current = await attempts.openFor(
+        before.questionId,
+        transaction: txn,
+      );
+      if (current?.id != before.id) {
+        return const WriteResult.skipped('作答已更新，请核对后再确认');
       }
       final question = await questions.byId(
         before.questionId,
@@ -1054,6 +1181,81 @@ class LearningService {
     await questions.setTags(questionId, names);
   }
 
+  Future<WriteResult> addQuestionMaterialPage(
+    String id, {
+    required String materialId,
+    required int pageNo,
+    required String pageId,
+  }) => _changeQuestionSource(
+    id,
+    adding: true,
+    write: (txn) async {
+      final sources = await questions.materialSources(id, transaction: txn);
+      if (sources.available.any(
+        (s) =>
+            s.materialId == materialId &&
+            s.pageNo == pageNo &&
+            s.pageId == pageId,
+      )) {
+        return const WriteResult.skipped('已添加过这处材料');
+      }
+      try {
+        await questions.addMaterialPage(
+          id,
+          materialId: materialId,
+          pageNo: pageNo,
+          pageId: pageId,
+          transaction: txn,
+        );
+      } on MaterialPageUnavailable {
+        throw const UserFailure('找不到所选的材料页，请重新选择');
+      }
+      return const WriteResult.applied();
+    },
+  );
+
+  Future<WriteResult> removeQuestionMaterialSource(
+    String id,
+    QuestionMaterialSource source,
+  ) => _changeQuestionSource(
+    id,
+    adding: false,
+    write: (txn) async {
+      final removed = await questions.removeMaterialSource(
+        id,
+        source,
+        transaction: txn,
+      );
+      if (!removed) return const WriteResult.skipped('材料出处已变化，请重新选择');
+      return const WriteResult.applied();
+    },
+  );
+
+  Future<WriteResult> _changeQuestionSource(
+    String id, {
+    required bool adding,
+    required Future<WriteResult> Function(WriteTransaction) write,
+  }) {
+    final requestEpoch = runtime.dataEpoch;
+    return transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, requestEpoch);
+      if (await questions.byId(id, transaction: txn) == null) {
+        throw const UserFailure('未找到这道题');
+      }
+      final undo = UndoChanges(txn);
+      await undo.capture('question', id, only: {'updated_at'});
+      final result = await write(txn);
+      if (!result.changed) return result;
+      final receiptId = await receipts.create(
+        actionKind: adding ? 'add_question_source' : 'remove_question_source',
+        summary: adding ? '添加材料出处' : '移除材料出处',
+        undoPayloadJson: await undo.encode(),
+        transaction: txn,
+      );
+      return WriteResult.applied(receiptId: receiptId);
+    });
+  }
+
   /// 改写题干、参考解法与标签；掌握度与复习调度保持不变。
   ///
   /// 只改题干与参考解法时不动标签：标签有单独的多选入口（清单 B5），编辑题目
@@ -1098,14 +1300,11 @@ class LearningService {
         questionId,
         title: name,
         stem: text,
-        goalId: question.goalId,
-        materialId: question.materialId,
-        pageNo: question.pageNo,
         imageHashes: question.imageHashes,
         referenceSolution: solution,
         transaction: txn,
       );
-      if (tagNames != null) {
+      if (tagsChanged) {
         await questions.setTags(questionId, tagNames, transaction: txn);
       }
       final receiptId = await receipts.create(

@@ -10,6 +10,7 @@ import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/discussion_service.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/source_excerpt.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/design/zhixin_composer.dart';
 import 'package:zhixin/ui/features/account_page.dart';
@@ -58,7 +59,7 @@ class _FailingDiscussion extends DiscussionService {
     List<Tag> tags = const [],
     String? questionId,
     String? attemptId,
-    Set<String> broughtIdentities = const {},
+    SelectedSources selectedSources = const {},
     Set<String> attachedMaterialIds = const {},
     void Function(ChatMessage message)? onUserMessage,
     void Function(String text)? onPartial,

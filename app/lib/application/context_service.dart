@@ -17,12 +17,14 @@ import '../domain/models/evidence_id.dart';
 import '../domain/models/material.dart';
 import '../domain/models/question.dart';
 import '../domain/models/score.dart';
+import '../domain/models/source_excerpt.dart';
 import '../domain/models/study.dart';
 import '../domain/rules/attachments.dart';
 import '../domain/rules/plan_intent.dart';
 import 'cross_session_service.dart';
 import 'evidence_service.dart';
 import 'memory_recall.dart';
+import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'todo_merge.dart';
 
@@ -64,6 +66,52 @@ class ContextService {
   final EvidenceService? evidence;
   final Future<BuddyPersona?> Function()? personaSource;
 
+  /// 只在用户点开已选来源时读取。原文改动或删除后不显示旧摘录。
+  Stream<List<SourcePreview>> watchSelectedSources(
+    SelectedSources selected,
+    Set<String> documents,
+  ) {
+    final epoch = runtime.dataEpoch;
+    return runtime.watch(
+      tables: ScreenTables.memoryOrigins,
+      read: () async {
+        final rows = <SourcePreview>[];
+        if (runtime.dataEpoch != epoch) return rows;
+        for (final entry in selected.entries) {
+          final hit = await evidence?.repository.currentByIdentity(entry.key);
+          final anchor = entry.value;
+          final current = hit == null || anchor == null
+              ? hit
+              : anchor.resolve(hit);
+          final label = current == null
+              ? '原文已变化或无法查看，请移除后重新选择'
+              : [
+                  ?current.materialTitle,
+                  ?current.conversationTitle,
+                  current.snippetField?.label ?? current.title,
+                ].join(' · ');
+          rows.add((
+            id: entry.key,
+            label: label,
+            excerpt: current?.snippet,
+            document: false,
+          ));
+        }
+        for (final id in documents) {
+          final file = await materials.byId(id);
+          final available = file != null && !file.deleted;
+          rows.add((
+            id: id,
+            label: available ? file.title : '材料已无法查看',
+            excerpt: available ? '已附文件，回答时可从中查找相关页。' : null,
+            document: true,
+          ));
+        }
+        return runtime.dataEpoch == epoch ? rows : <SourcePreview>[];
+      },
+    );
+  }
+
   Future<BuddyContext> load(ContextRequest request) async {
     final epoch = runtime.dataEpoch;
     final question = request.question;
@@ -71,12 +119,25 @@ class ContextService {
     final mode = request.mode;
     final discussion = mode == BuddyMode.chat;
     final goalId = request.goalId ?? question?.goalId;
-    final materialId = request.materialId ?? question?.materialId;
-    final pageNo = request.pageNo ?? question?.pageNo;
     final conversationId = request.conversationId;
+    // 旧讨论的题目可能后来增删了出处。追问和重试只沿用讨论自己的选择，
+    // 没有材料或没有指定页码时也保留这个选择。
+    final useQuestionSource = !discussion || conversationId == null;
+    final materialId =
+        request.materialId ?? (useQuestionSource ? question?.materialId : null);
+    final pageNo =
+        request.pageNo ??
+        (useQuestionSource && materialId == question?.materialId
+            ? question?.pageNo
+            : null);
     final query = request.query;
+    final selected = Map<String, SourceExcerpt?>.unmodifiable(
+      request.selectedSources,
+    );
+    // 选中的一句原话只授权引用这段摘录。工具补搜、读邻页和查同题作答
+    // 仍按用户独立指定的材料、题目、标签与讨论范围判断。
     final broughtIdentities = Set<String>.unmodifiable(
-      request.broughtIdentities,
+      selected.keys.where((key) => selected[key] == null),
     );
     final includeEarlier = request.includeEarlier;
     final current = runtime.policy;
@@ -84,17 +145,21 @@ class ContextService {
 
     final goals = discussion ? await tasks.activeGoals() : const <Tag>[];
     final goal = goalId == null ? null : await tasks.goalById(goalId);
-    final availableTags = discussion
-        ? await _availableTags()
-        : const <String>[];
+    final recentTags = discussion
+        ? (await tasks.recentTags(limit: maxContextTagNames))
+              .where((tag) => tag.title.trim().isNotEmpty)
+              .toList(growable: false)
+        : const <Tag>[];
 
     // 待办只服务“先做什么、什么时候做”这类问题：普通提问不读，避免每轮多
     // 一次查询，也避免整份待办占掉提示词预算。没读时 `openItems` 为 null，
     // 提示词据此不写这一段。
-    final planRequested =
-        BuddyCapabilities.of(mode).planContext && wantsPlanContext(query);
-    final openItems = planRequested
-        ? (await tasks.items(includeDone: false))
+    final plan = BuddyCapabilities.of(mode).planContext
+        ? planIntent(query)
+        : null;
+    final openItems = plan != null
+        ? (await tasks.items(status: PlanItemStatus.todo))
+              .where((item) => plan.includes(item, current, now))
               .take(maxContextPlanItems)
               .toList(growable: false)
         : null;
@@ -163,10 +228,12 @@ class ContextService {
         ? (materialId, pageNo)
         : null;
 
-    if (evidenceService != null && trimmedQuery.isNotEmpty) {
+    if (evidenceService != null &&
+        (trimmedQuery.isNotEmpty || selected.isNotEmpty)) {
       final bundle = await evidenceService.forAnswer(
         query: trimmedQuery,
         scope: answerScope,
+        selectedSources: selected,
         perKindLimit: 3,
         limit: maxContextEvidenceHits * 2,
         excludePage: excludePage,
@@ -181,6 +248,12 @@ class ContextService {
       var chosen = 0;
       for (final hit in bundle.hits) {
         if (chosen >= maxContextEvidenceHits) break;
+        if (selected[hit.identity] != null) {
+          // 不把摘录登记为可通读的材料页，也不记入重答和下次求助的已读页。
+          otherHits.add(hit);
+          chosen++;
+          continue;
+        }
         switch (hit.kind) {
           case EvidenceKind.materialPage:
             final hitMaterialId = hit.location.materialId;
@@ -282,13 +355,15 @@ class ContextService {
             hit.location.pageNo,
           )),
     );
+    final persona = await personaSource?.call();
     return BuddyContext(
       now: now,
-      persona: await personaSource?.call(),
+      persona: persona,
       goal: goal,
       goals: goals,
-      availableTags: availableTags,
+      availableTags: [for (final tag in recentTags) tag.title.trim()],
       openItems: openItems,
+      planWindow: plan?.window(current, now),
       recentAttempts: recentAttempts,
       memories: recalled.all,
       question: question,
@@ -302,15 +377,46 @@ class ContextService {
       evidence: evidenceHits,
       conversationId: conversationId ?? request.routingSessionId,
       currentTurnImageHashes: request.currentTurnImageHashes,
-      sourcesCurrent: (sources) => _sourcesCurrent(
-        epoch: epoch,
-        request: request,
-        scope: answerScope,
-        files: attachments,
-        recent: recentAttempts,
-        initialHits: initialHits,
-        sources: sources,
-      ),
+      sourcesCurrent: (sources) async {
+        if (runtime.dataEpoch != epoch) return false;
+        if (persona != null) {
+          final active = await personaSource?.call();
+          if (active?.name != persona.name ||
+              active?.promptText != persona.promptText) {
+            return false;
+          }
+        }
+        if (!await tasks.tagsCurrentForAnswer(
+          goal: goal,
+          goals: goals,
+          recent: recentTags,
+        )) {
+          return false;
+        }
+        if (plan != null && openItems != null && openItems.isNotEmpty) {
+          final policy = runtime.policy;
+          final at = policy.now;
+          if (!await tasks.currentForAnswer(
+            openItems,
+            includes: (item) => plan.includes(item, policy, at),
+          )) {
+            return false;
+          }
+        }
+        return _sourcesCurrent(
+          epoch: epoch,
+          request: request,
+          scope: answerScope,
+          files: attachments,
+          recent: recentAttempts,
+          initialHits: initialHits,
+          selected: selected,
+          excerpts: evidenceHits
+              .where((hit) => selected[hit.identity] != null)
+              .toList(),
+          sources: sources,
+        );
+      },
       sourceSearch: evidenceService == null
           ? null
           : (query, limit) async {
@@ -402,18 +508,39 @@ class ContextService {
     required List<Material> files,
     required List<AttemptWithQuestion> recent,
     required List<EvidenceHit> initialHits,
+    required SelectedSources selected,
+    required List<EvidenceHit> excerpts,
     required BuddyRequestSources sources,
   }) async {
     if (runtime.dataEpoch != epoch) return false;
     final user = request.userMessage;
-    if (!await conversations.messagesCurrentForAnswer([
-          ...sources.history,
-          ?user,
-        ]) ||
+    if (!await conversations.messagesCurrentForAnswer(
+          [...sources.history, ?user],
+          userMessageId: user?.id,
+          goalId: request.goalId,
+          materialId: request.materialId,
+          linkedPageNo: request.linkedPageNo,
+        ) ||
         !await materials.currentForAnswer(files, sources.pages)) {
       return false;
     }
 
+    if (excerpts.isNotEmpty) {
+      // 核对原文时才按用户选中的记录编号读取。把这些编号交给补搜会扩大范围。
+      final checked = await evidence!.repository.verify(
+        excerpts,
+        scope: EvidenceScope.answer(
+          broughtIdentities: {for (final hit in excerpts) hit.identity},
+        ),
+        limit: excerpts.length,
+      );
+      if (checked.hits.length != excerpts.length ||
+          checked.hits.any(
+            (fresh) => selected[fresh.identity]?.matches(fresh) != true,
+          )) {
+        return false;
+      }
+    }
     final hits = [...initialHits, ...sources.hits];
     final versioned = hits.where((hit) => hit.sourceVersion != null).toList();
     if (versioned.isNotEmpty) {
@@ -429,8 +556,12 @@ class ContextService {
     final current = question == null
         ? null
         : await questions?.byId(question.id);
+    final currentTags = {
+      for (final tag in current?.tags ?? const <Tag>[]) tag.id: tag.title,
+    };
     if (question != null &&
         (current == null ||
+            question.tags.any((tag) => currentTags[tag.id] != tag.title) ||
             current.displayStem != question.displayStem ||
             current.referenceSolution != question.referenceSolution ||
             current.mastery != question.mastery ||
@@ -443,7 +574,7 @@ class ContextService {
       for (final record in recent) record.attempt.id: record.attempt,
       for (final item in sources.attempts) item.id: item,
       if (request.attempt case final item? when item.questionId == question?.id)
-        item.id: request.storedAttempt ?? item,
+        item.id: item,
     };
     final rows = await attempts.currentForAnswer({
       ...expected.keys,
@@ -588,17 +719,6 @@ class ContextService {
     return conversationId != null && target.conversationId == conversationId;
   }
 
-  /// 最近使用的标签名称，供模型在提案与批改时沿用已有写法。
-  ///
-  /// 只取最近约 20 个（清单 B5），不把题库里的全部细标签送进提示词。
-  Future<List<String>> _availableTags() async {
-    final tags = await tasks.recentTags(limit: maxContextTagNames);
-    return [
-      for (final tag in tags)
-        if (tag.title.trim().isNotEmpty) tag.title.trim(),
-    ];
-  }
-
   /// 给对话首屏提供未完成的待办与到期复习题目。
   ///
   /// 两类读取互不依赖，同时发出；结果不在这里合并，首屏与学习库共用
@@ -652,17 +772,17 @@ class ContextRequest {
   const ContextRequest({
     this.userMessage,
     this.followupImageSourceId,
-    this.storedAttempt,
     this.question,
     this.attempt,
     this.mode = BuddyMode.chat,
     this.goalId,
     this.materialId,
     this.pageNo,
+    this.linkedPageNo,
     this.conversationId,
     this.routingSessionId,
     this.query = '',
-    this.broughtIdentities = const {},
+    this.selectedSources = const {},
     this.attachedMaterialIds = const {},
     this.reusedPageKeys = const [],
     this.includeEarlier = true,
@@ -671,19 +791,19 @@ class ContextRequest {
 
   final ChatMessage? userMessage;
   final String? followupImageSourceId;
-
-  /// 求助时用户可带入未保存的草稿，复核数据库要对照求助前的作答。
-  final Attempt? storedAttempt;
   final Question? question;
   final Attempt? attempt;
   final BuddyMode mode;
   final String? goalId;
   final String? materialId;
   final int? pageNo;
+
+  /// 讨论保存的关联页。平板上当前对照的页可以与它不同。
+  final int? linkedPageNo;
   final String? conversationId;
   final String? routingSessionId;
   final String query;
-  final Set<String> broughtIdentities;
+  final SelectedSources selectedSources;
   final Set<String> attachedMaterialIds;
   final List<(String, int)> reusedPageKeys;
   final bool includeEarlier;

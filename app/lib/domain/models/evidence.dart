@@ -217,6 +217,7 @@ class EvidenceHit {
     this.text = '',
     this.semanticBlocks,
     this.questionFields = const {},
+    this.snippetField,
   });
 
   final EvidenceKind kind;
@@ -242,7 +243,23 @@ class EvidenceHit {
 
   /// 消息原文的说话人。其他来源或没有证据时留空。
   final MessageRole? messageRole;
+
+  /// 仅在本机查找只匹配到材料原文件名时保留，不作为正文或回答引用。
   final String? sourceRef;
+
+  bool get fileNameOnly =>
+      kind == EvidenceKind.materialPage && sourceRef != null;
+
+  /// 文件名只作打开材料的入口，同页同版本的正文命中优先保留。
+  bool hasTextForFile(EvidenceHit file) =>
+      file.fileNameOnly &&
+      !fileNameOnly &&
+      !semantic &&
+      identity == file.identity &&
+      sourceVersion != null &&
+      sourceVersion == file.sourceVersion &&
+      location.materialId == file.location.materialId &&
+      location.pageNo == file.location.pageNo;
 
   /// 材料页命中所属材料的标题；其他来源为空。标题与页码的展示形式由 [title]
   /// 负责，这里保留原始标题，补搜结果与引用来源不必再从展示文案反解。
@@ -257,23 +274,28 @@ class EvidenceHit {
   /// 题目与作答的各段原文。索引正文可以拼接，展示摘录时不能把反馈算作作答。
   final Map<QuestionField, String> questionFields;
 
+  /// 用户明确选中的题目或作答摘录只属于这一栏，避免同一句话被另一栏认领。
+  final QuestionField? snippetField;
+
   bool get opensDiscussion =>
       location.conversationId != null &&
       (kind == EvidenceKind.message || kind == EvidenceKind.question);
   bool get opensLearning => kind == EvidenceKind.answer;
 
   EvidenceHit copyWith({
+    String? title,
     bool? literal,
     bool? semantic,
     Score? score,
     String? snippet,
+    QuestionField? snippetField,
     String? sourceVersion,
     EvidenceLocation? location,
   }) {
     return EvidenceHit(
       kind: kind,
       identity: identity,
-      title: title,
+      title: title ?? this.title,
       snippet: snippet ?? this.snippet,
       matchedText: matchedText,
       literal: literal ?? this.literal,
@@ -289,6 +311,7 @@ class EvidenceHit {
       text: text,
       semanticBlocks: semanticBlocks,
       questionFields: questionFields,
+      snippetField: snippetField ?? this.snippetField,
     );
   }
 }
@@ -385,6 +408,8 @@ class EvidenceBundle {
   }
 
   static bool _better(EvidenceHit candidate, EvidenceHit current) {
+    if (current.fileNameOnly) return candidate.hasTextForFile(current);
+    if (candidate.fileNameOnly) return !current.hasTextForFile(candidate);
     if (candidate.literal != current.literal) return candidate.literal;
     // 同一来源同时被关键词和语义命中时保留关键词那条：它的片段里有用户
     // 输入的词，可以直接核对，语义分数只用来排序。

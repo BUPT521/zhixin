@@ -207,6 +207,10 @@ function editProvider(p) {
   $('#provider-clear-key-row').hidden = !p?.has_key;
   f.enabled.checked = p?.enabled ?? true;
   f.note.value = p?.note || '';
+  f.limit_group.value = p?.limit_group || '';
+  f.max_concurrent.value = p?.max_concurrent || 0;
+  f.rpm.value = p?.rpm || 0;
+  f.tpm.value = p?.tpm || 0;
   $('#provider-title').textContent = p ? '编辑来源' : '新增来源';
   $('#provider-desc').textContent = p ? '保存后立即生效，关联路由将使用新配置。' : '填写接口与密钥后保存，再为模型配置路由。';
   $('#provider-impact').textContent = models.length ? `已关联 ${models.length} 个模型` : '尚未关联模型';
@@ -304,6 +308,10 @@ providerForm.addEventListener('submit', async (event) => {
   }
   const body = {
     base_url: base,
+    limit_group: f.limit_group.value.trim(),
+    max_concurrent: Number(f.max_concurrent.value),
+    rpm: Number(f.rpm.value),
+    tpm: Number(f.tpm.value),
     protocol: f.protocol.value,
     name: f.name.value.trim(),
     enabled: f.enabled.checked,
@@ -577,12 +585,14 @@ function renderModels() {
             el('span', { class: 'badge ' + tone }, label),
           ),
           el('div', { class: 'model-meta-line' },
+            m.model_version ? el('span', {}, '版本 ' + m.model_version) : null,
             el('span', {}, usable === m.routes.length ? `${m.routes.length} 条路由` : `${usable}/${m.routes.length} 条路由可用`),
             updated ? el('span', {}, '更新于 ' + updated) : null,
             m.note ? el('span', {}, m.note) : null,
           ),
         ),
         el('div', { class: 'model-card-actions' },
+          el('button', { type: 'button', class: 'ghost sm', 'aria-label': '预览 ' + m.name + ' 的调度', onclick: () => previewModel(m) }, '调度预览'),
           el('button', { type: 'button', class: 'ghost sm', disabled: !m.available, 'aria-label': `测试模型 ${m.name}`, onclick: () => testModel(m) }, '测试模型'),
           el('button', { type: 'button', class: 'ghost sm', 'aria-label': `编辑模型 ${m.name}`, onclick: () => editModel(m) }, '编辑'),
           el('button', { type: 'button', class: 'link', 'aria-label': `按 ${m.name} 的路由复制一个新模型`, onclick: () => editModel(m, { copy: true }) }, '复制'),
@@ -641,7 +651,10 @@ function renderRouteList(m) {
     });
     out.push(el('div', { class: 'route-lane' },
       el('div', { class: 'route-lane-label' }, name),
-      laneItems,
+      el('div', { class: 'route-edit-members' },
+        el('div', { class: 'route-item-meta' }, '组采购价 ', routePriceBadge(m, routes[0])),
+        laneItems,
+      ),
     ));
   }
   return out;
@@ -658,14 +671,19 @@ function routePriceBadge(m, r) {
   return el('span', {
     class: 'tag outline',
     title: `输入 ${r.input_price} · 命中 ${r.cached_input_price} · 输出 ${r.output_price} 微元/百万`,
-  }, `¥${formatMicroYuanPerMillion(r.input_price)} / ¥${formatMicroYuanPerMillion(r.cached_input_price)} / ¥${formatMicroYuanPerMillion(r.output_price)} 每百万`);
+  }, `输入 ¥${formatMicroYuanPerMillion(r.input_price)} · 命中 ¥${formatMicroYuanPerMillion(r.cached_input_price)} · 输出 ¥${formatMicroYuanPerMillion(r.output_price)} / 百万 Token`);
 }
 
 function routeRow(m, r, firstShare, configuredShare) {
   const meta = [];
   if (configuredShare !== null) meta.push(`组内权重 ${r.weight}（${routeShare(configuredShare)}）`);
-  if (firstShare !== null) meta.push(`当前首选概率 ${routeShare(firstShare)}`);
-  else if (routeEligible(r)) meta.push('前组不可用或失败后接替');
+  if (firstShare !== null) meta.push(`健康权重占比 ${routeShare(firstShare)}`);
+  else if (routeEligible(r)) meta.push('前组不可用、拥堵或超时后接替');
+  if (r.limit_group) meta.push('限额组 ' + r.limit_group);
+  if (r.max_concurrent) meta.push('并发 ' + r.max_concurrent);
+  if (r.rpm) meta.push('RPM ' + r.rpm);
+  if (r.tpm) meta.push('TPM ' + r.tpm);
+  if (r.context_window) meta.push('上下文 ' + r.context_window);
   if (m.kind === 'embedding' && r.max_batch) meta.push(`每批上限 ${r.max_batch} 条`);
 
   return el('div', { class: 'route-item' + (routeEligible(r) ? '' : ' is-off') },
@@ -673,7 +691,6 @@ function routeRow(m, r, firstShare, configuredShare) {
       el('div', { class: 'route-item-top' },
         el('span', { class: 'mono route-target', title: r.provider_id }, `${providerLabel(r.provider_id)} → ${r.upstream_model}`),
         el('span', { class: 'badge ' + (routeBadge[r.state] || 'off') }, routeState[r.state] || r.state),
-        routePriceBadge(m, r),
         r.supports_tools === false ? el('span', { class: 'tag outline' }, '不接工具') : null,
         r.supports_images === false ? el('span', { class: 'tag outline' }, '不带图片') : null,
       ),
@@ -700,6 +717,11 @@ function routeInput(m, r) {
   const out = {
     provider_id: r.provider_id,
     upstream_model: r.upstream_model,
+    verified_version: m.model_version || r.upstream_model,
+    limit_group: r.limit_group,
+    max_concurrent: r.max_concurrent,
+    rpm: r.rpm, tpm: r.tpm,
+    context_window: r.context_window,
     priority: r.priority,
     weight: r.weight,
     enabled: r.enabled,
@@ -718,6 +740,7 @@ function routeInput(m, r) {
 function modelInput(m, changes = {}) {
   const body = {
     kind: m.kind,
+    model_version: m.model_version,
     enabled: m.enabled,
     note: m.note || '',
     routes: m.routes.map((r) => routeInput(m, r)),
@@ -772,6 +795,7 @@ $('#model-form').elements.kind.addEventListener('change', () => {
 });
 $('#model-form').addEventListener('input', (event) => {
   clearError('model-error');
+  if (event.target.name === 'model_version') renderRoutePreview();
   if (event.target.closest('#route-rows') || event.target.name === 'enabled') renderRoutePreview();
 });
 $('#route-scenario').addEventListener('change', renderRoutePreview);
@@ -786,9 +810,15 @@ function syncKind() {
 
 let routeRowID = 0;
 
-function addRouteGroup(priority) {
+function addRouteGroup(priority, price = {}) {
+  const cached = priceFieldWithHint('cached_input_price', '缓存命中采购价', price.cached_input_price, '例如 4000');
+  const output = priceFieldWithHint('output_price', '输出采购价', price.output_price, '例如 800000');
+  cached.classList.add('chat-only');
+  output.classList.add('chat-only');
   const group = el('section', { class: 'route-edit-group', 'data-priority': priority },
     el('h4', { class: 'route-edit-title' }),
+    el('div', { class: 'route-grid-bottom' },
+      priceFieldWithHint('input_price', '输入采购价', price.input_price, '例如 200000'), cached, output),
     el('div', { class: 'route-edit-members' }),
     el('p', { class: 'field-hint route-edit-empty', hidden: true }, '主用组为空，保存后会从首个备用组开始尝试。'),
   );
@@ -805,7 +835,7 @@ function moveRoute(row, priority) {
       groups.forEach((item, index) => { item.dataset.priority = index; });
       next = groups.length;
     }
-    group = addRouteGroup(next);
+    group = addRouteGroup(next, readRouteRow(row));
   }
   const members = group.querySelector('.route-edit-members');
   const next = [...members.children].find((member) => Number(member.dataset.position) > Number(row.dataset.position));
@@ -909,11 +939,11 @@ function addRouteRow(route, group) {
     title: '0 表示不拆分',
   });
 
-  const inputPriceField = priceFieldWithHint('input_price', '输入单价（微元/百万）', route.input_price, '例如 200000');
-  const cachedPriceField = priceFieldWithHint('cached_input_price', '命中单价（微元/百万）', route.cached_input_price, '例如 4000');
-  cachedPriceField.classList.add('chat-only');
-  const outputPriceField = priceFieldWithHint('output_price', '输出单价（微元/百万）', route.output_price, '例如 800000');
-  outputPriceField.classList.add('chat-only');
+  const numberField = (name, label, max) => el('label', { class: 'route-field' }, label,
+    el('input', { name, type: 'number', min: 0, max, step: 1, value: route[name] || 0 }));
+  const verified = el('input', { name: 'alias_verified', type: 'checkbox', checked: Boolean(route.state) });
+  input.addEventListener('input', () => { verified.checked = false; });
+  select.addEventListener('change', () => { verified.checked = false; });
   const batchField = el('label', { class: 'route-field emb-only' }, '每批条数（0 不拆）', batch);
 
   const enabled = el('input', { name: 'route_enabled', type: 'checkbox', checked: route.enabled ?? true });
@@ -935,11 +965,16 @@ function addRouteRow(route, group) {
       ),
     ),
     el('div', { class: 'route-grid-bottom' },
-      inputPriceField,
-      cachedPriceField,
-      outputPriceField,
+      el('label', { class: 'route-field' }, '路由限额组', el('input', {
+        name: 'limit_group', maxlength: 32, pattern: '[a-z0-9][a-z0-9_\\-]{0,31}', value: route.limit_group || '', placeholder: '单独计量',
+      })),
+      numberField('max_concurrent', '最大并发', 10000),
+      numberField('rpm', '每分钟请求数', 10000000),
+      numberField('tpm', '每分钟 Token 数', 1000000000000),
+      numberField('context_window', '上下文上限', 100000000),
       batchField,
     ),
+    el('label', { class: 'check route-alias', hidden: true }, verified, '已核对该别名对应统一模型版本'),
     el('div', { class: 'route-footer-row' },
       el('label', { class: 'switch route-enabled' },
         enabled,
@@ -1004,7 +1039,13 @@ function readOptionalPrice(input) {
 
 function readRouteRow(row) {
   const weight = row.querySelector('[name="weight"]');
+  const group = row.closest('.route-edit-group');
   const route = {
+    limit_group: row.querySelector('[name="limit_group"]').value.trim(),
+    max_concurrent: Number(row.querySelector('[name="max_concurrent"]').value),
+    rpm: Number(row.querySelector('[name="rpm"]').value),
+    tpm: Number(row.querySelector('[name="tpm"]').value),
+    context_window: Number(row.querySelector('[name="context_window"]').value),
     provider_id: row.querySelector('[name="provider_id"]').value,
     upstream_model: row.querySelector('[name="upstream_model"]').value.trim(),
     priority: Number(row.querySelector('[name="priority"]').value),
@@ -1013,20 +1054,29 @@ function readRouteRow(row) {
     supports_tools: row.querySelector('[name="supports_tools"]').checked,
     supports_images: row.querySelector('[name="supports_images"]').checked,
   };
-  const inputPrice = readOptionalPrice(row.querySelector('[name="input_price"]'));
+  const inputPrice = readOptionalPrice(group.querySelector('[name="input_price"]'));
   if (inputPrice !== undefined) route.input_price = inputPrice;
   const kind = $('#model-form').elements.kind.value;
   if (kind === 'chat') {
-    const cachedPrice = readOptionalPrice(row.querySelector('[name="cached_input_price"]'));
-    const outputPrice = readOptionalPrice(row.querySelector('[name="output_price"]'));
+    const cachedPrice = readOptionalPrice(group.querySelector('[name="cached_input_price"]'));
+    const outputPrice = readOptionalPrice(group.querySelector('[name="output_price"]'));
     if (cachedPrice !== undefined) route.cached_input_price = cachedPrice;
     if (outputPrice !== undefined) route.output_price = outputPrice;
   }
   return route;
 }
 
+function updateAliasCheck(row, upstream, version) {
+  const box = row.querySelector('[name="alias_verified"]');
+  const alias = Boolean(version && upstream && upstream !== version);
+  if (!alias || (box.dataset.version !== undefined && box.dataset.version !== version)) box.checked = false;
+  box.dataset.version = version;
+  row.querySelector('.route-alias').hidden = !alias;
+}
+
 function renderRoutePreview() {
   const fields = $('#model-form').elements;
+  const version = canonicalVersion();
   const modelEnabled = fields.enabled.checked;
   const providers = new Map(state.providers.map((provider) => [provider.id, provider]));
   const current = editingModel && state.models.find((model) => model.name === editingModel.name && model.kind === fields.kind.value);
@@ -1036,6 +1086,7 @@ function renderRoutePreview() {
     const routes = rows.map(readRouteRow);
     const total = routeWeight(routes.filter((route) => route.enabled));
     for (const [i, route] of routes.entries()) {
+      updateAliasCheck(rows[i], route.upstream_model, version);
       rows[i].querySelector('.route-config-share').textContent = route.enabled && total > 0
         ? `占比 ${routeShare(route.weight / total)}` : '';
     }
@@ -1108,6 +1159,11 @@ function renderRoutePreview() {
 
 let editingModel = null;
 
+function canonicalVersion() {
+  const first = [...document.querySelectorAll('#route-rows .route-edit')].sort((a, b) => a.dataset.position - b.dataset.position)[0];
+  return $('#model-form').elements.model_version.value.trim() || first?.querySelector('[name="upstream_model"]').value.trim() || '';
+}
+
 function editModel(m, { copy = false, source, upstream = '' } = {}) {
   if (!state.providers.length) { toast('请先新增至少一个上游来源', { error: true }); return; }
   editingModel = m && !copy ? m : null;
@@ -1116,6 +1172,7 @@ function editModel(m, { copy = false, source, upstream = '' } = {}) {
   form.reset();
   f.name.value = m && !copy ? m.name : '';
   f.name.readOnly = Boolean(editingModel);
+  f.model_version.value = m?.model_version || upstream;
   f.kind.value = m ? m.kind : source?.protocol === 'dashscope' ? 'embedding' : 'chat';
   syncSegmented(f.kind);
   f.dimensions.value = m && m.dimensions ? String(m.dimensions) : '';
@@ -1131,7 +1188,7 @@ function editModel(m, { copy = false, source, upstream = '' } = {}) {
     ? '已选百炼原生来源，请填写上游模型名、向量维度和单价。'
     : '已预填来源，请核对模型种类、上游模型名和单价。';
   const routes = m?.routes.length ? m.routes : [{ priority: 0, provider_id: source?.id, upstream_model: upstream }];
-  const groups = new Map(routeGroups(routes).map(([priority]) => [priority, addRouteGroup(priority)]));
+  const groups = new Map(routeGroups(routes).map(([priority, members]) => [priority, addRouteGroup(priority, members[0])]));
   for (const route of routes) addRouteRow(route, groups.get(route.priority));
   updateRouteControls();
   checkModelName();
@@ -1173,9 +1230,17 @@ $('#model-form').addEventListener('submit', async (event) => {
     return;
   }
   const routes = [];
+  const version = canonicalVersion();
   let firstProtocol;
   for (const row of rows) {
     const route = readRouteRow(row);
+    const group = row.closest('.route-edit-group');
+    const verified = row.querySelector('[name="alias_verified"]');
+    if (route.upstream_model && route.upstream_model !== version && !verified.checked) {
+      showError('model-error', '请核对并确认来源别名使用相同的模型版本。', verified);
+      return;
+    }
+    route.verified_version = version;
     const protocol = state.providers.find((p) => p.id === route.provider_id)?.protocol;
     firstProtocol ??= protocol;
     if (kind === 'chat' && protocol === 'dashscope') {
@@ -1191,28 +1256,28 @@ $('#model-form').addEventListener('submit', async (event) => {
       return;
     }
     if (Number.isNaN(route.input_price)) {
-      showError('model-error', '单价须为 0 到 1000000000 的整数（单位：微元/百万 token）。', row.querySelector('[name="input_price"]'));
+      showError('model-error', '采购价须为 0 到 1000000000 的整数。', group.querySelector('[name="input_price"]'));
       return;
     }
     if (kind === 'chat') {
       if (Number.isNaN(route.cached_input_price)) {
-        showError('model-error', '单价须为 0 到 1000000000 的整数（单位：微元/百万 token）。', row.querySelector('[name="cached_input_price"]'));
+        showError('model-error', '采购价须为 0 到 1000000000 的整数。', group.querySelector('[name="cached_input_price"]'));
         return;
       }
       if (Number.isNaN(route.output_price)) {
-        showError('model-error', '单价须为 0 到 1000000000 的整数（单位：微元/百万 token）。', row.querySelector('[name="output_price"]'));
+        showError('model-error', '采购价须为 0 到 1000000000 的整数。', group.querySelector('[name="output_price"]'));
         return;
       }
       const count = [route.input_price, route.cached_input_price, route.output_price].filter((v) => v !== undefined).length;
       if (count > 0 && count < 3) {
-        showError('model-error', '聊天路由的输入、命中与输出单价请同时填写，或全部留空。', row.querySelector('[name="input_price"]'));
+        showError('model-error', '请同时填写本组的输入、命中与输出采购价，或全部留空。', group.querySelector('[name="input_price"]'));
         return;
       }
     }
     if (f.enabled.checked && route.enabled) {
       if (route.input_price === undefined ||
         (kind === 'chat' && (route.cached_input_price === undefined || route.output_price === undefined))) {
-        showError('model-error', '已启用模型下的启用路由必须填写全部单价（单位：微元/百万 token）。', row.querySelector('[name="input_price"]'));
+        showError('model-error', '启用路由前请完整填写所在组的采购价。', group.querySelector('[name="input_price"]'));
         return;
       }
     }
@@ -1233,7 +1298,7 @@ $('#model-form').addEventListener('submit', async (event) => {
     showError('model-error', `已存在同名模型 ${name}，不能再用这个名称新增；要修改它请关闭抽屉，在列表里点“编辑”。`, f.name);
     return;
   }
-  const body = { kind, enabled: f.enabled.checked, note: f.note.value.trim(), routes };
+  const body = { kind, model_version: version, enabled: f.enabled.checked, note: f.note.value.trim(), routes };
   if (kind === 'embedding' && f.dimensions.value) body.dimensions = Number(f.dimensions.value);
   const editing = editingModel;
   if (!editing) body.name = name;
@@ -1271,6 +1336,67 @@ async function deleteModel(m) {
     toast('已删除模型 ' + m.name);
     refresh();
   } catch (err) { toast(err.message, { error: true }); }
+}
+
+function previewModel(m) {
+  const title = '调度预览 · ' + m.name;
+  const configuredWeight = (item) => m.routes.find((route) =>
+    route.provider_id === item.provider_id && route.upstream_model === item.upstream_model &&
+    route.priority === item.priority)?.weight;
+  const signal = beginProbe(title);
+  const tools = el('input', { type: 'checkbox' });
+  const images = el('input', { type: 'checkbox' });
+  const tokens = el('input', { type: 'number', required: true, value: 1024, min: 1, max: 100000000 });
+  const wait = el('input', { type: 'number', required: true, value: 30000, min: 1, max: 1800000 });
+  const session = el('input', { maxlength: 64, value: 'preview', pattern: '[A-Za-z0-9_\\-]{1,64}', required: true });
+  const submit = el('button', { type: 'submit', class: 'ghost sm' }, '重新预览');
+  const result = el('div', { 'aria-live': 'polite' });
+  const form = el('form', { class: 'route-preview' },
+    el('div', { class: 'route-grid-bottom' },
+      el('label', { class: 'route-field' }, '模拟会话标识', session),
+      el('label', { class: 'route-field' }, '预计总 Token', tokens),
+      el('label', { class: 'route-field' }, '首字时限（毫秒）', wait),
+    ),
+    el('div', { class: 'route-footer-row' },
+      m.kind === 'chat' ? el('label', { class: 'check' }, tools, '需要工具') : null,
+      m.kind === 'chat' ? el('label', { class: 'check' }, images, '带图片') : null,
+      submit,
+    ),
+  );
+  showProbe(title, el('p', { class: 'field-hint' },
+    '读取已保存的配置和实时健康状态，不请求上游。用量显示已配置限额的来源与路由之间的较大值。'), form, result);
+  const run = async () => {
+    if (submit.disabled) return;
+    submit.disabled = true;
+    result.textContent = '正在读取调度状态…';
+    try {
+      const query = new URLSearchParams({
+        preview: true, tokens: tokens.value, wait_ms: wait.value, session: session.value,
+        tools: tools.checked, images: images.checked,
+      });
+      const r = await api('POST', '/models/' + encodeURIComponent(m.name) + '/test?' + query, null, signal);
+      if (signal.aborted) return;
+      result.replaceChildren(
+        el('p', { class: 'model-meta-line' }, '模型版本 ' + r.model_version + (r.ok ? ' · 可调度' : ' · 无可用路由')),
+        el('ol', { class: 'probe-attempts' }, r.preview.map((item) =>
+          el('li', {},
+            el('span', { class: 'badge ' + (item.rank ? 'ok' : 'off') }, item.rank ? '第 ' + item.rank + ' 顺位' : '排除'),
+            el('span', { class: 'mono' }, item.provider_id + ' → ' + item.upstream_model),
+            el('span', { class: 'tag' }, '优先级 ' + item.priority),
+            el('span', { class: 'tag' }, '配置权重 ' + (configuredWeight(item) ?? '待刷新')),
+            el('span', {}, item.reason),
+            el('span', { class: 'sub' }, '在途 ' + item.in_flight + ' · RPM ' + item.requests + ' · TPM ' + item.tokens),
+            item.first_output_ms ? el('span', { class: 'sub' }, '近期首字 ' + item.first_output_ms + ' ms') : null,
+          ))),
+      );
+    } catch (e) {
+      if (!signal.aborted) result.textContent = e.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
+  run();
 }
 
 async function testModel(m, route) {
@@ -1327,4 +1453,7 @@ function closeProbe() {
 
 $('#probe-close').addEventListener('click', closeProbe);
 
-export { loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters };
+export {
+  loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters,
+  routeGroups, candidateGroups, modelInput, readRouteRow, updateAliasCheck,
+};

@@ -511,25 +511,34 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
-  /// 把当前页交给云端精细解析。轻量正文先留在本机，确认后才上传原 PDF。
+  /// 用户确认后发起精细解析，账号中已有原件时无需重复上传。
   Future<void> _refinePage(Material material, MaterialPage page) async {
     if (_refiningPage) return;
+    final service = AppScope.of(context).library.material;
+    final epoch = service.dataEpoch;
+    final identity = service.account?.identityEpoch;
     final confirmed = await confirmZhixin(
       context: context,
       title: '精细解析第 ${page.pageNo} 页',
       content: const Text(
-        '将上传原 PDF 进行云端解析；相同文件已有结果时复用且不扣积分，新识别成功的页扣积分；失败时保留当前正文。',
+        '当前账号没有原件时会上传整份 PDF。只解析这一页，复用已有结果不扣积分，新识别成功才扣积分。成功后会替换本页正文，可在“更正记录”中撤销。',
       ),
       confirmLabel: '开始精细解析',
     );
     if (!confirmed || !mounted) return;
-    final service = AppScope.of(context).library.material;
+    if (service != AppScope.of(context).library.material ||
+        identity != service.account?.identityEpoch ||
+        epoch != service.dataEpoch) {
+      showToast(context, '账号或学习空间已变更，请重新打开材料');
+      return;
+    }
     setState(() => _refiningPage = true);
     try {
       final result = await service.refinePdfPage(
         materialId: material.id,
         pageNo: page.pageNo,
-        expectedEpoch: service.dataEpoch,
+        expectedEpoch: epoch,
+        confirmed: (hash: material.sourceFileHash, page: page),
       );
       if (!mounted) return;
       final changed =
@@ -684,12 +693,12 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
-  Future<void> _pageQuestions(String id, int page) async {
+  Future<void> _pageQuestions(MaterialPage source) async {
     try {
-      final all = await AppScope.of(context).chat.learning
-          .listQuestions(materialId: id);
-      if (!mounted) return;
-      final matches = all.where((q) => q.pageNo == page).toList();
+      final page = source.pageNo;
+      final matches = await AppScope.of(context).chat.learning
+          .questionsForMaterialPage(source.id);
+      if (!mounted || _currentPage?.id != source.id) return;
       if (matches.isEmpty) {
         showToast(context, '第 $page 页暂无关联题目');
         return;
@@ -715,10 +724,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 ),
               ),
             );
-      if (mounted && selected != null) {
+      if (mounted && selected != null && _currentPage?.id == source.id) {
         await openLearning(
           Navigator.of(context, rootNavigator: true).context,
           selected,
+          sourcePageId: source.id,
         );
       }
     } catch (_) {
@@ -737,7 +747,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         icon: FLucideIcons.fileQuestion,
         enabled: page != null,
         onSelected: () {
-          if (page != null) _pageQuestions(material.id, page.pageNo);
+          if (page != null) _pageQuestions(page);
         },
       ),
       if (isPdf) ...[
@@ -1924,7 +1934,7 @@ class _RangeDialogState extends State<_RangeDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '上传原 PDF 逐页解析；相同文件已有结果时复用且不扣积分，新识别成功的页扣积分。关闭窗口不影响后台任务；取消后不再解析新页。',
+                '当前账号没有原件时会上传整份 PDF。只替换所选范围内解析成功的正文，可在“更正记录”中逐页撤销。复用已有结果不扣积分，只对新识别成功的页扣积分。关闭窗口后继续解析，取消后不再处理新页。',
                 style: theme.text.bodySmall.copyWith(
                   color: colors.onSurfaceVariant,
                 ),

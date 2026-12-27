@@ -1,5 +1,6 @@
 import '../models/evidence.dart';
 import '../models/question.dart' show QuestionText;
+import 'query_shape.dart';
 import 'search_terms.dart';
 import 'time_format.dart';
 
@@ -55,11 +56,18 @@ class QuestionMatch {
 }
 
 /// 每段单独截取原文。即使检索词同时出现在答案和反馈里，两段也各自保留。
-List<QuestionMatch> questionMatches(Iterable<EvidenceHit> hits, String query) {
-  if (query.trim().isEmpty) return const [];
+List<QuestionMatch> questionMatches(
+  Iterable<EvidenceHit> hits,
+  String rawQuery,
+) {
+  final shape = shapeQuery(rawQuery);
+  if (shape.isEmpty) return const [];
+  final query = shape.text;
   final exact = <QuestionMatch>[];
   final related = <QuestionMatch>[];
-  late final terms = searchTerms(query);
+  late final terms = shape.literal
+      ? [query]
+      : searchTerms(shape.libraryKeywords, maxTerms: 16);
   for (final hit in hits) {
     if (hit.kind == EvidenceKind.answer && hit.location.attemptId == null) {
       continue;
@@ -79,6 +87,7 @@ List<QuestionMatch> questionMatches(Iterable<EvidenceHit> hits, String query) {
         value,
         literal ? [query] : terms,
         literal: literal,
+        preferShared: true,
         limit: 64,
       );
       (literal ? exact : related).add(
@@ -89,7 +98,14 @@ List<QuestionMatch> questionMatches(Iterable<EvidenceHit> hits, String query) {
       related.addAll(_indexExcerpts(hit));
     }
   }
-  return exact.isNotEmpty ? exact : related;
+  if (exact.isNotEmpty) return exact;
+  if (terms.length < 2) return related;
+  final shared = <QuestionMatch>[];
+  final partial = <QuestionMatch>[];
+  for (final match in related) {
+    (containsSearchTerms(match.excerpt, terms) ? shared : partial).add(match);
+  }
+  return [...shared, ...partial];
 }
 
 /// 索引片段可能跨过作答和反馈的分界。先在原文中核对位置，再分别引用涉及的段落。

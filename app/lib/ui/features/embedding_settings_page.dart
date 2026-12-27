@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
@@ -518,6 +519,19 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
     final sendsText = source != EmbeddingProvider.local;
     final serverDimensions = _selectedServerModel?.dimensions;
     final canRunIndexAction = configured && !_busy && !_loadFailed;
+    // 页面上的选项尚未保存时，手动更新和测试查询仍会用上次的发送范围。
+    final active = AppScope.of(context).settings.embedding.current;
+    final pendingChange =
+        active != null &&
+        active.usable &&
+        active.sendsText &&
+        (!_enabled ||
+            _provider != active.provider ||
+            _serverModel != active.model ||
+            _shareScope != active.shareScope ||
+            (_shareScope == EmbeddingShareScope.selectedMaterials &&
+                !setEquals(_selectedMaterials, active.materialIds.toSet())));
+    final canQueryOrRefresh = canRunIndexAction && !pendingChange;
     final needsModels =
         _enabled && server && (_serverModelsLoading || _serverModelsFailed);
     return ListView(
@@ -617,6 +631,13 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                   SizedBox(height: theme.space.sm),
                   InlineNotice(message: _notice!),
                 ],
+                if (pendingChange)
+                  Text(
+                    '新设置尚未保存，后台仍按原设置更新。请先保存，再手动更新或测试查询。',
+                    style: theme.text.bodySmall.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
                 BusyLine(visible: _busy, height: theme.space.md),
                 Wrap(
                   spacing: theme.space.sm,
@@ -625,13 +646,13 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                     forui.FButton(
                       variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: canRunIndexAction ? _refresh : null,
+                      onPress: canQueryOrRefresh ? _refresh : null,
                       child: const Text('更新索引'),
                     ),
                     forui.FButton(
                       variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: canRunIndexAction ? _probeQuery : null,
+                      onPress: canQueryOrRefresh ? _probeQuery : null,
                       child: const Text('测试查询'),
                     ),
                   ],
@@ -734,9 +755,11 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
             ),
           ),
         ),
-        const SectionHeading(
+        SectionHeading(
           title: '可发送范围',
-          subtitle: '仅材料页、题干与参考解法参与嵌入；讨论与作答仅本机检索。',
+          subtitle: sendsText
+              ? '启用后，保存和后台更新索引时会发送所选范围内的材料页、题干和参考解法片段，可能消耗积分。讨论与作答只在本机检索。'
+              : '本机索引使用材料页、题干和参考解法。',
         ),
         forui.FCard(
           child: Padding(
