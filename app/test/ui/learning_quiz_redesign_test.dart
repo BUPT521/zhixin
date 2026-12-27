@@ -887,7 +887,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('learning-hint-button')));
     await settle(tester);
     expect(find.textContaining('还没有登录知新服务', findRichText: true), findsWidgets);
-    expect(find.text('重试'), findsOneWidget);
+    expect(find.text('登录后使用模型'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
     expect(find.text('要提示'), findsOneWidget);
     expect(tester.widget<EditableText>(draftText()).controller.text, '没有模型的答案');
     var attempt = (await tester.runAsync(

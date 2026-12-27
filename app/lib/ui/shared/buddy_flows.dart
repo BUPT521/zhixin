@@ -13,8 +13,7 @@ import '../design/zhixin_toast.dart';
 ///
 /// 讨论与作答原先各写一遍这一组按钮，文案与图标已经对不上；现在两处共用，
 /// 只由调用方给主按钮的文字。模型只有知新服务一种来源（ADR-0050），恢复入口
-/// 因此不再是“配置模型”：没有登录时先给登录入口，重试与登录并排，登录之后
-/// 直接点重试；失败时不再写出本地规则回答，这一步只补一条回答。
+/// 因此不再是“配置模型”。缺少登录时只给登录入口，登录后由用户决定是否重试。
 class ModelRecoveryButtons extends StatelessWidget {
   const ModelRecoveryButtons({
     super.key,
@@ -64,15 +63,15 @@ class ModelRecoveryButtons extends StatelessWidget {
             prefix: const Icon(FLucideIcons.logIn),
             child: const Text('登录后使用模型'),
           ),
-        // 未登录时登录是前置动作，重试仍留在同一行：登录完成回来直接点它，
-        // 不必重新找入口；两次动作都失败时说明还是同一条。
-        forui.FButton(
-          variant: forui.FButtonVariant.secondary,
-          mainAxisSize: MainAxisSize.min,
-          onPress: enabled ? onPrimary : null,
-          prefix: const Icon(FLucideIcons.refreshCw),
-          child: Text(primaryLabel),
-        ),
+        // 缺少登录时，重试和登录会打开同一页。已经恢复登录的旧记录仍可重试。
+        if (signedIn || !loginRequired)
+          forui.FButton(
+            variant: forui.FButtonVariant.secondary,
+            mainAxisSize: MainAxisSize.min,
+            onPress: enabled ? onPrimary : null,
+            prefix: const Icon(FLucideIcons.refreshCw),
+            child: Text(primaryLabel),
+          ),
         if (!showSignIn && onPurchasePoints != null)
           forui.FButton(
             variant: forui.FButtonVariant.ghost,

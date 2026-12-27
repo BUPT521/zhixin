@@ -21,6 +21,7 @@ class DiscussionComposer extends StatelessWidget {
     required this.pickedPhotos,
     required this.pickingPhotos,
     required this.sending,
+    this.saving = false,
     required this.onClearBroughtSources,
     this.onReviewBroughtSources,
     required this.onPickPhotos,
@@ -39,6 +40,7 @@ class DiscussionComposer extends StatelessWidget {
   final List<XFile> pickedPhotos;
   final bool pickingPhotos;
   final bool sending;
+  final bool saving;
   final VoidCallback onClearBroughtSources;
   final VoidCallback? onReviewBroughtSources;
   final VoidCallback onPickPhotos;
@@ -148,6 +150,7 @@ class DiscussionComposer extends StatelessWidget {
                 hint: hasPhotos ? '可直接发图，也可补充说明' : '输入问题或添加内容',
                 onSend: pickingPhotos ? null : onSend,
                 sending: sending,
+                saving: saving,
                 onStop: onStop,
                 onPickImage: onPickPhotos,
                 pickingImage: pickingPhotos,

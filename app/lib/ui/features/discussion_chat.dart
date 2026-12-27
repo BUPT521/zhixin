@@ -486,11 +486,17 @@ class _DiscussionChatState extends State<DiscussionChat> {
       );
     }
 
-    final notice =
-        _controller.result ??
-        (recovery
-            ? savedAnswerNoticeText(saved, keptPartial: fromModel)
-            : null);
+    final localQuestion =
+        recovery &&
+        !fromModel &&
+        saved.loginRequired &&
+        !_controller.configured;
+    final notice = localQuestion
+        ? '问题已保存在本机。登录后不会自动发送。'
+        : _controller.result ??
+              (recovery
+                  ? savedAnswerNoticeText(saved, keptPartial: fromModel)
+                  : null);
     if (notice == null) return null;
     return BuddyNoticeEntry(
       message: notice,
@@ -729,7 +735,14 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                   .picked,
                                               pickingPhotos:
                                                   _controller.composerBusy,
-                                              sending: _controller.generating,
+                                              saving:
+                                                  _controller.generating &&
+                                                  !_controller
+                                                      .showAnswerProgress,
+                                              sending:
+                                                  _controller.generating &&
+                                                  _controller
+                                                      .showAnswerProgress,
                                               onReviewBroughtSources: () =>
                                                   reviewSelectedSources(
                                                     context,
@@ -1097,7 +1110,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
             BuddyChangesEntry(changes),
         ],
       ],
-      if (streaming)
+      if (streaming && _c.showAnswerProgress)
         BuddyStreamingEntry(
           _c.reply.text,
           phase: _c.reply.phase,

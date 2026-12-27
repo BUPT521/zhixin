@@ -14,6 +14,7 @@ import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/features/study_surface.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
+import '../support/app_settle.dart';
 import 'workspace_support.dart';
 
 /// 对话首屏的入口与状态：起步动作、输入条与加号的去向，待办空态与到期复习行，
@@ -189,6 +190,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(DiscussionPage), findsOneWidget);
+      await tester.pump();
+      expect(find.bySemanticsLabel('正在保存问题'), findsOneWidget);
+      expect(find.bySemanticsLabel('停止生成'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
@@ -200,10 +204,26 @@ void main() {
       await tester.runAsync(() => lock);
     }
     await settle(tester);
-    final messages = await tester.runAsync(() async {
-      final record = (await scope!.chat.discussion.records()).single;
-      return scope!.testing.conversations.messages(record.id);
-    });
+    // 返回后页面上没有生成按钮。等本轮的保存状态写回，核对迟到的写入也没有清空新草稿。
+    final record = await tester.runAsync(
+      () async => (await scope!.chat.discussion.records()).single,
+    );
+    final id = record!.id;
+    final conversations = scope!.testing.conversations;
+    for (var i = 0; i < 100; i++) {
+      final done = await tester.runAsync(
+        () async => (await conversations.messages(id)).length >= 2,
+      );
+      if (done == true) break;
+      await tester.pump(const Duration(milliseconds: 20));
+      await advanceAsync(
+        tester,
+        scope!.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+    }
+    final messages = await tester.runAsync(() => conversations.messages(id));
+    expect(messages, hasLength(2));
     expect(messages!.first.content, question);
     expect(
       tester.widget<EditableText>(composerInput()).controller.text,

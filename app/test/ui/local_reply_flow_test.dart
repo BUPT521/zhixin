@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/features/discussion_chat.dart';
+import 'package:zhixin/ui/features/study_surface.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/ui_harness.dart';
@@ -49,25 +51,35 @@ void main() {
     await tester.tap(find.bySemanticsLabel('发送'));
     await waitFor(
       tester,
-      find.textContaining('还没有登录知新服务', findRichText: true),
+      find.textContaining('问题已保存在本机', findRichText: true),
       rounds: 80,
     );
     await clearToasts(tester);
   }
 
-  testWidgets('未登录时不写本地回答，回答下方给登录与重试两个入口', (tester) async {
+  testWidgets('未登录时问题保存在本机，不申请回答通知，也不重复给出登录入口', (tester) async {
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(StudySurface.channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(StudySurface.channel, null),
+    );
     await openDiscussion(tester);
     await ask(tester, '解方程 3x+2=8，求 x');
 
-    // 失败说明与恢复入口在问题下方的那一条提示里；不写出本地规则回答，也没有
-    // 回答正文。
+    expect(calls.where((call) => call.method == 'track'), isEmpty);
+    expect(find.textContaining('回答失败', findRichText: true), findsNothing);
     expect(find.textContaining('已知量和要求的量', findRichText: true), findsNothing);
     expect(
-      find.textContaining('还没有登录知新服务', findRichText: true),
+      find.textContaining('登录后不会自动发送', findRichText: true),
       findsOneWidget,
     );
     expect(find.widgetWithText(forui.FButton, '登录后使用模型'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '重试'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '重试'), findsNothing);
     expect(
       find.ancestor(
         of: find.widgetWithText(forui.FButton, '登录后使用模型'),
@@ -76,7 +88,7 @@ void main() {
       findsOneWidget,
     );
 
-    // 从提示进入账号页；退出之后回到讨论，问题与失败说明都还在。
+    // 取消登录后仍能读到原问题。
     final signIn = find.widgetWithText(forui.FButton, '登录后使用模型');
     await tester.ensureVisible(signIn);
     await tester.pump();
@@ -88,7 +100,7 @@ void main() {
     expect(find.textContaining('解方程 3x+2=8', findRichText: true), findsWidgets);
   });
 
-  testWidgets('模型未登录时保留问题，只给失败说明与两个恢复入口', (tester) async {
+  testWidgets('本机已有模型名但未登录时仍然只保存问题', (tester) async {
     // 模型配置只记模型名；测试环境里没有登录，模型调用因此失败，走失败分支。
     secrets[LlmConfigStore.storageKey] = jsonEncode({
       'model': 'test-model',
@@ -99,7 +111,7 @@ void main() {
     await ask(tester, '解方程 3x+2=8，求 x');
 
     expect(find.widgetWithText(forui.FButton, '登录后使用模型'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '重试'), findsOneWidget);
+    expect(find.widgetWithText(forui.FButton, '重试'), findsNothing);
     expect(find.widgetWithText(forui.FButton, '用模型重新回答'), findsNothing);
 
     // 首页的记录卡也会显示这个问题；讨论页里保留用户消息本身。
