@@ -10,7 +10,10 @@ globalThis.document = Object.assign(new EventTarget(), {
   querySelectorAll: () => [],
 });
 
-const { routeGroups, candidateGroups, modelInput, readRouteRow, updateAliasCheck, modelNeedsAttention, modelStatus, providerNeedsAttention } = await import('./ui/catalog.js');
+const {
+  providerNeedsAttention, modelNeedsAttention, modelStatus, routeGroups, candidateGroups, modelInput,
+} = await import('./ui/routing.js');
+const { readRouteRow, updateAliasCheck } = await import('./ui/model-editor.js');
 
 function controls(values) {
   const fields = {};

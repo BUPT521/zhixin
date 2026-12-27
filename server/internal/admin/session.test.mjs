@@ -13,7 +13,7 @@ const { api, apiResult, state, endSession, markClean, isDirty } = await import('
 
 test('重新登录同一令牌后，旧请求既不能回填数据也不能结束新会话', async () => {
   let expired = 0;
-  document.addEventListener('admin:unauthorized', () => expired++);
+  globalThis.document.addEventListener('admin:unauthorized', () => expired++);
   for (const status of [200, 401, 204]) {
     const delayed = Promise.withResolvers();
     globalThis.fetch = () => delayed.promise;

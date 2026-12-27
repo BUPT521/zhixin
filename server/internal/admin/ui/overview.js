@@ -1,7 +1,8 @@
 import {
   $, api, state, el, svgIcon, setBanner, clearBanner, openTab, kindName, number, clock, renderBarChart, syncSegmented,
 } from './shared.js';
-import { loadCatalog, modelNeedsAttention, modelStatus, providerNeedsAttention, routeEligible, routeState } from './catalog.js';
+import { loadCatalog } from './catalog.js';
+import { routeState, providerNeedsAttention, modelNeedsAttention, modelStatus, routeEligible } from './routing.js';
 
 const range = $('#overview-days');
 const refresh = $('#refresh-overview');

@@ -2,7 +2,12 @@ import {
   $, state, api, endSession, el, svgIcon, zhixinMark, clearError, showError, settleConfirm, askConfirm, dialogDirty,
   initSegmented, initSearchFields, positionSegmentedThumb,
 } from './shared.js';
-import { loadCatalog, resetCatalog, focusModel, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters } from './catalog.js';
+import { loadCatalog, resetCatalog } from './catalog.js';
+import { providerNeedsAttention, modelNeedsAttention } from './routing.js';
+import { renderRoutePreview } from './model-editor.js';
+import { closeProbe } from './probes.js';
+import { resetProviderFilters, renderProviders, resetProviders } from './providers.js';
+import { focusModel, focusAttentionModels, renderModels, resetModels } from './models.js';
 import { loadOverview, resetOverview } from './overview.js';
 import { loadStatistics, resetStatistics, tariffDirty } from './statistics.js';
 import { loadKeyUsage, resetKeyUsage, openKeyUsage } from './key-usage.js';
@@ -247,7 +252,10 @@ function logout(msg) {
   resetFeedback();
   resetSettings();
   resetErrors();
+  closeProbe();
   resetCatalog();
+  resetModels();
+  resetProviders();
   settleConfirm(false);
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   selectTab(tabs[0], undefined, { updateHash: false });
@@ -340,7 +348,13 @@ $('#header-health').addEventListener('click', () => {
   }
 });
 
-document.addEventListener('admin:catalog-updated', updateGlobalHealth);
+document.addEventListener('admin:catalog-updated', () => {
+  updateGlobalHealth();
+  if (!state.catalogAt || state.catalogBusy || state.catalogError) return;
+  renderProviders();
+  renderModels();
+  if ($('#model-dialog').open) renderRoutePreview();
+});
 
 // ---- 标签页与 Hash 路由（桌面侧栏 + 移动端胶囊底栏 + Sheet） ----
 const tabs = [...document.querySelectorAll('.tabs [role=tab]')];
