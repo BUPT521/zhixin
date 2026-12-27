@@ -24,6 +24,7 @@ func TestSyncMetricOutcome(t *testing.T) {
 		{"成功", nil, "ok"},
 		{"世代错配", ErrGenerationMismatch, "conflict"},
 		{"基线已变化", ErrBaselineChanged, "conflict"},
+		{"附件未就绪", ErrAttachmentNotReady, "conflict"},
 		{"存储已满", ErrStorageFull, "storage_full"},
 		{"会话不存在", ErrRebaselineSessionNotFound, "not_found"},
 		{"会话已过期", ErrRebaselineSessionExpired, "not_found"},

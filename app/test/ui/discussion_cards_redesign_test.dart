@@ -479,6 +479,16 @@ void main() {
       await openApp(tester, size: const Size(390, 1600));
       late String conversationId;
       await tester.runAsync(() async {
+        const quote = '条件概率是已知一个事件发生时，另一个事件发生的概率。';
+        final materialId = await scope!.testing.materials.create(
+          title: '概率论讲义',
+          totalPages: 7,
+        );
+        await scope!.testing.materials.addPage(
+          materialId: materialId,
+          pageNo: 7,
+          content: quote,
+        );
         conversationId = await scope!.chat.discussion.createConversation(
           title: '条件概率',
         );
@@ -491,18 +501,18 @@ void main() {
           conversationId,
           role: MessageRole.assistant,
           content: '已知 B 发生时，只在 B 的范围内看 A。',
-          payload: const ChatMessagePayload(
+          payload: ChatMessagePayload(
             fromModel: true,
             citations: [
               Citation(
-                materialId: 'mat-1',
+                materialId: materialId,
                 materialTitle: '概率论讲义',
                 pageNo: 7,
-                quote: '条件概率是已知一个事件发生时，另一个事件发生的概率。',
+                quote: quote,
                 verified: true,
               ),
             ],
-            memoryItems: [
+            memoryItems: const [
               MemoryDraft(
                 id: 'memory-1',
                 content: '讲解概率时先用具体例子。',

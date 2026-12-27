@@ -229,7 +229,7 @@ void main() {
     final service = _service(rig);
     final memories = MemoryRepository(rig.db);
     final id = await memories.create(content: '清理前的记忆');
-    await service.delete(id);
+    await service.delete((await memories.byId(id))!);
     const deleted = MemorySearchQuery(onlyDeleted: true);
     final stale = (await service.search(deleted)).items.single;
     final cleared = await rig.transactions.run(
@@ -250,12 +250,13 @@ void main() {
     final service = _service(rig);
     final id = await memories.create(content: '第 8 题独立完成');
 
-    final deleted = await service.delete(id);
+    final memory = (await memories.byId(id))!;
+    final deleted = await service.delete(memory);
     expect(deleted.changed, isTrue);
     expect(await service.list(), isEmpty);
     expect((await service.list(includeDeleted: true)).single.deleted, isTrue);
 
-    final again = await service.delete(id);
+    final again = await service.delete(memory);
     expect(again.changed, isFalse);
     expect(again.skippedReason, '这条记忆已不存在');
 

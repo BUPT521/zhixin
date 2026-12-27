@@ -13,7 +13,6 @@ import '../../application/answer_outcome.dart';
 import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
-import '../../domain/models/action_receipt.dart' show ReceiptState;
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/material.dart' show Citation;
@@ -487,11 +486,17 @@ class _DiscussionChatState extends State<DiscussionChat> {
       );
     }
 
-    final notice =
-        _controller.result ??
-        (recovery
-            ? savedAnswerNoticeText(saved, keptPartial: fromModel)
-            : null);
+    final localQuestion =
+        recovery &&
+        !fromModel &&
+        saved.loginRequired &&
+        !_controller.configured;
+    final notice = localQuestion
+        ? '问题已保存在本机。登录后不会自动发送。'
+        : _controller.result ??
+              (recovery
+                  ? savedAnswerNoticeText(saved, keptPartial: fromModel)
+                  : null);
     if (notice == null) return null;
     return BuddyNoticeEntry(
       message: notice,
@@ -730,7 +735,14 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                   .picked,
                                               pickingPhotos:
                                                   _controller.composerBusy,
-                                              sending: _controller.generating,
+                                              saving:
+                                                  _controller.generating &&
+                                                  !_controller
+                                                      .showAnswerProgress,
+                                              sending:
+                                                  _controller.generating &&
+                                                  _controller
+                                                      .showAnswerProgress,
                                               onReviewBroughtSources: () =>
                                                   reviewSelectedSources(
                                                     context,
@@ -1098,7 +1110,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
             BuddyChangesEntry(changes),
         ],
       ],
-      if (streaming)
+      if (streaming && _c.showAnswerProgress)
         BuddyStreamingEntry(
           _c.reply.text,
           phase: _c.reply.phase,
@@ -1287,15 +1299,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       );
 
   @override
-  bool isNoteSaved(ChatMessage message) {
-    final receiptId = message.payload?.noteReceiptId;
-    if (receiptId == null) return false;
-    return _c.changes.any(
-      (change) =>
-          change.receiptId == receiptId &&
-          change.receiptState != ReceiptState.reverted,
-    );
-  }
+  bool isNoteSaved(ChatMessage message) => _c.hasSavedNote(message.id);
 
   @override
   bool isQuestionSaved(ChatMessage message) =>

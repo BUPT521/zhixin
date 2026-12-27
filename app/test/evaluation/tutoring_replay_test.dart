@@ -934,6 +934,152 @@ void main() {
     expect(after.answerText, '这一步我先通分');
   });
 
+  test('先求解再改正题设，长回答不能挤掉更正和这次想保留的推导', () async {
+    final app = await openApp();
+    final discussion = app.services.chat.discussion;
+    final id = await app.conversations.create();
+    const first = '解方程 (x²-1)/(x-1)=2，请完整写出解法。';
+    const revised = '我抄错了，等号右边是 3。只对原式讨论，不把化简式看作新函数。';
+    const previous = '原来讨论的是右边等于 2 的情形。';
+    final long = '先检查原分母。${'📝' * 3750}原话中间的详细演算${'📝' * 3750}回到原式检验。';
+    Future<ChatMessage> append(MessageRole role, String text) =>
+        app.conversations.append(
+          id,
+          role: role,
+          content: text,
+          payload: role == MessageRole.assistant
+              ? const ChatMessagePayload(fromModel: true)
+              : null,
+        );
+    await append(MessageRole.user, first);
+    await append(MessageRole.assistant, previous);
+    final correction = await append(MessageRole.user, revised);
+    final answer = await append(MessageRole.assistant, long);
+    const followup = '这回我想自己算。只说第二行约分的依据，不要提备考。';
+    await discussion.reply(conversationId: id, text: followup);
+    final input = (sent.single['input'] as List).cast<Map>();
+    expect(input.map((m) => m['role']), ['user', 'user', 'assistant', 'user']);
+    expect(input.first['content'], first);
+    expect(input[1]['content'], revised);
+    expect(input.toString(), isNot(contains(previous)));
+    final excerpt = input[2]['content'] as String;
+    expect(excerpt, startsWith('先检查原分母。'));
+    expect(excerpt, endsWith('回到原式检验。'));
+    expect(excerpt, contains(PromptText.instance['system.reply_gap']));
+    expect(excerpt, isNot(contains('原话中间的详细演算')));
+    expect(excerpt, isNot(contains('\uFFFD')));
+    expect(excerpt.length + revised.length, lessThan(buddyHistoryCharBudget));
+    expect(input.last['content'], endsWith('本轮用户请求\n$followup'));
+    expect((await app.conversations.messageById(answer.id))!.content, long);
+
+    // 撤回此前更正后，已经组装的旧问题不能再随工具结果发往模型。
+    onRequest = () async {
+      await app.conversations.deleteMessage(correction.id);
+      return continueWithTool();
+    };
+    await expectLater(
+      discussion.reply(conversationId: id, repeatLast: true),
+      stopped,
+    );
+    expect(sent, hasLength(2));
+    expect(sent.last['input'].toString(), contains(revised));
+  });
+
+  test('首问和更正都超过历史预算，跨过一整页重答仍保留两段完整原话', () async {
+    final app = await openApp();
+    final id = await app.conversations.create();
+    final first = '求解原题。原题全文：${'a' * buddyHistoryCharBudget}，最后一行 x > 0。';
+    final change = '更正原题。重抄如下：${'b' * buddyHistoryCharBudget}，最后一行 x < 0。';
+    for (final text in [first, change]) {
+      await app.conversations.append(id, role: MessageRole.user, content: text);
+    }
+    for (var i = 0; i < 50; i++) {
+      await app.conversations.append(
+        id,
+        role: MessageRole.assistant,
+        content: '第 $i 次重答：${'演算' * 120}',
+        payload: const ChatMessagePayload(fromModel: true),
+      );
+    }
+    const request = '只要提示，先别给出结果。';
+    await app.services.chat.discussion.reply(conversationId: id, text: request);
+    final input = (sent.single['input'] as List).cast<Map>();
+    expect(input.map((m) => m['role']), ['user', 'user', 'assistant', 'user']);
+    expect(input[0]['content'], first);
+    expect(input[1]['content'], change);
+    expect(input[2]['content'], PromptText.instance['system.reply_gap']);
+    expect(input[3]['content'], endsWith('本轮用户请求\n$request'));
+  });
+
+  test('同次作答再求提示，只带当前草稿和求助事实，按这次的求助方式回答', () async {
+    final app = await openApp();
+    final learning = app.services.chat.learning;
+    final q = await app.questions.create(stem: '3x = 12');
+    final first = await learning.help(questionId: q, mode: BuddyMode.hint);
+    expect(first.usedHint, isTrue);
+    final attempt = first.attempt.id;
+    final withWork = PromptText.instance['system.hint_with_work'];
+    final withoutWork = PromptText.instance['system.hint_no_work'];
+    String turn() {
+      final message = (sent.last['input'] as List).single;
+      expect(message['role'], 'user');
+      final text = message['content'] as String;
+      expect(text, isNot(contains(first.text)));
+      return text;
+    }
+
+    expect(turn(), isNot(contains(withoutWork)));
+    await learning.help(questionId: q, mode: BuddyMode.hint);
+    expect(turn(), contains(withoutWork));
+    expect(turn(), isNot(contains(withWork)));
+
+    const draft = '我想两边同时乘一个数';
+    await app.attempts.saveDraft(attempt, draftText: draft);
+    await learning.help(questionId: q, mode: BuddyMode.hint);
+    expect(turn(), contains(draft));
+    expect(turn(), contains(withWork));
+    expect(turn(), isNot(contains(withoutWork)));
+    expect(turn(), endsWith(modePrompt(BuddyMode.hint)));
+
+    await learning.help(questionId: q, mode: BuddyMode.explain);
+    expect(turn(), contains(draft));
+    expect(turn(), isNot(contains(withWork)));
+    expect(turn(), endsWith(modePrompt(BuddyMode.explain)));
+
+    await app.attempts.submit(attempt, answerText: '4', isCorrect: true);
+    final next = await learning.help(questionId: q, mode: BuddyMode.hint);
+    expect(next.attempt.id, isNot(attempt));
+    expect(turn(), isNot(contains(draft)));
+    expect(turn(), isNot(contains(withoutWork)));
+    expect(turn(), isNot(contains(withWork)));
+  });
+
+  test('同一份纯图片草稿再次求助，关闭图片上传后不再视作已收到作答', () async {
+    final app = await openApp();
+    await app.services.chat.discussion.reply(
+      imagePaths: [await writeImage(app, picture)],
+    );
+    final q = await app.questions.create(stem: '解这个分式方程');
+    final attempt = await app.attempts.ensureOpen(q, imageHashes: [picture.id]);
+    final learning = app.services.chat.learning;
+    final first = await learning.help(questionId: q, mode: BuddyMode.hint);
+    expect(first.usedHint, isTrue);
+    await learning.help(questionId: q, mode: BuddyMode.hint);
+    expectAttachments(picture);
+    expect(
+      sent.last['input'].toString(),
+      contains(PromptText.instance['system.hint_with_work']),
+    );
+
+    allowImages = false;
+    await learning.help(questionId: q, mode: BuddyMode.hint);
+    expectAttachments();
+    final current = (sent.last['input'] as List).single['content'];
+    expect(current, contains(PromptText.instance['system.hint_no_work']));
+    expect(current, isNot(contains(first.text)));
+    expect((await app.attempts.byId(attempt.id))!.imageHashes, [picture.id]);
+  });
+
   test('只在紧邻的文字追问和该追问的重答中沿用题图，新图优先', () async {
     final app = await openApp();
     final discussion = app.services.chat.discussion;

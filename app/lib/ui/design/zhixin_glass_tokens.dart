@@ -10,9 +10,6 @@ class ZhixinGlassTokens {
 
   // ---- 选中胶囊与透镜 ----
 
-  /// 底栏透镜相对槽位的放大量：宽高各多三成。
-  static const ({double x, double y}) barGrow = (x: 0.30, y: 0.30);
-
   /// 分段控件透镜的放大量：宽高各多两成半。
   static const ({double x, double y}) segmentGrow = (x: 0.25, y: 0.25);
 
@@ -21,7 +18,6 @@ class ZhixinGlassTokens {
   static const double stretchYRatio = 0.45;
 
   /// 透镜完全浮起时选中项的放大倍数。
-  static const double barMagnification = 1.12;
   static const double segmentMagnification = 1.08;
 
   /// 透镜内部光的强度，与切面强度的倍数。

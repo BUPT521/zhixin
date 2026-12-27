@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -15,7 +17,7 @@ import 'question_source_sheet.dart';
 
 typedef MemorySourceLine = Widget? Function(Memory memory);
 
-/// 记忆页和查找页各订阅一次当前列表的来源。来源读取失败不影响正文或编辑。
+/// 记忆页和查找页各订阅一次当前列表的来源，并在到期时刷新状态。
 class MemoryOriginsView extends StatefulWidget {
   const MemoryOriginsView({
     super.key,
@@ -40,16 +42,52 @@ class _MemoryOriginsViewState extends State<MemoryOriginsView>
   Set<String> _ids = const {};
   Stream<MemoryOrigins>? _stream;
   String? _notice;
+  Timer? _expiry;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _refreshExpiry);
+  }
+
+  @override
+  void dispose() {
+    _expiry?.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  // 过期不改数据库。只等列表里下一条有效记忆到期，回到前台也重算一次。
+  void _scheduleExpiry() {
+    _expiry?.cancel();
+    final now = AppScope.of(context).timePolicy.now;
+    DateTime? next;
+    for (final memory in widget.memories) {
+      final until = memory.validUntil;
+      if (memory.deleted || until == null || !until.isAfter(now)) continue;
+      if (next == null || until.isBefore(next)) next = until;
+    }
+    if (next != null) {
+      _expiry = Timer(next.difference(now), _refreshExpiry);
+    }
+  }
+
+  void _refreshExpiry() {
+    if (mounted) setState(_scheduleExpiry);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _scheduleExpiry();
     _subscribe();
   }
 
   @override
   void didUpdateWidget(MemoryOriginsView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _scheduleExpiry();
     _subscribe();
   }
 
@@ -157,7 +195,8 @@ class _MemoryOriginsViewState extends State<MemoryOriginsView>
     final target = current?.target;
     if (target == null ||
         source.target != target ||
-        source.pageNo != current?.pageNo) {
+        source.pageNo != current?.pageNo ||
+        source.attemptId != current?.attemptId) {
       showToast(
         context,
         target == null ? current?.label ?? '来源已失效' : '来源已变化，请重新查看',

@@ -247,10 +247,10 @@ BuddyPrompt buildBuddyPrompt(
     if (context.attempt case final attempt?) {
       attemptIds.add(attempt.id);
       // 编号对应去重后实际发出的图片。试卷和作答在同一张照片上时保留两种用途。
+      final sentImages = attachedImageHashes ?? const <String>[];
       void describeImages(String key, List<String> hashes) {
         final positions = [
-          for (final (index, hash)
-              in (attachedImageHashes ?? const <String>[]).indexed)
+          for (final (index, hash) in sentImages.indexed)
             if (hashes.contains(hash)) index + 1,
         ];
         if (positions.isNotEmpty) {
@@ -281,6 +281,14 @@ BuddyPrompt buildBuddyPrompt(
                 }),
         }),
       );
+      if (context.mode == BuddyMode.hint && attempt.usedHint) {
+        final hasWork =
+            answerBody.isNotEmpty ||
+            sentImages.any(attempt.imageHashes.contains);
+        lines.add(
+          text[hasWork ? 'system.hint_with_work' : 'system.hint_no_work'],
+        );
+      }
     }
   }
 

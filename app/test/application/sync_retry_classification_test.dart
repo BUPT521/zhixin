@@ -17,7 +17,26 @@ void main() {
     }
   });
 
-  test('自动同步只重试断网、超时、限流与服务端错误', () {
+  test('只有同步原件未就绪的冲突可以自动补传', () {
+    for (final reason in [
+      'attachment_not_ready',
+      'baseline_changed',
+      'generation_mismatch',
+    ]) {
+      final error = ServerProblem(
+        code: 'conflict',
+        status: 409,
+        extra: {'resource': 'sync', 'reason': reason},
+      );
+      expect(error.isGenerationMismatch, reason == 'generation_mismatch');
+      expect(
+        SyncService.isTransientFailure(error),
+        reason == 'attachment_not_ready',
+      );
+    }
+  });
+
+  test('自动同步重试断网、超时、限流与服务端错误', () {
     for (final status in [0, 408, 429, 500, 503]) {
       expect(
         SyncService.isTransientFailure(

@@ -45,6 +45,20 @@ class MemoryDraft {
 
   String get validLabel => formatMemoryValidUntil(validUntil);
 
+  /// 核对用户看过的提案和提案所依据的原记录。状态与回执另行判断。
+  bool sameProposal(MemoryDraft other) =>
+      id == other.id &&
+      action == other.action &&
+      targetId == other.targetId &&
+      content == other.content &&
+      source == other.source &&
+      isPinned == other.isPinned &&
+      _sameValidUntil(validUntil, other.validUntil) &&
+      previousContent == other.previousContent &&
+      previous?.content == other.previous?.content &&
+      previous?.isPinned == other.previous?.isPinned &&
+      _sameValidUntil(previous?.validUntil, other.previous?.validUntil);
+
   String get contentId => identity.contentId('memory', [
     action.value,
     targetId,

@@ -475,7 +475,7 @@ class _AddToQuestionButton extends StatelessWidget {
   }
 }
 
-/// “转存为笔记”的小按钮：转存过之后改成“已转存”，再点是明确提示而不是再存一份。
+/// 已转存的消息从原位置直接打开笔记。
 class _SaveNoteButton extends StatelessWidget {
   const _SaveNoteButton({required this.saved, required this.onTap});
 
@@ -489,7 +489,7 @@ class _SaveNoteButton extends StatelessWidget {
     final foreground = saved ? colors.primary : colors.onSurfaceVariant;
     return Semantics(
       button: true,
-      label: '转存为笔记',
+      label: saved ? '查看笔记' : '转存为笔记',
       onTap: onTap,
       excludeSemantics: true,
       child: PressFeedback.scale(
@@ -506,13 +506,13 @@ class _SaveNoteButton extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    saved ? FLucideIcons.check : FLucideIcons.fileText,
+                    saved ? FLucideIcons.notebook : FLucideIcons.fileText,
                     size: 14,
                     color: foreground,
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    saved ? '已转存' : '转存为笔记',
+                    saved ? '查看笔记' : '转存为笔记',
                     style: theme.text.labelMedium.copyWith(color: foreground),
                   ),
                 ],

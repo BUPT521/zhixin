@@ -9,6 +9,7 @@ import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/materials_page.dart';
 
 import '../support/app_settle.dart';
 import 'workspace_support.dart';
@@ -34,8 +35,8 @@ void main() {
   /// 点“转存为笔记”，再选新建或追加到已有笔记；[noteTitle] 是追加时选中的笔记。
   ///
   /// [messageId] 指定消息行上的按钮：同一条讨论有多条可以转存的消息时，只按
-  /// 文字找会同时命中好几个按钮。[pickTarget] 为假表示这次点按直接给出
-  /// “已经转存”的提示，不弹去向面板。
+  /// 文字找会同时命中好几个按钮。[pickTarget] 为假表示这次点按直接
+  /// 打开已转存的笔记，不弹去向面板。
   Future<void> tapSaveNote(
     WidgetTester tester,
     String label, {
@@ -61,10 +62,12 @@ void main() {
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 300));
     if (!pickTarget) return;
+    await tester.pumpAndSettle();
     await tester.tap(find.text(target));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 300));
     if (noteId != null) {
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(ValueKey('note-pick-$noteId')));
       await settleFrames(tester, scope, rounds: 6);
       await tester.pump(const Duration(milliseconds: 200));
@@ -187,6 +190,9 @@ void main() {
       return scope!.testing.materials.byId(stored.material.id);
     });
     expect(restored, isNotNull);
+    expect(await originsOf(tester, stored.material.id), [
+      ('message', messageId),
+    ]);
     expect(find.textContaining('已转存为笔记'), findsNothing);
     // 恢复之后这份笔记仍在：再次转存返回“已经转存”，不会存出第二份。
     final again = await tester.runAsync(
@@ -204,7 +210,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('同一消息重复转存只保留一份笔记并提示已经转存', (tester) async {
+  testWidgets('从消息直接查看转存的笔记，返回后仍在原讨论且不会重复转存', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     late String conversationId;
     await tester.runAsync(() async {
@@ -220,17 +226,27 @@ void main() {
     await openConversation(tester, conversationId);
 
     await tapSaveNote(tester, '转存为笔记');
-    // 已经不存在的提示条不点第二次：按钮改成“已转存”，再点给明确说明。
     await clearToasts(tester);
     expect(find.text('转存为笔记'), findsNothing);
-    await tapSaveNote(tester, '已转存', pickTarget: false);
-
-    expect(find.text('这条消息已经转存为笔记'), findsOneWidget);
+    await tapSaveNote(tester, '查看笔记', pickTarget: false);
+    await settle(tester);
+    expect(find.byType(MaterialDetailPage), findsOneWidget);
+    expect(find.text('新建笔记'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(find.text('查看笔记'), findsOneWidget);
     final materials = await tester.runAsync(
       () => scope!.testing.materials.list(),
     );
     expect(materials, hasLength(1));
     expect(materials!.single.sourceKind, MaterialSourceKind.manual);
+    await tester.runAsync(
+      () => scope!.library.material.delete(materials.single.id),
+    );
+    await settle(tester);
+    expect(find.text('查看笔记'), findsNothing);
+    expect(find.text('转存为笔记'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -325,6 +341,62 @@ void main() {
     expect(reverted.content, isNot(contains('第二段：再回到这一步。')));
     expect(reverted.imageHashes, ['hash-first']);
     expect(await originsOf(tester, note.id), [('message', firstMessageId)]);
+    await clearToasts(tester);
+    await tapSaveNote(
+      tester,
+      '转存为笔记',
+      messageId: secondMessageId,
+      target: '追加到已有笔记',
+      noteId: note.id,
+    );
+    final savedAgain = await tester.runAsync(
+      () => scope!.library.material.page(note.id, 1),
+    );
+    expect('第二段：再回到这一步。'.allMatches(savedAgain!.content), hasLength(1));
+    expect(await originsOf(tester, note.id), [
+      ('message', firstMessageId),
+      ('message', secondMessageId),
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('回执过期后可以重读原笔记，也可以再次转存', (tester) async {
+    await openApp(tester, size: const Size(390, 1100));
+    final seed = await tester.runAsync(() async {
+      final chat = scope!.chat.discussion;
+      final id = await chat.createConversation(title: '从哪里开始');
+      final message = await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.user,
+        content: '先看定义。',
+      );
+      final note = await chat.saveAsNote(
+        conversationId: id,
+        messageId: message.id,
+      );
+      await updateRow(
+        scope!.testing.db,
+        'action_receipt',
+        {'expires_at': '2000-01-01T00:00:00.000Z'},
+        where: 'id = ?',
+        whereArgs: [note.receiptId],
+      );
+      return (id: id, note: note);
+    });
+    await openConversation(tester, seed!.id);
+    await tapSaveNote(tester, '转存为笔记', target: '查看上次转存的笔记');
+    await settle(tester);
+    expect(
+      tester
+          .widget<MaterialDetailPage>(find.byType(MaterialDetailPage))
+          .materialId,
+      seed.note.materialId,
+    );
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tapSaveNote(tester, '转存为笔记');
+    final notes = await tester.runAsync(() => scope!.testing.materials.list());
+    expect(notes, hasLength(2));
     expect(tester.takeException(), isNull);
   });
 

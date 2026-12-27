@@ -23,7 +23,7 @@ void main() {
             await showZhixinDialog<MemoryDialogResult>(
               context: context,
               builder: (_) => MemoryDialog(
-                onSave: (draft) async {
+                onSave: (_, draft) async {
                   result = draft;
                   return const WriteResult.applied();
                 },

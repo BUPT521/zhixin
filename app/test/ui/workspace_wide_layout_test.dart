@@ -228,6 +228,14 @@ void main() {
       tester.widget<EditableText>(editableFields().first).focusNode.hasFocus,
       isTrue,
     );
+    final create = find.byKey(const ValueKey('side-rail-create'));
+    await tester.ensureVisible(create);
+    await settle(tester);
+    expect(tester.getRect(create).bottom, lessThanOrEqualTo(150));
+    expect(
+      tester.widget<EditableText>(editableFields().first).focusNode.hasFocus,
+      isTrue,
+    );
     tester.view.resetViewInsets();
     tester.view.resetViewPadding();
     tester.view.resetPadding();
@@ -304,6 +312,45 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('平板空库的三个页签单栏居中，出现内容后才显示详情栏', (tester) async {
+    await openApp(tester, size: tablet);
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+
+    for (final (tab, label) in [
+      (recordsTabDiscussions, '去对话提问'),
+      (recordsTabMaterials, '导入材料'),
+      (recordsTabQuestions, '贴一道题'),
+    ]) {
+      await tester.tap(libraryTab(tab));
+      await settle(tester);
+      final card = find.byType(EmptyCard);
+      expect(find.byType(LibraryDetailPane), findsNothing);
+      expect(
+        tester.getCenter(card).dx,
+        closeTo(tester.getCenter(find.byType(RecordsPage)).dx, 1),
+      );
+      expect(
+        find.descendant(of: card, matching: find.text(label)).hitTestable(),
+        findsOneWidget,
+      );
+      await preview(tester, 'wide-empty-$tab');
+    }
+
+    await tester.runAsync(() => scope!.chat.learning.capture(stem: '平板上的第一题'));
+    await pumpUntil(tester, find.text('平板上的第一题'));
+    await settle(tester);
+    expect(inPane(find.byKey(const ValueKey('library-pane-empty'))), findsOne);
+    await tester.tap(find.text('平板上的第一题').first);
+    await pumpUntil(tester, inPane(find.byType(LearningPage)));
+    await settle(tester);
+    await tester.tap(libraryTab(recordsTabMaterials));
+    await settle(tester);
+    expect(inPane(find.byType(LearningPage)), findsOneWidget);
+    expect(find.text(emptyMaterials), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('宽屏左侧竖排导航，学习库点题在右栏打开，关闭回到空白说明', (tester) async {
     await openApp(tester, size: tablet);
     await tester.runAsync(
@@ -323,7 +370,7 @@ void main() {
     );
     await settle(tester);
     expect(find.byType(RecordsPage), findsOneWidget);
-    expect(inPane(find.byKey(const ValueKey('library-pane-empty'))), findsOne);
+    expect(find.byType(LibraryDetailPane), findsNothing);
 
     // 学习库默认落在讨论页签，先切到题目页签再点题目。
     await tester.tap(libraryTab(recordsTabQuestions));
@@ -365,7 +412,8 @@ void main() {
     await resize(tester, phone);
     await pumpUntil(tester, find.byType(LearningPage));
     await settle(tester);
-    expect(find.byType(LibraryDetailPane), findsNothing);
+    expect(find.byType(ZhixinBottomBar), findsNothing);
+    expect(tester.getSize(find.byType(LearningPage)).width, phone.width);
     expect(find.byType(LearningPage), findsOneWidget);
     expect(find.byKey(const ValueKey('learning-wide')), findsNothing);
 
@@ -438,7 +486,8 @@ void main() {
 
         await resize(tester, phone);
         await pumpUntil(tester, answer);
-        expect(find.byType(LibraryDetailPane), findsNothing);
+        expect(find.byType(ZhixinBottomBar), findsNothing);
+        expect(tester.getSize(find.byType(LearningPage)).width, phone.width);
         expect(tester.widget<EditableText>(answer).controller.text, draft);
         expect(field('learning-solution-draft'), findsNothing);
         await pumpUntil(tester, find.text('已自动保存'));
@@ -455,6 +504,180 @@ void main() {
       });
     }
   }
+
+  testWidgets('材料追问在分屏缩窄和恢复时保留输入、选区与焦点，返回后可换材料', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(tester, size: tablet);
+    await tester.runAsync(() async {
+      final material = scope!.library.material;
+      for (final title in ['高等数学讲义', '微积分笔记']) {
+        final id = await material.create(title: title);
+        await material.addPage(materialId: id, pageNo: 1, content: '余项的估计方法');
+      }
+    });
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+    await tester.tap(libraryTab(recordsTabMaterials));
+    await settle(tester);
+    await tester.tap(find.text('高等数学讲义'));
+    await pumpUntil(tester, find.text('就这一页提问'));
+    await settle(tester);
+    final route = ModalRoute.of(
+      tester.element(find.byType(MaterialDetailPage)),
+    )!;
+    expect(route.transitionDuration, Duration.zero);
+    expect(find.bySemanticsLabel('关闭'), findsWidgets);
+    await tester.tap(find.text('就这一页提问'));
+    await settle(tester);
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('material-ask-panel')),
+      matching: find.byType(EditableText),
+    );
+    const draft = '拉格朗日余项里的 ξ 怎么取？';
+    await tester.enterText(field, draft);
+    const range = TextSelection(baseOffset: 4, extentOffset: 6);
+    tester.widget<EditableText>(field).controller.selection = range;
+    addTearDown(tester.view.resetViewInsets);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pump();
+    for (final size in [phone, tablet]) {
+      await resize(tester, size);
+      expect(field, findsOneWidget);
+      final input = tester.widget<EditableText>(field);
+      expect(input.controller.text, draft);
+      expect(input.controller.selection, range);
+      expect(input.focusNode.hasFocus, isTrue);
+      expect(
+        tester.getRect(field).bottom,
+        lessThanOrEqualTo(size.height - 280),
+      );
+      expect(find.byType(ZhixinBottomBar), findsNothing);
+      expect(find.byType(ZhixinSideRail), findsNothing);
+      expect(find.bySemanticsLabel('返回'), findsWidgets);
+      expect(find.bySemanticsLabel(RegExp('微积分笔记')), findsNothing);
+    }
+    tester.view.resetViewInsets();
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(MaterialDetailPage), findsNothing);
+    expect(find.byType(ZhixinSideRail), findsOneWidget);
+    await tester.tap(find.text('微积分笔记'));
+    await pumpUntil(tester, inPane(find.byType(MaterialDetailPage)));
+    expect(find.text(draft), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('订正中收窄后系统返回先回到原作答，再回到题目列表', (tester) async {
+    await openApp(tester, size: tablet);
+    const stem = '求函数在原点的导数';
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: stem),
+    ))!;
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+    await tester.tap(libraryTab(recordsTabQuestions));
+    await settle(tester);
+    await tester.tap(find.text(stem));
+    final toggle = find.byKey(const ValueKey('learning-answer-toggle'));
+    await pumpUntil(tester, inPane(toggle));
+    await settle(tester);
+    await tester.tap(toggle);
+    await settle(tester);
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('learning-answer-draft')),
+      matching: editableFields(),
+    );
+    const draft = '先写出差商';
+    await tester.enterText(field, draft);
+    await pumpUntil(tester, find.text('手动订正'));
+    await tester.tap(find.byKey(const ValueKey('learning-submit-button')));
+    final confirm = find.byKey(const ValueKey('learning-confirm-button'));
+    await pumpUntil(tester, confirm);
+    await resize(tester, phone);
+    expect(confirm, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(confirm, findsNothing);
+    expect(tester.widget<EditableText>(field).controller.text, draft);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(LearningPage), findsNothing);
+    expect(
+      find.byKey(const ValueKey('records-questions-list')),
+      findsOneWidget,
+    );
+    expect(find.byType(ZhixinBottomBar), findsOneWidget);
+    final attempts = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!;
+    expect(attempts.single.isOpen, isTrue);
+    expect(attempts.single.answerText, draft);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('后台学习库缩窄不影响首页，切回可从原讨论逐层返回题目和列表', (tester) async {
+    await openApp(tester, size: tablet);
+    const stem = '估计二阶余项';
+    await tester.runAsync(() async {
+      final id = await scope!.chat.discussion.createConversation(
+        title: '泰勒展开的余项',
+      );
+      await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.user,
+        content: '余项怎么估？',
+      );
+      await scope!.chat.learning.capture(stem: stem, conversationId: id);
+    });
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+    await tester.tap(libraryTab(recordsTabQuestions));
+    await settle(tester);
+    await tester.tap(find.text(stem));
+    final origin = find.textContaining('来自讨论：泰勒展开的余项');
+    await pumpUntil(tester, origin);
+    await settle(tester);
+    await tester.tap(origin);
+    await pumpUntil(tester, inPane(find.byType(DiscussionPage)));
+    await settle(tester);
+    final home = ModalRoute.of(tester.element(find.byType(RecordsPage)))!;
+    expect(home.popDisposition, RoutePopDisposition.doNotPop);
+    const draft = '我只想知道这里为什么有界';
+    await tester.enterText(inPane(editableFields()), draft);
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('side-rail-0')));
+    await settle(tester);
+    await resize(tester, phone);
+    expect(find.byType(NowComposerBar), findsOneWidget);
+    expect(find.byType(DiscussionPage), findsNothing);
+    expect(home.popDisposition, RoutePopDisposition.bubble);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(find.text(draft), findsOneWidget);
+    expect(home.popDisposition, RoutePopDisposition.doNotPop);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsNothing);
+    expect(find.byType(LearningPage), findsOneWidget);
+    expect(origin, findsOneWidget);
+    expect(home.popDisposition, RoutePopDisposition.doNotPop);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(LearningPage), findsNothing);
+    expect(find.text(stem), findsOneWidget);
+    expect(find.byType(ZhixinBottomBar), findsOneWidget);
+    expect(home.popDisposition, RoutePopDisposition.bubble);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('材料与讨论也在右栏打开，换一项时右栏跟着换', (tester) async {
     await openApp(tester, size: tablet);

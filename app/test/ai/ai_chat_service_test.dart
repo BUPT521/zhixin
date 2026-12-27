@@ -1512,6 +1512,37 @@ void main() {
     expect(history.map((item) => item.id), ['msg-1', 'msg-3', 'msg-4']);
   });
 
+  test('历史从旧回答开始时，只保留仍能与原问题对应的回答', () {
+    final history = [
+      for (final (index, text) in [
+        '完整题干较长',
+        '先找根',
+        '更正后的题干较长',
+        '再验根',
+        '为何',
+        '有增根',
+      ].indexed)
+        ChatMessage(
+          id: 'm$index',
+          conversationId: 'conv',
+          role: index.isEven ? MessageRole.user : MessageRole.assistant,
+          content: text,
+          payload: index.isEven
+              ? null
+              : const ChatMessagePayload(fromModel: true),
+        ),
+    ];
+    // 最近三条能放下。重加首问后，第一种情况仍与原文相连，第二种缺少更正。
+    expect(
+      selectBuddyHistory(history.sublist(0, 4), charBudget: 17),
+      history.sublist(0, 4),
+    );
+    expect(selectBuddyHistory(history, charBudget: 11), [
+      history.first,
+      ...history.skip(4),
+    ]);
+  });
+
   test('普通请求续接失败时保留上一轮正文，不依赖预览回调', () async {
     var requests = 0;
     final service = await serviceWith(

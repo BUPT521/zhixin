@@ -97,6 +97,9 @@ func (s *Store) pushWithLimit(ctx context.Context, userID string, clientGen int6
 		if used > limit {
 			return syncsvc.PushResult{Head: locked.Head, Generation: int64(locked.Generation)}, syncsvc.ErrStorageFull
 		}
+		if err := checkSyncAttachments(ctx, q, userID, locked.Head+1, head); err != nil {
+			return syncsvc.PushResult{}, err
+		}
 		if err := q.SetSyncAccountHead(ctx, db.SetSyncAccountHeadParams{
 			UsedBytes: used,
 			UserID:    userID,
@@ -206,6 +209,24 @@ func writeSyncBatch(ctx context.Context, q *db.Queries, writes []db.UpsertSyncRo
 	return delta, err
 }
 
+// 客户端查重后、写入前，未引用的旧原件可能已被回收。这里与回收共用账号锁，
+// 只核对本次写入的引用，避免缺件的历史记录阻止其他行同步。
+func checkSyncAttachments(ctx context.Context, q *db.Queries, userID string, first, last int64) error {
+	if first > last {
+		return nil
+	}
+	missing, err := q.HasUnreadySyncAttachment(ctx, db.HasUnreadySyncAttachmentParams{
+		UserID: userID, FirstSeq: first, LastSeq: last,
+	})
+	if err != nil {
+		return err
+	}
+	if missing {
+		return syncsvc.ErrAttachmentNotReady
+	}
+	return nil
+}
+
 func writeBaseline(ctx context.Context, q *db.Queries, userID string, rows []syncsvc.RowInput, limit int64) (int64, error) {
 	var used int64
 	const batchSize = 500
@@ -228,7 +249,7 @@ func writeBaseline(ctx context.Context, q *db.Queries, userID string, rows []syn
 			writes = writes[:0]
 		}
 	}
-	return used, nil
+	return used, checkSyncAttachments(ctx, q, userID, 1, int64(len(rows)))
 }
 
 func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen int64, limit int, maxBytes int64) (syncsvc.PullPage, error) {

@@ -141,6 +141,7 @@ class ComposerBar extends StatelessWidget {
     this.onSend,
     this.sendKey,
     this.sending = false,
+    this.saving = false,
     this.onStop,
     this.onPickImage,
     this.pickingImage = false,
@@ -177,6 +178,9 @@ class ComposerBar extends StatelessWidget {
   /// 正在发送回答：右侧按钮换成停止，点按走 [onStop]。
   final bool sending;
   final VoidCallback? onStop;
+
+  /// 本机正在保存问题时仍可输入，但不能重复发送或停止并不存在的在线回答。
+  final bool saving;
 
   /// 添加内容；为空时不显示这个入口。
   final VoidCallback? onPickImage;
@@ -229,7 +233,9 @@ class ComposerBar extends StatelessWidget {
             tooltip: '添加内容',
             icon: FLucideIcons.plus,
             iconSize: 20,
-            onPressed: !enabled || sending || pickingImage ? null : onPickImage,
+            onPressed: !enabled || sending || saving || pickingImage
+                ? null
+                : onPickImage,
             filled: false,
           ),
           SizedBox(width: theme.space.xs),
@@ -250,7 +256,24 @@ class ComposerBar extends StatelessWidget {
           ),
         ),
         SizedBox(width: theme.space.xs),
-        trailing,
+        if (saving)
+          Semantics(
+            label: '正在保存问题',
+            excludeSemantics: true,
+            child: SizedBox.square(
+              dimension: 44,
+              child: Center(
+                child: SizedBox.square(
+                  dimension: 20,
+                  child: MediaQuery.disableAnimationsOf(context)
+                      ? const Icon(FLucideIcons.ellipsis, size: 20)
+                      : forui.FCircularProgress(),
+                ),
+              ),
+            ),
+          )
+        else
+          trailing,
       ],
     );
   }

@@ -201,6 +201,40 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('记忆在编辑中被更正，核对后可就地保存并撤销到最新版本', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+    await seedMemory(tester, id: 'memory-edit', content: '先看例子');
+    await pushMemoryPage(tester);
+    await tester.tap(find.text('先看例子'));
+    await settle(tester);
+    await tester.enterText(find.byType(EditableText).first, '先自己推导');
+    await tester.runAsync(
+      () => scope!.testing.memories.updateContent(
+        'memory-edit',
+        content: '几何题先画图',
+        isPinned: true,
+      ),
+    );
+    await tester.tap(find.text('保存'));
+    await waitForReceipt(tester);
+    expect(find.text('最新记录：几何题先画图'), findsOneWidget);
+    expect(fieldText(tester), '先自己推导');
+    expect(undoButton(), findsNothing);
+    await tester.enterText(find.byType(EditableText).first, '几何题先画图，再自己推导');
+    await tester.tap(find.text('确认修改'));
+    await waitForReceipt(tester);
+    final current = await tester.runAsync(
+      () => scope!.testing.memories.byId('memory-edit'),
+    );
+    expect(current!.content, '几何题先画图，再自己推导');
+    expect(current.isPinned, isTrue);
+    await tester.tap(undoButton());
+    await waitForReceipt(tester);
+    expect(find.text('几何题先画图'), findsOneWidget);
+    expect(find.text('置顶常驻'), findsOneWidget);
+    await clearToasts(tester);
+  });
+
   testWidgets('修改记忆后立即返回，记忆页卸载后仍能通过提示条撤销', (tester) async {
     await openApp(tester, size: const Size(390, 1600));
     await seedMemory(tester, id: 'memory-1', content: '先给提示');
@@ -230,6 +264,29 @@ void main() {
       () => scope!.testing.memories.byId('memory-1'),
     );
     expect(restored!.content, '先给提示');
+    await clearToasts(tester);
+  });
+
+  testWidgets('确认删除期间另一处改了有效期，不删除刚更新的记忆', (tester) async {
+    await openApp(tester, size: const Size(390, 1200));
+    await seedMemory(tester, id: 'memory-delete', content: '本周先看例题');
+    await pushMemoryPage(tester);
+    await tester.longPress(find.text('本周先看例题'));
+    await settle(tester);
+    await tester.tap(find.text('删除'));
+    await settle(tester);
+    await tester.runAsync(
+      () => scope!.testing.memories.updateContent(
+        'memory-delete',
+        content: '本周先看例题',
+        validUntil: DateTime.utc(2030),
+      ),
+    );
+    await tester.tap(find.widgetWithText(forui.FButton, '删除'));
+    await waitForReceipt(tester);
+    expect(find.textContaining('已在别处修改，未删除'), findsOneWidget);
+    expect(find.text('本周先看例题'), findsOneWidget);
+    expect(undoButton(), findsNothing);
     await clearToasts(tester);
   });
 
@@ -293,6 +350,38 @@ void main() {
       () => scope!.testing.memories.byId('memory-old'),
     );
     expect(restored!.isValidAt(now), isTrue);
+    await clearToasts(tester);
+  });
+
+  testWidgets('置顶记忆到期后立即退出常驻，单改正文不会重新启用', (tester) async {
+    var now = DateTime.utc(2026, 12, 31, 23, 59);
+    await openApp(tester, size: const Size(390, 1200), clock: () => now);
+    await seedMemory(
+      tester,
+      id: 'memory-expiry',
+      content: '考前优先例题',
+      isPinned: true,
+      validUntil: '2027-01-01T00:00:00.000Z',
+    );
+    await pushMemoryPage(tester);
+    expect(find.text('置顶常驻'), findsOneWidget);
+    now = DateTime.utc(2027);
+    await tester.pump(const Duration(minutes: 1));
+    await settle(tester);
+    expect(find.text('置顶常驻'), findsNothing);
+    expect(find.text('过期记忆'), findsOneWidget);
+    expect(find.text('已过期'), findsOneWidget);
+    await tester.tap(find.text('考前优先例题'));
+    await settle(tester);
+    expect(find.textContaining('搭子不会再参考'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText).first, '上次考前优先例题');
+    await tester.tap(find.text('保存'));
+    await waitForReceipt(tester);
+    expect(find.text('过期记忆'), findsOneWidget);
+    final visible = await tester.runAsync(
+      () => scope!.testing.memories.activeForContext(now: now),
+    );
+    expect(visible, isEmpty);
     await clearToasts(tester);
   });
 
@@ -607,9 +696,9 @@ class _FlakyMemoryService extends MemoryService {
   }
 
   @override
-  Future<WriteResult> delete(String id) async {
+  Future<WriteResult> delete(Memory memory) async {
     if (failWrites) throw StateError('测试注入：记忆写入失败');
-    return super.delete(id);
+    return super.delete(memory);
   }
 
   @override

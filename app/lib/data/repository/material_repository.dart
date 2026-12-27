@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Variable;
 
 import '../../domain/models/material.dart';
+import '../../domain/models/evidence_id.dart';
 import '../../domain/models/study.dart' show Tag;
 import '../../domain/rules/embedding.dart';
 import '../../domain/rules/time_format.dart';
@@ -102,6 +103,61 @@ class MaterialRepository {
 
   Future<List<NoteOriginsResult>> noteOrigins(String materialId) =>
       _db.selectGenerated((db) => db.noteOrigins(materialId).get());
+
+  Future<List<SavedMessageNotesResult>> savedMessageNotes(
+    Map<String, List<String>> targets, {
+    WriteTransaction? transaction,
+  }) => writeExecutor(
+    transaction,
+    _db,
+  ).selectGenerated((db) => db.savedMessageNotes(jsonEncode(targets)).get());
+
+  /// 只供回看。按消息中明确引用的页一次取回现存正文，原回答和写入时的核对结果保持原样。
+  Future<Map<String, List<Citation>>> citationsForReading(
+    Map<String, List<Citation>> byMessage,
+  ) async {
+    final sources = <Citation, String>{};
+    for (final citations in byMessage.values) {
+      for (final citation in citations) {
+        final ref = citation.extras['ref'];
+        if (ref is! String || citation.quote.isEmpty) continue;
+        final id = EvidenceId.tryParse(ref)?.pageId;
+        if (id != null) sources[citation] = id;
+      }
+    }
+    if (sources.isEmpty) return const {};
+    final rows = await _db.selectGenerated(
+      (db) => db
+          .evidenceMaterialPagesCurrent(
+            jsonEncode(sources.values.toSet().toList()),
+          )
+          .get(),
+    );
+    final pages = {
+      for (final row in rows) row.id: (row, normalizeCitationText(row.content)),
+    };
+    final result = <String, List<Citation>>{};
+    for (final entry in byMessage.entries) {
+      for (final citation in entry.value) {
+        final match = pages[sources[citation]];
+        if (match == null) continue;
+        final (page, content) = match;
+        final quote = normalizeCitationText(citation.quote);
+        if (quote.isEmpty) continue;
+        (result[entry.key] ??= []).add(
+          Citation(
+            materialId: page.materialId,
+            pageNo: page.pageNo,
+            materialTitle: page.title,
+            quote: citation.quote,
+            verified: citation.verified && content.contains(quote),
+            extras: citation.extras,
+          ),
+        );
+      }
+    }
+    return result;
+  }
 
   Future<bool> proposalSourceExists(
     WriteTransaction txn,

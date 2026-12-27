@@ -17,6 +17,7 @@ import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/link_repository.dart' show putLink;
 import '../data/repository/material_repository.dart';
 import '../domain/models/chat_message.dart' show MessageRole;
+import '../domain/models/chat_message_payload.dart';
 import '../domain/models/material.dart';
 import '../domain/models/model_usage.dart';
 import '../domain/models/server_models.dart';
@@ -24,6 +25,7 @@ import '../domain/models/study.dart' show Tag;
 import '../domain/models/write_result.dart';
 import '../domain/rules/attachments.dart' show pdfPageImagesDirName;
 import '../domain/rules/read_visibility.dart';
+import '../domain/rules/time_format.dart' show optionalDateTime;
 import '../domain/rules/uuid_v5.dart';
 import '../domain/rules/uuid_v7.dart';
 import 'account_service.dart';
@@ -83,6 +85,8 @@ class NoteOrigin {
     this.materialId,
     this.conversationId,
     this.messageRole,
+    this.messageTime,
+    this.citations = const [],
     this.deleted = false,
   });
 
@@ -93,6 +97,8 @@ class NoteOrigin {
   final String title;
   final String detail;
   final MessageRole? messageRole;
+  final DateTime? messageTime;
+  final List<Citation> citations;
 
   /// `material_page` 来源的页码。
   final int? pageNo;
@@ -104,6 +110,12 @@ class NoteOrigin {
   final String? conversationId;
 
   final bool deleted;
+}
+
+/// 编辑期间另一处已更正或追加了正文。用户核对后可以基于新版本继续修改。
+class MaterialEditConflict implements Exception {
+  const MaterialEditConflict(this.latest);
+  final MaterialPage latest;
 }
 
 /// 材料页的读写：本地导入、按页精细解析缓存、添加一页与更正页内文字。
@@ -438,10 +450,14 @@ class MaterialService {
 
   /// 这份笔记的全部来源，按建立时间从早到晚；已删除的来源标成“来源已删除”。
   ///
-  /// 读取只按 `link`、消息、题目、材料页与讨论这几张表取展示需要的字段，不
-  /// 打开正文，也不改动任何行。
+  /// 只核对来源消息明确引用的页，不从笔记正文猜测出处。
   Future<List<NoteOrigin>> noteOrigins(String materialId) async {
     final rows = await materials.noteOrigins(materialId);
+    final citations = await materials.citationsForReading({
+      for (final row in rows)
+        if (row.messageCitations case final raw?)
+          row.targetId: ChatMessagePayload.decode(raw)?.citations ?? const [],
+    });
 
     return rows.map((row) {
       final table = row.targetTable;
@@ -463,6 +479,13 @@ class MaterialService {
             messageRole: deleted
                 ? null
                 : MessageRole.fromValue(row.messageRole),
+            messageTime: deleted
+                ? null
+                : optionalDateTime(row.messageCreatedAt),
+            citations: [
+              for (final citation in citations[id] ?? const <Citation>[])
+                if (citation.materialId != materialId) citation,
+            ],
             conversationId: conversationId,
             deleted: deleted,
           );
@@ -1242,15 +1265,16 @@ class MaterialService {
     return transactions.run((txn) async {
       final current = await materials.pageById(page.id, transaction: txn);
       if (current == null) throw const UserFailure('这一页已不存在');
-      if (current.content == text && current.label == page.label) {
+      if (current.content == text) {
         return const WriteResult.skipped('这一页的内容没有变化');
       }
+      if (current.content != page.content) throw MaterialEditConflict(current);
       final undo = UndoChanges(txn);
       await undo.capture('material_page', page.id, only: {'content', 'label'});
       await materials.correctPage(
         pageId: page.id,
         content: text,
-        label: page.label,
+        label: current.label,
         transaction: txn,
       );
       await receipts?.create(

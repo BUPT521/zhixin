@@ -236,11 +236,11 @@ void main() {
     expect(find.text('已加入 1 条来源，提示或讲解时带入一次。'), findsNothing);
     expect(scope!.broughtSources.length, 0);
 
-    // 没有模型时求助给恢复入口；未登录时并排一个登录入口。
+    // 缺少登录时只提供一个能进入账号页的操作。
     await tester.tap(find.byKey(const ValueKey('learning-hint-button')));
     await waitFor(tester, find.text('登录后使用模型'));
     await settle(tester);
-    expect(find.text('重试'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
 
     await tester.ensureVisible(find.text('登录后使用模型'));
     await tester.tap(find.text('登录后使用模型'));

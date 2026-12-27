@@ -11,6 +11,7 @@ import '../design/zhixin_ticks.dart';
 import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
+import '../../application/user_failure.dart';
 import '../../domain/models/action_receipt.dart' show ReceiptState;
 import '../../domain/models/buddy_protocol.dart';
 import '../../domain/models/chat_message_payload.dart' show ChatProposal;
@@ -18,6 +19,7 @@ import '../../domain/models/memory.dart' show Memory, formatMemoryValidUntil;
 import '../../domain/models/memory_draft.dart';
 import '../../domain/models/question.dart' show Question, QuestionMastery;
 import '../shared/image_preview.dart';
+import '../shared/failure_feedback.dart';
 import '../shared/question_body.dart';
 import '../shared/workspace_widgets.dart';
 
@@ -366,7 +368,7 @@ class MemoryCard extends StatelessWidget {
   final VoidCallback onDismiss;
   final VoidCallback onUndo;
 
-  /// 超长时弹出编辑对话框删减后再记下；为空且超长时主按钮禁用。
+  /// 确认新增或修改前可校正内容。超长建议须先删减。
   final VoidCallback? onEdit;
 
   /// 命中相似旧记忆时点击合并到已有条目。
@@ -490,6 +492,14 @@ class MemoryCard extends StatelessWidget {
                   onPress: onAccept,
                   child: Text(acceptLabel),
                 ),
+                if (onEdit != null)
+                  forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: onEdit,
+                    child: const Text('先修改'),
+                  ),
                 if (similar != null && onMerge != null)
                   forui.FButton(
                     key: const ValueKey('memory-merge-button'),
@@ -524,6 +534,15 @@ class MemoryCard extends StatelessWidget {
           onPress: draft.tooLong ? onEdit : onAccept,
           child: Text(acceptLabel),
         ),
+        if (!draft.tooLong &&
+            action == MemoryCardAction.update &&
+            onEdit != null)
+          forui.FButton(
+            variant: forui.FButtonVariant.ghost,
+            mainAxisSize: MainAxisSize.min,
+            onPress: onEdit,
+            child: const Text('先修改'),
+          ),
         forui.FButton(
           variant: forui.FButtonVariant.ghost,
           mainAxisSize: MainAxisSize.min,
@@ -569,107 +588,6 @@ class MemoryCard extends StatelessWidget {
           style: theme.text.bodySmall.copyWith(
             color: theme.colors.onSurfaceVariant,
           ),
-        ),
-      ],
-    );
-  }
-}
-
-/// 编辑超长或待合并的记忆正文；未超过字数上限且非空时才可保存。
-class MemoryContentEditorDialog extends StatefulWidget {
-  const MemoryContentEditorDialog({
-    super.key,
-    required this.initialContent,
-    this.title = '编辑记忆',
-    this.subtitle,
-    this.confirmLabel = '保存并记下',
-  });
-
-  final String initialContent;
-  final String title;
-  final String? subtitle;
-  final String confirmLabel;
-
-  @override
-  State<MemoryContentEditorDialog> createState() =>
-      _MemoryContentEditorDialogState();
-}
-
-class _MemoryContentEditorDialogState extends State<MemoryContentEditorDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialContent);
-    _controller.addListener(_onChanged);
-  }
-
-  @override
-  void dispose() {
-    _controller.removeListener(_onChanged);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _onChanged() => setState(() {});
-
-  int get _length => _controller.text.trim().runes.length;
-  bool get _canSave => _length > 0 && _length <= memoryContentLimit;
-
-  void _submit() {
-    if (!_canSave) return;
-    Navigator.of(context).pop(_controller.text.trim());
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final length = _length;
-    final overLimit = length > memoryContentLimit;
-    return ZhixinDialogLayout(
-      title: Text(widget.title),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.subtitle case final subtitle?
-              when subtitle.trim().isNotEmpty) ...[
-            Text(
-              subtitle,
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
-            SizedBox(height: theme.space.xs),
-          ],
-          forui.FTextField(
-            key: const ValueKey('memory-edit-field'),
-            control: .managed(controller: _controller),
-            minLines: 4,
-            maxLines: 8,
-            label: const Text('记忆内容'),
-            hint: '删减到 $memoryContentLimit 字以内后再保存',
-          ),
-          SizedBox(height: theme.space.xs),
-          Text(
-            '当前 $length / $memoryContentLimit 字',
-            key: const ValueKey('memory-edit-counter'),
-            textAlign: TextAlign.end,
-            style: theme.text.caption.copyWith(
-              color: overLimit
-                  ? theme.colors.error
-                  : theme.colors.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(
-          context,
-          label: widget.confirmLabel,
-          onPress: _canSave ? _submit : null,
         ),
       ],
     );
@@ -1504,12 +1422,16 @@ class _QuestionGroupingState extends State<QuestionGroupingDialog> {
 class QuestionStemEditorDialog extends StatefulWidget {
   const QuestionStemEditorDialog({
     super.key,
-    this.initialTitle = '',
-    required this.initialStem,
+    required this.proposal,
+    required this.onSave,
   });
-  final String initialTitle;
-
-  final String initialStem;
+  final PendingQuestionProposal proposal;
+  final Future<void> Function(
+    PendingQuestionProposal,
+    String title,
+    String stem,
+  )
+  onSave;
 
   @override
   State<QuestionStemEditorDialog> createState() =>
@@ -1517,14 +1439,11 @@ class QuestionStemEditorDialog extends StatefulWidget {
 }
 
 class _QuestionStemEditorDialogState extends State<QuestionStemEditorDialog> {
-  late final _title = TextEditingController(text: widget.initialTitle);
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialStem);
-  }
+  late var _proposal = widget.proposal;
+  late final _title = TextEditingController(text: _proposal.draft.title);
+  late final _controller = TextEditingController(text: _proposal.draft.stem);
+  bool _saving = false;
+  String? _failure;
 
   @override
   void dispose() {
@@ -1533,38 +1452,101 @@ class _QuestionStemEditorDialogState extends State<QuestionStemEditorDialog> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_saving) return;
+    final title = _title.text.trim();
     final stem = _controller.text.trim();
-    if (stem.isEmpty) return;
-    Navigator.of(context).pop((title: _title.text.trim(), stem: stem));
+    if (stem.isEmpty) {
+      setState(() => _failure = '题干不能为空');
+      return;
+    }
+    if (title == _proposal.draft.title && stem == _proposal.draft.stem) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await widget.onSave(_proposal, title, stem);
+      if (mounted) Navigator.of(context).pop(true);
+    } on QuestionProposalConflict catch (error) {
+      if (!mounted) return;
+      final latest = error.current.draft;
+      setState(() {
+        if (title == _proposal.draft.title) _title.text = latest.title;
+        if (stem == _proposal.draft.stem) _controller.text = latest.stem;
+        _proposal = error.current;
+        _saving = false;
+        _failure = null;
+      });
+    } catch (error, stack) {
+      if (!mounted) return;
+      final notice = error is UserFailure
+          ? error.message
+          : describeFailure(
+              context,
+              error,
+              stack,
+              action: '保存题干',
+              kind: 'discussion_rename_question',
+              next: retryNext,
+            );
+      setState(() {
+        _failure = notice;
+        _saving = false;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ZhixinDialogLayout(
-      title: const Text('修改题干'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          forui.FTextField(
-            control: .managed(controller: _title),
-            label: const Text('题目标题（可选）'),
-          ),
-          const SizedBox(height: 12),
-          forui.FTextField(
-            key: const ValueKey('proposal-stem-field'),
-            control: .managed(controller: _controller),
-            minLines: 2,
-            maxLines: 6,
-            label: const Text('题干'),
-            hint: '收入题库时按新题干保存',
+    final conflict = _proposal != widget.proposal;
+    return PopScope<bool>(
+      canPop: !_saving,
+      child: ZhixinDialogLayout(
+        title: const Text('修改题干'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (conflict) ...[
+              const Text('这道题已在别处修改。请核对最新内容，确认后保存输入框中的文字。'),
+              Text(
+                '最新标题：${_proposal.draft.title.isEmpty ? '未填写' : _proposal.draft.title}',
+              ),
+              Text('最新题干：${_proposal.draft.stem}'),
+              const SizedBox(height: 12),
+            ],
+            forui.FTextField(
+              enabled: !_saving,
+              control: .managed(controller: _title),
+              label: const Text('题目标题（可选）'),
+            ),
+            const SizedBox(height: 12),
+            forui.FTextField(
+              enabled: !_saving,
+              key: const ValueKey('proposal-stem-field'),
+              control: .managed(controller: _controller),
+              minLines: 2,
+              maxLines: 6,
+              label: const Text('题干'),
+              hint: '收入题库时按新题干保存',
+            ),
+            if (_failure != null)
+              Text(
+                _failure!,
+                style: TextStyle(color: context.zhixin.colors.error),
+              ),
+          ],
+        ),
+        actions: [
+          cancelZhixinButton(context, enabled: !_saving),
+          forui.FButton(
+            mainAxisSize: MainAxisSize.min,
+            onPress: _saving ? null : _submit,
+            child: Text(conflict ? '确认修改' : '保存'),
           ),
         ],
       ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(context, label: '保存', onPress: _submit),
-      ],
     );
   }
 }

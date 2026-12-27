@@ -1,7 +1,6 @@
 part of 'zhixin_glass.dart';
 
-/// 底栏和等宽分段控件共用的选中胶囊。点按时先快速移向目标，
-/// 接近目标时浮起，到位后固定中心缩回。页面同步只移动胶囊。
+/// 底栏和等宽分段控件共用滑动选栏逻辑。只有分段控件的透镜需要浮起。
 class ZhixinSlotSliderController {
   ZhixinSlotSliderController({
     required TickerProvider vsync,
@@ -10,6 +9,7 @@ class ZhixinSlotSliderController {
     required this.indexProvider,
     required this.contextProvider,
     required this.onChange,
+    this.enableLift = true,
     this.overscrollLimit = 0.18,
     this.maxOverscrollPx,
     this.flingVelocity = 260.0,
@@ -32,6 +32,7 @@ class ZhixinSlotSliderController {
   final ValueChanged<int> onChange;
   final VoidCallback? onDragStateChanged;
 
+  final bool enableLift;
   final double overscrollLimit;
   final double? maxOverscrollPx;
   final double flingVelocity;
@@ -166,12 +167,17 @@ class ZhixinSlotSliderController {
     }
     _position.animateTo(
       target,
-      duration: ZhixinGlassTokens.travel,
-      curve: ZhixinGlassTokens.travelCurve,
+      duration: enableLift
+          ? ZhixinGlassTokens.travel
+          : const ZhixinMotion().emphasized,
+      curve: enableLift
+          ? ZhixinGlassTokens.travelCurve
+          : const ZhixinMotion().springSnappy,
     );
   }
 
   void _setLift(bool active, {bool tapping = false}) {
+    if (!enableLift) return;
     final target = active
         ? (tapping ? ZhixinGlassTokens.tappingLift : 1.0)
         : 0.0;

@@ -57,13 +57,16 @@ class PageWidthScope extends InheritedWidget {
 /// 右栏有自己的导航，第一页下面只有空白说明；从这一页继续打开的页面不在这个
 /// 标记之内，仍然显示返回。
 class ZhixinPaneRoot extends InheritedWidget {
-  const ZhixinPaneRoot({super.key, required super.child});
+  const ZhixinPaneRoot({super.key, required this.split, required super.child});
+
+  final bool split;
 
   static bool of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<ZhixinPaneRoot>() != null;
+      context.dependOnInheritedWidgetOfExactType<ZhixinPaneRoot>()?.split ??
+      false;
 
   @override
-  bool updateShouldNotify(ZhixinPaneRoot oldWidget) => false;
+  bool updateShouldNotify(ZhixinPaneRoot oldWidget) => split != oldWidget.split;
 }
 
 /// 标题栏左右水平边距，与底栏悬浮胶囊 [ZhixinBottomBar] 保持同一呼吸留白。
@@ -438,7 +441,7 @@ class _HeaderGlassCircle extends StatelessWidget {
         minHeight: kHeaderActionHeight,
       ),
       // 按下时整枚玻璃鼓起一点而不是缩下去：与 iOS 26 的可交互玻璃一致，也与
-      // 底栏、分段控件按住时透镜放大同一个方向。松手时以中心为轴缩回。
+      // 分段控件按住时透镜放大同一个方向。松手时以中心为轴缩回。
       // 鼓起的同时玻璃从指尖亮起，不能点的按钮两样都没有。
       child: PressFeedback.glass(
         enabled: _enabledOf(child),

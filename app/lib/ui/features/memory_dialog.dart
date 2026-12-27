@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../design/theme.dart';
 
 import '../../app_scope.dart';
+import '../../application/memory_service.dart' show MemoryEditConflict;
 import '../../domain/models/memory.dart';
 import '../../domain/models/memory_draft.dart';
 import '../../domain/models/write_result.dart';
@@ -55,21 +56,31 @@ class MemoryDialogResult {
 /// 记忆是扁平自由文本条目，只维护正文、置顶常驻标记与可选有效期。新建时边写
 /// 边查相似的已有条目，用户可以转去改那一条，保存本身不被拦截。
 class MemoryDialog extends StatefulWidget {
-  const MemoryDialog({super.key, this.memory, required this.onSave});
+  const MemoryDialog({
+    super.key,
+    this.memory,
+    this.suggestion,
+    required this.onSave,
+  });
 
-  final Future<WriteResult> Function(MemoryDraft draft) onSave;
+  final Future<WriteResult> Function(Memory? current, MemoryDraft draft) onSave;
 
   /// 为空时是新建；有值时按原有内容填好，保存后走修改。
   final Memory? memory;
+
+  /// 从对话或作答校正建议。合并时 [memory] 是用户选中的旧条目。
+  final MemoryDraft? suggestion;
 
   @override
   State<MemoryDialog> createState() => _MemoryDialogState();
 }
 
 class _MemoryDialogState extends State<MemoryDialog> {
-  late bool _isPinned = widget.memory?.isPinned ?? false;
+  late Memory? _current = widget.memory;
+  late bool _isPinned =
+      widget.suggestion?.isPinned == true || widget.memory?.isPinned == true;
   late final TextEditingController _content = TextEditingController(
-    text: widget.memory?.content ?? '',
+    text: widget.suggestion?.content ?? widget.memory?.content ?? '',
   );
   DateTime? _until;
   String? _contentError;
@@ -85,7 +96,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
   @override
   void initState() {
     super.initState();
-    _until = widget.memory?.validUntil;
+    _until = widget.suggestion?.validUntil ?? widget.memory?.validUntil;
   }
 
   @override
@@ -98,7 +109,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
   /// 输入停下之后再查相似条目，避免每敲一个字都读一次记忆表。
   void _scheduleSimilar() {
     _similarTimer?.cancel();
-    if (widget.memory != null) return;
+    if (widget.memory != null || widget.suggestion != null) return;
     // 输入变化时立即撤下旧的编辑入口，清空或等待防抖时也不接收上一次的查询结果。
     final request = ++_similarRequest;
     if (_similar.isNotEmpty) setState(() => _similar = const []);
@@ -127,8 +138,22 @@ class _MemoryDialogState extends State<MemoryDialog> {
     });
   }
 
+  /// 手动整理可以延长旧记录的期限。过期的建议或它所依据的记忆不能借编辑续期。
+  bool get _suggestionExpired {
+    final suggestion = widget.suggestion;
+    if (suggestion == null) return false;
+    final now = AppScope.of(context).timePolicy.now;
+    return suggestion.validUntil?.isAfter(now) == false ||
+        suggestion.previous?.validUntil?.isAfter(now) == false ||
+        widget.memory?.isValidAt(now) == false;
+  }
+
   Future<void> _save() async {
     if (_saving) return;
+    if (_suggestionExpired) {
+      setState(() => _failure = null);
+      return;
+    }
     final content = _content.text.trim();
     if (content.isEmpty) {
       setState(() => _contentError = '先写一句要记住的内容再保存。');
@@ -140,7 +165,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
       setState(() => _contentError = '一条记忆最多 $memoryContentLimit 字，长内容请拆成几条。');
       return;
     }
-    if (_until != null && _until != widget.memory?.validUntil) {
+    if (_until != null && _until != _current?.validUntil) {
       final problem = memoryValidUntilProblem(
         _until,
         AppScope.of(context).timePolicy.now,
@@ -156,6 +181,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
     });
     try {
       final result = await widget.onSave(
+        _current,
         MemoryDraft(
           content: content,
           isPinned: _isPinned,
@@ -166,6 +192,16 @@ class _MemoryDialogState extends State<MemoryDialog> {
       if (mounted) {
         Navigator.of(context).pop(MemoryDialogResult.confirm(result));
       }
+    } on MemoryEditConflict catch (error) {
+      if (!mounted) return;
+      final latest = error.current;
+      setState(() {
+        if (content == _current?.content) _content.text = latest.content;
+        if (_isPinned == _current?.isPinned) _isPinned = latest.isPinned;
+        if (_until == _current?.validUntil) _until = latest.validUntil;
+        _current = latest;
+        _saving = false;
+      });
     } catch (error, stack) {
       if (!mounted) return;
       final adding = widget.memory == null;
@@ -189,14 +225,44 @@ class _MemoryDialogState extends State<MemoryDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final latest = _current != widget.memory ? _current : null;
+    final suggestion = widget.suggestion;
+    final merging = suggestion != null && widget.memory != null;
+    final previous = merging
+        ? MemoryDraftSnapshot.of(widget.memory!)
+        : suggestion?.previous;
+    final expired =
+        _until != null && !_until!.isAfter(AppScope.of(context).timePolicy.now);
+    final suggestionExpired = _suggestionExpired;
     return PopScope<MemoryDialogResult>(
       canPop: !_saving,
       child: ZhixinDialogLayout(
-        title: Text(widget.memory == null ? '记一条' : '修改记忆'),
+        title: Text(
+          merging
+              ? '合并到已有记忆'
+              : suggestion != null
+              ? '修改记忆建议'
+              : widget.memory == null
+              ? '记一条'
+              : '修改记忆',
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (previous != null) ...[
+              Text('原文：${previous.content}'),
+              Text(
+                '${previous.isPinned ? '已置顶' : '未置顶'} · ${formatMemoryValidUntil(previous.validUntil)}',
+              ),
+              SizedBox(height: theme.space.gap),
+            ],
+            if (latest != null) ...[
+              const Text('这条记忆已在别处修改。请核对最新内容，确认后保存表单中的内容。'),
+              Text('最新记录：${latest.content}'),
+              Text('${latest.isPinned ? '已置顶' : '未置顶'} · ${latest.validLabel}'),
+              SizedBox(height: theme.space.gap),
+            ],
             forui.FTextField(
               enabled: !_saving,
               control: .managed(
@@ -214,7 +280,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
             SizedBox(height: theme.space.gap),
             ZhixinSwitch(
               label: const Text('置顶为常驻记忆'),
-              description: const Text('每次对话都会优先参考。'),
+              description: const Text('在有效期内优先参考，以你当次的要求为准。'),
               value: _isPinned,
               onChange: _saving
                   ? null
@@ -270,6 +336,16 @@ class _MemoryDialogState extends State<MemoryDialog> {
                   : () => _setUntil(null),
               clearLabel: '改回长期',
             ),
+            if (suggestionExpired)
+              Text(
+                '建议或原记忆已经过期，未保存。需要重新启用原记忆时，请到学习记忆中修改。',
+                style: theme.text.bodySmall,
+              )
+            else if (expired && suggestion == null)
+              Text(
+                '这条记忆已过期，搭子不会再参考。延长有效期或改回长期后才会重新生效。',
+                style: theme.text.bodySmall,
+              ),
             if (_failure != null) InlineNotice(message: _failure!),
           ],
         ),
@@ -277,13 +353,19 @@ class _MemoryDialogState extends State<MemoryDialog> {
           cancelZhixinButton(context, enabled: !_saving),
           forui.FButton(
             mainAxisSize: MainAxisSize.min,
-            onPress: _saving ? null : _save,
+            onPress: _saving || suggestionExpired ? null : _save,
             child: Text(
               _saving
                   ? '保存中…'
-                  : _failure == null
-                  ? '保存'
-                  : '重试保存',
+                  : latest != null
+                  ? '确认修改'
+                  : _failure != null
+                  ? '重试保存'
+                  : merging
+                  ? '保存合并'
+                  : suggestion != null
+                  ? '保存并记下'
+                  : '保存',
             ),
           ),
         ],

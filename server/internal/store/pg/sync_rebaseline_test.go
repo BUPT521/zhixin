@@ -63,6 +63,16 @@ func TestRebaselineStagedCommitReplacesBaseline(t *testing.T) {
 		t.Fatalf("chunk 2: %+v %v", chunk2, err)
 	}
 
+	blobs := NewBlobStore(st)
+	if _, err := blobs.Reserve(ctx, "u-staged", sha, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RebaselineCommit(ctx, "u-staged", session.SessionID, "dev-new", base.Add(2*time.Minute)); !errors.Is(err, syncsvc.ErrAttachmentNotReady) {
+		t.Fatalf("仅预留空间的图片不能用于重建：%v", err)
+	}
+	if err := blobs.Save(ctx, "u-staged", sha, 1, strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
 	committed, err := st.RebaselineCommit(ctx, "u-staged", session.SessionID, "dev-new", base.Add(3*time.Minute))
 	if err != nil || committed.Head != 3 || committed.Generation != 2 {
 		t.Fatalf("commit: %+v %v", committed, err)

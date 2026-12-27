@@ -495,6 +495,8 @@ paths:
         `extra.reason = "generation_mismatch"` 提示先拉取对齐），并在同一事务内比较时间戳
         `max(updated_at, deleted_at)`，严格靠后写入胜出并分配新 `server_seq`。写入胜出且
         非墓碑时，服务端用本次提交的完整 `payload` 替换原行内容。带 `deleted_at` 的行写为永久轻量墓碑并清空 `payload`。单批 1 至 200 行。
+        如果本批最终写入的行引用了当前账号尚未就绪的附件，服务端回滚整批并返回 409
+        `conflict`（`extra.reason` 为 `attachment_not_ready`）。客户端重新查重并补传原件后再推送。
         支持原始 JSON 或单个 gzip 数据流（Content-Encoding: gzip）。压缩正文和解压后的 JSON 各限 32 MiB，
         每日上传额度按解压前实际读取的正文计量，业务行大小与批次限制仍按解压后的内容校验。
       parameters:
@@ -567,6 +569,8 @@ paths:
         从 `.zhixin.zip` 或云端备份恢复本机库后，客户端先补全附件上传，再推送完整业务行清单。
         服务端在事务内锁定账号，核对确认时的世代与头游标，任一变化即返回 409。核对通过后清空该账号既有 `sync_row`、写入新基线行、将 `generation` 加 1 并
         重设 `server_seq`。生产实例要求至少一种登录方式已经验证，同时受云端互斥保护。
+        如果新基线引用了当前账号尚未就绪的附件，服务端保留原基线并返回 409
+        `conflict`（`extra.reason` 为 `attachment_not_ready`）。客户端重新查重并补传原件后再重建。
         支持原始 JSON 或单个 gzip 数据流（Content-Encoding: gzip）。压缩正文和解压后的 JSON 各限 32 MiB，
         每日上传额度按解压前实际读取的正文计量，业务行大小与批次限制仍按解压后的内容校验。
       parameters:
@@ -688,6 +692,8 @@ paths:
         并从 1 重新编号 `server_seq`，`head` 等于写入行数、`generation` 加 1、复位设备位
         置并删除会话；响应与单步重建相同。会话不存在、已过期或已经提交返回 404
         `not_found`。
+        如果新基线引用了当前账号尚未就绪的附件，服务端保留原基线和暂存会话并返回 409
+        `conflict`（`extra.reason` 为 `attachment_not_ready`）。客户端补传原件后可在会话有效期内再次提交。
       parameters:
         - name: session_id
           in: path

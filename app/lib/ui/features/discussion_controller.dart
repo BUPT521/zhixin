@@ -132,6 +132,8 @@ class DiscussionController extends ChangeNotifier {
   bool _loadingOlder = false;
   bool _retryableNotice = false;
   bool _configured = false;
+  late final Future<void> _initialLogin;
+  bool _receivedText = false;
   bool _initialized = false;
   BroughtSources? _broughtSources;
   bool _disposed = false;
@@ -183,6 +185,8 @@ class DiscussionController extends ChangeNotifier {
   List<MemoryItemView> get memoryItems => _view?.memoryItems ?? const [];
   List<Question> get questions => _view?.questions ?? const [];
   List<AppliedChange> get changes => _view?.changes ?? const [];
+  bool hasSavedNote(String id) =>
+      _view?.savedNoteMessages.contains(id) ?? false;
   Map<String, String> get materialTitles => _view?.materialTitles ?? const {};
 
   /// 这条讨论是某次作答的求助线程时对应的题目；自由讨论为空。
@@ -197,6 +201,7 @@ class DiscussionController extends ChangeNotifier {
   bool get loadingOlder => _loadingOlder;
   bool get retryableNotice => _retryableNotice;
   bool get configured => _configured;
+  bool get showAnswerProgress => _configured || _receivedText;
   String? get failure => _failure;
   String? get result => _result;
 
@@ -347,7 +352,7 @@ class DiscussionController extends ChangeNotifier {
       // 就能写清“关于《…》第 N 页”。
       _resolveMaterialTitle();
     }
-    readConfigured(context);
+    _initialLogin = readConfigured(context);
 
     final images = [...?homeDraft?.images, ...initialImages];
     if (images.isNotEmpty) {
@@ -654,6 +659,7 @@ class DiscussionController extends ChangeNotifier {
 
   LlmCancelToken _beginReply({required bool retrying}) {
     _followOnSettle = false;
+    _receivedText = false;
     final cancel = reply.begin(
       retrying: retrying,
       afterMessageId: messages.lastOrNull?.id ?? '',
@@ -702,6 +708,14 @@ class DiscussionController extends ChangeNotifier {
 
   bool get generating => reply.sending || reply.retrying;
 
+  void _showPartial(String text) {
+    reply.showPartial(text);
+    if (!_receivedText && text.isNotEmpty) {
+      _receivedText = true;
+      if (!_configured) _notify();
+    }
+  }
+
   Future<void> send(BuildContext context) async {
     if (generating || composerBusy) return;
     final text = input.text.trim();
@@ -716,13 +730,17 @@ class DiscussionController extends ChangeNotifier {
     final cancel = _beginReply(retrying: false);
     AnswerOutcome? outcome;
     String? generatingId;
+    var tracking = false;
     void handleUserMessage(ChatMessage message) {
       generatingId = message.conversationId;
       if (!scope.mounted || version != scope.dataVersion.value) return;
       _draft.submitted(generatingId!, submittedRevision);
-      DiscussionActivity.begin(generatingId!);
+      tracking = _configured;
+      if (tracking) DiscussionActivity.begin(generatingId!);
       if (!_disposed && context.mounted) {
-        unawaited(StudySurface.track(context, generatingId!, cancel));
+        if (tracking) {
+          unawaited(StudySurface.track(context, generatingId!, cancel));
+        }
         _showUserMessage(message);
       }
       // 首条问题可能在离开讨论后才写入，仍需通知原入口，后续追问不再清空它的草稿。
@@ -735,6 +753,8 @@ class DiscussionController extends ChangeNotifier {
     var sent = false;
     try {
       paths = await attachments.persist(scope);
+      // 材料页可在首帧后立即发送。先等初次登录状态，避免误弹通知或漏掉在线进度。
+      await _initialLogin;
       if (!scope.mounted || version != scope.dataVersion.value) {
         throw const UserFailure('资料库已更新，本条消息未发送');
       }
@@ -751,7 +771,7 @@ class DiscussionController extends ChangeNotifier {
         selectedSources: brought.sources,
         attachedMaterialIds: documents,
         onUserMessage: handleUserMessage,
-        onPartial: reply.showPartial,
+        onPartial: _showPartial,
         cancelToken: cancel,
       );
       outcome = result.outcome;
@@ -797,7 +817,7 @@ class DiscussionController extends ChangeNotifier {
         cancel,
         outcome: outcome,
         retrying: false,
-        activityId: generatingId,
+        activityId: tracking ? generatingId : null,
       );
     }
   }

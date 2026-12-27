@@ -6,6 +6,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -68,6 +69,7 @@ void main() {
   late List<_ManualTimer> timers;
   late List<Object> failures;
   late SyncService sync;
+  late TestRig rig;
   late DateTime now;
 
   setUp(() async {
@@ -104,7 +106,7 @@ void main() {
     }
 
     failures = [];
-    final rig = await openTestRig();
+    rig = await openTestRig();
     addTearDown(rig.close);
     sync = SyncService(
       account: account,
@@ -125,6 +127,56 @@ void main() {
     await rig.transactions.run(
       (txn) => txn.insertValues('tag', {'id': 'retry', 'name': '重试'}),
     );
+  });
+
+  test('查重后原件被回收，推送不出队，自动重试补传原件再提交', () async {
+    final bytes = Uint8List.fromList([2, 3, 5]);
+    final hash = AssetStore.hashBytes(bytes);
+    await rig.assets.putBytes(rig.raw, hash, bytes);
+    await rig.transactions.run(
+      (txn) => txn.insertValues('material', {
+        'id': 'notes',
+        'title': '讲义',
+        'source_kind': 'pdf',
+        'source_file_hash': hash,
+      }),
+    );
+    final accountId = server.userIdOf('backoff@example.com');
+    server.blobs[accountId] = {hash: bytes};
+    final before = await sync.repo.cursor();
+    var pushes = 0;
+    server.onPush = () async {
+      if (++pushes == 1) {
+        server.blobs[accountId]!.remove(hash);
+        throw const ServerProblem(
+          code: 'conflict',
+          status: 409,
+          extra: {'resource': 'sync', 'reason': 'attachment_not_ready'},
+        );
+      }
+      // 第二次请求可以先提交不依赖附件的标签。
+      if (pushes == 3) expect(server.blobs[accountId]![hash], bytes);
+    };
+    await sync.schedule();
+    _activeTimers(timers).single.fire();
+    final retry = await _waitActive(
+      timers,
+      const Duration(seconds: 5),
+      reason: '云端原件已失效',
+    );
+    expect((await sync.status()).lastError, contains('补传原件'));
+    expect(await sync.repo.cursor(), before);
+    expect(await sync.repo.pendingCount(), 2);
+    final done = sync.progressEvents.firstWhere((event) => event == null);
+    retry.fire();
+    await done.timeout(const Duration(seconds: 5));
+    expect(server.blobExistsRequests, 2);
+    expect(pushes, 3);
+    expect(server.blobs[accountId]![hash], bytes);
+    expect(server.v2Rows[accountId], contains('material|notes'));
+    expect(await sync.repo.pendingCount(), 0);
+    expect((await sync.status()).lastError, isNull);
+    expect(failures, isEmpty);
   });
 
   test('编辑和重新联网不能提前触发服务端要求等待的重试', () async {

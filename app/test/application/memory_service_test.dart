@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/memory_service.dart';
 import 'package:zhixin/application/undo_service.dart';
-import 'package:zhixin/application/user_failure.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
 import 'package:zhixin/data/repository/memory_repository.dart';
 import 'package:zhixin/domain/models/memory.dart';
@@ -67,11 +66,23 @@ void main() {
     );
     await expectLater(
       service.save(old, content: '另一份修改'),
-      throwsA(isA<UserFailure>()),
+      throwsA(
+        isA<MemoryEditConflict>().having(
+          (e) => e.current.content,
+          '当前内容',
+          '新内容',
+        ),
+      ),
     );
     await expectLater(
       service.save(old, content: old.content, validUntil: DateTime.utc(2031)),
-      throwsA(isA<UserFailure>()),
+      throwsA(
+        isA<MemoryEditConflict>().having(
+          (e) => e.current.validUntil,
+          '当前有效期',
+          DateTime.utc(2030),
+        ),
+      ),
     );
     final current = (await memories.byId(id))!;
     expect(current.content, '新内容');
@@ -133,7 +144,7 @@ void main() {
     final service = _service(rig, receipts: receipts);
     final id = await memories.create(content: '第 8 题独立完成');
 
-    final result = await service.delete(id);
+    final result = await service.delete((await memories.byId(id))!);
     expect(result.receiptId, isNotNull);
     expect(await memories.byId(id), isNull);
 
@@ -157,7 +168,7 @@ void main() {
     expect(views, hasLength(1), reason: '订阅之后先读一次');
     expect(views.single.single.content, '晚上学习');
 
-    await service.delete(views.last.single.id);
+    await service.delete(views.last.single);
     await _settle(rig);
     expect(views, hasLength(2), reason: '删除之后重读一次');
     expect(views.last, isEmpty);

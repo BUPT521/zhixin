@@ -44,7 +44,8 @@ import 'capture_entry.dart'
         deleteTemporaryCapture,
         kAnswerImageLimit,
         pickCaptureWithinLimit;
-import 'discussion_cards.dart' show MemoryCard, MemoryContentEditorDialog;
+import 'discussion_cards.dart' show MemoryCard;
+import 'memory_actions.dart' show editMemorySuggestion;
 import 'learning_question_parts.dart';
 import 'learning_question_widgets.dart';
 import 'material_picker.dart';
@@ -60,15 +61,6 @@ const double learningWideBreakpoint = 740;
 /// 题目页两栏时正文与标题栏的最大宽度：每栏仍接近单栏的阅读宽度。
 const double learningMaxWidth = 1120;
 
-/// 右栏缩成整页时，已保存的内容仍从原作答读取。尚未保存的修改（包括清空）
-/// 和作答区的展开状态随页面交接，已发起的重做不能再执行一次。
-typedef QuestionPaneHandoff = ({
-  AnswerDraft? pendingDraft,
-  Future<({String? attemptId, AnswerDraft draft})> savedDraft,
-  bool answerExpanded,
-  bool freshStarted,
-});
-
 /// 可以直接记录做对或做错，也可以先添加文字和照片。
 /// 只有点“请 AI 批改”才请求批改，收到建议后仍由用户确认。
 class LearningPage extends StatefulWidget {
@@ -80,21 +72,16 @@ class LearningPage extends StatefulWidget {
     this.planItemId,
     this.fromDiscussion = false,
     this.answerImagePicker,
-    this.onPaneHandoff,
-    this.paneHandoff,
   });
 
   final String questionId;
 
-  /// 从“本页题目”进入时，左栏先显示来处；求助仍以题卡标明的出处为准。
+  /// 从“本页讨论与题目”进入时，左栏先显示来处；求助仍以题卡标明的出处为准。
   final String? sourcePageId;
   final String? planItemId;
 
   /// 从“重做”进入时，已有草稿就继续作答，没有草稿才新建。
   final bool startFreshAttempt;
-
-  final ValueChanged<QuestionPaneHandoff>? onPaneHandoff;
-  final QuestionPaneHandoff? paneHandoff;
 
   /// 从讨论页的题目卡整页进入；返回与“来自讨论”都直接退回原讨论，不另开一页。
   final bool fromDiscussion;
@@ -176,7 +163,6 @@ class _LearningPageState extends State<LearningPage>
 
   /// 只在首次读到题目时处理“重做”，后续刷新不再自动新建草稿。
   bool _freshAttemptScheduled = false;
-  Future<void>? _startingFreshAnswer;
 
   /// 来源讨论的标题；在题卡上显示“来自讨论：…”。
   String? _originConversationId;
@@ -196,7 +182,6 @@ class _LearningPageState extends State<LearningPage>
   @override
   void initState() {
     super.initState();
-    _answerExpanded = widget.paneHandoff?.answerExpanded ?? false;
     WidgetsBinding.instance.addObserver(this);
     _answerDraft.addListener(_onDraftChanged);
     _draftFocus.addListener(_onDraftFocusChanged);
@@ -205,14 +190,6 @@ class _LearningPageState extends State<LearningPage>
   @override
   void dispose() {
     _dataVersion.removeListener(_onDataReplaced);
-    if (!_dataReplaced) {
-      widget.onPaneHandoff?.call((
-        pendingDraft: !_submittedView && _hasPendingDraft ? _draft : null,
-        savedDraft: _savedAfterWrite(),
-        answerExpanded: _answerExpanded,
-        freshStarted: _startingFreshAnswer != null,
-      ));
-    }
     WidgetsBinding.instance.removeObserver(this);
     _autoSaveTimer?.cancel();
     _helpStream.dispose();
@@ -247,24 +224,6 @@ class _LearningPageState extends State<LearningPage>
   Stream<QuestionView> _createQuestionStream() =>
       AppScope.of(context).chat.learning.watchQuestion(widget.questionId);
 
-  // 缩窄时上一份图文可能还在写入。转交保存后的作答编号与内容，不能只认正文。
-  Future<({String? attemptId, AnswerDraft draft})> _savedAfterWrite() async {
-    await (_savingDraft ?? _startingFreshAnswer);
-    return (attemptId: _draftAttemptId, draft: _lastSavedDraft);
-  }
-
-  Stream<QuestionView> _afterPaneWrite(QuestionPaneHandoff handoff) async* {
-    final saved = await handoff.savedDraft;
-    if (!mounted) return;
-    if (handoff.pendingDraft case final pending?) {
-      _draftAttemptId = saved.attemptId;
-      _lastSavedDraft = saved.draft;
-      _fillDraft(pending);
-      _onDraftChanged();
-    }
-    yield* _createQuestionStream();
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -272,10 +231,7 @@ class _LearningPageState extends State<LearningPage>
     _started = true;
     _dataVersion = AppScope.of(context).dataVersion
       ..addListener(_onDataReplaced);
-    final handoff = widget.paneHandoff;
-    _stream = handoff == null
-        ? _createQuestionStream()
-        : _afterPaneWrite(handoff);
+    _stream = _createQuestionStream();
     _readConfigured();
   }
 
@@ -319,8 +275,7 @@ class _LearningPageState extends State<LearningPage>
           if (!mounted || _view?.openAttempt != null || _hasPendingDraft) {
             return;
           }
-          _startingFreshAnswer = _startFreshAnswer();
-          unawaited(_startingFreshAnswer);
+          unawaited(_startFreshAnswer());
         });
       }
     }
@@ -2098,7 +2053,8 @@ class _LearningPageState extends State<LearningPage>
                 onDismiss: () => unawaited(_dismissMemory(item)),
                 onUndo: () => unawaited(_undoMemory(item)),
                 onEdit: () => unawaited(_editAndAcceptMemory(item)),
-                onMerge: (target) => unawaited(_mergeMemory(item, target)),
+                onMerge: (target) =>
+                    unawaited(_editAndAcceptMemory(item, target)),
               ),
             ),
           );
@@ -2642,68 +2598,23 @@ class _LearningPageState extends State<LearningPage>
       accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
         conversationId: convId,
         messageId: messageId,
-        itemId: item.itemId,
+        proposal: item.draft,
       ),
       scope: 'learning',
       showNotice: (notice) => setState(() => _failure = notice),
     );
   }
 
-  Future<void> _editAndAcceptMemory(MemoryItemView item) async {
-    final messageId = item.messageId;
+  Future<void> _editAndAcceptMemory(
+    MemoryItemView item, [
+    Memory? target,
+  ]) async {
     final convId = _recentMessages
-        .where((m) => m.id == messageId)
+        .where((m) => m.id == item.messageId)
         .firstOrNull
         ?.conversationId;
-    if (convId == null || messageId == null || messageId.isEmpty) return;
-    final edited = await showZhixinDialog<String>(
-      context: context,
-      builder: (_) =>
-          MemoryContentEditorDialog(initialContent: item.draft.content),
-    );
-    if (edited == null || !mounted) return;
-    await acceptMemoryCard(
-      context: context,
-      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
-        conversationId: convId,
-        messageId: messageId,
-        itemId: item.itemId,
-        editedContent: edited,
-      ),
-      scope: 'learning',
-      showNotice: (notice) => setState(() => _failure = notice),
-    );
-  }
-
-  Future<void> _mergeMemory(MemoryItemView item, Memory target) async {
-    final messageId = item.messageId;
-    final convId = _recentMessages
-        .where((m) => m.id == messageId)
-        .firstOrNull
-        ?.conversationId;
-    if (convId == null || messageId == null || messageId.isEmpty) return;
-    final edited = await showZhixinDialog<String>(
-      context: context,
-      builder: (_) => MemoryContentEditorDialog(
-        initialContent: item.draft.content,
-        title: '合并到已有记忆',
-        subtitle: '将替换：${target.content}',
-        confirmLabel: '保存合并',
-      ),
-    );
-    if (edited == null || !mounted) return;
-    await acceptMemoryCard(
-      context: context,
-      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
-        conversationId: convId,
-        messageId: messageId,
-        itemId: item.itemId,
-        editedContent: edited,
-        mergeTarget: target,
-      ),
-      scope: 'learning',
-      showNotice: (notice) => setState(() => _failure = notice),
-    );
+    if (convId == null) return;
+    await editMemorySuggestion(context, convId, item, mergeTarget: target);
   }
 
   Future<void> _dismissMemory(MemoryItemView item) async {
@@ -2718,7 +2629,7 @@ class _LearningPageState extends State<LearningPage>
       dismiss: () => AppScope.of(context).chat.discussion.dismissMemoryItem(
         conversationId: convId,
         messageId: messageId,
-        itemId: item.itemId,
+        proposal: item.draft,
       ),
       scope: 'learning',
       showNotice: (notice) => setState(() => _failure = notice),

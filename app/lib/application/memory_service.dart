@@ -4,6 +4,7 @@ import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/memory_repository.dart';
 import '../domain/models/chat_message.dart' show MessageRole;
 import '../domain/models/memory.dart';
+import '../domain/models/memory_draft.dart' show MemoryDraftSnapshot;
 import '../domain/models/question.dart' show QuestionText;
 import '../domain/models/write_result.dart';
 import '../domain/models/zhixin_link.dart';
@@ -25,6 +26,12 @@ typedef MemoryOrigin = ({
   String? attemptId,
 });
 typedef MemoryOrigins = Map<String, List<MemoryOrigin>>;
+
+/// 同一字段在别处也改过。编辑框用最新记录和当前输入供用户核对。
+final class MemoryEditConflict implements Exception {
+  const MemoryEditConflict(this.current);
+  final Memory current;
+}
 
 /// 记忆查找条件（ADR-0153）：正文关键词、是否仅置顶常驻与是否已删除。
 class MemorySearchQuery {
@@ -219,7 +226,7 @@ class MemoryService {
           (editsExpiry &&
               !_sameValidUntil(current.validUntil, memory.validUntil) &&
               !_sameValidUntil(current.validUntil, validUntil))) {
-        throw const UserFailure('这条记忆已在别处修改，请核对最新内容后再编辑');
+        throw MemoryEditConflict(current);
       }
       final nextText = editsText ? text : current.content;
       final nextPinned = isPinned != null && isPinned != memory.isPinned
@@ -282,11 +289,15 @@ class MemoryService {
     });
   }
 
-  Future<WriteResult> delete(String id) {
+  Future<WriteResult> delete(Memory memory) {
     return transactions.run((txn) async {
+      final id = memory.id;
       final current = await repository.byId(id, transaction: txn);
       if (current == null || current.deleted) {
         return const WriteResult.skipped('这条记忆已不存在');
+      }
+      if (!MemoryDraftSnapshot.of(memory).matches(current)) {
+        return const WriteResult.skipped('这条记忆已在别处修改，未删除。请核对最新内容。');
       }
       final undo = UndoChanges(txn);
       await undo.capture('memory', id, only: {'deleted_at'});

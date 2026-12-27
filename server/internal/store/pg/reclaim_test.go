@@ -3,6 +3,7 @@ package pg
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,44 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/store/db"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
+
+func TestPushChecksOnlyWinningAttachmentReferencesForCurrentUser(t *testing.T) {
+	st := newTestStore(t)
+	ctx := t.Context()
+	for _, id := range []string{"phone", "other"} {
+		if err := createAccount(ctx, st, auth.User{ID: id, PasswordHash: "h"}, id+"@example.test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sha := strings.Repeat("a", 64)
+	bs := NewBlobStore(st)
+	if _, err := bs.Reserve(ctx, "other", sha, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := bs.Save(ctx, "other", sha, 1, strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	picture := syncsvc.RowInput{
+		TableName: "attempt", RowID: "answer", UpdatedAt: now,
+		Payload: rawJSON(`{"image_hashes_json":["` + sha + `"]}`),
+	}
+	if _, err := st.Push(ctx, "phone", 1, []syncsvc.RowInput{picture}, ""); !errors.Is(err, syncsvc.ErrAttachmentNotReady) {
+		t.Fatalf("另一账号持有的图片不能用于本次作答：%v", err)
+	}
+	deleted := now.Add(time.Second)
+	tombstone := syncsvc.RowInput{TableName: "attempt", RowID: "answer", UpdatedAt: deleted, DeletedAt: &deleted}
+	// 同批先写入图片、随后删除，再次提交旧版时仍以墓碑为准。
+	rows := []syncsvc.RowInput{picture, tombstone, picture}
+	pushed, err := st.Push(ctx, "phone", 1, rows, "")
+	if err != nil || pushed.Head != 2 || pushed.Results[2].Applied {
+		t.Fatalf("已被墓碑替换的作答不需要补传图片：%+v %v", pushed, err)
+	}
+	rebuilt, err := st.Rebaseline(ctx, "phone", syncsvc.State{Head: 2, Generation: 1}, rows, "")
+	if err != nil || rebuilt.Head != 1 || rebuilt.Generation != 2 {
+		t.Fatalf("重建只需核对去重后的最终版本：%+v %v", rebuilt, err)
+	}
+}
 
 // TestPostgresReclaimOrphanRechecksState 守住回收前的复核：调用方拿到待回收列表
 // 之后，哈希可能已在活跃 sync_row 里重新被引用，或附件创建时间未超出宽限期；

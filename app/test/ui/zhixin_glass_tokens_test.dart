@@ -15,7 +15,6 @@ void main() {
     expect(ZhixinGlassTokens.glowFade, const Duration(milliseconds: 380));
     expect(ZhixinGlassTokens.popoverExit, const Duration(milliseconds: 150));
 
-    expect(ZhixinGlassTokens.barMagnification, 1.12);
     expect(ZhixinGlassTokens.segmentMagnification, 1.08);
     expect(ZhixinGlassTokens.pressScale, 1.06);
     expect(ZhixinGlassTokens.tappingLift, 0.8);
@@ -25,12 +24,7 @@ void main() {
   });
 
   test('选中胶囊、透镜、辉光与回落从 token 取值', () {
-    expect(ZhixinGlassLens.barGrow, ZhixinGlassTokens.barGrow);
     expect(ZhixinGlassLens.segmentGrow, ZhixinGlassTokens.segmentGrow);
-    expect(
-      ZhixinGlassLens.barMagnification,
-      ZhixinGlassTokens.barMagnification,
-    );
     expect(
       ZhixinGlassLens.segmentMagnification,
       ZhixinGlassTokens.segmentMagnification,

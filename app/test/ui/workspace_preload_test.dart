@@ -20,6 +20,7 @@ import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/design/zhixin_segmented.dart';
 
+import '../support/ui_harness.dart' show waitFor;
 import 'workspace_support.dart';
 
 /// 设置页里某个主题色色块是否被选中；语义里的选中状态是三态。
@@ -614,6 +615,8 @@ void main() {
         await tester.tap(_bottomTab(tabMine));
         await settle(tester);
         await openMineEntry(tester, '设置');
+        // 等设置首读替换骨架后再滚动，避免先滚过首屏的主题色。
+        await waitFor(tester, find.text('外观'));
         await scrollSettingsTo(
           tester,
           find.bySemanticsLabel('${accent.label}主题色'),

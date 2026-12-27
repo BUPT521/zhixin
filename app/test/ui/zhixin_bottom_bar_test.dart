@@ -134,13 +134,13 @@ void main() {
         buildHarness(index: index, brightness: brightness),
       );
       await tester.pumpAndSettle();
-      final painter =
+      final decoration =
           tester
-                  .widget<CustomPaint>(
+                  .widget<DecoratedBox>(
                     find.byKey(const ValueKey('bottom-bar-platter')),
                   )
-                  .painter!
-              as ZhixinLensPlatterPainter;
+                  .decoration
+              as ShapeDecoration;
       final selected =
           (brightness == Brightness.light
                   ? zhixinForuiTheme
@@ -148,9 +148,9 @@ void main() {
               .extension<ZhixinTheme>()
               .colors
               .surfaceSelected;
-      expect(painter.color, selected, reason: '$brightness 的平底取选中表面色');
+      expect(decoration.color, selected, reason: '$brightness 的平底取选中表面色');
       expect(
-        painter.color,
+        decoration.color,
         brightness == Brightness.light
             ? const Color(0xFFFFFFFF)
             : const Color(0xFF343539),
@@ -301,6 +301,39 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
     expect(index.value, 2);
+  });
+
+  testWidgets('软键盘盖住底栏和新建时不响应点按、键盘与读屏，收起后恢复', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+    var creates = 0;
+    Widget bar(double height) => buildHarness(
+      index: index,
+      onCreate: () => creates++,
+      keyboardHeight: height,
+    );
+    await tester.pumpWidget(bar(0));
+    final button = find.byKey(const ValueKey('bottom-bar-create'));
+    final position = tester.getCenter(button);
+    expect(find.semantics.byLabel('新建'), findsOne);
+    await tester.pumpWidget(bar(310));
+    await tester.pumpAndSettle();
+    expect(find.semantics.byLabel('新建'), findsNothing);
+    expect(find.semantics.byLabel('记录'), findsNothing);
+    await tester.tapAt(position);
+    for (var i = 0; i < items.length + 1; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+    }
+    expect(creates, 0);
+    expect(index.value, 0);
+    await tester.pumpWidget(bar(0));
+    await tester.pumpAndSettle();
+    expect(find.semantics.byLabel('新建'), findsOne);
+    await tester.tapAt(position);
+    expect(creates, 1);
   });
 
   testWidgets('键盘弹出与收起时底栏停在原处，只被键盘盖住', (tester) async {
@@ -472,199 +505,60 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   });
 
-  testWidgets('按住当前栏才抬起胶囊，按别的栏不放大选中块', (tester) async {
+  testWidgets('按住、拖动和点击切栏时选中块只平移，图标与文字保持原位和大小', (tester) async {
     final index = ValueNotifier<int>(0);
     addTearDown(index.dispose);
-
-    await tester.pumpWidget(buildHarness(index: index));
-    final pill = find.byKey(const ValueKey('bottom-bar-platter'));
-    final lens = find.byKey(const ValueKey('bottom-bar-lens'));
-    final rest = tester.getRect(pill);
-    final glass = tester.getRect(find.byType(ZhixinLiquidGlass));
-    expect(tester.getRect(lens), rectMoreOrLessEquals(rest, epsilon: 0.01));
-
-    // 按住当前栏“现在”：胶囊浮起成透镜，尺寸放大，上下越出玻璃底座。
-    final current = await tester.startGesture(
-      tester.getCenter(find.text('现在')),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.getRect(pill).width, greaterThan(rest.width + 1));
-    final lifted = tester.getRect(lens);
-    expect(lifted.top, lessThan(glass.top), reason: '透镜放大时越出底座上缘');
-    expect(lifted.bottom, greaterThan(glass.bottom), reason: '透镜放大时越出底座下缘');
-    await current.up();
-    await tester.pumpAndSettle();
-    expect(tester.getRect(pill), rectMoreOrLessEquals(rest, epsilon: 0.01));
-
-    // 按别的栏“记录”：只有切栏，选中块不先长大一下。
-    final other = await tester.startGesture(tester.getCenter(find.text('记录')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(
-      tester.getRect(pill),
-      rectMoreOrLessEquals(rest, epsilon: 0.01),
-      reason: '按别的栏时把选中的那一块放大，看起来像按错了按钮',
-    );
-    await other.up();
-    await tester.pumpAndSettle();
-  });
-
-  testWidgets('底栏透镜不采样背景，浮起时仍只有底座一层毛玻璃', (tester) async {
-    final index = ValueNotifier<int>(0);
-    addTearDown(index.dispose);
-
-    await tester.pumpWidget(buildHarness(index: index));
-    expect(find.byType(BackdropFilter), findsOneWidget, reason: '静息时只有底座的面层采样');
-
-    final current = await tester.startGesture(
-      tester.getCenter(find.text('现在')),
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byKey(const ValueKey('bottom-bar-lens')), findsOneWidget);
-    expect(
-      find.byType(BackdropFilter),
-      findsOneWidget,
-      reason: '透镜只画色纱、切面与投影，不再叠第二层背景采样',
-    );
-
-    await current.up();
-    await tester.pumpAndSettle();
-  });
-
-  testWidgets('按住时透镜宽高等比放大，各栏图标与文字都围绕自身中心放大且位置不变', (tester) async {
-    final index = ValueNotifier<int>(0);
-    addTearDown(index.dispose);
-
-    await tester.pumpWidget(buildHarness(index: index));
-    final lens = find.byKey(const ValueKey('bottom-bar-lens'));
-
-    for (final (i, item) in items.indexed) {
-      index.value = i;
-      await tester.pumpAndSettle();
-      final restLens = tester.getRect(lens);
-      final iconFinder = find.byIcon(item.icon);
-      final labelFinder = find.text(item.label);
-      final restIcon = tester.getRect(iconFinder);
-      final restLabel = tester.getRect(labelFinder);
-      final restCenters = <Offset>[
-        for (final other in items) ...[
-          tester.getCenter(find.byIcon(other.icon)),
-          tester.getCenter(find.text(other.label)),
-        ],
-      ];
-
-      final gesture = await tester.startGesture(tester.getCenter(labelFinder));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      final liftedLens = tester.getRect(lens);
-      final growX = liftedLens.width / restLens.width;
-      final growY = liftedLens.height / restLens.height;
-      expect(growX, closeTo(1 + ZhixinGlassLens.barGrow.x, 0.01));
-      expect(growY, closeTo(1 + ZhixinGlassLens.barGrow.y, 0.01));
-      expect(growX, closeTo(growY, 0.005), reason: '${item.label}：透镜宽高按同一比例放大');
-
-      final icon = tester.getRect(iconFinder);
-      final label = tester.getRect(labelFinder);
-      expect(
-        icon.center,
-        offsetMoreOrLessEquals(restIcon.center, epsilon: 0.05),
-        reason: '${item.label}：图标中心不随放大移动',
-      );
-      expect(
-        label.center,
-        offsetMoreOrLessEquals(restLabel.center, epsilon: 0.05),
-        reason: '${item.label}：文字中心不随放大移动',
-      );
-      for (final (rect, rest, name) in [
-        (icon, restIcon, '图标'),
-        (label, restLabel, '文字'),
-      ]) {
-        expect(
-          rect.width / rest.width,
-          closeTo(ZhixinGlassLens.barMagnification, 0.03),
-          reason: '${item.label}：$name横向放大一成二',
-        );
-        expect(
-          rect.height / rest.height,
-          closeTo(ZhixinGlassLens.barMagnification, 0.03),
-          reason: '${item.label}：$name纵向放大一成二',
-        );
-      }
-
-      final centers = <Offset>[
-        for (final other in items) ...[
-          tester.getCenter(find.byIcon(other.icon)),
-          tester.getCenter(find.text(other.label)),
-        ],
-      ];
-      for (var k = 0; k < restCenters.length; k++) {
-        expect(
-          centers[k],
-          offsetMoreOrLessEquals(restCenters[k], epsilon: 0.05),
-          reason: '按住${item.label}时，其他栏的图标与文字也不能被透镜带着偏移',
-        );
-      }
-
-      await gesture.up();
-      await tester.pumpAndSettle();
-      expect(
-        tester.getRect(lens),
-        rectMoreOrLessEquals(restLens, epsilon: 0.01),
-      );
-    }
-  });
-
-  testWidgets('透镜排在底栏与加号之后，底座只在前景轮廓之外绘制', (tester) async {
-    final index = ValueNotifier<int>(0);
-    addTearDown(index.dispose);
-
     await tester.pumpWidget(buildHarness(index: index, onCreate: () {}));
-    final glass = tester.widget<ZhixinLiquidGlass>(
+    final pill = find.byKey(const ValueKey('bottom-bar-platter'));
+    final rest = tester.getRect(pill);
+    final slots = [
+      for (final item in items) ...[
+        find.byIcon(item.icon),
+        find.text(item.label),
+      ],
+    ];
+    final before = slots.map(tester.getRect).toList();
+    final glass = tester.getRect(
       find.byKey(const ValueKey('bottom-bar-glass')),
     );
-    expect(glass.foreground, isNull, reason: '透镜不在玻璃内部绘制，否则会被排在后面的加号压住');
-    expect(glass.foregroundCutout, isNotNull, reason: '底座仍按透镜的轮廓让开投影与切面');
-    final cutClips = find.descendant(
-      of: find.byKey(const ValueKey('bottom-bar-glass')),
-      matching: find.byType(ClipPath),
-    );
-    expect(cutClips, findsNWidgets(2), reason: '底座的投影与切面各在自己的裁剪区域里绘制');
-    for (final clip in tester.widgetList<ClipPath>(cutClips)) {
-      expect(clip.clipper, isNotNull);
+
+    void checkGeometry() {
+      final rect = tester.getRect(pill);
+      expect(rect.width, closeTo(rest.width, 0.01));
+      expect(rect.height, closeTo(rest.height, 0.01));
+      expect(rect.top, rest.top);
+      expect(rect.left, greaterThanOrEqualTo(glass.left));
+      expect(rect.right, lessThanOrEqualTo(glass.right));
+      for (final (i, slot) in slots.indexed) {
+        expect(tester.getRect(slot), before[i]);
+      }
     }
 
-    // 透镜与底栏、加号同处一层堆叠，排在它们之后绘制：按住最右一栏放大时，越出
-    // 胶囊右缘的那一段盖在加号与它的投影上面，不会被加号切掉。
-    const lensKey = ValueKey('bottom-bar-lens');
-    const createKey = ValueKey('bottom-bar-create');
-    final group = tester.widget<Stack>(
-      find.byKey(const ValueKey('bottom-bar-group')),
-    );
-    int layerOf(Key key) => group.children.indexWhere(
-      (child) => find
-          .descendant(of: find.byWidget(child), matching: find.byKey(key))
-          .evaluate()
-          .isNotEmpty,
-    );
-    expect(layerOf(createKey), isNonNegative, reason: '加号在底栏这一组里');
-    expect(
-      layerOf(lensKey),
-      greaterThan(layerOf(createKey)),
-      reason: '透镜排在最右侧的加号之后，放大的那一段才不会被加号压住',
-    );
-
-    await tester.pumpWidget(
-      buildHarness(index: index, highContrast: true, onCreate: () {}),
-    );
+    final gesture = await tester.startGesture(rest.center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    checkGeometry();
+    await gesture.moveTo(tester.getCenter(find.text('记录')));
+    await tester.pump(const Duration(milliseconds: 32));
+    checkGeometry();
+    expect(tester.getRect(pill).left, greaterThan(rest.left));
+    await gesture.moveTo(Offset(glass.right + 30, rest.center.dy));
+    await tester.pump(const Duration(milliseconds: 32));
+    checkGeometry();
+    await gesture.up();
     await tester.pumpAndSettle();
-    final solid = tester.widget<ZhixinLiquidGlass>(
-      find.byKey(const ValueKey('bottom-bar-glass')),
-    );
-    expect(solid.foregroundCutout, isNull, reason: '退回实色后不需要让位轮廓');
-    expect(find.byKey(lensKey), findsNothing);
+    expect(index.value, items.length - 1);
+    checkGeometry();
+
+    await tester.tap(find.text('现在'));
+    await tester.pump();
+    for (var frame = 0; frame < 24; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      checkGeometry();
+    }
+    await tester.pumpAndSettle();
+    expect(tester.getRect(pill), rest);
+    expect(index.value, 0);
   });
 
   testWidgets('按到哪一栏，底座从指尖亮起，松手后褪去', (tester) async {
@@ -714,63 +608,6 @@ void main() {
     expect(find.byKey(const ValueKey('bottom-bar-lens')), findsNothing);
     await gesture.up();
     await tester.pumpAndSettle();
-  });
-
-  testWidgets('点别的栏切换时透镜在行进中浮起，到位后落回平底', (tester) async {
-    final index = ValueNotifier<int>(0);
-    addTearDown(index.dispose);
-
-    await tester.pumpWidget(buildHarness(index: index));
-    final lens = find.byKey(const ValueKey('bottom-bar-lens'));
-    final rest = tester.getRect(lens);
-
-    await tester.tap(find.text('我的'));
-    await tester.pump();
-    final target = tester.getCenter(find.text('我的')).dx;
-    await tester.pump(const Duration(milliseconds: 48));
-    expect(tester.getRect(lens).height, closeTo(rest.height, 0.01));
-    await tester.pump(const Duration(milliseconds: 48));
-    var previous = tester.getRect(lens);
-    expect(previous.center.dx, closeTo(target, 0.01));
-    expect(previous.height, greaterThan(rest.height * 1.2));
-    // 到位后的回落保持缓入缓出：前 32 毫秒（全程两成）只收回约 8% 的高度，
-    // 不会刚到目标就猛缩一下。
-    await tester.pump(const Duration(milliseconds: 32));
-    final settling = tester.getRect(lens);
-    final growth = previous.height - rest.height;
-    expect(
-      previous.height - settling.height,
-      lessThan(growth * 0.15),
-      reason: '回落前段缓入，不猛缩',
-    );
-    previous = settling;
-    const settleMs = 160;
-    for (var elapsed = 32; elapsed < settleMs; elapsed += 16) {
-      await tester.pump(const Duration(milliseconds: 16));
-      final rect = tester.getRect(lens);
-      expect(rect.center.dx, closeTo(target, 0.01));
-      expect(
-        rect.height,
-        inInclusiveRange(rest.height - 0.01, previous.height + 0.01),
-      );
-      expect(
-        rect.width,
-        inInclusiveRange(rest.width - 0.01, previous.width + 0.01),
-      );
-      previous = rect;
-    }
-    expect(
-      previous.height,
-      closeTo(rest.height, 0.01),
-      reason: '缩短后的 160 毫秒内回落到位',
-    );
-    await tester.pumpAndSettle();
-    expect(index.value, 3);
-    expect(
-      tester.getRect(lens).height,
-      closeTo(rest.height, 0.01),
-      reason: '到位后落回静息大小',
-    );
   });
 
   testWidgets('ZhixinBottomBar.clearanceFor 在常规字号保持 79 并在 2.0x 下覆盖增高底栏', (
@@ -961,53 +798,5 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(index.value, 0);
-  });
-
-  testWidgets('透镜裁剪器在数量与方向不变时复用实例，静息态跳过位置 tick 通知', (tester) async {
-    final index = ValueNotifier<int>(0);
-    addTearDown(index.dispose);
-
-    await tester.pumpWidget(buildHarness(index: index));
-    final clipperBefore = tester
-        .widgetList<ClipPath>(
-          find.descendant(
-            of: find.byKey(const ValueKey('bottom-bar-glass')),
-            matching: find.byType(ClipPath),
-          ),
-        )
-        .first
-        .clipper!;
-
-    expect(
-      identical(
-        clipperBefore.getClip(const Size(300, 56)),
-        clipperBefore.getClip(const Size(300, 56)),
-      ),
-      isTrue,
-      reason: '静息态直接复用同一张满矩形路径',
-    );
-
-    var notifications = 0;
-    void onReclip() => notifications++;
-    clipperBefore.addListener(onReclip);
-    addTearDown(() => clipperBefore.removeListener(onReclip));
-
-    // 点选远端栏目后前 32ms 仅位移、尚未浮起，裁剪器不应触发重裁。
-    await tester.tap(find.text('我的'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 32));
-    expect(notifications, 0);
-
-    final clipperAfter = tester
-        .widgetList<ClipPath>(
-          find.descendant(
-            of: find.byKey(const ValueKey('bottom-bar-glass')),
-            matching: find.byType(ClipPath),
-          ),
-        )
-        .first
-        .clipper!;
-    expect(identical(clipperBefore, clipperAfter), isTrue);
-    await tester.pumpAndSettle();
   });
 }

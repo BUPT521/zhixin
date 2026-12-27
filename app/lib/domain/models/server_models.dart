@@ -72,7 +72,14 @@ class ServerProblem implements Exception {
   /// 云端数据世代已重置（如另一台设备执行了备份恢复 rebaseline）：需要拉取对齐新世代。
   bool get isGenerationMismatch =>
       isConflict &&
-      (extra['reason'] == 'generation_mismatch' || code == 'conflict');
+      (extra['reason'] == 'generation_mismatch' ||
+          (extra['reason'] == null && code == 'conflict'));
+
+  bool get isSyncAttachmentMissing =>
+      isConflict &&
+      code == 'conflict' &&
+      extra['resource'] == 'sync' &&
+      extra['reason'] == 'attachment_not_ready';
 
   /// 服务端返回的云端最新同步世代；缺失时为 0。
   int get serverGeneration => (extra['generation'] as num?)?.toInt() ?? 0;
@@ -92,6 +99,8 @@ class ServerProblem implements Exception {
       extra['resource'] == 'sync' ? '单条同步提交超过服务端允许的大小' : '文件超过服务端允许的大小',
     'contact_unverified' => '请先在账号页验证一种登录方式',
     'storage_full' => _storageFullMessage,
+    'conflict' when isSyncAttachmentMissing =>
+      '云端缺少这批记录需要的原件，本机记录已保留。请重新同步以补传原件。',
     'conflict' => '云端数据已经变化，请先同步再试',
     'model_not_allowed' => '服务端不允许使用这个模型',
     'quota_exceeded' => _quotaExceededMessage,

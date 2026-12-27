@@ -50,6 +50,71 @@ ShapeDecoration _selectionDecoration(WidgetTester tester) =>
         as ShapeDecoration;
 
 void main() {
+  for (final wide in [false, true]) {
+    testWidgets('${wide ? "侧栏" : "底栏"}的新建可以单独聚焦、读屏、按回车或空格打开，不改变当前栏', (
+      tester,
+    ) async {
+      final items = _items.take(3).toList();
+      final switches = <int>[];
+      var creates = 0;
+      void create() => creates++;
+      await tester.pumpWidget(
+        _host(
+          wide
+              ? ZhixinSideRail(
+                  index: 1,
+                  items: items,
+                  onChange: switches.add,
+                  onCreate: create,
+                )
+              : Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ZhixinBottomBar(
+                    index: 1,
+                    items: items,
+                    onChange: switches.add,
+                    onCreate: create,
+                  ),
+                ),
+          brightness: Brightness.dark,
+          reduceTransparency: true,
+        ),
+      );
+      for (var step = 0; step <= items.length; step++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      final button = find.bySemanticsLabel('新建');
+      expect(button, findsOneWidget);
+      expect(
+        tester.getSemantics(button),
+        isSemantics(
+          label: '新建',
+          isFocused: true,
+          isFocusable: true,
+          isButton: true,
+          hasTapAction: true,
+        ),
+      );
+      final outline = find.descendant(
+        of: find.byType(ZhixinNavCreateButton),
+        matching: find.byType(forui.FFocusedOutline),
+      );
+      expect(tester.widget<forui.FFocusedOutline>(outline).focused, isTrue);
+      expect(creates, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(creates, 1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(creates, 2);
+      tester.semantics.tap(find.semantics.byLabel('新建'));
+      await tester.pump();
+      expect(creates, 3);
+      expect(switches, isEmpty);
+    });
+  }
+
   testWidgets('减少透明度时竖排导航的选中块退回实色平底并压一圈描边', (tester) async {
     tester.view.physicalSize = const Size(900, 900);
     tester.view.devicePixelRatio = 1;
