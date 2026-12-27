@@ -70,6 +70,12 @@ func TestRebaselineStagedCommitReplacesBaseline(t *testing.T) {
 	if _, err := st.RebaselineCommit(ctx, "u-staged", session.SessionID, "dev-new", base.Add(2*time.Minute)); !errors.Is(err, syncsvc.ErrAttachmentNotReady) {
 		t.Fatalf("仅预留空间的图片不能用于重建：%v", err)
 	}
+	// 暂存会话仍能继续，其他设备在此期间只能读到原来的完整基线。
+	checkUsageCounter(t, st, "u-staged")
+	before, err := st.PullPage(ctx, "u-staged", 0, 1, 10, syncsvc.DefaultPullBytes)
+	if err != nil || before.Generation != 1 || before.Head != 1 || len(before.Rows) != 1 || before.Rows[0].RowID != "old" {
+		t.Fatalf("缺件时原基线应保持可读：%+v %v", before, err)
+	}
 	if err := blobs.Save(ctx, "u-staged", sha, 1, strings.NewReader("x")); err != nil {
 		t.Fatal(err)
 	}
@@ -386,4 +392,63 @@ func TestResetDeletesRebaselineSessions(t *testing.T) {
 	if sessions != 0 || staged != 0 {
 		t.Fatalf("清除云端数据应丢弃暂存会话，得到 sessions=%d staged=%d", sessions, staged)
 	}
+}
+
+// 两台设备确认了同一份旧基线。即使替换前后行数相同，后提交的一方也须重新确认。
+func TestConcurrentSingleAndStagedRebaseline(t *testing.T) {
+	st := securityStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	const user = "u"
+	mustPushRows(t, st, user, liveRow(api.Memory, "initial", now, `{}`))
+	expected := syncsvc.State{Generation: 1, Head: 1}
+	session, err := st.RebaselineStart(ctx, user, expected, now.Add(syncsvc.RebaselineSessionTTL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := []syncsvc.RowInput{liveRow(api.Memory, "staged", now, `{}`)}
+	if _, err := st.RebaselineChunk(ctx, user, session.SessionID, staged, now); err != nil {
+		t.Fatal(err)
+	}
+	single := []syncsvc.RowInput{liveRow(api.Memory, "single", now, `{}`)}
+	type outcome struct {
+		device string
+		result syncsvc.RebaselineResult
+		err    error
+	}
+	start := make(chan struct{})
+	done := make(chan outcome, 2)
+	go func() {
+		<-start
+		r, err := st.Rebaseline(ctx, user, expected, single, "single")
+		done <- outcome{"single", r, err}
+	}()
+	go func() {
+		<-start
+		r, err := st.RebaselineCommit(ctx, user, session.SessionID, "staged", now)
+		done <- outcome{"staged", r, err}
+	}()
+	close(start)
+	winner, other := <-done, <-done
+	if winner.err != nil {
+		winner, other = other, winner
+	}
+	if winner.err != nil || winner.result.Generation != 2 || winner.result.Head != 1 || !errors.Is(other.err, syncsvc.ErrBaselineChanged) {
+		t.Fatalf("只有一个请求应提交成功：%+v %+v", winner, other)
+	}
+	page, err := st.PullPage(ctx, user, 0, 2, 10, syncsvc.DefaultPullBytes)
+	if err != nil || page.Generation != 2 || page.Head != 1 || len(page.Rows) != 1 || page.Rows[0].RowID != winner.device {
+		t.Fatalf("应只留下 %s 提交的行：%+v %v", winner.device, page, err)
+	}
+	devices, err := st.Devices(ctx, user, 10)
+	if err != nil || len(devices) != 2 {
+		t.Fatalf("旧设备与提交成功的设备应在名册内：%+v %v", devices, err)
+	}
+	want := map[string]int64{winner.device: 1, "test-device": 0}
+	for _, device := range devices {
+		if position, ok := want[device.DeviceID]; !ok || device.SyncedSeq != position {
+			t.Fatalf("设备名册与 %s 的提交不符：%+v", winner.device, devices)
+		}
+	}
+	checkUsageCounter(t, st, user)
 }

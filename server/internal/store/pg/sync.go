@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
@@ -19,6 +17,15 @@ import (
 )
 
 var _ syncsvc.Store = (*Store)(nil)
+
+// 推送、重建、清除、登记设备与回收附件共用账号锁。新账号在第一次写入时建行，
+// 持锁期间只能用当前事务读取的世代、游标和用量判断写入是否仍然有效。
+func lockSyncAccount(ctx context.Context, q *db.Queries, userID string) (db.LockSyncAccountRow, error) {
+	if err := q.EnsureSyncAccount(ctx, userID); err != nil {
+		return db.LockSyncAccountRow{}, err
+	}
+	return q.LockSyncAccount(ctx, userID)
+}
 
 func (s *Store) State(ctx context.Context, userID string) (syncsvc.State, error) {
 	row, err := s.q.SyncAccount(ctx, userID)
@@ -47,10 +54,7 @@ func (s *Store) pushWithLimit(ctx context.Context, userID string, clientGen int6
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.q.WithTx(tx)
 
-	if err := q.EnsureSyncAccount(ctx, userID); err != nil {
-		return syncsvc.PushResult{}, err
-	}
-	locked, err := q.LockSyncAccount(ctx, userID)
+	locked, err := lockSyncAccount(ctx, q, userID)
 	if err != nil {
 		return syncsvc.PushResult{}, err
 	}
@@ -227,31 +231,6 @@ func checkSyncAttachments(ctx context.Context, q *db.Queries, userID string, fir
 	return nil
 }
 
-func writeBaseline(ctx context.Context, q *db.Queries, userID string, rows []syncsvc.RowInput, limit int64) (int64, error) {
-	var used int64
-	const batchSize = 500
-	writes := make([]db.UpsertSyncRowParams, 0, min(batchSize, len(rows)))
-	for i, in := range rows {
-		write, err := syncWrite(userID, int64(i+1), in)
-		if err != nil {
-			return 0, err
-		}
-		writes = append(writes, write)
-		if len(writes) == batchSize || i == len(rows)-1 {
-			n, err := writeSyncBatch(ctx, q, writes, nil)
-			if err != nil {
-				return 0, err
-			}
-			used += n
-			if used > limit {
-				return 0, syncsvc.ErrStorageFull
-			}
-			writes = writes[:0]
-		}
-	}
-	return used, checkSyncAttachments(ctx, q, userID, 1, int64(len(rows)))
-}
-
 func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen int64, limit int, maxBytes int64) (syncsvc.PullPage, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
@@ -345,374 +324,6 @@ func (s *Store) PullPage(ctx context.Context, userID string, afterSeq, clientGen
 	}, nil
 }
 
-func (s *Store) Rebaseline(ctx context.Context, userID string, expected syncsvc.State, rows []syncsvc.RowInput, deviceID string) (syncsvc.RebaselineResult, error) {
-	return s.rebaselineWithLimit(ctx, userID, expected, rows, deviceID, syncsvc.MaxAccountBytes)
-}
-
-// dedupeRebaselineRows 在重基线批内按主键 (table_name, row_id) 执行 LWW 去重：
-// 取有效时间戳较新者，时间戳相同时墓碑优先，避免批内旧行覆盖新行或产生空洞序号。
-func dedupeRebaselineRows(rows []syncsvc.RowInput) []syncsvc.RowInput {
-	if len(rows) <= 1 {
-		return rows
-	}
-	indexByKey := make(map[syncKey]int, len(rows))
-	out := make([]syncsvc.RowInput, 0, len(rows))
-	for _, in := range rows {
-		key := syncKey{in.TableName, in.RowID}
-		idx, exists := indexByKey[key]
-		if !exists {
-			indexByKey[key] = len(out)
-			out = append(out, in)
-			continue
-		}
-		prev := out[idx]
-		prevTS := syncsvc.EffectiveTimestamp(prev.UpdatedAt, prev.DeletedAt)
-		curTS := syncsvc.EffectiveTimestamp(in.UpdatedAt, in.DeletedAt)
-		if curTS.After(prevTS) || (curTS.Equal(prevTS) && in.DeletedAt != nil && prev.DeletedAt == nil) {
-			out[idx] = in
-		}
-	}
-	return out
-}
-
-func (s *Store) rebaselineWithLimit(ctx context.Context, userID string, expected syncsvc.State, rows []syncsvc.RowInput, deviceID string, limit int64) (syncsvc.RebaselineResult, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.q.WithTx(tx)
-
-	if err := q.EnsureSyncAccount(ctx, userID); err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	locked, err := q.LockSyncAccount(ctx, userID)
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	if int64(locked.Generation) != expected.Generation || locked.Head != expected.Head {
-		return syncsvc.RebaselineResult{}, syncsvc.ErrBaselineChanged
-	}
-
-	if err := q.DeleteSyncRowsByUser(ctx, userID); err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	deduped := dedupeRebaselineRows(rows)
-	head := int64(len(deduped))
-	used, err := writeBaseline(ctx, q, userID, deduped, limit)
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	updatedAcc, err := q.RebaselineSyncAccount(ctx, db.RebaselineSyncAccountParams{
-		UsedBytes: used,
-		UserID:    userID,
-		Head:      head,
-	})
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	if err := q.ResetSyncDevicesOnRebaseline(ctx, db.ResetSyncDevicesOnRebaselineParams{
-		UserID:   userID,
-		DeviceID: deviceID,
-		Head:     head,
-	}); err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	if deviceID != "" {
-		if err := q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
-			UserID:        userID,
-			DeviceID:      deviceID,
-			SyncedSeq:     head,
-			Head:          head,
-			SchemaVersion: syncsvc.ClientSchemaVersion,
-		}); err != nil {
-			return syncsvc.RebaselineResult{}, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	return syncsvc.RebaselineResult{
-		Head:       updatedAcc.Head,
-		Generation: int64(updatedAcc.Generation),
-	}, nil
-}
-
-// RebaselineStart 在账号锁内核对世代与头游标，一致时建立带过期时间的暂存会话。
-func (s *Store) RebaselineStart(ctx context.Context, userID string, expected syncsvc.State, expiresAt time.Time) (syncsvc.RebaselineSession, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return syncsvc.RebaselineSession{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.q.WithTx(tx)
-
-	if err := q.EnsureSyncAccount(ctx, userID); err != nil {
-		return syncsvc.RebaselineSession{}, err
-	}
-	locked, err := q.LockSyncAccount(ctx, userID)
-	if err != nil {
-		return syncsvc.RebaselineSession{}, err
-	}
-	session := syncsvc.RebaselineSession{
-		Generation: int64(locked.Generation),
-		Head:       locked.Head,
-	}
-	if session.Generation != expected.Generation || session.Head != expected.Head {
-		return session, syncsvc.ErrGenerationMismatch
-	}
-	expires, err := pgTime(expiresAt)
-	if err != nil {
-		return syncsvc.RebaselineSession{}, err
-	}
-	// 每个账号最多两个暂存会话，每个会话最多 32 MiB。先删过期会话，
-	// 避免每日清理之前重复占用同一份暂存空间。
-	cutoff, err := pgTime(expiresAt.Add(-syncsvc.RebaselineSessionTTL))
-	if err != nil {
-		return syncsvc.RebaselineSession{}, err
-	}
-	if err := q.ClearExpiredRebaselineForUser(ctx, db.ClearExpiredRebaselineForUserParams{UserID: userID, Cutoff: cutoff}); err != nil {
-		return syncsvc.RebaselineSession{}, err
-	}
-	count, err := q.CountRebaselineSessions(ctx, userID)
-	if err != nil {
-		return syncsvc.RebaselineSession{}, err
-	}
-	if count >= 2 {
-		return syncsvc.RebaselineSession{}, syncsvc.ErrStorageFull
-	}
-	created, err := q.CreateRebaselineSession(ctx, db.CreateRebaselineSessionParams{
-		UserID:             userID,
-		ExpectedGeneration: expected.Generation,
-		ExpectedHead:       expected.Head,
-		ExpiresAt:          expires,
-	})
-	if err != nil {
-		return syncsvc.RebaselineSession{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return syncsvc.RebaselineSession{}, err
-	}
-	session.SessionID = uuidText(created.SessionID)
-	session.ExpiresAt = created.ExpiresAt.Time
-	return session, nil
-}
-
-// RebaselineChunk 锁住会话行后按到达顺序追加暂存行；累计超限时回滚本块。
-func (s *Store) RebaselineChunk(ctx context.Context, userID, sessionID string, rows []syncsvc.RowInput, now time.Time) (syncsvc.RebaselineChunk, error) {
-	id, err := pgUUID(sessionID)
-	if err != nil {
-		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineSessionNotFound
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return syncsvc.RebaselineChunk{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.q.WithTx(tx)
-
-	session, err := q.GetRebaselineSessionForUpdate(ctx, db.GetRebaselineSessionForUpdateParams{
-		UserID:    userID,
-		SessionID: id,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineSessionNotFound
-	}
-	if err != nil {
-		return syncsvc.RebaselineChunk{}, err
-	}
-	if !session.ExpiresAt.Time.After(now) {
-		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineSessionExpired
-	}
-	lastPosition, err := q.RebaselineLastPosition(ctx, db.RebaselineLastPositionParams{
-		UserID:    userID,
-		SessionID: id,
-	})
-	if err != nil {
-		return syncsvc.RebaselineChunk{}, err
-	}
-	if lastPosition+int64(len(rows)) > syncsvc.MaxRebaselineRows {
-		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineTooLarge
-	}
-	writes := make([]db.InsertRebaselineStagingRowsParams, len(rows))
-	for i, in := range rows {
-		updated, err := pgTime(in.UpdatedAt)
-		if err != nil {
-			return syncsvc.RebaselineChunk{}, err
-		}
-		write := db.InsertRebaselineStagingRowsParams{
-			UserID:    userID,
-			SessionID: id,
-			Position:  lastPosition + int64(i) + 1,
-			TableName: string(in.TableName),
-			RowID:     in.RowID,
-			UpdatedAt: updated,
-		}
-		if in.DeletedAt != nil {
-			write.DeletedAt, err = pgTime(*in.DeletedAt)
-		} else {
-			write.Payload = in.Payload
-		}
-		if err != nil {
-			return syncsvc.RebaselineChunk{}, err
-		}
-		writes[i] = write
-	}
-	if err := q.InsertRebaselineStagingRows(ctx, writes).Close(); err != nil {
-		return syncsvc.RebaselineChunk{}, err
-	}
-	stats, err := q.RebaselineStagingStats(ctx, db.RebaselineStagingStatsParams{
-		UserID:    userID,
-		SessionID: id,
-	})
-	if err != nil {
-		return syncsvc.RebaselineChunk{}, err
-	}
-	if stats.RowCount > syncsvc.MaxRebaselineRows || stats.Bytes > syncsvc.MaxRebaselineBytes {
-		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineTooLarge
-	}
-	if stats.MaxPayloadBytes > syncsvc.MaxRowBytes {
-		return syncsvc.RebaselineChunk{}, syncsvc.ErrRebaselineChunkTooLarge
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return syncsvc.RebaselineChunk{}, err
-	}
-	return syncsvc.RebaselineChunk{ReceivedRows: stats.RowCount, ReceivedBytes: stats.Bytes}, nil
-}
-
-// RebaselineCommit 在单个事务内核对会话开始时的世代与头游标，然后按暂存顺序替换
-// 账号基线。暂存行读回 Go 之后复用单步重建的批内 LWW 去重规则。
-func (s *Store) RebaselineCommit(ctx context.Context, userID, sessionID, deviceID string, now time.Time) (syncsvc.RebaselineResult, error) {
-	id, err := pgUUID(sessionID)
-	if err != nil {
-		return syncsvc.RebaselineResult{}, syncsvc.ErrRebaselineSessionNotFound
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	q := s.q.WithTx(tx)
-
-	if err := q.EnsureSyncAccount(ctx, userID); err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	locked, err := q.LockSyncAccount(ctx, userID)
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	session, err := q.GetRebaselineSessionForUpdate(ctx, db.GetRebaselineSessionForUpdateParams{
-		UserID:    userID,
-		SessionID: id,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return syncsvc.RebaselineResult{}, syncsvc.ErrRebaselineSessionNotFound
-	}
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	if !session.ExpiresAt.Time.After(now) {
-		return syncsvc.RebaselineResult{}, syncsvc.ErrRebaselineSessionExpired
-	}
-	if int64(locked.Generation) != session.ExpectedGeneration || locked.Head != session.ExpectedHead {
-		return syncsvc.RebaselineResult{}, syncsvc.ErrBaselineChanged
-	}
-	stats, err := q.RebaselineStagingStats(ctx, db.RebaselineStagingStatsParams{
-		UserID:    userID,
-		SessionID: id,
-	})
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	// 空库重建须通过单步接口明确提交 rows=[]，不能用尚未收到分块的会话覆盖原库。
-	if stats.RowCount == 0 {
-		return syncsvc.RebaselineResult{}, syncsvc.ErrInvalid
-	}
-	if stats.RowCount > syncsvc.MaxRebaselineRows || stats.Bytes > syncsvc.MaxRebaselineBytes || stats.MaxPayloadBytes > syncsvc.MaxRowBytes {
-		return syncsvc.RebaselineResult{}, syncsvc.ErrRebaselineTooLarge
-	}
-	staged, err := q.ListRebaselineStagingRows(ctx, db.ListRebaselineStagingRowsParams{
-		UserID:    userID,
-		SessionID: id,
-	})
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	rows := make([]syncsvc.RowInput, len(staged))
-	for i, row := range staged {
-		in := syncsvc.RowInput{
-			TableName: api.SyncTable(row.TableName),
-			RowID:     row.RowID,
-			UpdatedAt: row.UpdatedAt.Time,
-			Payload:   row.Payload,
-		}
-		if row.DeletedAt.Valid {
-			deleted := row.DeletedAt.Time
-			in.DeletedAt = &deleted
-			in.Payload = nil
-		}
-		rows[i] = in
-	}
-	deduped := dedupeRebaselineRows(rows)
-
-	if err := q.DeleteSyncRowsByUser(ctx, userID); err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	head := int64(len(deduped))
-	used, err := writeBaseline(ctx, q, userID, deduped, syncsvc.MaxAccountBytes)
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	updatedAcc, err := q.RebaselineSyncAccount(ctx, db.RebaselineSyncAccountParams{
-		UsedBytes: used,
-		UserID:    userID,
-		Head:      head,
-	})
-	if err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	if err := q.ResetSyncDevicesOnRebaseline(ctx, db.ResetSyncDevicesOnRebaselineParams{
-		UserID:   userID,
-		DeviceID: deviceID,
-		Head:     head,
-	}); err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	if deviceID != "" {
-		if err := q.TouchSyncDevice(ctx, db.TouchSyncDeviceParams{
-			UserID:        userID,
-			DeviceID:      deviceID,
-			SyncedSeq:     head,
-			Head:          head,
-			SchemaVersion: syncsvc.ClientSchemaVersion,
-		}); err != nil {
-			return syncsvc.RebaselineResult{}, err
-		}
-	}
-	if err := q.DeleteRebaselineSession(ctx, db.DeleteRebaselineSessionParams{
-		UserID:    userID,
-		SessionID: id,
-	}); err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return syncsvc.RebaselineResult{}, err
-	}
-	return syncsvc.RebaselineResult{
-		Head:       updatedAcc.Head,
-		Generation: int64(updatedAcc.Generation),
-	}, nil
-}
-
-// DeleteExpiredRebaselineSessions 删除过期会话，暂存行随之级联删除。
-func (s *Store) DeleteExpiredRebaselineSessions(ctx context.Context, now time.Time) (int64, error) {
-	at, err := pgTime(now)
-	if err != nil {
-		return 0, err
-	}
-	return s.q.DeleteExpiredRebaselineSessions(ctx, at)
-}
-
 func (s *Store) PruneInactiveSyncDevices(ctx context.Context) error {
 	return s.q.PruneInactiveSyncDevices(ctx)
 }
@@ -725,10 +336,7 @@ func (s *Store) Reset(ctx context.Context, userID string) error {
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.q.WithTx(tx)
 
-	if err := q.EnsureSyncAccount(ctx, userID); err != nil {
-		return err
-	}
-	if _, err := q.LockSyncAccount(ctx, userID); err != nil {
+	if _, err := lockSyncAccount(ctx, q, userID); err != nil {
 		return err
 	}
 	if err := q.DeleteRebaselineSessionsByUser(ctx, userID); err != nil {
@@ -790,10 +398,7 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.q.WithTx(tx)
 
-	if err := q.EnsureSyncAccount(ctx, userID); err != nil {
-		return err
-	}
-	if _, err := q.LockSyncAccount(ctx, userID); err != nil {
+	if _, err := lockSyncAccount(ctx, q, userID); err != nil {
 		return err
 	}
 	claim, err := q.ReclaimableAttachment(ctx, db.ReclaimableAttachmentParams{
@@ -844,10 +449,7 @@ func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, positi
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := s.q.WithTx(tx)
 
-	if err := q.EnsureSyncAccount(ctx, userID); err != nil {
-		return err
-	}
-	locked, err := q.LockSyncAccount(ctx, userID)
+	locked, err := lockSyncAccount(ctx, q, userID)
 	if err != nil {
 		return err
 	}
@@ -908,22 +510,4 @@ func (s *Store) RenameDevice(ctx context.Context, userID, deviceID, alias string
 		SchemaVersion: int(row.SchemaVersion),
 		LastSeen:      row.LastSeen.Time,
 	}, nil
-}
-
-// pgUUID 把 API 层的 UUID 文本转成 PostgreSQL 参数；格式不合法时由调用方按会话不存在处理。
-func pgUUID(id string) (pgtype.UUID, error) {
-	var out pgtype.UUID
-	if err := out.Scan(strings.TrimSpace(id)); err != nil {
-		return pgtype.UUID{}, err
-	}
-	return out, nil
-}
-
-// uuidText 把 PostgreSQL 的 UUID 参数格式化成小写标准形式。
-func uuidText(id pgtype.UUID) string {
-	if !id.Valid {
-		return ""
-	}
-	b := id.Bytes
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

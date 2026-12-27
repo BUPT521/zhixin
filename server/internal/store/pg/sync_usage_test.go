@@ -3,6 +3,7 @@ package pg
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,6 +126,13 @@ func TestSyncRebaselineBatchRollback(t *testing.T) {
 		t.Fatalf("quota: %v", err)
 	}
 	checkRollback()
+	last := rows[500]
+	rows[500] = liveRow(api.Material, "new", row.UpdatedAt, `{"source_file_hash":"`+strings.Repeat("a", 64)+`"}`)
+	if _, err := st.Rebaseline(ctx, user, expected, rows, "other"); !errors.Is(err, syncsvc.ErrAttachmentNotReady) {
+		t.Fatalf("最后一批缺少原件时应拒绝整库替换：%v", err)
+	}
+	checkRollback()
+	rows[500] = last
 	// 最后一批的数据库写入错误也必须撤销前面已经执行的语句。
 	rows[500].Payload = []byte(`{"bad":"\u0000"}`)
 	if _, err := st.Rebaseline(ctx, user, expected, rows, "other"); err == nil {
