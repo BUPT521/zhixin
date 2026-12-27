@@ -884,9 +884,8 @@ void main() {
     }))!;
     await pushLearning(tester, DiscussionPage(conversationId: id));
 
+    await openMessageActions(tester);
     final button = find.text('收入题库').last;
-    await tester.ensureVisible(button);
-    await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.tap(button);
     await settle(tester);

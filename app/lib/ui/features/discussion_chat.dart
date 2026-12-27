@@ -1295,12 +1295,20 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       (message) => _c.saveAsNote(_state.context, message);
 
   @override
-  ValueChanged<ChatMessage>? get onAddToQuestion =>
-      (message) => _c.startAnswering(
-        _state.context,
-        planItemId: _state.widget.planItemId,
-        message: message,
-      );
+  ValueChanged<ChatMessage>? get onAddToQuestion => (message) {
+    final saved = _c.questions
+        .where((q) => q.originMessageId == message.id)
+        .firstOrNull;
+    if (saved != null) {
+      openQuestion(saved);
+      return;
+    }
+    _c.startAnswering(
+      _state.context,
+      planItemId: _state.widget.planItemId,
+      message: message,
+    );
+  };
 
   @override
   bool isNoteSaved(ChatMessage message) => _c.hasSavedNote(message.id);

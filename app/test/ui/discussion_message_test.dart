@@ -604,7 +604,7 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     }
   });
 
-  testWidgets('用户消息显示复制与已收入反馈，未知角色不显示转存为笔记', (tester) async {
+  testWidgets('自己的消息可直接看原题，复制和转存在消息菜单内，未知角色没有菜单', (tester) async {
     await tester.pumpWidget(
       app(
         Column(
@@ -636,8 +636,14 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
       ),
     );
 
-    expect(find.bySemanticsLabel('复制消息'), findsOneWidget);
-    expect(find.text('已收入'), findsOneWidget);
+    expect(find.text('查看题目'), findsOneWidget);
+    expect(find.text('转存为笔记'), findsNothing);
+    final menu = find.bySemanticsLabel('消息操作');
+    expect(tester.getSize(menu).height, greaterThanOrEqualTo(44));
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('复制消息'), findsOneWidget);
+    expect(find.text('收入题库'), findsNothing);
     expect(find.text('转存为笔记'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

@@ -580,7 +580,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('讨论里点用户消息下的收入题库，题目沿用这段提问', (tester) async {
+  testWidgets('从消息菜单收入题库，再次查看直接打开原题', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final conversationId = await tester.runAsync(() async {
       final result = await scope!.chat.discussion.reply(text: '第 8 题求条件概率');
@@ -602,9 +602,10 @@ void main() {
     expect(find.text('开始作答'), findsNothing);
     expect(find.text('继续作答'), findsNothing);
     expect(find.byType(QuestionCard), findsNothing);
+    expect(find.text('收入题库'), findsNothing);
+    await openMessageActions(tester);
     expect(find.text('收入题库'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('收入题库'));
+    await preview(tester, 'message-actions');
     await tester.tap(find.text('收入题库'));
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
@@ -629,6 +630,12 @@ void main() {
     expect(find.text('未掌握'), findsNothing);
     expect(find.text('未评价'), findsNothing);
     expect(find.text('去作答'), findsOneWidget);
+    await tester.tap(find.text('查看题目'));
+    await settle(tester);
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).questionId,
+      questions!.single.id,
+    );
     expect(tester.takeException(), isNull);
   });
 

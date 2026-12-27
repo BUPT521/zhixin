@@ -428,7 +428,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('普通讨论不自动生成题目占位卡，点用户消息下“收入题库”后建题并去作答', (tester) async {
+    testWidgets('普通讨论不自动生成题目占位卡，从用户消息菜单收入题库后去作答', (tester) async {
       await openApp(tester, size: const Size(390, 1400));
       late String conversationId;
       await tester.runAsync(() async {
@@ -448,9 +448,9 @@ void main() {
       expect(find.text('未收入题库'), findsNothing);
       expect(find.text('去作答'), findsNothing);
       expect(find.text('第 8 题求条件概率'), findsOneWidget);
+      await openMessageActions(tester);
       expect(find.text('收入题库'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('收入题库'));
       await tester.tap(find.text('收入题库'));
       await settle(tester);
       expect(find.byType(LearningPage), findsOneWidget);

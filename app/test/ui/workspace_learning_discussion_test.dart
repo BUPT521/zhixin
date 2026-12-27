@@ -197,8 +197,7 @@ void main() {
       ),
     );
     await settle(tester);
-    await tester.ensureVisible(find.text('收入题库'));
-    await tester.pumpAndSettle();
+    await openMessageActions(tester);
     await tester.tap(find.text('收入题库'));
     await settle(tester);
     final opened = tester.widget<LearningPage>(find.byType(LearningPage));

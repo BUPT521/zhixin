@@ -236,6 +236,7 @@ Future<void> openNewDiscussion(
 Future<void> openMaterial(
   BuildContext context,
   String materialId, {
+  String? fromMessageId,
   int? pageNo,
   int? pageFrom,
   int? pageTo,
@@ -248,6 +249,7 @@ Future<void> openMaterial(
   context,
   (_) => MaterialDetailPage(
     materialId: materialId,
+    fromMessageId: fromMessageId,
     pageFrom: pageFrom ?? pageNo,
     pageTo: pageTo ?? pageNo,
     stepTitle: stepTitle,

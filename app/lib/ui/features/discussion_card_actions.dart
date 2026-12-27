@@ -163,12 +163,15 @@ class DiscussionCardActions {
     required ChatMessage message,
   }) async {
     if (!_savingNotes.add(message.id)) return;
+    Future<void> viewNote(String id) =>
+        openMaterial(context, id, pageNo: 1, fromMessageId: message.id);
+
     try {
       final scope = AppScope.of(context);
       final saved = await scope.chat.discussion.savedNoteFor(message.id);
       if (!context.mounted) return;
       if (saved != null && !saved.canSaveAgain) {
-        await openMaterial(context, saved.materialId, pageNo: 1);
+        await viewNote(saved.materialId);
         return;
       }
       final target = saved == null
@@ -176,7 +179,7 @@ class DiscussionCardActions {
           : await showNoteSaveTarget(context, savedTitle: saved.title);
       if (target == null || !context.mounted) return;
       if (target == NoteSaveTarget.view) {
-        await openMaterial(context, saved!.materialId, pageNo: 1);
+        await viewNote(saved!.materialId);
         return;
       }
       String? noteId;
@@ -208,7 +211,7 @@ class DiscussionCardActions {
         context,
         '这条消息已经转存为笔记',
         label: '去查看',
-        onPressed: () => openMaterial(context, note.materialId),
+        onPressed: () => viewNote(note.materialId),
       );
     } catch (error, stack) {
       if (!context.mounted) return;
