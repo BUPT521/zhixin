@@ -1,15 +1,15 @@
 import {
-  $, state, api, endSession, el, svgIcon, zhixinMark, clearError, showError, settleConfirm,
+  $, state, api, endSession, el, svgIcon, zhixinMark, clearError, showError, settleConfirm, askConfirm, dialogDirty,
   initSegmented, initSearchFields, positionSegmentedThumb,
 } from './shared.js';
 import { loadCatalog, resetCatalog, focusModel, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters } from './catalog.js';
 import { loadOverview, resetOverview } from './overview.js';
-import { loadStatistics, resetStatistics } from './statistics.js';
+import { loadStatistics, resetStatistics, tariffDirty } from './statistics.js';
 import { loadKeyUsage, resetKeyUsage, openKeyUsage } from './key-usage.js';
 import { loadAccounts, resetAccounts, openAccountSearch } from './accounts.js';
 import { loadRetention, resetRetention } from './retention.js';
 import { loadFeedback, resetFeedback } from './feedback.js';
-import { loadSettings, resetSettings } from './settings.js';
+import { loadSettings, resetSettings, settingsDirty } from './settings.js';
 import { loadErrors, resetErrors } from './errors.js';
 
 // ---- 静态矢量图标与品牌标识注入 ----
@@ -60,8 +60,22 @@ const themeGroup = $('#theme-segmented');
 const accentSwatches = [...document.querySelectorAll('[data-accent-value]')];
 const themeButtons = [...document.querySelectorAll('[data-theme-value]')];
 
+// 存储受限时仍允许在当前页面登录和切换外观。
+function readStorage(type, key) {
+  try { return window[type].getItem(key); } catch { return null; }
+}
+
+function writeStorage(type, key, value) {
+  try {
+    if (value == null) window[type].removeItem(key);
+    else window[type].setItem(key, value);
+  } catch {
+    // 会话和偏好仍在内存中，刷新后需要重新输入。
+  }
+}
+
 function updateAppearanceTrigger() {
-  const mode = localStorage.getItem(THEME_KEY) || 'auto';
+  const mode = document.documentElement.dataset.theme || 'auto';
   const safeMode = THEME_MODES.includes(mode) ? mode : 'auto';
   const meta = THEME_META[safeMode];
   appearanceTrigger.replaceChildren(
@@ -76,7 +90,7 @@ function applyTheme(mode) {
   const safe = THEME_MODES.includes(mode) ? mode : 'auto';
   if (safe === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = safe;
-  localStorage.setItem(THEME_KEY, safe);
+  writeStorage('localStorage', THEME_KEY, safe);
 
   themeButtons.forEach((btn) => {
     const active = btn.dataset.themeValue === safe;
@@ -90,7 +104,7 @@ function applyTheme(mode) {
 function applyAccent(accent) {
   const safe = Object.hasOwn(ACCENT_META, accent) ? accent : 'blue';
   document.documentElement.dataset.accent = safe;
-  localStorage.setItem(ACCENT_KEY, safe);
+  writeStorage('localStorage', ACCENT_KEY, safe);
   $('#accent-name').textContent = ACCENT_META[safe];
   accentSwatches.forEach((btn) => {
     const active = btn.dataset.accentValue === safe;
@@ -106,8 +120,8 @@ function setAppearanceOpen(open) {
   if (open) requestAnimationFrame(() => positionSegmentedThumb(themeGroup));
 }
 
-applyAccent(localStorage.getItem(ACCENT_KEY) || 'blue');
-applyTheme(localStorage.getItem(THEME_KEY) || 'auto');
+applyAccent(readStorage('localStorage', ACCENT_KEY) || 'blue');
+applyTheme(readStorage('localStorage', THEME_KEY) || 'auto');
 
 appearanceTrigger.addEventListener('click', (event) => {
   event.stopPropagation();
@@ -175,7 +189,24 @@ $('#login').addEventListener('submit', async (e) => {
   e.preventDefault();
   await signIn(tokenInput.value.trim());
 });
-$('#logout').addEventListener('click', () => logout());
+function hasDraft() {
+  return state.token && (dialogDirty() || settingsDirty() || tariffDirty());
+}
+
+window.addEventListener('beforeunload', event => {
+  if (!hasDraft()) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
+
+$('#logout').addEventListener('click', async () => {
+  if (hasDraft() && !await askConfirm({
+    title: '放弃修改并退出？',
+    message: '退出会清除本页未保存的修改。选择取消可以继续编辑。',
+    ok: '放弃并退出', danger: true,
+  })) return;
+  logout();
+});
 
 async function signIn(token) {
   const button = $('#login-submit');
@@ -187,7 +218,7 @@ async function signIn(token) {
   state.token = token;
   try {
     if (await api('GET', '/session') !== null) throw new Error('未能确认令牌，请核对服务地址。');
-    sessionStorage.setItem('zhixin-admin-token', token);
+    writeStorage('sessionStorage', 'zhixin-admin-token', token);
     tokenInput.value = '';
     tokenInput.type = 'password';
     syncTokenToggle(false);
@@ -206,7 +237,7 @@ async function signIn(token) {
 function logout(msg) {
   const wasSignedIn = !$('#app').hidden;
   endSession();
-  sessionStorage.removeItem('zhixin-admin-token');
+  writeStorage('sessionStorage', 'zhixin-admin-token', null);
   resetOverview();
   resetStatistics();
   resetKeyUsage();
@@ -499,5 +530,5 @@ document.addEventListener('admin:navigate', ({ detail }) => {
 document.addEventListener('admin:unauthorized', (event) => logout(event.detail));
 
 renderMobileSheet();
-const savedToken = sessionStorage.getItem('zhixin-admin-token');
+const savedToken = readStorage('sessionStorage', 'zhixin-admin-token');
 if (savedToken) signIn(savedToken);

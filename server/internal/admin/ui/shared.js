@@ -498,17 +498,23 @@ function initSearchFields() {
 }
 
 // ---- 弹窗与抽屉管理 ----
-function markClean(form) {
-  form.dataset.snapshot = snapshotForm(form);
-}
+// 表单可能包含凭据，原值只保留在当前窗口的内存中。
+const snapshots = new WeakMap();
 
 function snapshotForm(form) {
-  const data = new FormData(form);
-  return JSON.stringify([...data.entries()]);
+  return JSON.stringify([...new FormData(form)]);
+}
+
+function markClean(form) {
+  snapshots.set(form, snapshotForm(form));
 }
 
 function isDirty(form) {
-  return Boolean(form.dataset.snapshot) && form.dataset.snapshot !== snapshotForm(form);
+  return snapshots.has(form) && snapshots.get(form) !== snapshotForm(form);
+}
+
+function dialogDirty() {
+  return [...document.querySelectorAll('dialog[open] form')].some(isDirty);
 }
 
 async function requestClose(id) {
@@ -532,6 +538,10 @@ document.querySelectorAll('[data-close]').forEach((button) => {
 });
 document.querySelectorAll('dialog').forEach((dialog) => {
   if (dialog.id === 'confirm-dialog') return;
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    for (const form of dialog.querySelectorAll('form')) snapshots.delete(form);
+  });
   dialog.addEventListener('click', (event) => {
     if (event.target === dialog) requestClose(dialog.id);
   });
@@ -628,7 +638,7 @@ async function runSave(button, action, errorID) {
   try {
     await action();
   } catch (err) {
-    showError(errorID, err.message);
+    if (err.name !== 'AbortError' && state.token) showError(errorID, err.message);
   } finally {
     button.disabled = false;
     button.textContent = label;
@@ -640,6 +650,6 @@ export {
   number, compactNumber, percent, kindName, kindList, moment, clock,
   routeShare, formatMicroYuanPerMillion, formatCostYuan, kpiCard, emptyCard, renderBarChart,
   initSegmented, syncSegmented, positionSegmentedThumb, initSearchFields, syncSearchField,
-  openTab, markClean, requestClose, askConfirm, settleConfirm,
+  openTab, markClean, isDirty, dialogDirty, requestClose, askConfirm, settleConfirm,
   showError, clearError, setBanner, clearBanner, runSave,
 };

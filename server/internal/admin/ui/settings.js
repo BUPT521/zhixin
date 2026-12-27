@@ -13,6 +13,10 @@ function syncControls() {
   save.disabled = field.disabled || field.value === saved;
 }
 
+export function settingsDirty() {
+  return (saved !== null && field.value !== saved) || serviceDirty() > 0;
+}
+
 export function resetSettings() {
   transfers?.abort();
   transfers = null;

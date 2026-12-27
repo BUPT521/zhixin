@@ -1227,7 +1227,7 @@ button:disabled {
 .kpi-grid.kpi-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 #stats-content h2 {
-  margin: 0 0 14px;
+  margin: 0;
   font-size: 18px;
 }
 
@@ -1236,17 +1236,73 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-#tariff-editor .inline-field {
-  flex-wrap: wrap;
+#tariff-card { padding-block: 14px; }
+#tariff-card summary { cursor: pointer; font-weight: 600; }
+#tariff-card summary span { margin-left: 8px; font-weight: 400; }
+#tariff-card .panel-actions { justify-content: flex-end; }
+#tariff-editor, .tariff-fields { display: grid; gap: 16px; }
+.tariff-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tariff-fields label { display: grid; gap: 6px; font-size: 13px; }
+#tariff-card > p { margin: 0 0 14px; }
+#tariff-review { color: var(--on-att); overflow-wrap: anywhere; }
+#stats-content .kpi-card { background: none; box-shadow: none; border: 0; padding: 0; align-content: start; }
+#stats-content .kpi-grid { gap: 20px; }
+#stats-content .card-footnote { line-height: 1.7; }
+#stats-content .surface-card { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+#stats-content td { white-space: normal; overflow-wrap: anywhere; }
+#stats-content td details { min-width: 170px; max-width: 32em; }
+#stats-content td details li + li { margin-top: 12px; }
+#stats-content summary { cursor: pointer; }
+.route-report + .route-report { border-top: 1px solid var(--border); }
+.route-report summary {
+  display: grid;
+  grid-template-columns: 10px minmax(160px, 2fr) repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
+  list-style: none;
+}
+.route-report summary::-webkit-details-marker { display: none; }
+.route-report summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+}
+.route-report[open] summary::before { transform: rotate(45deg); }
+.route-report-name, .route-report-value { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.route-report-value { justify-items: end; font-variant-numeric: tabular-nums; }
+.route-report dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+  gap: 14px;
+  margin: 0 0 14px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--paper);
+}
+.route-report dt { font-size: 12px; color: var(--muted); }
+.route-report dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .route-report summary { grid-template-columns: 10px repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .route-report-name { grid-column: 2 / -1; }
+  .route-report-value { justify-items: start; }
+  .route-report-value:nth-child(even) { grid-column: 2; }
+  .route-report dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .tariff-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #stats-filter { display: grid; grid-template-columns: 1fr 1fr; }
+  #stats-filter .inline-field { flex-direction: column; align-items: stretch; }
+  #stats-filter button { grid-column: 1 / -1; }
 }
 
 @media (min-width: 360px) and (max-width: 640px) {
   #stats-content .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
-  }
-  #stats-content .kpi-card {
-    padding: 14px;
   }
   #stats-content .kpi-value {
     font-size: 20px;
@@ -2231,7 +2287,15 @@ dialog > form {
 }
 
 .confirm-body h2 { margin: 0; font-size: 18px; }
-.confirm-message { margin: 0; color: var(--muted); line-height: 1.55; }
+.confirm-message {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  max-height: 52dvh;
+  overflow-y: auto;
+}
 .confirm-body .dialog-actions {
   border-top: 0;
   padding: 6px 0 0;

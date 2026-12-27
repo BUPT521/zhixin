@@ -120,6 +120,7 @@ const detailStatisticsSQL = `
  count(*) FILTER (WHERE cached_reported) cache_reports,
  coalesce(sum(input_tokens) FILTER (WHERE cached_reported),0) inputs,
  coalesce(sum(cached_tokens) FILTER (WHERE cached_reported),0) cached,
+ count(*) FILTER (WHERE settled_at IS NOT NULL AND cost_status='unknown') unknown,
  coalesce(sum(provider_actual),0) cost,
  percentile_cont(.95) within group (ORDER BY latency_ms) FILTER(WHERE settled_at IS NOT NULL) p95_ms,
  percentile_cont(.95) within group (ORDER BY first_token_ms) FILTER(WHERE first_token_ms>0) first_p95_ms

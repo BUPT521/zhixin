@@ -293,19 +293,26 @@
         <button type="submit" class="ghost">刷新统计</button>
       </form>
       <p id="stats-status" role="status" class="status-banner inline-notice" hidden></p>
+      <details id="tariff-card" class="surface-card tariff-card" hidden>
+        <summary>用户积分价目 <span class="hint" id="tariff-version"></span><span id="tariff-draft" class="badge warn" hidden></span></summary>
+        <p class="hint">输入、输出、嵌入按每百万单位计价，每张图片折算为 2,048 个输入单位。PDF 解析按页计价。所有优先级使用同一价目。</p>
+        <form id="tariff-editor">
+          <div class="tariff-fields">
+            <label>输入积分<input name="input_points" type="number" min="1" max="1000000" required></label>
+            <label>输出积分<input name="output_points" type="number" min="1" max="1000000" required></label>
+            <label>嵌入积分<input name="embedding_points" type="number" min="1" max="1000000" required></label>
+            <label>解析每页积分<input name="pdf_page_points" type="number" min="0.0005" max="1000" step="0.0005" required></label>
+          </div>
+          <p class="hint" id="tariff-review"></p>
+          <p id="tariff-status" role="status" class="inline-notice" hidden></p>
+          <div class="panel-actions">
+            <button type="button" class="ghost" id="tariff-discard" hidden>放弃修改</button>
+            <button type="submit" class="primary" id="tariff-publish" disabled>发布新价目</button>
+          </div>
+        </form>
+      </details>
       <div class="report-stack" id="stats-report" hidden>
         <div id="stats-content" class="report-stack"></div>
-        <details class="surface-card">
-          <summary>用户积分价目 · <span id="tariff-version"></span></summary>
-          <p class="hint">输入、输出和嵌入均按每百万计量单位标价。价格对所有优先级生效，已受理任务沿用原价。每张图片按 2,048 个输入单位计算。</p>
-          <form id="tariff-editor" class="toolbar">
-            <label class="inline-field">输入积分<input name="input_points" type="number" min="1" max="1000000" required></label>
-            <label class="inline-field">输出积分<input name="output_points" type="number" min="1" max="1000000" required></label>
-            <label class="inline-field">嵌入积分<input name="embedding_points" type="number" min="1" max="1000000" required></label>
-            <label class="inline-field">解析每页积分<input name="pdf_page_points" type="number" min="0.0005" max="1000" step="0.0005" required></label>
-            <button type="submit" class="primary">发布新价目</button>
-          </form>
-        </details>
       </div>
     </section>
 

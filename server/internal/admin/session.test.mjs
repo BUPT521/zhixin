@@ -8,7 +8,7 @@ globalThis.document = Object.assign(new EventTarget(), {
   querySelectorAll: () => [],
 });
 
-const { api, state, endSession } = await import('./ui/shared.js');
+const { api, state, endSession, markClean, isDirty } = await import('./ui/shared.js');
 
 test('重新登录同一令牌后，旧请求既不能回填数据也不能结束新会话', async () => {
   let expired = 0;
@@ -36,4 +36,23 @@ test('代理错误页和中断的写入不能报告成功，后台错误保留�
   await assert.rejects(api('PUT', '/settings', {}), /未能确认操作结果/);
   globalThis.fetch = async () => Response.json({ request_id: 'trace-example' }, { status: 500 });
   await assert.rejects(api('GET', '/catalog'), /trace-example/);
+});
+
+test('修改和撤回编辑均按实际内容判断，表单值不写入页面属性', () => {
+  const original = globalThis.FormData;
+  const form = { value: '初始内容', dataset: {} };
+  globalThis.FormData = class {
+    constructor(form) { return [['note', form.value]]; }
+  };
+  try {
+    markClean(form);
+    assert.deepEqual(form.dataset, {});
+    assert.equal(isDirty(form), false);
+    form.value = '已修改';
+    assert.equal(isDirty(form), true);
+    form.value = '初始内容';
+    assert.equal(isDirty(form), false);
+  } finally {
+    globalThis.FormData = original;
+  }
 });

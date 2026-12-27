@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 class Element extends EventTarget {
   children = [];
+  classList = { remove() {} };
   textContent = '';
   append(node) { this.children.push(node); }
   replaceChildren(...nodes) { this.children = nodes; }
@@ -21,16 +22,17 @@ const get = selector => {
 const input = Object.assign(new Element(), { name: 'input_points' });
 globalThis.document = Object.assign(new EventTarget(), {
   querySelector: get,
+  getElementById: id => get('#' + id),
   querySelectorAll: selector => selector === '#tariff-editor input' ? [input] : [],
   createElement: () => new Element(),
   createTextNode: textContent => Object.assign(new Element(), { textContent }),
 });
-const { showReport, resetStatistics } = await import('./ui/statistics.js');
+const { showReport, resetStatistics, tariffDirty } = await import('./ui/statistics.js');
 
 test('同一任务换路保留两笔采购、一次积分和独立核销，空分母无百分比', () => {
   const zero = new Proxy({}, { get: (obj, key) => obj[key] ?? 0 });
   const initial = { model: 'chat', provider_id: 'one', route: 'one', first_attempts: 1,
-    attempts: 1, capacity: 0, latency: 0, cache_reports: 0, cached: 0, inputs: 0, cost: 3000 };
+    attempts: 1, failures: 0, priority: 1, capacity: 0, latency: 0, cache_reports: 0, cached: 0, inputs: 0, cost: 3000 };
   const f = {
     tasks: { total: 1, pending: 0, canceled: 0, complete: 1, failed: 0, graded: 0,
       grades: 0, no_output: 0, rescued: 1, initial_failures: 1 },
@@ -46,6 +48,13 @@ test('同一任务换路保留两笔采购、一次积分和独立核销，空�
   for (const expected of ['2.4','1.4','0.012','0.003','0.009','挽回 1 / 首选失败 1','100.0%','—']) assert.ok(body.includes(expected), expected);
   assert.doesNotMatch(body, /NaN|Infinity/);
   assert.equal(get('#tariff-version').textContent, 'v1');
+  assert.match(body, /首选占比/);
+  showReport({ ...f, routes: [{ ...initial, unknown: 1, cost: 0 }],
+    procurement: { ...f.procurement, covered: 1, unknown: 1 } });
+  const partial = get('#stats-content').text();
+  assert.match(partial, /每个完成任务\s+待核对/);
+  assert.match(partial, /采购成本\s+待核对/);
+  assert.match(partial, /费用待核对\s+1 次/);
   assert.equal(input.value, 500);
   showReport({ ...f, tasks: zero, procurement: zero, routes: [] });
   assert.match(get('#stats-content').text(), /暂无记录/);
@@ -53,4 +62,29 @@ test('同一任务换路保留两笔采购、一次积分和独立核销，空�
   resetStatistics();
   assert.equal(get('#stats-content').children.length, 0);
   assert.equal(get('#stats-report').hidden, true);
+});
+
+test('切换筛选保留价目草稿，其他管理员发布后提示新价格并禁止覆盖', () => {
+  const zero = new Proxy({}, { get: () => 0 });
+  const report = {
+    tasks: zero, points: zero, procurement: zero, payments: zero,
+    routes: [], failures: [], anomalies: [], prices: { version: 'v1', input_points: 500 },
+  };
+  showReport(report);
+  assert.equal(tariffDirty(), false);
+  assert.equal(get('#tariff-publish').disabled, true);
+  input.value = '650';
+  get('#tariff-editor').dispatchEvent(new Event('input'));
+  assert.equal(tariffDirty(), true);
+  assert.equal(get('#tariff-publish').disabled, false);
+  showReport(report);
+  assert.equal(input.value, '650');
+  assert.match(get('#tariff-review').textContent, /500 → 650/);
+  showReport({ ...report, prices: { version: 'v2', input_points: 700 } });
+  assert.equal(input.value, '650');
+  assert.match(get('#tariff-review').textContent, /v2.*700/);
+  assert.equal(get('#tariff-publish').disabled, true);
+  resetStatistics();
+  assert.equal(tariffDirty(), false);
+  assert.equal(get('#tariff-card').hidden, true);
 });
