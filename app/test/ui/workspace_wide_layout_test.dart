@@ -304,6 +304,45 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('平板空库的三个页签单栏居中，出现内容后才显示详情栏', (tester) async {
+    await openApp(tester, size: tablet);
+    await tester.tap(find.byKey(const ValueKey('side-rail-1')));
+    await settle(tester);
+
+    for (final (tab, label) in [
+      (recordsTabDiscussions, '去对话提问'),
+      (recordsTabMaterials, '导入材料'),
+      (recordsTabQuestions, '贴一道题'),
+    ]) {
+      await tester.tap(libraryTab(tab));
+      await settle(tester);
+      final card = find.byType(EmptyCard);
+      expect(find.byType(LibraryDetailPane), findsNothing);
+      expect(
+        tester.getCenter(card).dx,
+        closeTo(tester.getCenter(find.byType(RecordsPage)).dx, 1),
+      );
+      expect(
+        find.descendant(of: card, matching: find.text(label)).hitTestable(),
+        findsOneWidget,
+      );
+      await preview(tester, 'wide-empty-$tab');
+    }
+
+    await tester.runAsync(() => scope!.chat.learning.capture(stem: '平板上的第一题'));
+    await pumpUntil(tester, find.text('平板上的第一题'));
+    await settle(tester);
+    expect(inPane(find.byKey(const ValueKey('library-pane-empty'))), findsOne);
+    await tester.tap(find.text('平板上的第一题').first);
+    await pumpUntil(tester, inPane(find.byType(LearningPage)));
+    await settle(tester);
+    await tester.tap(libraryTab(recordsTabMaterials));
+    await settle(tester);
+    expect(inPane(find.byType(LearningPage)), findsOneWidget);
+    expect(find.text(emptyMaterials), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('宽屏左侧竖排导航，学习库点题在右栏打开，关闭回到空白说明', (tester) async {
     await openApp(tester, size: tablet);
     await tester.runAsync(
@@ -323,7 +362,7 @@ void main() {
     );
     await settle(tester);
     expect(find.byType(RecordsPage), findsOneWidget);
-    expect(inPane(find.byKey(const ValueKey('library-pane-empty'))), findsOne);
+    expect(find.byType(LibraryDetailPane), findsNothing);
 
     // 学习库默认落在讨论页签，先切到题目页签再点题目。
     await tester.tap(libraryTab(recordsTabQuestions));

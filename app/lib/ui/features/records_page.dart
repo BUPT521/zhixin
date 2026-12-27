@@ -192,6 +192,17 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 题目一屏的数据：标签筛选条、标签选项与题目列表都取自这里。
   RecordsView? _view;
+  List<Material> _materials = const [];
+
+  // 当前页签没有可选内容时，空态独占一栏。已经打开的详情仍保留，
+  // 避免切换页签或筛选时中断阅读和作答。
+  bool get _needsDetailPane =>
+      _pane.current != null ||
+      switch (_tab) {
+        RecordsTab.discussions => _paged.loadedCount > 0,
+        RecordsTab.materials => _materials.any(_materialFilter.matches),
+        RecordsTab.questions => _view?.questions.isNotEmpty ?? false,
+      };
 
   /// 第一页读取失败时就地说明；已经读出的内容保持不动。
   String? _notice;
@@ -440,7 +451,9 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 题目一屏到达：更新标签与标签选项，处理新建标签后的选中，再校对当前标签。
   void _onQuestions(RecordsView view) {
+    final wasSplit = _needsDetailPane;
     _view = view;
+    if (_wide && wasSplit != _needsDetailPane) setState(() {});
     _notice = null;
     final pendingTitle = _pendingGoalTitle;
     if (pendingTitle != null) {
@@ -498,6 +511,13 @@ class _RecordsPageState extends State<RecordsPage>
     next: retryInline,
     show: (message) => _discussionNotice = message,
   );
+
+  void _onMaterials(List<Material> materials) {
+    _materialsNotice = null;
+    final wasSplit = _needsDetailPane;
+    _materials = materials;
+    if (_wide && wasSplit != _needsDetailPane) setState(() {});
+  }
 
   void _onMaterialsError(Object error, StackTrace stack) => reportFailure(
     error,
@@ -971,7 +991,7 @@ class _RecordsPageState extends State<RecordsPage>
         MediaQuery.sizeOf(context).width >= librarySplitWidth;
     _wide = wide;
     final list = KeyedSubtree(key: _listKey, child: _listColumn(theme));
-    if (!wide) {
+    if (!wide || !_needsDetailPane) {
       if (_pane.current != null) _handOffToFullPage();
       return list;
     }
@@ -1329,6 +1349,7 @@ class _RecordsPageState extends State<RecordsPage>
                     ? _skeleton(theme)
                     : questions.isEmpty
                     ? SingleChildScrollView(
+                        controller: _questionsScroll,
                         padding: theme.space.pageInsets(
                           top: theme.space.xs,
                           bottom:
@@ -1548,7 +1569,7 @@ class _RecordsPageState extends State<RecordsPage>
           child: LiveView<List<Material>>(
             stream: _materialsStream,
             onError: _onMaterialsError,
-            onData: (_) => _materialsNotice = null,
+            onData: _onMaterials,
             builder: (context, materials, loading) {
               final all = materials ?? const <Material>[];
               final list = _materialFilter == _MaterialTypeFilter.all
@@ -1566,6 +1587,7 @@ class _RecordsPageState extends State<RecordsPage>
                     ? _skeleton(theme)
                     : list.isEmpty
                     ? SingleChildScrollView(
+                        controller: _materialsScroll,
                         padding: theme.space.pageInsets(
                           top: theme.space.xs,
                           bottom:
@@ -2118,6 +2140,7 @@ class _RecordsPageState extends State<RecordsPage>
                     ? _skeleton(theme)
                     : records.isEmpty
                     ? SingleChildScrollView(
+                        controller: _discussionsScroll,
                         padding: theme.space.pageInsets(
                           top: theme.space.xs,
                           bottom:
@@ -2345,6 +2368,7 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 首读占位：与列表行同高的静态骨架，读完原位替换并淡入。
   Widget _skeleton(ZhixinTheme theme) => SingleChildScrollView(
+    primary: false,
     child: DelayedListSkeleton(
       rows: 4,
       padding: theme.space.pageInsets(
