@@ -2,12 +2,13 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -62,11 +63,15 @@ func TestStartupRejectsPartialRandomVerificationSecret(t *testing.T) {
 
 func TestModelSetupRepairsCatalogBeforeServing(t *testing.T) {
 	cfg := startupTestConfig(t)
+	cfg.UploadSessionDir = filepath.Join(t.TempDir(), "sessions")
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	stores := testStores(t, cfg, log)
 	setup, err := BuildModelSetup(t.Context(), cfg, stores, log)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(cfg.UploadSessionDir); !os.IsNotExist(err) {
+		t.Fatalf("configure-models touched the upload directory: %v", err)
 	}
 	request := func(method, path, token, body string, want int) {
 		t.Helper()
@@ -134,13 +139,7 @@ func TestStartupRejectsEnabledRouteMissingPrices(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 这里没有读日志，但仍要撤销上下文：不撤销的话启动起的备份对账会一直留着，
-	// 在后续用例运行期间随时写日志。
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	if _, err := Build(ctx, cfg, stores, log); err != nil {
-		t.Fatalf("Build with priced route: %v", err)
-	}
+	mustBuild(t, cfg, stores, log)
 }
 
 func startupTestConfig(t *testing.T) config.Config {

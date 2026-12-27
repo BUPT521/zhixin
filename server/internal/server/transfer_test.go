@@ -52,7 +52,11 @@ func (s *recordedTransfers) ReleaseTransfer(ctx context.Context, _ string, direc
 }
 
 func testTransferConfig() transferConfig {
-	return transferConfig{UploadBytes: 8, DownloadBytes: 8, UploadGlobalBytes: 32, DownloadGlobalBytes: 32, PerAccount: 1, PerIP: 2, Global: 3}
+	return transferConfig{
+		upload:     dailyTransferLimit{"upload", 8, 32},
+		download:   dailyTransferLimit{"download", 8, 32},
+		PerAccount: 1, PerIP: 2, Global: 3,
+	}
 }
 
 func transferRequest(pattern, data string) *http.Request {
@@ -71,6 +75,41 @@ func checkTransferDenied(t *testing.T, rr *httptest.ResponseRecorder, dir string
 		!strings.Contains(rr.Body.String(), `"reason":"transfer_daily_limit"`) ||
 		!strings.Contains(rr.Body.String(), `"resource":"`+dir+`"`) {
 		t.Fatalf("expected daily %s limit, got %d: %v %s", dir, rr.Code, rr.Header(), rr.Body.String())
+	}
+}
+
+func TestDirectAndRelayedTransfersShareDailyLimits(t *testing.T) {
+	cfg := testTransferConfig()
+	cfg.download.global = 5
+	store := &recordedTransfers{}
+	upload := cfg.upload.direct(store)
+	download := cfg.download.direct(store)
+	if retry, ok, err := upload(t.Context(), "one", 5); retry != 0 || !ok || err != nil {
+		t.Fatalf("direct upload: retry=%d ok=%v err=%v", retry, ok, err)
+	}
+
+	// 一次查询同时使用上传和下载额度，响应与直签数据都计入同一日的账本。
+	relay := transferLimits(store, cfg, transferIP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	rr := httptest.NewRecorder()
+	relay.ServeHTTP(rr, transferRequest("POST /v1/blobs/exists", "abc"))
+	if rr.Code != 200 || store.up != 8 || store.down != 2 {
+		t.Fatalf("relay returned %d, ledger=%+v", rr.Code, store)
+	}
+	if retry, ok, err := upload(t.Context(), "one", 1); retry < 1 || retry > 86400 || ok || err != nil {
+		t.Fatalf("account limit: retry=%d ok=%v err=%v", retry, ok, err)
+	}
+	if retry, ok, err := download(t.Context(), "one", 4); retry < 1 || retry > 86400 || ok || err != nil {
+		t.Fatalf("global limit: retry=%d ok=%v err=%v", retry, ok, err)
+	}
+	if retry, ok, err := download(t.Context(), "one", 3); retry != 0 || !ok || err != nil || store.down != 5 {
+		t.Fatalf("direct download: retry=%d ok=%v err=%v ledger=%+v", retry, ok, err, store)
+	}
+	store.err = errors.New("ledger unavailable")
+	if retry, ok, err := download(t.Context(), "one", 1); retry != 0 || ok || !errors.Is(err, store.err) {
+		t.Fatalf("unavailable ledger: retry=%d ok=%v err=%v", retry, ok, err)
 	}
 }
 
@@ -146,7 +185,7 @@ func TestTransferUnknownLengthPreservesNextWindow(t *testing.T) {
 	payload := strings.Repeat("a", window) + "end"
 	for _, limit := range []int64{2 * window, int64(len(payload))} {
 		cfg := testTransferConfig()
-		cfg.UploadBytes, cfg.UploadGlobalBytes = limit, limit
+		cfg.upload.account, cfg.upload.global = limit, limit
 		store := &recordedTransfers{}
 		handler := transferLimits(store, cfg, transferIP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, err := io.ReadAll(r.Body)
@@ -323,8 +362,8 @@ func TestGzipSyncUploadBudget(t *testing.T) {
 		for _, unknown := range []bool{false, true} {
 			cfg := testTransferConfig()
 			cfg.stats = newTransferStats()
-			cfg.UploadBytes = int64(b.Len())
-			cfg.UploadGlobalBytes = cfg.UploadBytes
+			cfg.upload.account = int64(b.Len())
+			cfg.upload.global = cfg.upload.account
 			store := &recordedTransfers{}
 			committed := 0
 			h := transferLimits(store, cfg, transferIP)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

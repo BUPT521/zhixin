@@ -21,12 +21,14 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/testutil/pgtest"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/blobs"
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/objectstore"
@@ -148,7 +150,7 @@ func newHarnessBuild(t *testing.T, env map[string]string, wrap func(*Stores), wi
 		mail = &harnessMailer{}
 		mailer = mail
 	}
-	handler, err := buildWithMailer(ctx, cfg, stores, log, cfg.AdminToken != "", mailer)
+	handler, wait, err := buildManagedWithMailer(ctx, cfg, stores, log, cfg.AdminToken != "", mailer)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -157,80 +159,41 @@ func newHarnessBuild(t *testing.T, env map[string]string, wrap func(*Stores), wi
 	t.Cleanup(func() {
 		cancel()
 		srv.Close()
+		waitForTestServer(t, wait)
 	})
 	return &harness{t: t, srv: srv, cfg: cfg, stores: stores, mail: mail}
 }
 
-func mustBuild(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) http.Handler {
+func waitForTestServer(t *testing.T, wait func(context.Context) error) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	return mustBuildWith(t, cfg, stores, log, ctx, cancel)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := wait(ctx); err != nil {
+		t.Errorf("server shutdown: %v", err)
+	}
 }
 
-// mustBuildWith 与 mustBuild 相同，另外要求调用方给出装配时使用的 ctx 与它的
-// 撤销函数。Build 会按 ctx 起若干周期任务，其中备份对账在启动时立刻写一条日志；
-// 这些 goroutine 只随 ctx 结束而退出，所以用例读完日志之前必须先撤销，否则对账
-// 可能还在写日志缓冲，与测试主协程的读取构成数据竞争。
-func mustBuildWith(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger, ctx context.Context, cancel context.CancelFunc) http.Handler {
+func mustBuild(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) http.Handler {
 	t.Helper()
-	handler, err := Build(ctx, cfg, stores, log)
+	handler, _ := buildTestServer(t, cfg, stores, log, nil)
+	return handler
+}
+
+// 与实际停服一样等到后台任务结束再访问日志、关闭连接池。需要提前核对结果时可显式调用 stop。
+func buildTestServer(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger, mail auth.Mailer) (http.Handler, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	handler, wait, err := buildManagedWithMailer(ctx, cfg, stores, log, false, mail)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
 	}
-	t.Cleanup(cancel)
-	return handler
-}
-
-// buildAndQuietWithMailer 与 buildQuiet 相同，另外把发信通道换成用例自己给的
-// 实现：注册需要邮箱验证码的用例从这里取回验证码。
-func buildAndQuietWithMailer(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger, mail auth.Mailer) http.Handler {
-	t.Helper()
-	handler, release := buildQuietWithMailer(t, cfg, stores, log, mail)
-	release()
-	return handler
-}
-
-// buildQuietWithMailer 与 buildQuiet 相同，另外按调用方给的发信通道装配。
-func buildQuietWithMailer(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger, mail auth.Mailer) (http.Handler, func()) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	released := false
-	release := func() {
-		if !released {
-			released = true
-			cancel()
-		}
-	}
-	t.Cleanup(release)
-	handler, err := buildWithMailer(ctx, cfg, stores, log, false, mail)
-	if err != nil {
-		release()
-		t.Fatal(err)
-	}
-	return handler, release
-}
-
-// buildQuiet 装配一个用例用的处理器，并在撤销上下文之后停下启动时的周期任务：
-// 这些任务在装配之后随时可能写日志，与用例的断言交错时 -race 会报竞争。release
-// 可以重复调用，用例在 t.Cleanup 里再调一次也没有影响。
-func buildQuiet(t *testing.T, cfg config.Config, stores Stores, log *slog.Logger) (handler http.Handler, release func()) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	released := false
-	release = func() {
-		if !released {
-			released = true
-			cancel()
-		}
-	}
-	t.Cleanup(release)
-	handler, err := Build(ctx, cfg, stores, log)
-	if err != nil {
-		release()
-		t.Fatal(err)
-	}
-	return handler, release
+	stop := sync.OnceFunc(func() {
+		cancel()
+		waitForTestServer(t, wait)
+	})
+	t.Cleanup(stop)
+	return handler, stop
 }
 
 // logBuffer 是可以给 Build 当日志目的地的缓冲：后台周期任务与用例主协程都会
@@ -255,16 +218,6 @@ func (b *logBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
-}
-
-// backgroundQuiet 是撤销上下文之后等待后台写入停止的时长：对账任务可能已经进了
-// Reconcile、还停在它的第一句日志之前，撤销本身不会打断它，只有等它走完这一轮。
-const backgroundQuiet = 250 * time.Millisecond
-
-// quietAfter 撤销上下文并等后台任务走完，之后才允许读日志缓冲。
-func quietAfter(release func()) {
-	release()
-	time.Sleep(backgroundQuiet)
 }
 
 func (h *harness) do(method, path, token string, body io.Reader, hdr map[string]string) *http.Response {
@@ -800,7 +753,7 @@ func TestRefreshRateLimitFollowsAccountAcrossDevices(t *testing.T) {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mail := &harnessMailer{}
-	handler := buildAndQuietWithMailer(t, cfg, testStores(t, cfg, log), log, mail)
+	handler, _ := buildTestServer(t, cfg, testStores(t, cfg, log), log, mail)
 	post := func(path, address string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(mustJSON(t, body)))
@@ -852,7 +805,7 @@ func TestAccessLogRecordsRouteAndRequestID(t *testing.T) {
 	}
 	var logs logBuffer
 	log := logs.Log()
-	handler, release := buildQuiet(t, cfg, testStores(t, cfg, log), log)
+	handler, stop := buildTestServer(t, cfg, testStores(t, cfg, log), log, nil)
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -861,9 +814,7 @@ func TestAccessLogRecordsRouteAndRequestID(t *testing.T) {
 		t.Fatalf("healthz: %d", rec.Code)
 	}
 	requestID := rec.Header().Get("X-Request-Id")
-	// 先撤销上下文，再读日志缓冲。撤销只是关闭 ctx.Done()，对账协程可能已经进了
-	// Reconcile、还停在它的第一句日志之前，所以这里再等一秒，让这一轮走完。
-	quietAfter(release)
+	stop()
 	line := logs.String()
 	for _, want := range []string{`route="GET /healthz"`, "status=200", "request_id=" + requestID} {
 		if !strings.Contains(line, want) {
@@ -885,7 +836,7 @@ func TestAccessLogRecordsRegisteredPattern(t *testing.T) {
 	}
 	var logs logBuffer
 	log := logs.Log()
-	handler, release := buildQuiet(t, cfg, testStores(t, cfg, log), log)
+	handler, stop := buildTestServer(t, cfg, testStores(t, cfg, log), log, nil)
 	req := httptest.NewRequest(http.MethodDelete, "/v1/backups/abc", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
 	rec := httptest.NewRecorder()
@@ -895,7 +846,7 @@ func TestAccessLogRecordsRegisteredPattern(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous delete: %d", rec.Code)
 	}
-	quietAfter(release)
+	stop()
 	line := logs.String()
 	if !strings.Contains(line, `route="DELETE /v1/backups/{id}"`) {
 		t.Fatalf("access log %q does not record the registered pattern", line)
@@ -919,7 +870,7 @@ func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
 	}
 	var logs logBuffer
 	log := logs.Log()
-	handler, release := buildQuiet(t, cfg, testStores(t, cfg, log), log)
+	handler, stop := buildTestServer(t, cfg, testStores(t, cfg, log), log, nil)
 
 	// 带查询串与 Authorization 的读取请求：未登录，在鉴权处返回 401。
 	req := httptest.NewRequest(http.MethodGet, "/v2/sync/pull?since="+marker+"&limit=7", nil)
@@ -937,7 +888,7 @@ func TestAccessLogOmitsQueryHeadersAndBody(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 
-	quietAfter(release)
+	stop()
 	line := logs.String()
 	if strings.Contains(line, marker) {
 		t.Fatalf("访问日志记录了查询串、请求头或请求体：%s", line)
@@ -958,7 +909,7 @@ func TestUnauthorizedHasRequestIDAndIsLogged(t *testing.T) {
 	}
 	var logs logBuffer
 	log := logs.Log()
-	handler, release := buildQuiet(t, cfg, testStores(t, cfg, log), log)
+	handler, stop := buildTestServer(t, cfg, testStores(t, cfg, log), log, nil)
 	req := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -973,7 +924,7 @@ func TestUnauthorizedHasRequestIDAndIsLogged(t *testing.T) {
 	if got := rec.Header().Get("X-Request-Id"); got != p.RequestID {
 		t.Fatalf("problem request_id %q, header %q", p.RequestID, got)
 	}
-	quietAfter(release)
+	stop()
 	line := logs.String()
 	for _, want := range []string{"status=401", "request_id=" + p.RequestID} {
 		if !strings.Contains(line, want) {
@@ -1410,8 +1361,18 @@ func TestQuotaOverrideIsPerAccount(t *testing.T) {
 	}
 }
 
-// TestBuildRespectsReconcileDisabled 守住 Z10 第四项：ZHIXIN_RECONCILE_ENABLED=0 时，
-// 即使对象存储里有超过宽限期的孤儿对象且库非空，服务启动时的对账也不会执行。
+type missingInstallMarker struct {
+	auth.Store
+	checks atomic.Int32
+}
+
+func (s *missingInstallMarker) HasInstallMarker(context.Context) (bool, error) {
+	s.checks.Add(1)
+	return false, nil
+}
+
+// 对账关闭时不查建库标记。启用后，备份和附件都要先检查标记，
+// 发现标记缺失时不移动原件。仅凭原件仍在无法区分两种情况。
 func TestBuildRespectsReconcileDisabled(t *testing.T) {
 	cfg, err := config.Load(func(key string) string {
 		return map[string]string{
@@ -1422,18 +1383,35 @@ func TestBuildRespectsReconcileDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
-	log := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	log := quietLogger()
 	stores := testStores(t, cfg, log)
+	marker := &missingInstallMarker{Store: stores.Auth}
+	stores.Auth = marker
+	// 只提供必需的附件接口，避免可选的附件行清理也计入下方的对账次数。
+	stores.Blobs = struct{ blobs.Store }{stores.Blobs}
 	mem := stores.Objects.(*objectstore.Memory)
 	staleKey := objectstore.BackupKey("u1", strings.Repeat("a", 32))
 	if err := mem.PutAt(context.Background(), staleKey, strings.NewReader("old"),
 		objectstore.Info{Size: 3}, time.Now().Add(-48*time.Hour)); err != nil {
 		t.Fatalf("seed stale: %v", err)
 	}
-	_ = mustBuild(t, cfg, stores, log)
-	time.Sleep(30 * time.Millisecond)
+	_, stop := buildTestServer(t, cfg, stores, log, nil)
+	stop()
+	if calls := marker.checks.Load(); calls != 0 {
+		t.Fatalf("关闭对账后仍核对了 %d 次建库标记", calls)
+	}
 	if _, err := mem.Stat(context.Background(), staleKey); err != nil {
 		t.Fatalf("对账开关关闭时启动不应移动或删除既有对象: %v", err)
+	}
+
+	cfg.ReconcileEnabled = true
+	_, stop = buildTestServer(t, cfg, stores, log, nil)
+	stop()
+	if calls := marker.checks.Load(); calls != 2 {
+		t.Fatalf("备份和附件应各核对一次建库标记，得到 %d 次", calls)
+	}
+	if _, err := mem.Stat(context.Background(), staleKey); err != nil {
+		t.Fatalf("缺少建库标记时不应移动或删除既有对象: %v", err)
 	}
 }
 

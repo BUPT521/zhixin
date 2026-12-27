@@ -12,6 +12,7 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
+	"github.com/BUPT521/zhixin/server/internal/blobs"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 	"github.com/BUPT521/zhixin/server/internal/routepolicy"
 )
@@ -23,9 +24,44 @@ type transferStore interface {
 
 type transferConfig struct {
 	stats                                    *transferStats
-	UploadBytes, DownloadBytes               int64
-	UploadGlobalBytes, DownloadGlobalBytes   int64
+	upload, download                         dailyTransferLimit
 	PerAccount, PerIP, Global, RateLimitKeys int
+}
+
+// 直签和中转按相同的 UTC 自然日预留同方向的账号与全站额度。
+// 直签按签发量计，只有中转需要在请求结束后退回未传输的部分。
+type dailyTransferLimit struct {
+	direction       string
+	account, global int64
+}
+
+func transferDay() time.Time {
+	return time.Now().UTC().Truncate(24 * time.Hour)
+}
+
+func transferRetryAfter(day time.Time) int64 {
+	return max(1, day.Add(24*time.Hour).Unix()-time.Now().Unix())
+}
+
+func (l dailyTransferLimit) reserve(ctx context.Context, store transferStore, user string, day time.Time, n int64) (bool, error) {
+	if n <= 0 || n > min(l.account, l.global) {
+		return false, nil
+	}
+	return store.ReserveTransfer(ctx, user, l.direction, day, n, l.account, l.global)
+}
+
+func (l dailyTransferLimit) direct(store transferStore) blobs.DownloadBudget {
+	return func(ctx context.Context, user string, size int64) (int64, bool, error) {
+		day := transferDay()
+		ok, err := l.reserve(ctx, store, user, day, size)
+		if err != nil {
+			return 0, false, err
+		}
+		if !ok {
+			return transferRetryAfter(day), false, nil
+		}
+		return 0, true, nil
+	}
 }
 
 // A separate pool per direction keeps uploads from occupying download slots.
@@ -88,7 +124,7 @@ func transferLimits(store transferStore, cfg transferConfig, clientHost func(*ht
 				httpx.TooMany(w, r, delay)
 				return
 			}
-			day := time.Now().UTC().Truncate(24 * time.Hour)
+			day := transferDay()
 			out := &transferResponse{ResponseWriter: w, req: r}
 			if cfg.stats != nil {
 				started := time.Now()
@@ -102,7 +138,7 @@ func transferLimits(store transferStore, cfg transferConfig, clientHost func(*ht
 					return
 				}
 				defer release()
-				out.up = &transferBudget{store: store, user: user, day: day, direction: "upload", limit: cfg.UploadBytes, global: cfg.UploadGlobalBytes}
+				out.up = &transferBudget{store: store, user: user, day: day, limit: cfg.upload}
 				defer out.up.finish()
 				size := r.ContentLength
 				if size == 0 && r.Body != http.NoBody {
@@ -123,7 +159,7 @@ func transferLimits(store transferStore, cfg transferConfig, clientHost func(*ht
 					next.ServeHTTP(w, r)
 					return
 				}
-				out.down = &transferBudget{store: store, user: user, day: day, direction: "download", limit: cfg.DownloadBytes, global: cfg.DownloadGlobalBytes}
+				out.down = &transferBudget{store: store, user: user, day: day, limit: cfg.download}
 				defer out.down.finish()
 			}
 			next.ServeHTTP(out, r)
@@ -135,21 +171,19 @@ func transferLimits(store transferStore, cfg transferConfig, clientHost func(*ht
 var errTransferLimit = errors.New("daily transfer limit reached")
 
 type transferBudget struct {
-	store                                       transferStore
-	user, direction                             string
-	day                                         time.Time
-	limit, global, unused, prepaid, transferred int64
-	err                                         error
+	store                        transferStore
+	user                         string
+	day                          time.Time
+	limit                        dailyTransferLimit
+	unused, prepaid, transferred int64
+	err                          error
 }
 
 func (b *transferBudget) reserve(ctx context.Context, n int64) error {
 	if n <= 0 {
 		return nil
 	}
-	if n > min(b.limit, b.global) {
-		return errTransferLimit
-	}
-	ok, err := b.store.ReserveTransfer(ctx, b.user, b.direction, b.day, n, b.limit, b.global)
+	ok, err := b.limit.reserve(ctx, b.store, b.user, b.day, n)
 	if err != nil {
 		return err
 	}
@@ -168,8 +202,8 @@ func (b *transferBudget) finish() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := b.store.ReleaseTransfer(ctx, b.user, b.direction, b.day, b.unused); err != nil {
-		slog.Error("transfer refund failed", "direction", b.direction, "bytes", b.unused)
+	if err := b.store.ReleaseTransfer(ctx, b.user, b.limit.direction, b.day, b.unused); err != nil {
+		slog.Error("transfer refund failed", "direction", b.limit.direction, "bytes", b.unused)
 	}
 }
 
@@ -212,7 +246,7 @@ func (body *transferBody) Read(p []byte) (int, error) {
 		var n int
 		var err error
 		if window < 0 {
-			window = min(1<<20, b.limit, b.global)
+			window = min(1<<20, b.limit.account, b.limit.global)
 			// A chunked upload may report EOF only on the read after an
 			// exact window. Probe before renewing, but do not deliver the
 			// byte until its reservation succeeds.
@@ -291,10 +325,10 @@ func (w *transferResponse) commit() {
 			httpx.WriteProblem(w.ResponseWriter, w.req, http.StatusServiceUnavailable, httpx.CodeUnavailable, "transfer accounting unavailable")
 			return
 		}
-		retry := max(1, b.day.Add(24*time.Hour).Unix()-time.Now().Unix())
+		retry := transferRetryAfter(b.day)
 		w.Header().Set("Retry-After", strconv.FormatInt(retry, 10))
 		httpx.WriteProblemExtra(w.ResponseWriter, w.req, http.StatusTooManyRequests, httpx.CodeRateLimited,
-			"daily transfer limit reached", map[string]any{"reason": "transfer_daily_limit", "resource": b.direction})
+			"daily transfer limit reached", map[string]any{"reason": "transfer_daily_limit", "resource": b.limit.direction})
 		return
 	}
 	w.WriteHeader(http.StatusOK)

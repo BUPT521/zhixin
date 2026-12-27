@@ -131,12 +131,22 @@ func TestReadyzReportsDependencyFailure(t *testing.T) {
 // 没有令牌时即使参数非法也先回 401，不能借参数错误探出路由存在；带令牌时按
 // 400 invalid_request 返回，页面据此提示参数问题。
 func TestAdminBindingErrorsKeepAdminGuard(t *testing.T) {
-	h := newHarness(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken})
+	h := newHarness(t, map[string]string{
+		"ZHIXIN_ADMIN_TOKEN": testAdminToken,
+		"ZHIXIN_ADMIN_RATE":  "0.0001",
+		"ZHIXIN_ADMIN_BURST": "1",
+	})
 
 	var p problem
 	if code := h.json("GET", "/admin/v1/retention?days=abc", "", nil, &p); code != http.StatusUnauthorized ||
 		p.Code != string(httpx.CodeUnauthorized) {
 		t.Fatalf("没有管理令牌时应先回 401，得到 %d %+v", code, p)
+	}
+	// 非法参数与正常路径共用令牌校验失败的限额。已出示正确令牌的请求仍可纠正参数。
+	p = problem{}
+	if code := h.json("GET", "/admin/v1/retention", "", nil, &p); code != http.StatusTooManyRequests ||
+		p.Code != string(httpx.CodeRateLimited) {
+		t.Fatalf("绑定失败的请求没有占用管理限额，得到 %d %+v", code, p)
 	}
 	p = problem{}
 	if code := h.json("GET", "/admin/v1/retention?days=abc", testAdminToken, nil, &p); code != http.StatusBadRequest ||
