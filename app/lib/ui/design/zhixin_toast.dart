@@ -10,36 +10,16 @@ import 'theme.dart';
 import 'zhixin_glass.dart';
 
 class _ToastClearanceEntry {
-  _ToastClearanceEntry({required this.order, required this.ridesAboveKeyboard});
+  _ToastClearanceEntry({required this.ridesAboveKeyboard});
 
-  final int order;
   final bool ridesAboveKeyboard;
   bool isCurrent = true;
   double clearanceAboveSafe = 0.0;
 }
 
-/// 当前生效的底部控制层：是否随键盘一起上移、在安全区之上占用的净高度。
-///
-/// 宿主不重建 `FToaster`，只把这份数据换算成它内部 `SafeArea` 的底部内边距；
-/// 这里的相等判断用来避免高度没变时通知提示层。
-class _ToastClearance {
-  const _ToastClearance({
-    required this.ridesAboveKeyboard,
-    required this.clearanceAboveSafe,
-  });
-
-  final bool ridesAboveKeyboard;
-  final double clearanceAboveSafe;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _ToastClearance &&
-      other.ridesAboveKeyboard == ridesAboveKeyboard &&
-      other.clearanceAboveSafe == clearanceAboveSafe;
-
-  @override
-  int get hashCode => Object.hash(ridesAboveKeyboard, clearanceAboveSafe);
-}
+/// 停在底部和随键盘上移的控制层各取最大净高。键盘抬起后，较矮的输入条
+/// 也可能高于底栏，等宿主取得键盘高度后再比较两者的实际位置。
+typedef _ToastClearance = ({double resting, double riding});
 
 /// 场景感知的短提示宿主：根据当前可见路由是否带悬浮底栏或悬浮输入条、以及
 /// 软键盘高度，把根部短提示抬到它们上方，避免二级页悬空、被键盘遮挡或压在
@@ -62,15 +42,14 @@ class ZhixinToaster extends StatefulWidget {
 
 class _ZhixinToasterState extends State<ZhixinToaster> {
   final List<_ToastClearanceEntry> _entries = [];
-  final ValueNotifier<_ToastClearance?> _clearance = ValueNotifier(null);
-  int _nextOrder = 0;
+  final _clearance = ValueNotifier<_ToastClearance>((
+    resting: 0.0,
+    riding: 0.0,
+  ));
   bool _refreshScheduled = false;
 
   _ToastClearanceEntry register({required bool ridesAboveKeyboard}) {
-    final entry = _ToastClearanceEntry(
-      order: _nextOrder++,
-      ridesAboveKeyboard: ridesAboveKeyboard,
-    );
+    final entry = _ToastClearanceEntry(ridesAboveKeyboard: ridesAboveKeyboard);
     _entries.add(entry);
     _scheduleRefresh();
     return entry;
@@ -118,29 +97,17 @@ class _ZhixinToasterState extends State<ZhixinToaster> {
   /// 把当前生效的控制层发布给提示层。控制层在构建期登记时这里只排到帧后，
   /// 避免在构建过程中触发监听方重建；帧后回调期间直接发布，不再多等一帧。
   void _publishClearance() {
-    final active = _activeEntry;
-    final next = active == null
-        ? null
-        : _ToastClearance(
-            ridesAboveKeyboard: active.ridesAboveKeyboard,
-            clearanceAboveSafe: active.clearanceAboveSafe,
-          );
-    if (next == _clearance.value) return;
-    _clearance.value = next;
-  }
-
-  _ToastClearanceEntry? get _activeEntry {
-    _ToastClearanceEntry? best;
+    var resting = 0.0;
+    var riding = 0.0;
     for (final entry in _entries) {
       if (!entry.isCurrent) continue;
-      if (best == null ||
-          entry.clearanceAboveSafe > best.clearanceAboveSafe ||
-          (entry.clearanceAboveSafe == best.clearanceAboveSafe &&
-              entry.order >= best.order)) {
-        best = entry;
+      if (entry.ridesAboveKeyboard) {
+        riding = math.max(riding, entry.clearanceAboveSafe);
+      } else {
+        resting = math.max(resting, entry.clearanceAboveSafe);
       }
     }
-    return best;
+    _clearance.value = (resting: resting, riding: riding);
   }
 
   @override
@@ -163,21 +130,15 @@ class _ZhixinToasterState extends State<ZhixinToaster> {
 /// `ZhixinSpace.lg`；键盘与底部控制层的避让都加在 `SafeArea` 的底部内边距上。
 double get _toastBaseGap => const ZhixinSpace().lg;
 
-/// 提示底边到屏幕底需要让出的总高度。与原先按动态间距算出的位置逐项相同，
-/// 只是减掉固定底边距后交给 `FToaster` 内部的 `SafeArea` 去消耗。
-double _toasterBottomInset(MediaQueryData media, _ToastClearance? active) {
+/// 同时避开固定底栏、键盘和随键盘上移的输入条。固定底边距已由 FToaster 提供。
+double _toasterBottomInset(MediaQueryData media, _ToastClearance active) {
   final safeBottom = media.padding.bottom;
   final keyboardAboveSafe = math.max(0.0, media.viewInsets.bottom - safeBottom);
   final baseGap = _toastBaseGap;
-  final bottomPadding = switch (active) {
-    null => keyboardAboveSafe + baseGap,
-    final entry when entry.ridesAboveKeyboard =>
-      keyboardAboveSafe + math.max(baseGap, entry.clearanceAboveSafe),
-    final entry => math.max(
-      entry.clearanceAboveSafe,
-      keyboardAboveSafe + baseGap,
-    ),
-  };
+  final bottomPadding = math.max(
+    active.resting,
+    keyboardAboveSafe + math.max(baseGap, active.riding),
+  );
   return safeBottom + bottomPadding - baseGap;
 }
 
@@ -187,14 +148,14 @@ double _toasterBottomInset(MediaQueryData media, _ToastClearance? active) {
 class _ToastHostScope extends StatelessWidget {
   const _ToastHostScope({required this.clearance, required this.child});
 
-  final ValueListenable<_ToastClearance?> clearance;
+  final ValueListenable<_ToastClearance> clearance;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.maybeOf(context);
     if (media == null) return child;
-    return ValueListenableBuilder<_ToastClearance?>(
+    return ValueListenableBuilder<_ToastClearance>(
       valueListenable: clearance,
       child: child,
       builder: (context, active, child) => _ToastRootMedia(

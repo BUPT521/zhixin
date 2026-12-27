@@ -102,9 +102,6 @@ class _NowPageState extends State<NowPage>
   /// 账号快照是否已登录；还没读到时为空，不显示未登录说明。
   bool? _signedIn;
 
-  /// 底部悬浮输入条的净高度，供滚动列表底边距同步让位。
-  final _composerClearance = ClearanceNotifier(56.0);
-
   /// 待办写入动作：每次用到时按当前上下文新建一份。
   TodoActions get _todo => TodoActions(context: context);
 
@@ -155,7 +152,6 @@ class _NowPageState extends State<NowPage>
     _input.dispose();
     if (widget.inputFocus == null) _inputFocus.dispose();
     _scroll.dispose();
-    _composerClearance.dispose();
     super.dispose();
   }
 
@@ -227,6 +223,12 @@ class _NowPageState extends State<NowPage>
         }
       }, onError: (Object _) {}),
     );
+  }
+
+  /// 离开提问去查找或处理记录时保留草稿和选区。返回后只在明确选择提问时聚焦。
+  void _leaveComposer(Future<void> Function() open) {
+    _inputFocus.unfocus();
+    unawaited(open());
   }
 
   Future<void> _openSearch() => openSearchPage(
@@ -347,27 +349,26 @@ class _NowPageState extends State<NowPage>
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    // 放大文字后起步卡会换行，常规宽度的手机也要让滚动区止于未登录提示上沿。
     final shortBody = TabScaffold.hasShortBody(context);
-    final bounded =
+    final compact =
         shortBody || MediaQuery.textScalerOf(context).scale(14) > 18;
     final content = LiveView<NowHome>(
       stream: _stream,
       onData: _onHome,
       onError: _onHomeError,
       builder: (context, home, _) =>
-          _homeBody(context, theme, home ?? _lastHome, bounded: bounded),
+          _homeBody(context, theme, home ?? _lastHome),
     );
     final composer = _floatingComposer(
       theme,
-      bounded: bounded,
+      compact: compact,
       maxLines: shortBody
           ? 1
-          : bounded
+          : compact
           ? 2
           : 5,
     );
-    final header = DialogueHeader(onSearch: _openSearch);
+    final header = DialogueHeader(onSearch: () => _leaveComposer(_openSearch));
     Widget buildPage(Widget? currentHeader) => ColoredBox(
       color: theme.colors.surface,
       // 平板横屏按两栏排，放宽到 [dashboardMaxWidth]，不在 720 里挤两栏、
@@ -378,30 +379,23 @@ class _NowPageState extends State<NowPage>
           primaryScrollController: _scroll,
           header: currentHeader,
           child: PageWidth(
-            // 矮窗口或大字模式按输入区实际高度分配剩余空间。
-            child: bounded
-                ? SafeArea(
-                    bottom: false,
-                    child: Column(
-                      children: [
-                        Expanded(child: content),
-                        composer,
-                      ],
-                    ),
-                  )
-                : Stack(
-                    children: [
-                      Positioned.fill(child: content),
-                      Positioned.fill(child: composer),
-                    ],
-                  ),
+            // 顶栏与输入区都在滚动视口外，待办与讨论滚动时不会穿过固定控件。
+            child: SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  Expanded(child: content),
+                  composer,
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
     // 常规竖屏与平板下顶栏不会随键盘高度显隐，跳过 LayoutBuilder，避免键盘
     // 起落的每一帧都重建整页骨架、玻璃搜索胶囊与滚动容器。
-    if (!bounded) return buildPage(header);
+    if (!compact) return buildPage(header);
     return LayoutBuilder(
       builder: (context, constraints) {
         // 横屏键盘弹起后可能只剩一行输入区，优先保留编辑和发送操作。
@@ -415,31 +409,25 @@ class _NowPageState extends State<NowPage>
   }
 
   /// 一屏内容：问候、新对话引导（或空库起步动作）、待办与最近讨论。
-  Widget _homeBody(
-    BuildContext context,
-    ZhixinTheme theme,
-    NowHome? home, {
-    required bool bounded,
-  }) {
+  Widget _homeBody(BuildContext context, ZhixinTheme theme, NowHome? home) {
     final now = AppScope.of(context).clock();
-    final greeting = nowGreeting(home, now);
-    final body = <Widget>[
-      if (greeting.isNotEmpty)
-        Text(
-          greeting,
-          key: const ValueKey('now-greeting'),
-          style: theme.text.bodyLarge.copyWith(
-            height: 1.5,
-            color: theme.colors.onSurfaceVariant,
-          ),
-        ),
-      SizedBox(
-        height: greeting.isEmpty
-            ? 0
-            : MediaQuery.sizeOf(context).height < 480
-            ? 8
-            : 16,
+    final greeting = Text(
+      nowGreeting(home, now),
+      key: const ValueKey('now-greeting'),
+      style: theme.text.bodyLarge.copyWith(
+        height: 1.5,
+        color: theme.colors.onSurfaceVariant,
       ),
+    );
+    final guide = home == null || home.libraryEmpty
+        ? null
+        : NowDialogueGuide(
+            onAsk: _focusComposer,
+            onCamera: _openCamera,
+            onImport: widget.onOpenMaterials,
+            busy: _opening,
+          );
+    final body = <Widget>[
       if (home == null && _loadFailure == null)
         const NowSkeleton()
       else if (home == null)
@@ -449,55 +437,59 @@ class _NowPageState extends State<NowPage>
           onRetry: _retry,
           margin: EdgeInsets.zero,
         )
-      else if (home.libraryEmpty)
-        _starterSection(theme)
-      else ...[
-        NowDialogueGuide(
-          onAsk: _focusComposer,
-          onCamera: () =>
-              unawaited(_newDiscussion(imageSource: ImageSource.camera)),
-          onImport: widget.onOpenMaterials,
-          busy: _opening,
-        ),
-        const SizedBox(height: 22),
+      else if (!home.libraryEmpty)
         _todoAndRecent(theme, home, now),
-      ],
     ];
-    final sliver = SliverToBoxAdapter(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: body,
-      ),
-    );
+    const padding = EdgeInsets.fromLTRB(nowPageInset, 4, nowPageInset, 12);
+    final scaler = MediaQuery.textScalerOf(context);
+    final greetingHeight = scaler.scale(theme.text.bodyLarge.fontSize!) * 1.5;
+    final shortScreen = MediaQuery.sizeOf(context).height < 480;
     return CustomScrollView(
       key: const PageStorageKey('now-scroll'),
       controller: _scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
-        if (bounded)
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(
-              nowPageInset,
-              4,
-              nowPageInset,
-              12,
-            ),
-            sliver: sliver,
-          )
-        else
-          ValueListenableBuilder<double>(
-            valueListenable: _composerClearance,
-            builder: (context, composerHeight, child) => SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                nowPageInset,
-                MediaQuery.paddingOf(context).top + 4,
-                nowPageInset,
-                MediaQuery.paddingOf(context).bottom + composerHeight + 24,
-              ),
-              sliver: child,
-            ),
-            child: sliver,
+        SliverPadding(
+          padding: padding,
+          sliver: SliverLayoutBuilder(
+            builder: (context, constraints) {
+              final height =
+                  constraints.viewportMainAxisExtent - padding.vertical;
+              if (home?.libraryEmpty == true) {
+                return SliverToBoxAdapter(
+                  child: _starterSection(
+                    context,
+                    theme,
+                    greeting,
+                    constraints.crossAxisExtent,
+                    height,
+                  ),
+                );
+              }
+              // 首条待办出现后优先给记录留出空间，键盘上方放不下问候和
+              // 三个入口时只保留入口。待办列表不随视口高度重新构建。
+              final tight = guide != null && height < 260;
+              final showGreeting =
+                  guide == null || height >= greetingHeight + 8 + 80;
+              return SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (showGreeting) ...[
+                      greeting,
+                      SizedBox(height: shortScreen || tight ? 8 : 16),
+                    ],
+                    if (guide != null) ...[
+                      guide,
+                      SizedBox(height: tight ? 8 : 22),
+                    ],
+                    ...body,
+                  ],
+                ),
+              );
+            },
           ),
+        ),
       ],
     );
   }
@@ -536,13 +528,13 @@ class _NowPageState extends State<NowPage>
             key: const ValueKey('now-todo-completed'),
             label: tasks.isEmpty ? '已完成的待办' : '已完成',
             semanticsLabel: '查看已完成的待办',
-            onPressed: () => unawaited(showCompletedTodos(context)),
+            onPressed: () => _leaveComposer(() => showCompletedTodos(context)),
           ),
         NowTextLink(
           key: const ValueKey('now-todo-add'),
           label: tasks.isEmpty ? '添加待办' : '添加',
           semanticsLabel: '添加待办',
-          onPressed: () => unawaited(TodoActions.add(context)),
+          onPressed: () => _leaveComposer(() => TodoActions.add(context)),
         ),
       ],
     );
@@ -608,9 +600,11 @@ class _NowPageState extends State<NowPage>
           dueReviewLabel(row.dueAt!, now),
       ],
       onComplete: checkable ? () => unawaited(_completeTodo(item)) : null,
-      onLongPress: item == null ? null : () => unawaited(_openTodoSheet(item)),
+      onLongPress: item == null
+          ? null
+          : () => _leaveComposer(() => _openTodoSheet(item)),
       showMore: item != null && item.targets.isNotEmpty,
-      onPressed: () => unawaited(_openTodoRow(row)),
+      onPressed: () => _leaveComposer(() => _openTodoRow(row)),
     );
   }
 
@@ -676,40 +670,84 @@ class _NowPageState extends State<NowPage>
         if (record.questionCount > 0) '${record.questionCount} 道题',
         if (time != null) nowRelativeTime(time, now),
       ],
-      onPressed: () => unawaited(openDiscussion(context, record.id)),
+      onPressed: () => _leaveComposer(() => openDiscussion(context, record.id)),
     );
   }
 
-  /// 空库首屏：三行起步动作，待办与最近讨论都不出现。
-  Widget _starterSection(ZhixinTheme theme) {
+  /// 按顶栏与输入区之间的实际余高排三项。键盘上方放不下三行时才并排。
+  Widget _starterSection(
+    BuildContext context,
+    ZhixinTheme theme,
+    Widget greeting,
+    double width,
+    double height,
+  ) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final title = theme.text.rowTitle;
+    const askTitle = '直接问一个问题';
+    final unit = scaler.scale(title.fontSize!);
+    final line = (unit * title.height!).ceilToDouble();
+    final greetingHeight = scaler.scale(theme.text.bodyLarge.fontSize!) * 1.5;
+    final heading = theme.text.sectionTitle;
+    final headingHeight = scaler.scale(heading.fontSize!) * heading.height!;
+    // 预留图标、标题间距与两侧内边距。三行能排下时，先收起副标题，再收起问候。
+    final askWidth = unit * askTitle.length;
+    final compact =
+        width < askWidth + 40 + 14 + 32 ||
+        height <
+            greetingHeight +
+                headingHeight +
+                44 +
+                3 * (math.max(40.0, line) + 24);
+    final stackHeight = 16 + 3 * (math.max(32.0, line) + 12);
+    final inline = width < askWidth + 32 + 10 + 24 || height < stackHeight;
+    final showGreeting =
+        !compact || height >= greetingHeight + 8 + (inline ? 80 : stackHeight);
+    final tiles = [
+      NowStarterTile(
+        key: const ValueKey('now-start-photo'),
+        icon: FLucideIcons.camera,
+        title: '拍一道题',
+        compact: compact,
+        shortLabel: inline ? '拍题' : null,
+        onPressed: _opening ? null : _openCamera,
+      ),
+      NowStarterTile(
+        key: const ValueKey('now-start-import'),
+        icon: FLucideIcons.fileText,
+        title: '导入材料',
+        compact: compact,
+        shortLabel: inline ? '导入' : null,
+        onPressed: widget.onOpenMaterials,
+      ),
+      NowStarterTile(
+        key: const ValueKey('now-start-ask'),
+        icon: FLucideIcons.messageCircle,
+        title: askTitle,
+        compact: compact,
+        shortLabel: inline ? '提问' : null,
+        onPressed: _focusComposer,
+      ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const NowSectionHeader(title: '想从哪里开始？'),
-        const SizedBox(height: 8),
-        NowStarterTile(
-          key: const ValueKey('now-start-photo'),
-          icon: FLucideIcons.camera,
-          title: '拍一道题',
-          onPressed: _opening
-              ? null
-              : () =>
-                    unawaited(_newDiscussion(imageSource: ImageSource.camera)),
-        ),
-        const SizedBox(height: 10),
-        NowStarterTile(
-          key: const ValueKey('now-start-import'),
-          icon: FLucideIcons.fileText,
-          title: '导入材料',
-          onPressed: widget.onOpenMaterials,
-        ),
-        const SizedBox(height: 10),
-        NowStarterTile(
-          key: const ValueKey('now-start-ask'),
-          icon: FLucideIcons.messageCircle,
-          title: '直接问一个问题',
-          onPressed: _focusComposer,
-        ),
+        if (showGreeting) ...[greeting, SizedBox(height: compact ? 8 : 16)],
+        if (!compact) ...[
+          const NowSectionHeader(title: '想从哪里开始？'),
+          const SizedBox(height: 8),
+        ],
+        if (inline)
+          Row(
+            spacing: 8,
+            children: [for (final tile in tiles) Expanded(child: tile)],
+          )
+        else
+          Column(
+            spacing: compact ? 8 : 10,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: tiles,
+          ),
       ],
     );
   }
@@ -718,15 +756,14 @@ class _NowPageState extends State<NowPage>
   /// 键盘收起时按自己的节奏落回停靠位。
   Widget _floatingComposer(
     ZhixinTheme theme, {
-    required bool bounded,
+    required bool compact,
     required int maxLines,
   }) {
     final sources = AppScope.of(context).broughtSources;
     return _KeyboardRidingComposer(
       activeTab: widget.activeTab,
       tabIndex: widget.tabIndex,
-      bounded: bounded,
-      onHeightChanged: _composerClearance.report,
+      compact: compact,
       note: _signedIn == false
           ? Row(
               key: const ValueKey('now-signed-out-note'),
@@ -746,6 +783,7 @@ class _NowPageState extends State<NowPage>
                   onPressed: _opening
                       ? null
                       : () async {
+                          _inputFocus.unfocus();
                           await openAccount(context);
                           if (mounted) _loadAccountState();
                         },
@@ -816,25 +854,20 @@ const Duration _composerFallDuration = Duration(milliseconds: 420);
 /// 首屏输入条在键盘起落时的纵向定位。
 ///
 /// 键盘升起时位置由 [smoothComposerBottom] 逐帧决定；收起时输入条不逐帧贴着键盘，
-/// 而是从当时的位置按 [_composerFallDuration] 与自己的曲线落回停靠位。常规悬浮布局（[bounded] 为假）
-/// 在 [RepaintBoundary] 内通过 `Transform.translate` 跟随合成层移动，不逐帧
-/// 修改外边距触发布局重排与阴影重绘。外层 `Align` 铺满容器，保证变换后的点击
-/// 命中仍落在输入条绘制位置上；矮窗口列布局（[bounded] 为真）仍用内边距占位，
-/// 确保上方滚动区不会落到输入条下面。
+/// 而是从当时的位置按 [_composerFallDuration] 与自己的曲线落回停靠位。
+/// 底边距只补足外层键盘让位以外的距离，输入区的实高同时决定列表可用高度。
 class _KeyboardRidingComposer extends StatefulWidget {
   const _KeyboardRidingComposer({
     required this.activeTab,
     required this.tabIndex,
-    required this.bounded,
-    required this.onHeightChanged,
+    required this.compact,
     required this.note,
     required this.child,
   });
 
   final ValueListenable<int> activeTab;
   final int tabIndex;
-  final bool bounded;
-  final ValueChanged<double> onHeightChanged;
+  final bool compact;
   final Widget? note;
   final Widget child;
 
@@ -860,15 +893,13 @@ class _KeyboardRidingComposerState extends State<_KeyboardRidingComposer>
 
   double _keyboardHeight = 0;
   double _viewPaddingBottom = 0;
-  double _gap = 0;
   double _targetBottom = 0;
-  EdgeInsets _restingPadding = EdgeInsets.zero;
   bool _isActiveTab = false;
   bool _showingNote = false;
 
   bool get _shouldShowNote =>
       _keyboardHeight == 0 &&
-      (widget.bounded || _fall.isCompleted) &&
+      (widget.compact || _fall.isCompleted) &&
       widget.note != null;
 
   @override
@@ -904,10 +935,6 @@ class _KeyboardRidingComposerState extends State<_KeyboardRidingComposer>
     final previousHeight = _keyboardHeight;
     final previousBottom = _bottom;
     _viewPaddingBottom = viewPaddingBottom;
-    if (_gap != gap) {
-      _gap = gap;
-      _restingPadding = EdgeInsets.fromLTRB(nowPageInset, 0, nowPageInset, gap);
-    }
     _keyboardHeight = keyboardHeight;
     _targetBottom = smoothComposerBottom(
       keyboardHeight: keyboardHeight,
@@ -920,7 +947,7 @@ class _KeyboardRidingComposerState extends State<_KeyboardRidingComposer>
     } else if (keyboardHeight < previousHeight && !_falling) {
       _falling = true;
       _fallFrom = previousBottom;
-      if (widget.bounded || reduceMotion) {
+      if (widget.compact || reduceMotion) {
         // 先同步目标可见性，避免 _fall.value = 1 同步回调触发 setState。
         _showingNote = _keyboardHeight == 0 && widget.note != null;
         _fall.value = 1;
@@ -956,7 +983,7 @@ class _KeyboardRidingComposerState extends State<_KeyboardRidingComposer>
   /// 输入条底边当前的位置：回落期间从起点按自己的曲线走向目标，不低于目标，
   /// 因此不会落到键盘下面；键盘中途重新升起时由目标位置接管，不跳变。
   double get _bottom {
-    if (widget.bounded || _fall.isCompleted) return _targetBottom;
+    if (widget.compact || _fall.isCompleted) return _targetBottom;
     final progress = const ZhixinMotion().move.transform(_fall.value);
     return math.max(
       _targetBottom,
@@ -979,55 +1006,24 @@ class _KeyboardRidingComposerState extends State<_KeyboardRidingComposer>
         widget.child,
       ],
     );
-    if (widget.bounded) {
-      final bottomInset = math.max(0.0, _targetBottom - _keyboardHeight);
-      return Padding(
-        padding: EdgeInsets.fromLTRB(
-          nowPageInset,
-          0,
-          nowPageInset,
-          bottomInset,
-        ),
-        child: ZhixinToastClearance(
-          active: _isActiveTab,
-          ridesAboveKeyboard: true,
-          includesBottomPadding: false,
-          extraClearanceAboveSafe: _extraAboveSafe(_targetBottom),
-          onHeightChanged: widget.onHeightChanged,
-          child: RepaintBoundary(child: stableContent),
-        ),
-      );
-    }
     return AnimatedBuilder(
       animation: _fall,
-      // 浮动输入条的圆角外沿也要遮住底下滚过的文字。固定包装层以保留编辑焦点。
-      child: RepaintBoundary(
-        child: ColoredBox(
-          color: context.zhixin.colors.surface,
-          child: stableContent,
-        ),
-      ),
+      child: RepaintBoundary(child: stableContent),
       builder: (context, boundary) {
         final currentBottom = _bottom;
-        final liftAboveGap = math.max(
-          0.0,
-          currentBottom - (_keyboardHeight + _gap),
-        );
-        return Align(
-          alignment: Alignment.bottomCenter,
-          child: Transform.translate(
-            offset: Offset(0, -liftAboveGap),
-            child: Padding(
-              padding: _restingPadding,
-              child: ZhixinToastClearance(
-                active: _isActiveTab,
-                ridesAboveKeyboard: true,
-                includesBottomPadding: false,
-                extraClearanceAboveSafe: _extraAboveSafe(currentBottom),
-                onHeightChanged: widget.onHeightChanged,
-                child: boundary!,
-              ),
-            ),
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            nowPageInset,
+            0,
+            nowPageInset,
+            math.max(0.0, currentBottom - _keyboardHeight),
+          ),
+          child: ZhixinToastClearance(
+            active: _isActiveTab,
+            ridesAboveKeyboard: true,
+            includesBottomPadding: false,
+            extraClearanceAboveSafe: _extraAboveSafe(currentBottom),
+            child: boundary!,
           ),
         );
       },

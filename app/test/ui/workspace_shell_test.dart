@@ -132,6 +132,67 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('收起键盘后新建待办或查找，返回首页保留草稿和光标且不再唤起输入法', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(tester, size: const Size(320, 568));
+
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('now-composer-input')),
+      matching: editableFields(),
+    );
+    const cursor = TextSelection.collapsed(offset: 2);
+    await tester.enterText(field, 'Draft');
+    final editor = tester.widget<EditableText>(field);
+    editor.controller.selection = cursor;
+    tester.testTextInput.hide();
+    await settle(tester);
+    expect(editor.focusNode.hasFocus, isTrue);
+
+    void expectDraft({bool editing = false}) {
+      final current = tester.widget<EditableText>(field);
+      expect(current.controller, same(editor.controller));
+      expect(current.controller.text, 'Draft');
+      expect(current.controller.selection, cursor);
+      expect(current.focusNode.hasFocus, editing);
+      expect(tester.testTextInput.isVisible, editing);
+    }
+
+    await tester.tap(find.byKey(const ValueKey('bottom-bar-create')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('quick-create-todo')));
+    await settle(tester);
+    await tester.enterText(editableFields().last, 'PlanB');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await waitFor(tester, find.text('已添加待办'));
+    await settle(tester);
+    expect(find.text('PlanB'), findsOneWidget);
+    expectDraft();
+
+    // 提问入口能主动恢复编辑，查找直接返回时不应再恢复。
+    final ask = find.byKey(const ValueKey('now-guide-ask'));
+    await tester.tap(ask);
+    await settle(tester);
+    expectDraft(editing: true);
+    tester.testTextInput.hide();
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('all-search-field')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expectDraft();
+
+    await tester.tap(ask);
+    await settle(tester);
+    tester.testTextInput.hide();
+    await tester.tap(find.byKey(const ValueKey('now-todo-add')));
+    await settle(tester);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    expectDraft();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('空库从新建菜单记下第一条待办，在学习库保存或取消都保留原来的提问', (tester) async {
     await openApp(tester, size: const Size(360, 800));
     expect(find.byKey(const ValueKey('now-todo-add')), findsNothing);
@@ -264,6 +325,11 @@ void main() {
     await tester.tap(bottomTab(tabDialogue));
     await settle(tester);
     expect(find.text('保留这个问题'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(editableFields().first).focusNode.hasFocus,
+      isFalse,
+    );
+    expect(tester.testTextInput.isVisible, isFalse);
     expect(tester.takeException(), isNull);
   });
 
@@ -455,12 +521,12 @@ void main() {
     // 外层的底栏骨架让出一次键盘高度之后，页面高度是屏幕减一次键盘。
     final page = tester.getRect(find.byType(NowPage));
     expect(page.height, closeTo(screenHeight - keyboard, 1));
-    // 页面自己的骨架不再让一次：滚动区域充满页面高度以穿过悬浮顶栏，首个内容仍落于顶栏下方。
+    // 列表只使用顶栏与输入区之间的空间，首个内容落于顶栏下方。
     final header = tester.getSize(find.byType(DialogueHeader));
     final scroll = tester.getRect(
       find.byKey(const PageStorageKey('now-scroll')),
     );
-    expect(scroll.height, closeTo(page.height, 1));
+    expect(scroll.top, greaterThanOrEqualTo(page.top + header.height));
     expect(
       tester.getTopLeft(find.byKey(const ValueKey('now-greeting'))).dy,
       greaterThanOrEqualTo(page.top + header.height),
@@ -468,9 +534,11 @@ void main() {
     // 悬浮输入区与发送按钮贴在键盘上方，落在当前页面之内，没有被裁掉。
     final composer = tester.getRect(find.byType(ComposerFrame));
     expect(composer.top, greaterThanOrEqualTo(page.top + header.height));
+    expect(scroll.bottom, lessThanOrEqualTo(composer.top));
     expect(composer.bottom, lessThanOrEqualTo(page.bottom));
     final send = tester.getRect(find.bySemanticsLabel('发送'));
-    expect(send.bottom, lessThanOrEqualTo(scroll.bottom));
+    expect(send.top, greaterThanOrEqualTo(composer.top));
+    expect(send.bottom, lessThanOrEqualTo(composer.bottom));
     expect(tester.takeException(), isNull);
   });
 

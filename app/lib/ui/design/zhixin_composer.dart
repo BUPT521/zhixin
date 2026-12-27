@@ -310,15 +310,29 @@ class ComposerBar extends StatelessWidget {
   final String sendTooltip;
   final String stopTooltip;
 
+  static const _fieldPadding = EdgeInsets.symmetric(
+    horizontal: 4,
+    vertical: 11.5,
+  );
+
+  // 左右动作会随附件、语音与发送状态变化，只按输入框分到的宽度切换全角提示。
+  String _fittingHint(BuildContext context, double width) {
+    if (hint != defaultHint && hint != '补充说明（可选）') return hint;
+    final unit = MediaQuery.textScalerOf(context)
+        .scale(context.zhixin.text.control.fontSize!);
+    final available = width - _fieldPadding.horizontal;
+    if (available >= unit * hint.length) return hint;
+    if (hint == defaultHint) return available >= unit * 4 ? '输入问题' : '提问';
+    return available >= unit * 5 ? '可补充说明' : '可选';
+  }
+
   static final forui.FTextFieldStyleDelta _fieldStyle = .delta(
     constraints: const BoxConstraints(minHeight: 44),
     border: .delta([.all(InputBorder.none)]),
     color: .delta([.all(Colors.transparent)]),
     // 单行高度 15 * 1.4 = 21，配合 minHeight 44 取上下各 11.5，避免多余高度
     // 全落在底部导致占位字与正文整体偏上。
-    contentPadding: const .value(
-      EdgeInsets.symmetric(horizontal: 4, vertical: 11.5),
-    ),
+    contentPadding: const .value(_fieldPadding),
   );
 
   @override
@@ -358,18 +372,20 @@ class ComposerBar extends StatelessWidget {
           SizedBox(width: theme.space.xs),
         ],
         Expanded(
-          child: forui.FTextField(
-            key: fieldKey,
-            control: .managed(controller: controller),
-            focusNode: focusNode,
-            enabled: enabled,
-            minLines: 1,
-            maxLines: maxLines,
-            textAlignVertical: TextAlignVertical.center,
-            textInputAction: textInputAction,
-            onSubmit: enabled ? onSubmit : null,
-            hint: hint,
-            style: _fieldStyle,
+          child: LayoutBuilder(
+            builder: (context, constraints) => forui.FTextField(
+              key: fieldKey,
+              control: .managed(controller: controller),
+              focusNode: focusNode,
+              enabled: enabled,
+              minLines: 1,
+              maxLines: maxLines,
+              textAlignVertical: TextAlignVertical.center,
+              textInputAction: textInputAction,
+              onSubmit: enabled ? onSubmit : null,
+              hint: _fittingHint(context, constraints.maxWidth),
+              style: _fieldStyle,
+            ),
           ),
         ),
         SizedBox(width: theme.space.xs),

@@ -302,7 +302,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(tester.getRect(composer), resting);
-    // 合成层平移后静息位点击命中仍落在绘制位置上，可正常聚焦输入。
+    // 输入条回到停靠位后，点按仍能正常聚焦输入。
     await tester.tap(find.byKey(const ValueKey('now-composer-input')));
     await tester.pump();
     final inputFocus = tester
@@ -311,6 +311,126 @@ void main() {
         )
         .focusNode;
     expect(inputFocus?.hasFocus, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('小屏大字下三项起步动作直接可见，弹出键盘后仍可用', (tester) async {
+    const safe = FakeViewPadding(top: 48, bottom: 24);
+    tester.view.viewPadding = safe;
+    tester.view.padding = safe;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(tester, size: const Size(320, 568));
+
+    final scroll = find.byKey(const PageStorageKey('now-scroll'));
+    final ask = find.byKey(const ValueKey('now-start-ask'));
+    final field = editableFields().first;
+    final input = tester.state<EditableTextState>(field);
+    void expectVisibleActions() {
+      final viewport = tester.getRect(scroll);
+      for (final action in ['photo', 'import', 'ask']) {
+        final tile = find.byKey(ValueKey('now-start-$action'));
+        expect(tile.hitTestable(), findsOneWidget);
+        final bounds = tester.getRect(tile);
+        expect(bounds.height, greaterThanOrEqualTo(44));
+        expect(bounds.top, greaterThanOrEqualTo(viewport.top));
+        expect(bounds.bottom, lessThanOrEqualTo(viewport.bottom));
+      }
+      expect(tester.takeException(), isNull);
+    }
+
+    expectVisibleActions();
+    expect(find.text('直接问一个问题'), findsOneWidget);
+    expect(find.byKey(const ValueKey('now-greeting')), findsOneWidget);
+    await tester.tap(ask);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 283);
+    await settle(tester);
+    expectVisibleActions();
+    expect(tester.state<EditableTextState>(field), same(input));
+    expect(input.widget.focusNode.hasFocus, isTrue);
+    expect(
+      tester.getRect(scroll).bottom,
+      lessThanOrEqualTo(tester.getRect(find.byType(ComposerFrame)).top),
+    );
+    expect(find.text('提问'), findsOneWidget);
+    for (final label in ['拍一道题', '导入材料', '直接问一个问题']) {
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+    }
+    await tester.enterText(field, '方程的两个根都成立吗？');
+    tester.view.resetViewInsets();
+    await settle(tester);
+    expectVisibleActions();
+    expect(find.text('直接问一个问题'), findsOneWidget);
+    expect(input.widget.controller.text, '方程的两个根都成立吗？');
+  });
+
+  testWidgets('小屏大字已有待办时三项引导并排，收起键盘能看清首条时间，展开时提示避开输入条', (tester) async {
+    const safe = FakeViewPadding(top: 48, bottom: 24);
+    tester.view.viewPadding = safe;
+    tester.view.padding = safe;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(
+      tester,
+      size: const Size(320, 568),
+      clock: () => DateTime(2026, 11, 10),
+    );
+    await tester.runAsync(
+      () => scope!.testing.tasks.createItem(
+        title: 'PlanB',
+        startAt: DateTime(2026, 11, 11, 9, 30),
+      ),
+    );
+    await waitFor(tester, find.text('PlanB'));
+    await settle(tester);
+
+    final scroll = find.byKey(const PageStorageKey('now-scroll'));
+    final ask = find.byKey(const ValueKey('now-guide-ask'));
+    void expectGuide() {
+      final viewport = tester.getRect(scroll);
+      for (final action in ['ask', 'photo', 'import']) {
+        final entry = find.byKey(ValueKey('now-guide-$action'));
+        expect(entry.hitTestable(), findsOneWidget);
+        final rect = tester.getRect(entry);
+        expect(rect.height, greaterThanOrEqualTo(44));
+        expect(rect.top, tester.getRect(ask).top);
+        expect(rect.top, greaterThanOrEqualTo(viewport.top));
+        expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
+      }
+      expect(find.bySemanticsLabel('拍一道题'), findsOneWidget);
+      expect(find.bySemanticsLabel('导入材料'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+
+    expectGuide();
+    expect(find.byKey(const ValueKey('now-greeting')), findsOneWidget);
+    expect(find.text('PlanB').hitTestable(), findsOneWidget);
+    expect(
+      tester.getRect(find.text('明天 09:30')).bottom,
+      lessThanOrEqualTo(tester.getRect(scroll).bottom),
+    );
+
+    await tester.tap(ask);
+    await tester.enterText(editableFields().first, 'Draft');
+    tester.view.padding = const FakeViewPadding(top: 48);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 283);
+    await settle(tester);
+    expectGuide();
+    expect(find.byKey(const ValueKey('now-greeting')), findsNothing);
+    final context = tester.element(find.byType(NowPage));
+    showToast(context, '已添加待办');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final toast = tester.getRect(find.byType(forui.FToast));
+    final composer = tester.getRect(find.byType(ComposerFrame));
+    expect(toast.bottom, lessThanOrEqualTo(composer.top + 0.5));
+    expect(composer.bottom, lessThanOrEqualTo(568 - 283));
     expect(tester.takeException(), isNull);
   });
 

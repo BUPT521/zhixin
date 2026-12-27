@@ -178,32 +178,55 @@ class NowDialogueGuide extends StatelessWidget {
       color: colors.surfaceContainerHigh,
       shape: RoundedSuperellipseBorder(borderRadius: theme.radius.card),
       clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Wrap(
-          alignment: WrapAlignment.spaceEvenly,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // 完整文案共十个字，另有三组图标、图文间距及内边距。放不下一行
+          // 时沿用空库的图标加短标签，读屏仍使用各自完整的动作名称。
+          final unit = MediaQuery.textScalerOf(context)
+              .scale(theme.text.caption.fontSize!);
+          final compact =
+              constraints.maxWidth < 16 + 3 * (16 + 6 + 16) + 10 * unit;
+          final actions = [
             _GuideAction(
               key: const ValueKey('now-guide-ask'),
               icon: FLucideIcons.messageCirclePlus,
               label: '提问',
+              shortLabel: compact ? '提问' : null,
               onPressed: busy ? null : onAsk,
             ),
             _GuideAction(
               key: const ValueKey('now-guide-photo'),
               icon: FLucideIcons.camera,
               label: '拍一道题',
+              shortLabel: compact ? '拍题' : null,
               onPressed: busy ? null : onCamera,
             ),
             _GuideAction(
               key: const ValueKey('now-guide-import'),
               icon: FLucideIcons.fileText,
               label: '导入材料',
+              shortLabel: compact ? '导入' : null,
               onPressed: busy ? null : onImport,
             ),
-          ],
-        ),
+          ];
+          return Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: compact ? 0 : 6,
+            ),
+            child: compact
+                ? Row(
+                    children: [
+                      for (final action in actions) Expanded(child: action),
+                    ],
+                  )
+                : Wrap(
+                    alignment: WrapAlignment.spaceEvenly,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: actions,
+                  ),
+          );
+        },
       ),
     );
   }
@@ -216,52 +239,59 @@ class _GuideAction extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onPressed,
+    this.shortLabel,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
+  final String? shortLabel;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final enabled = onPressed != null;
+    final color = enabled
+        ? theme.colors.primary
+        : theme.colors.onSurfaceVariant;
+    final glyph = Icon(icon, size: 16, color: color);
+    final text = Text(
+      shortLabel ?? label,
+      style: theme.text.caption.copyWith(
+        height: 1.43,
+        fontWeight: FontWeight.w500,
+        color: color,
+      ),
+    );
     return forui.FTappable.static(
       onPress: onPressed,
       behavior: HitTestBehavior.opaque,
       semanticsLabel: label,
+      excludeSemantics: true,
       child: PressFeedback.dim(
         enabled: enabled,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 16,
-                  color: enabled
-                      ? theme.colors.primary
-                      : theme.colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    style: theme.text.caption.copyWith(
-                      height: 1.43,
-                      fontWeight: FontWeight.w500,
-                      color: enabled
-                          ? theme.colors.primary
-                          : theme.colors.onSurfaceVariant,
-                    ),
+          child: shortLabel == null
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      glyph,
+                      const SizedBox(width: 6),
+                      Flexible(child: text),
+                    ],
+                  ),
+                )
+              : Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [glyph, const SizedBox(height: 4), text],
                   ),
                 ),
-              ],
-            ),
-          ),
         ),
       ),
     );
@@ -510,11 +540,15 @@ class NowStarterTile extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.onPressed,
+    this.compact = false,
+    this.shortLabel,
   });
 
   final IconData icon;
   final String title;
   final VoidCallback? onPressed;
+  final bool compact;
+  final String? shortLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -524,40 +558,55 @@ class NowStarterTile extends StatelessWidget {
       color: colors.surfaceContainerHigh,
       shape: RoundedSuperellipseBorder(borderRadius: theme.radius.card),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onPressed,
-        splashFactory: NoSplash.splashFactory,
-        highlightColor: Colors.transparent,
-        child: PressFeedback.tint(
-          enabled: onPressed != null,
-          color: colors.pressed,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: ShapeDecoration(
-                    color: colors.surface,
-                    shape: const CircleBorder(),
-                  ),
-                  child: Center(
-                    child: Icon(icon, size: 20, color: colors.primary),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: theme.text.rowTitle.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: colors.onSurface,
-                    ),
-                  ),
-                ),
-              ],
+      child: shortLabel == null
+          ? _row(theme)
+          : _GuideAction(
+              icon: icon,
+              label: title,
+              shortLabel: shortLabel,
+              onPressed: onPressed,
             ),
+    );
+  }
+
+  Widget _row(ZhixinTheme theme) {
+    final colors = theme.colors;
+    final iconSize = compact ? 32.0 : 40.0;
+    return InkWell(
+      onTap: onPressed,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      child: PressFeedback.tint(
+        enabled: onPressed != null,
+        color: colors.pressed,
+        child: Padding(
+          padding: compact
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 6)
+              : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              Container(
+                width: iconSize,
+                height: iconSize,
+                decoration: ShapeDecoration(
+                  color: colors.surface,
+                  shape: const CircleBorder(),
+                ),
+                child: Center(
+                  child: Icon(icon, size: 20, color: colors.primary),
+                ),
+              ),
+              SizedBox(width: compact ? 10 : 14),
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.text.rowTitle.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

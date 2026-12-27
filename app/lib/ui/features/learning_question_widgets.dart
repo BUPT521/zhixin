@@ -697,10 +697,10 @@ class _TagChip extends StatelessWidget {
         ),
       );
     }
+    // 移除按钮也参与 Stack 的尺寸计算，短标签不会把点按高度压到 44dp 以下。
     return Stack(
-      alignment: Alignment.centerLeft,
+      alignment: Alignment.centerRight,
       children: [
-        // 视觉胶囊保持紧凑，但移除叉号的真实可点区域按 44dp 留足（02 第 5 节）。
         Container(
           margin: const EdgeInsets.symmetric(vertical: 8),
           padding: const EdgeInsets.only(
@@ -722,28 +722,22 @@ class _TagChip extends StatelessWidget {
             ),
           ),
         ),
-        Positioned(
-          right: 0,
-          top: 0,
-          bottom: 0,
-          child: Semantics(
-            button: true,
-            label: '移除标签 $label',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onRemove,
-              child: PressFeedback.scale(
-                small: true,
-                child: SizedBox(
-                  width: 44,
-                  height: 44,
-                  child: Align(
-                    alignment: const Alignment(0.25, 0),
-                    child: Icon(
-                      FLucideIcons.x,
-                      size: 14,
-                      color: theme.colors.onSurfaceVariant,
-                    ),
+        Semantics(
+          button: true,
+          label: '移除标签 $label',
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onRemove,
+            child: PressFeedback.scale(
+              small: true,
+              child: SizedBox.square(
+                dimension: ZhixinSpace.buttonHeight,
+                child: Align(
+                  alignment: const Alignment(0.25, 0),
+                  child: Icon(
+                    FLucideIcons.x,
+                    size: 14,
+                    color: theme.colors.onSurfaceVariant,
                   ),
                 ),
               ),

@@ -27,6 +27,13 @@ typedef PlanOpenStudy = Future<void> Function(
 /// 待办面板选中的命令：跳转与改状态各一条，不再用字符串约定动作。
 enum _ItemCommand { study, redo, capture, complete, restore, edit, delete }
 
+forui.FButton _deleteItemButton(BuildContext context) => forui.FButton(
+  variant: forui.FButtonVariant.ghost,
+  mainAxisSize: MainAxisSize.min,
+  onPress: () => Navigator.pop(context, _ItemCommand.delete),
+  child: Text('删除待办', style: TextStyle(color: context.zhixin.colors.error)),
+);
+
 /// 对话首屏待办区块的写入动作：新增、改标题与开始时间、勾选完成与删除。
 class TodoActions {
   const TodoActions({required this.context});
@@ -235,13 +242,7 @@ class TodoActions {
                         Navigator.pop(sheetContext, _ItemCommand.edit),
                     child: const Text('编辑待办'),
                   ),
-                  forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () =>
-                        Navigator.pop(sheetContext, _ItemCommand.delete),
-                    child: const Text('删除待办'),
-                  ),
+                  _deleteItemButton(sheetContext),
                 ],
               ),
             ],
@@ -361,12 +362,7 @@ class PlanActions {
             onPress: () => Navigator.pop(sheetContext, _ItemCommand.edit),
             child: const Text('编辑待办'),
           ),
-          forui.FButton(
-            variant: forui.FButtonVariant.ghost,
-            mainAxisSize: MainAxisSize.min,
-            onPress: () => Navigator.pop(sheetContext, _ItemCommand.delete),
-            child: const Text('删除待办'),
-          ),
+          _deleteItemButton(sheetContext),
         ];
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(

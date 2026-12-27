@@ -946,6 +946,46 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('附带材料和语音入口时按实际余宽选择单行提问提示', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final (width, hint, expected) in const [
+        (360.0, ComposerBar.defaultHint, ComposerBar.defaultHint),
+        (280.0, ComposerBar.defaultHint, '输入问题'),
+        (220.0, ComposerBar.defaultHint, '提问'),
+        (280.0, '补充说明（可选）', '可补充说明'),
+        (220.0, '补充说明（可选）', '可选'),
+      ]) {
+        await tester.pumpWidget(
+          _host(
+            SizedBox(
+              width: width,
+              child: QuestionComposer(
+                contextItems: const [Text('概率论讲义 · 第 1 页')],
+                input: ComposerBar(
+                  controller: controller,
+                  hint: hint,
+                  onPickImage: () {},
+                  voiceInput: const SizedBox.square(dimension: 44),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(expected), findsOneWidget);
+        expect(
+          tester.getSize(find.text(expected)).height,
+          lessThanOrEqualTo(
+            tester.getSize(find.byType(EditableText)).height + 1,
+          ),
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+
     testWidgets('底栏输入框占位字在 44 高度内垂直居中', (tester) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);

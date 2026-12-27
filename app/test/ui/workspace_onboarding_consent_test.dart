@@ -142,6 +142,9 @@ void main() {
       );
       expect(title.top, greaterThanOrEqualTo(padding.top));
       expect(title.left, greaterThanOrEqualTo(padding.left));
+      if (!landscape) {
+        expect(title.width, greaterThanOrEqualTo(264));
+      }
       expect(confirm.bottom, lessThanOrEqualTo(size.height - padding.bottom));
       final body = find.textContaining('错误类型与代码位置');
       await tester.ensureVisible(body);

@@ -103,6 +103,39 @@ void main() {
     expect(resting, lessThan(riding));
   });
 
+  testWidgets('底栏与输入条同时登记时，按两者相对键盘的实际位置避让', (tester) async {
+    const bars = Stack(
+      children: [
+        ZhixinToastClearance(
+          child: SizedBox(height: 80, width: double.infinity),
+        ),
+        ZhixinToastClearance(
+          ridesAboveKeyboard: true,
+          extraClearanceAboveSafe: 8,
+          child: SizedBox(height: 59, width: double.infinity),
+        ),
+        ZhixinToastClearance(
+          active: false,
+          ridesAboveKeyboard: true,
+          child: SizedBox(height: 120, width: double.infinity),
+        ),
+      ],
+    );
+    Future<double> paddingAt(double keyboard) async {
+      await tester.pumpWidget(_host(keyboard: keyboard, body: bars));
+      await tester.pump();
+      await tester.pump();
+      return _hostBottomPaddings(tester, 0).reduce((a, b) => a > b ? a : b);
+    }
+
+    // 两处都在控件上方留 12 点，宿主另给 16 点固定底边距。
+    expect(await paddingAt(0), 80 + 12 - 16);
+    expect(await paddingAt(8), 80 + 12 - 16);
+    expect(await paddingAt(283), 283 + 8 + 59 + 12 - 16);
+    expect(await paddingAt(0), 80 + 12 - 16);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('控制层换到另一个宿主之后，旧宿主不再占用避让高度', (tester) async {
     final clearanceKey = GlobalKey();
     Widget clearance() => ZhixinToastClearance(

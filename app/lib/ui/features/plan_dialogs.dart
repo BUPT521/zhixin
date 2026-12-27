@@ -51,6 +51,7 @@ class ItemDialog extends StatefulWidget {
 
 class _ItemDialogState extends State<ItemDialog> {
   final _title = TextEditingController();
+  final _titleFocus = FocusNode();
   DateTime? _date;
   TimeOfDay? _time;
   String? _titleError;
@@ -84,17 +85,21 @@ class _ItemDialogState extends State<ItemDialog> {
 
   @override
   void dispose() {
+    _titleFocus.dispose();
     _title.dispose();
     super.dispose();
   }
 
   Future<void> _pickDate() async {
+    // 进入选择器前结束名称输入，返回后可以直接选择时刻或保存。
+    _titleFocus.unfocus();
     final picked = await showDueDatePicker(context, _date);
     if (picked == null || !mounted) return;
     setState(() => _date = picked);
   }
 
   Future<void> _pickTime() async {
+    _titleFocus.unfocus();
     final picked = await showZhixinTimePicker(
       context: context,
       initialTime: _time ?? const TimeOfDay(hour: 9, minute: 0),
@@ -192,8 +197,10 @@ class _ItemDialogState extends State<ItemDialog> {
         title: Text(_editing ? '修改待办' : '新建待办'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             forui.FTextField(
+              focusNode: _titleFocus,
               suffixBuilder: voiceSuffix(_title, enabled: !_saving),
               enabled: !_saving,
               autofocus:

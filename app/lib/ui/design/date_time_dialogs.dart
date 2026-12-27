@@ -2,6 +2,8 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoButton, CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart'
+    show FilteringTextInputFormatter, LengthLimitingTextInputFormatter;
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +13,7 @@ import 'theme.dart';
 import '../shared/format.dart' show dayLabel;
 import '../shared/workspace_widgets.dart';
 import 'zhixin_dialog.dart';
+import 'zhixin_form.dart' show FormMessage, ZhixinFieldLabel, fieldErrorMarker;
 import 'zhixin_sheet.dart';
 
 /// 选择日期；范围与返回值都按天对齐，初始日期落进范围里再打开。
@@ -76,7 +79,7 @@ Future<DateTime?> showDueDatePicker(
 ///
 /// 同一处连续选两次时间时用 [helpText] 说明这次选的是哪一个，例如容量面板的
 /// “开始时间”与“结束时间”；不传时仍是“选择时间”。
-/// iOS 端使用底部毛玻璃面板承载 24 小时制滚轮选择器。
+/// iOS 端沿用系统滚轮，其他平台直接输入时分，避免双圈表盘的指针遮住数字。
 Future<TimeOfDay?> showZhixinTimePicker({
   required BuildContext context,
   required TimeOfDay initialTime,
@@ -89,17 +92,145 @@ Future<TimeOfDay?> showZhixinTimePicker({
       helpText: helpText,
     );
   }
-  return showTimePicker(
+  return showZhixinDialog<TimeOfDay>(
     context: context,
-    initialTime: initialTime,
-    helpText: helpText,
-    cancelText: '取消',
-    confirmText: '确定',
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-      child: child!,
-    ),
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    builder: (_) =>
+        _ZhixinTimePickerDialog(initialTime: initialTime, helpText: helpText),
   );
+}
+
+class _ZhixinTimePickerDialog extends StatefulWidget {
+  const _ZhixinTimePickerDialog({
+    required this.initialTime,
+    required this.helpText,
+  });
+
+  final TimeOfDay initialTime;
+  final String helpText;
+
+  @override
+  State<_ZhixinTimePickerDialog> createState() =>
+      _ZhixinTimePickerDialogState();
+}
+
+class _ZhixinTimePickerDialogState extends State<_ZhixinTimePickerDialog> {
+  final _hourFocus = FocusNode();
+  final _minuteFocus = FocusNode();
+  late final _hour = _field(
+    widget.initialTime.hour,
+    _hourFocus,
+    next: _minuteFocus,
+  );
+  late final _minute = _field(widget.initialTime.minute, _minuteFocus);
+  bool _submitted = false;
+
+  TextEditingController _field(int start, FocusNode focus, {FocusNode? next}) {
+    var text = start.toString().padLeft(2, '0');
+    final controller = TextEditingController(text: text);
+    // 进入一格时可直接替换原值，同一格内再次点按仍能逐位修改。
+    focus.addListener(() {
+      if (focus.hasFocus) {
+        controller.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: text.length,
+        );
+      }
+    });
+    controller.addListener(() {
+      if (text == controller.text) return;
+      text = controller.text;
+      if (_submitted) setState(() {});
+      if (next != null && text.length == 2 && int.parse(text) < 24) {
+        next.requestFocus();
+      }
+    });
+    return controller;
+  }
+
+  @override
+  void dispose() {
+    _hour.dispose();
+    _minute.dispose();
+    _hourFocus.dispose();
+    _minuteFocus.dispose();
+    super.dispose();
+  }
+
+  int? _read(TextEditingController controller, int limit) {
+    final value = int.tryParse(controller.text);
+    return value != null && value < limit ? value : null;
+  }
+
+  void _confirm() {
+    final hour = _read(_hour, 24);
+    final minute = _read(_minute, 60);
+    if (hour == null || minute == null) {
+      FocusScope.of(context).unfocus();
+      setState(() => _submitted = true);
+      return;
+    }
+    Navigator.of(context).pop(TimeOfDay(hour: hour, minute: minute));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final strings = MaterialLocalizations.of(context);
+    final hourError = _submitted && _read(_hour, 24) == null;
+    final minuteError = _submitted && _read(_minute, 60) == null;
+    Widget input({required bool hour}) => Expanded(
+      child: forui.FTextField(
+        control: .managed(controller: hour ? _hour : _minute),
+        focusNode: hour ? _hourFocus : _minuteFocus,
+        label: ZhixinFieldLabel(
+          hour ? strings.timePickerHourLabel : strings.timePickerMinuteLabel,
+        ),
+        error: fieldErrorMarker(
+          (hour ? hourError : minuteError) ? strings.invalidTimeLabel : null,
+        ),
+        style: forui.FTextFieldStyleDelta.delta(
+          contentTextStyle: .delta([
+            .all(
+              forui.TextStyleDelta.value(
+                theme.text.figureLarge.copyWith(color: theme.colors.onSurface),
+              ),
+            ),
+          ]),
+          contentPadding: const .value(EdgeInsets.all(8)),
+        ),
+        textAlign: TextAlign.center,
+        keyboardType: TextInputType.number,
+        textInputAction: hour ? TextInputAction.next : TextInputAction.done,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(2),
+        ],
+      ),
+    );
+    return ZhixinDialogLayout(
+      title: Text(widget.helpText),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              input(hour: true),
+              SizedBox(width: theme.space.md),
+              input(hour: false),
+            ],
+          ),
+          if (hourError || minuteError)
+            FormMessage(error: strings.invalidTimeLabel),
+        ],
+      ),
+      actions: [
+        cancelZhixinButton(context),
+        confirmZhixinButton(context, label: '确定', onPress: _confirm),
+      ],
+    );
+  }
 }
 
 /// Android 与桌面端的日期对话框：Forui 月历加统一的取消与确定。

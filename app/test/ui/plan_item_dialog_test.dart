@@ -48,6 +48,60 @@ void main() {
   forui.FButton fieldButton(WidgetTester tester, String text) =>
       tester.widget<forui.FButton>(find.widgetWithText(forui.FButton, text));
 
+  for (final size in [const Size(320, 568), const Size(568, 320)]) {
+    testWidgets('键盘挤压待办弹窗后仍能读写整行名称并滚到保存 $size', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final tall = size.height > size.width;
+      final padding = tall
+          ? const FakeViewPadding(top: 52, bottom: 24)
+          : const FakeViewPadding(left: 52, bottom: 24);
+      tester.view.padding = padding;
+      tester.view.viewPadding = padding;
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+      await tester.pumpWidget(app());
+      await tester.tap(find.text('打开待办'));
+      await tester.pumpAndSettle();
+      final state = tester.state<EditableTextState>(titleField());
+      await tester.enterText(titleField(), '核对公式');
+      final keyboard = tall ? 282.0 : 172.0;
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      tester.view.padding = FakeViewPadding(
+        top: padding.top,
+        left: padding.left,
+      );
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(tester.state<EditableTextState>(titleField()), same(state));
+      expect(state.widget.focusNode.hasFocus, isTrue);
+      expect(state.widget.controller.text, '核对公式');
+      await tester.ensureVisible(titleField());
+      await tester.pumpAndSettle();
+      final scroll = find
+          .ancestor(
+            of: titleField(),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
+      final viewport = tester.getRect(scroll);
+      final field = tester.getRect(titleField());
+      expect(field.top, greaterThanOrEqualTo(viewport.top - 1));
+      expect(field.bottom, lessThanOrEqualTo(viewport.bottom + 1));
+      expect(viewport.bottom, lessThanOrEqualTo(size.height - keyboard));
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(result?.title, '核对公式');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('名称为空时保存留在对话框，补上名称后交出裁剪过的草稿', (tester) async {
     await tester.pumpWidget(app());
     await tester.tap(find.text('打开待办'));

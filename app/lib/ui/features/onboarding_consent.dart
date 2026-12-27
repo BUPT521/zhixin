@@ -31,6 +31,8 @@ Future<({bool reportingEnabled})?> showOnboardingConsent(
 }) => showZhixinDialog<({bool reportingEnabled})>(
   context: context,
   barrierDismissible: false,
+  // 窄屏放大字号时，为协议名称和统计说明留出整行宽度。
+  insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
   builder: (context) =>
       _ConsentDialog(update: update, reportingEnabled: reportingEnabled),
 );

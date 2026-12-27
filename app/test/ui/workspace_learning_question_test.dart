@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image/image.dart' as img;
 import 'package:zhixin/data/db/sql.dart';
@@ -11,6 +12,7 @@ import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
+import 'package:zhixin/ui/design/zhixin_toast.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 
 import '../support/app_settle.dart';
@@ -332,6 +334,77 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final width in [320.0, 960.0]) {
+    testWidgets('题目页 $width 宽时短提示避开作答、保存回执和撤销后的确认按钮', (tester) async {
+      await openApp(tester, size: Size(width, 940));
+      final id = (await tester.runAsync(
+        () => scope!.chat.learning.capture(stem: '求前 n 个正奇数之和。'),
+      ))!;
+      await pushLearning(tester, LearningPage(questionId: id));
+      expect(
+        find.byKey(const ValueKey('learning-wide')),
+        width >= learningWideBreakpoint ? findsOneWidget : findsNothing,
+      );
+      Finder control(String key) => find.byKey(ValueKey('learning-$key'));
+      Future<void> checkToast(List<String> controls) async {
+        final toast = find.byType(forui.FToast);
+        await waitForFinder(tester, toast);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        final bounds = tester.getRect(toast);
+        for (final action in controls) {
+          final target = control(action);
+          expect(target.hitTestable(), findsOneWidget);
+          expect(
+            bounds.bottom,
+            lessThan(tester.getTopLeft(target).dy),
+            reason: action,
+          );
+        }
+        await clearToasts(tester);
+      }
+
+      // 键盘上方的操作条在窄屏会换行。模拟短提示出现时，三项都应可点。
+      await expandAnswer(tester);
+      await tester.enterText(draftField(), '先画几个小正方形。');
+      await tester.pump();
+      await waitForFinder(tester, control('submit-button'));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      showToast(tester.element(control('submit-button')), '已保存');
+      await checkToast(['submit-button', 'verdict-correct', 'verdict-wrong']);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+
+      await reviewAnswer(tester);
+      await waitForFinder(tester, control('confirm-button'));
+      await tapVisible(tester, control('verdict-wrong'));
+      await tapVisible(tester, control('select-mastery'));
+      await tapVisible(
+        tester,
+        find.byKey(const ValueKey('records-filter-mastery-mastered')),
+      );
+      expect(find.text('按错误记录'), findsOneWidget);
+      await tester.tap(control('confirm-button'));
+      await waitForFinder(tester, control('receipt'));
+      await settle(tester);
+
+      // 成功后页面保留回执和完成按钮，额外出现的提示也要避开整条回执。
+      expect(find.text('已记录这次作答'), findsOneWidget);
+      showToast(tester.element(control('receipt')), '已保存');
+      await checkToast(['receipt-undo', 'primary-action']);
+      await tester.tap(control('receipt-undo'));
+      await waitForFinder(tester, control('confirm-button'));
+      // 这里核对真实撤销操作生成的提示。判定与主动选择的掌握度仍保留在表单中。
+      await checkToast(['confirm-button']);
+      expect(control('receipt'), findsNothing);
+      expect(find.text('按错误记录'), findsOneWidget);
+      expect(find.text('掌握度：已掌握'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('题卡“+ 标签”多选写入并撤销，单个标签可移除', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final questionId = (await tester.runAsync(
@@ -384,9 +457,21 @@ void main() {
     );
     await waitForFinder(tester, removeChip.hitTestable());
     expect(removeChip.hitTestable(), findsOneWidget);
+    final remove = find.bySemanticsLabel('移除标签 概率');
+    final hit = tester.getSemantics(remove).rect;
+    expect(hit.width, greaterThanOrEqualTo(44));
+    expect(hit.height, greaterThanOrEqualTo(44));
+    expect(
+      tester
+          .getRect(remove)
+          .overlaps(
+            tester.getRect(find.byKey(const ValueKey('learning-add-tag'))),
+          ),
+      isFalse,
+    );
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, ['概率']);
-    await tester.tap(removeChip);
+    await tester.tapAt(tester.getTopRight(remove) + const Offset(-2, 1));
     await waitForFinder(tester, find.text('已移除标签「概率」'));
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, isEmpty);

@@ -9,6 +9,7 @@ import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
+import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/features/plan_actions.dart';
 
 import '../support/app_settle.dart';
@@ -138,26 +139,39 @@ void main() {
     await tester.pumpAndSettle();
 
     // 先把日期选择关掉：没选日期时开始时间保持不变。
+    final left = tester.getTopLeft(find.text('待办名称')).dx;
+    expect(tester.getTopLeft(find.text('开始日期（可选）')).dx, left);
+    await tester.showKeyboard(titleField());
+    expect(tester.testTextInput.isVisible, isTrue);
     await tester.tap(find.widgetWithText(forui.FButton, '选择日期'));
     await tester.pumpAndSettle();
     expect(find.byType(forui.FCalendar), findsOneWidget);
     await tester.tap(find.text('取消').last);
     await tester.pumpAndSettle();
     expect(find.text('选择日期'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
 
+    await tester.showKeyboard(titleField());
     await tester.tap(find.widgetWithText(forui.FButton, '选择日期'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
     final today = DateTime.now();
     expect(find.text(formatDate(today)), findsOneWidget, reason: '回显选中的日期');
+    expect(tester.testTextInput.isVisible, isFalse, reason: '选完日期可以直接选择时刻');
+    expect(tester.getTopLeft(find.text('开始日期（可选）')).dx, left);
+    expect(tester.getTopLeft(find.text('开始时刻（可选）')).dx, left);
 
+    await tester.showKeyboard(titleField());
     await tester.tap(find.widgetWithText(forui.FButton, '全天'));
     await tester.pumpAndSettle();
-    expect(find.byType(TimePickerDialog), findsOneWidget);
+    expect(find.text('选择开始时刻'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
     expect(find.text('09:00'), findsOneWidget, reason: '默认从 9 点起选');
+    expect(tester.testTextInput.isVisible, isFalse, reason: '选完时刻可以直接保存');
+    expect(tester.getTopLeft(find.text('开始时刻（可选）')).dx, left);
 
     await tester.tap(find.text('保存'));
     await settlePlan(tester);
@@ -417,6 +431,11 @@ void main() {
     expect(find.text('开始于 11月12日 09:05'), findsOneWidget);
     expect(find.text('完成待办'), findsOneWidget);
     expect(find.text('恢复待办'), findsNothing);
+    final delete = find.text('删除待办');
+    expect(
+      tester.widget<Text>(delete).style?.color,
+      tester.element(delete).zhixin.colors.error,
+    );
 
     await tester.tap(find.text('完成待办'));
     await settlePlan(tester);

@@ -472,6 +472,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       }
       return;
     }
+    if (_index.value == 0) _questionFocus.unfocus();
     ZhixinHaptics.selection();
     _index.value = index;
   }
@@ -503,6 +504,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   /// 从加号打开已有流程。待办留在当前栏目填写，不打断阅读或提问。
   Future<void> _showCreateMenu() async {
+    // 系统返回只收起键盘，焦点可能仍在提问框。先解除焦点，避免菜单或表单
+    // 关闭时重启输入法；选择“新建讨论”时由 _startQuestion 主动恢复。
+    if (_index.value == 0) _questionFocus.unfocus();
     final kind = await showQuickCreateSheet(context);
     if (!mounted || kind == null) return;
     switch (kind) {

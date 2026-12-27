@@ -2173,7 +2173,13 @@ class _LearningPageState extends State<LearningPage>
     return LayoutBuilder(
       builder: (context, constraints) {
         final header = MediaQuery.paddingOf(context).top;
-        final bottom = _bottomArea(context);
+        // 单栏和两栏共用操作区。回执、换行后的按钮一起计入提示避让；
+        // DetailScaffold 已消费底部安全区，键盘弹出时整栏随正文上移。
+        final bottom = ZhixinToastClearance(
+          ridesAboveKeyboard: true,
+          includesBottomPadding: false,
+          child: _bottomArea(context),
+        );
         if (constraints.maxWidth >= learningWideBreakpoint) {
           return _wideBody(
             context,

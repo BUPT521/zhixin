@@ -227,6 +227,18 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     });
   }
 
+  /// 系统收起键盘后，密码框仍可能持有焦点。打开文档或找回密码前先结束
+  /// 这张表单的编辑，避免路由返回时键盘自行弹出，挡住下一份文档。
+  void _leaveForm(VoidCallback open) {
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus != null &&
+        focus.context?.findAncestorStateOfType<_AccountLoginFormState>() ==
+            this) {
+      focus.unfocus();
+    }
+    open();
+  }
+
   /// 切换登录与注册：邮箱留着，确认密码、验证码、字段问题与上一次的说明清掉，
   /// 因为它们只属于切换之前的那一种操作；验证码登录也回到密码登录。
   void _switchMode(_Mode mode) {
@@ -666,7 +678,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                   forui.FButton(
                     variant: forui.FButtonVariant.ghost,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: busy ? null : widget.onForgotPassword,
+                    onPress: busy
+                        ? null
+                        : () => _leaveForm(widget.onForgotPassword!),
                     child: const Text('忘记密码'),
                   ),
                 forui.FButton(
@@ -691,8 +705,8 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
           if (widget.onOpenTerms != null && widget.onOpenPrivacy != null)
             LegalInlineLinks(
               prefix: '${register ? '注册' : '登录'}即表示同意',
-              onOpenTerms: widget.onOpenTerms!,
-              onOpenPrivacy: widget.onOpenPrivacy!,
+              onOpenTerms: () => _leaveForm(widget.onOpenTerms!),
+              onOpenPrivacy: () => _leaveForm(widget.onOpenPrivacy!),
             ),
         ],
       ),

@@ -195,7 +195,6 @@ class ZhixinHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final scrollProgress = ZhixinHeaderScrollScope.maybeOf(context);
     final theme = context.zhixin;
-    final light = context.isLight;
     final reduceTransparency = context.reduceTransparency;
 
     if (scrollProgress == null || nested) {
@@ -207,11 +206,10 @@ class ZhixinHeader extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(
-              child: IgnorePointer(
+              child: AbsorbPointer(
                 child: HeaderScrollFeather(
                   progress: scrollProgress,
                   surface: theme.colors.surface,
-                  light: light,
                   reduceTransparency: reduceTransparency,
                 ),
               ),
@@ -242,12 +240,11 @@ class ZhixinHeader extends StatelessWidget {
     return Stack(
       children: [
         Positioned.fill(
-          child: IgnorePointer(
+          child: AbsorbPointer(
             child: RepaintBoundary(
               child: HeaderScrollFeather(
                 progress: scrollProgress,
                 surface: theme.colors.surface,
-                light: light,
                 reduceTransparency: reduceTransparency,
               ),
             ),
@@ -546,13 +543,11 @@ class HeaderScrollFeather extends StatefulWidget {
     super.key,
     required this.progress,
     required this.surface,
-    required this.light,
     required this.reduceTransparency,
   });
 
   final ValueListenable<double> progress;
   final Color surface;
-  final bool light;
   final bool reduceTransparency;
 
   @override
@@ -598,25 +593,22 @@ class _HeaderScrollFeatherState extends State<HeaderScrollFeather> {
       painter: _HeaderFeatherPainter(
         progress: widget.progress,
         surface: widget.surface,
-        light: widget.light,
         reduceTransparency: widget.reduceTransparency,
       ),
     );
   }
 }
 
-/// 顶栏滚动时承接居中标题的极轻垂直渐变羽化，无硬边发丝线。
+/// 正文滚到标题下方之前，顶栏先显出完整底色。只在按钮下方的留白内渐隐。
 class _HeaderFeatherPainter extends CustomPainter {
   _HeaderFeatherPainter({
     required this.surface,
     required this.progress,
-    required this.light,
     required this.reduceTransparency,
   }) : super(repaint: progress);
 
   final Color surface;
   final ValueListenable<double> progress;
-  final bool light;
   final bool reduceTransparency;
 
   final Paint _paint = Paint();
@@ -627,7 +619,8 @@ class _HeaderFeatherPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final value = progress.value.clamp(0.0, 1.0);
+    // 标题在前 40 dp 内收起。滚过前 10 dp 留白后，正文已可能进入操作区。
+    final value = (progress.value * 4).clamp(0.0, 1.0);
     if (value <= 0.01) return;
     final rect = Offset.zero & size;
     if (reduceTransparency) {
@@ -639,22 +632,16 @@ class _HeaderFeatherPainter extends CustomPainter {
     }
 
     if (_lastSize != size || _lastValue != value || _lastShader == null) {
-      final fadeSpan = math.min(18.0, size.height * 0.4);
-      final midStop = size.height > fadeSpan
-          ? (size.height - fadeSpan) / size.height
-          : 0.5;
-      final topAlpha = (light ? 0.90 : 0.88) * value;
-      final midAlpha = (light ? 0.76 : 0.72) * value;
-
+      final fadeSpan = math.min(6.0, size.height);
       final gradient = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [
-          surface.withValues(alpha: topAlpha),
-          surface.withValues(alpha: midAlpha),
+          surface.withValues(alpha: value),
+          surface.withValues(alpha: value),
           surface.withValues(alpha: 0.0),
         ],
-        stops: [0.0, midStop, 1.0],
+        stops: [0.0, 1.0 - fadeSpan / size.height, 1.0],
       );
       _lastShader = gradient.createShader(rect);
       _lastSize = size;
@@ -670,7 +657,6 @@ class _HeaderFeatherPainter extends CustomPainter {
   bool shouldRepaint(covariant _HeaderFeatherPainter oldDelegate) =>
       oldDelegate.surface != surface ||
       oldDelegate.progress != progress ||
-      oldDelegate.light != light ||
       oldDelegate.reduceTransparency != reduceTransparency;
 }
 

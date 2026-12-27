@@ -14,6 +14,7 @@ import 'package:zhixin/data/cloud/telemetry_store.dart';
 import 'package:zhixin/platform/app_paths.dart';
 import 'package:zhixin/platform/onboarding_store.dart';
 import 'package:zhixin/ui/features/home_shell.dart';
+import 'package:zhixin/ui/features/legal_document.dart';
 import 'package:zhixin/ui/features/legal_links.dart';
 import 'package:zhixin/ui/features/onboarding_page.dart';
 import 'package:zhixin/ui/design/theme.dart';
@@ -22,6 +23,7 @@ import 'package:zhixin/ui/design/zhixin_toast.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
 import 'package:zhixin/ui/design/zhixin_segmented.dart';
 import 'package:zhixin/platform/theme_preference_store.dart';
+import 'package:zhixin/ui/shared/workspace_widgets.dart' show ZhixinMark;
 
 import '../support/fake_server.dart';
 import '../support/telemetry.dart';
@@ -547,16 +549,20 @@ void main() {
     );
   });
 
-  for (final (size, scale) in const [
-    (Size(360, 800), 1.0),
-    (Size(320, 620), 1.5),
-    (Size(800, 360), 1.5),
+  for (final (size, scale, top) in const [
+    (Size(360, 800), 1.0, 0.0),
+    (Size(360, 800), 1.0, 68.0),
+    (Size(320, 620), 1.5, 0.0),
+    (Size(800, 360), 1.5, 0.0),
   ]) {
-    testWidgets('注册表单的协议链接与底部操作区分开显示，$size 字号 $scale', (tester) async {
+    testWidgets('注册表单的协议链接与底部操作区分开显示，$size 字号 $scale 顶部安全区 $top', (
+      tester,
+    ) async {
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
-      tester.view.padding = const FakeViewPadding(bottom: 24);
+      final safe = FakeViewPadding(top: top, bottom: 24);
+      tester.view.viewPadding = safe;
+      tester.view.padding = safe;
       addTearDown(tester.view.resetViewPadding);
       addTearDown(tester.view.resetPadding);
       await openApp(
@@ -581,11 +587,106 @@ void main() {
       );
       final links = find.byType(LegalInlineLinks);
       final scroll = Scrollable.of(tester.element(links)).position;
+      if (size == const Size(360, 800)) {
+        expect(scroll.maxScrollExtent, 0, reason: '普通屏进入注册时应直接看完整页和两份协议');
+        expect(
+          tester.getRect(find.byType(ZhixinMark)).top,
+          greaterThanOrEqualTo(list.top),
+        );
+        expect(tester.getRect(links).bottom, lessThanOrEqualTo(list.bottom));
+        expect(find.text('《用户须知》').hitTestable(), findsOneWidget);
+        expect(find.text('《隐私政策》').hitTestable(), findsOneWidget);
+        for (final link in tester.elementList(find.byType(LegalTextLink))) {
+          expect(link.size!.height, greaterThanOrEqualTo(44));
+        }
+      }
       scroll.jumpTo(scroll.maxScrollExtent);
       await tester.pump();
       expect(tester.getRect(links).bottom, lessThanOrEqualTo(bar.top));
       expect(find.text('《隐私政策》').hitTestable(), findsOneWidget);
       expect(find.text('已经有账号？返回登录'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final register in [true, false]) {
+    testWidgets('${register ? '注册' : '登录'}收起键盘后连续查看两份协议，返回不重新唤起键盘', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const safe = FakeViewPadding(top: 52, bottom: 24);
+      addTearDown(tester.view.resetViewInsets);
+      tester.view.viewPadding = safe;
+      tester.view.padding = safe;
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
+      await openApp(
+        tester,
+        record: const OnboardingRecord(
+          agreed: true,
+          termsVersion: kTermsVersion,
+        ),
+        size: const Size(320, 620),
+      );
+      if (register) {
+        final link = find.text('还没有账号？注册');
+        await tester.ensureVisible(link);
+        await tester.pump();
+        await tester.tap(link);
+        await settle(tester);
+      }
+
+      // 模拟安卓系统返回键：软键盘已经收起，密码或确认密码仍有焦点。
+      final field = editableFields().last;
+      await tester.ensureVisible(field);
+      await tester.pump();
+      await tester.enterText(field, 'example123');
+      tester.view.padding = const FakeViewPadding(top: 52);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 283);
+      await settle(tester);
+      tester.testTextInput.hide();
+      tester.view.resetViewInsets();
+      tester.view.padding = safe;
+      await settle(tester);
+      final links = find.byType(LegalInlineLinks);
+      final position = Scrollable.of(tester.element(links)).position;
+      position.jumpTo(position.maxScrollExtent);
+      await settle(tester);
+      final before = tester.getRect(links);
+      final editor = tester.widget<EditableText>(field);
+      expect(editor.focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isFalse);
+      final logged = tester.testTextInput.log.length;
+
+      final order = register ? ['《用户须知》', '《隐私政策》'] : ['《隐私政策》', '《用户须知》'];
+      for (final label in order) {
+        expect(find.text(label).hitTestable(), findsOneWidget);
+        await tester.tap(find.text(label));
+        await pumpUntil(tester, find.byType(LegalDocumentPage));
+        await settle(tester);
+        await tester.binding.handlePopRoute();
+        await settle(tester, rounds: 30);
+        expect(tester.getRect(links), before);
+        expect(
+          tester.widget<EditableText>(field).controller.text,
+          'example123',
+        );
+        expect(tester.widget<EditableText>(field).focusNode.hasFocus, isFalse);
+        expect(tester.testTextInput.isVisible, isFalse);
+      }
+      expect(
+        tester.testTextInput.log
+            .skip(logged)
+            .where((call) => call.method == 'TextInput.show'),
+        isEmpty,
+      );
+      await tester.ensureVisible(field);
+      await tester.pump();
+      await tester.tap(field);
+      await tester.pump();
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
       expect(tester.takeException(), isNull);
     });
   }
@@ -875,6 +976,7 @@ void main() {
     await agreeInConsent(tester);
 
     await enterCredentials(tester, email: 'forgot@example.com');
+    tester.testTextInput.hide();
     await tester.tap(find.widgetWithText(forui.FButton, '忘记密码'));
     await pumpUntil(tester, find.text('发送验证码'));
     // 页面过渡走完，下面那一层（引导登录页）才从界面上退下去。
@@ -917,6 +1019,15 @@ void main() {
     await settle(tester, rounds: 60);
     expect(find.text('登录'), findsWidgets);
     expect(find.text('找回密码'), findsNothing);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(
+      tester.widget<EditableText>(editableFields().last).focusNode.hasFocus,
+      isFalse,
+    );
+    expect(
+      tester.widget<EditableText>(editableFields().last).controller.text,
+      'password123',
+    );
     expect(server.loginRequests, 0);
   });
 

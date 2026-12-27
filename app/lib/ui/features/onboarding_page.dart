@@ -682,18 +682,30 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }) {
     final theme = context.zhixin;
     final error = stage == _controller.stage ? _error : null;
+    // 注册比登录多两行。常规表单约高 650，加上进度与页脚需要约 750。
+    // 可用高度不足时只收紧标题区和页边留白，键盘升降不改变这些间距。
+    final space = theme.space;
+    final compact =
+        stage == OnboardingStage.login &&
+        _registerMode &&
+        MediaQuery.sizeOf(context).height -
+                MediaQuery.viewPaddingOf(context).vertical <
+            750;
     return ListView(
-      padding: theme.space.pageInsets(
+      padding: space.pageInsets(
         top: stage == OnboardingStage.login
-            ? theme.space.lg
-            : theme.space.section,
-        bottom: theme.space.md,
+            ? (compact ? space.sm : space.lg)
+            : space.section,
+        bottom: compact ? space.xs : space.md,
       ),
       children: [
-        if (leading != null) ...[leading, SizedBox(height: theme.space.md)],
+        if (leading != null) ...[
+          leading,
+          SizedBox(height: compact ? space.sm : space.md),
+        ],
         Text(title, style: theme.text.titleLarge),
         if (description != null) ...[
-          SizedBox(height: theme.space.sm),
+          SizedBox(height: compact ? space.xs : space.sm),
           Text(
             description,
             style: theme.text.bodyMedium.copyWith(
@@ -701,7 +713,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
             ),
           ),
         ],
-        SizedBox(height: theme.space.section),
+        SizedBox(height: compact ? space.md : space.section),
         ...children,
         if (error != null) ...[
           SizedBox(height: theme.space.md),

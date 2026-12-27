@@ -21,8 +21,8 @@ import 'zhixin_glass.dart';
 /// [barrierDismissible] 为假时点遮罩不关闭对话框，只留按钮这一个出口；同意
 /// 对话框用它，避免没读完就关掉。
 ///
-/// 卡片的左右边距默认是 Forui 的 40；日期选择这类内容本身较宽的对话框传入
-/// 更小的 [insetPadding]，让月历的七列有地方摆。
+/// 常规宽度沿用主题边距。窄屏的日期与清除按钮需要并排，优先收小两侧留白。
+/// 日历等较宽的对话框可单独设置 [insetPadding]。
 ///
 /// 遮罩的整屏模糊与长按快捷菜单同一档，按动画分成四档复用现成的滤镜
 /// （[ZhixinGlass.dialogBarrierFilter]）：forui 默认每帧新建一个整屏高斯核，
@@ -41,18 +41,25 @@ Future<T?> showZhixinDialog<T>({
     routeStyle: forui.FDialogRouteStyleDelta.delta(
       barrierFilter: () => ZhixinGlass.dialogBarrierFilter,
     ),
-    builder: (context, style, animation) => forui.FDialog(
-      animation: animation,
-      style: insetPadding == null
-          ? ZhixinGlass.dialogStyle(context)
-          : forui.FDialogStyleDelta.delta(
-              decoration: forui.DecorationDelta.value(
-                ZhixinGlass.frostedCard(context),
+    builder: (context, style, animation) {
+      final inset =
+          insetPadding ??
+          (MediaQuery.sizeOf(context).width <= 340
+              ? const EdgeInsets.symmetric(horizontal: 14, vertical: 12)
+              : null);
+      return forui.FDialog(
+        animation: animation,
+        style: inset == null
+            ? ZhixinGlass.dialogStyle(context)
+            : forui.FDialogStyleDelta.delta(
+                decoration: forui.DecorationDelta.value(
+                  ZhixinGlass.frostedCard(context),
+                ),
+                insetPadding: forui.EdgeInsetsGeometryDelta.value(inset),
               ),
-              insetPadding: forui.EdgeInsetsGeometryDelta.value(insetPadding),
-            ),
-      builder: (context, style) => builder(context),
-    ),
+        builder: (context, style) => builder(context),
+      );
+    },
   );
 }
 
@@ -217,84 +224,85 @@ class ZhixinDialogLayout extends StatelessWidget {
     // 间距取 space 令牌，和各页面、各面板用同一套数字，不再各写 24、20、16。
     final space = context.zhixin.space;
     final size = MediaQuery.sizeOf(context);
-    // 手机横屏只有三百来点高：标题一行、按钮一行再加上下留白，正文只剩两三行。
-    // 矮而宽的窗口把按钮收到标题同一行的右侧（与 iOS 横屏表单的导航栏一样），
-    // 上下留白也收一档，正文区多出一行按钮的高度。
-    if (size.height < 480 && size.width > size.height) {
-      return Padding(
-        padding: EdgeInsets.fromLTRB(space.xl, space.lg, space.xl, space.md),
-        child: SizedBox(
-          width: double.maxFinite,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 按钮换行后只占实际宽度，余下空间留给标题。
-              LayoutBuilder(
-                builder: (context, bounds) => Row(
-                  children: [
-                    Expanded(
-                      child: DefaultTextStyle(
-                        style: style.titleTextStyle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        child: title,
-                      ),
-                    ),
-                    SizedBox(width: space.md),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: bounds.maxWidth / 2,
-                      ),
-                      child: Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: space.sm,
-                        runSpacing: space.sm,
-                        children: actions,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(height: space.sm),
-              Flexible(
-                child: DefaultTextStyle(
-                  style: style.bodyTextStyle,
-                  child: SingleChildScrollView(child: content),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
+    final wide = size.height < 480 && size.width > size.height;
     final inset = size.width <= 340 ? space.md : space.xl;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(inset, space.page, inset, space.lg),
-      child: SizedBox(
-        width: double.maxFinite,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            DefaultTextStyle(style: style.titleTextStyle, child: title),
-            SizedBox(height: space.md),
-            Flexible(
-              child: DefaultTextStyle(
-                style: style.bodyTextStyle,
-                child: SingleChildScrollView(child: content),
-              ),
+    final heading = DefaultTextStyle(
+      style: style.titleTextStyle,
+      maxLines: wide ? 2 : null,
+      overflow: wide ? TextOverflow.ellipsis : TextOverflow.clip,
+      child: title,
+    );
+    final buttons = Wrap(
+      alignment: WrapAlignment.end,
+      spacing: space.sm,
+      runSpacing: space.sm,
+      children: actions,
+    );
+    // 横屏时标题与操作共用一行，按钮折行后只占实际宽度。
+    final header = wide
+        ? LayoutBuilder(
+            builder: (context, bounds) => Row(
+              children: [
+                Expanded(child: heading),
+                SizedBox(width: space.md),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: bounds.maxWidth / 2),
+                  child: buttons,
+                ),
+              ],
             ),
-            SizedBox(height: space.page),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: space.sm,
-              runSpacing: space.sm,
-              children: actions,
+          )
+        : heading;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        // 键盘展开后，可用高度可能只够一个输入框。此时允许整张表单滚动。
+        // 输入字段始终在同一棵子树里，键盘升降时保留焦点、选区和草稿。
+        final scrollAll = bounds.maxHeight < (wide ? 180 : 260);
+        final gap = wide || scrollAll ? space.sm : space.md;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            inset,
+            scrollAll ? space.sm : (wide ? space.lg : space.page),
+            inset,
+            scrollAll ? space.sm : (wide ? space.md : space.lg),
+          ),
+          child: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!scrollAll) ...[header, SizedBox(height: gap)],
+                Flexible(
+                  key: const ValueKey('dialog-scroll'),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (scrollAll) ...[header, SizedBox(height: gap)],
+                        DefaultTextStyle(
+                          key: const ValueKey('dialog-content'),
+                          style: style.bodyTextStyle,
+                          child: content,
+                        ),
+                        if (scrollAll && !wide) ...[
+                          SizedBox(height: gap),
+                          buttons,
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                if (!scrollAll && !wide) ...[
+                  SizedBox(height: space.page),
+                  buttons,
+                ],
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

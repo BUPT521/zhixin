@@ -155,6 +155,51 @@ void main() {
     });
   }
 
+  testWidgets('常规手机滚动长待办时，列表不穿过顶栏、登录提示与输入区', (tester) async {
+    setSafeArea(tester, const FakeViewPadding(top: 64, bottom: 24));
+    await openApp(tester, size: const Size(360, 800));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 12; i++) {
+        await scope!.testing.tasks.createItem(title: '核对第 ${i + 1} 题的计算过程');
+      }
+    });
+    await seedHome(tester);
+    final scroll = find.byKey(const PageStorageKey('now-scroll'));
+    final position = tester
+        .widget<CustomScrollView>(scroll)
+        .controller!
+        .position;
+    final note = find.byKey(const ValueKey('now-signed-out-note'));
+    final all = find.byKey(const ValueKey('now-recent-all'));
+    expect(position.maxScrollExtent, greaterThan(0));
+    for (final fraction in [0.0, 0.5, 1.0]) {
+      position.jumpTo(position.maxScrollExtent * fraction);
+      await settle(tester);
+      final viewport = tester.getRect(scroll);
+      expect(
+        viewport.top,
+        greaterThanOrEqualTo(
+          tester.getRect(find.byType(DialogueHeader)).bottom,
+        ),
+      );
+      expect(viewport.bottom, lessThanOrEqualTo(tester.getRect(note).top));
+      expect(
+        tester.getRect(note).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(NowComposerBar)).top),
+      );
+      expect(
+        tester.getRect(find.byType(NowComposerBar)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(ZhixinBottomBar)).top),
+      );
+    }
+    expect(all.hitTestable(), findsOneWidget);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('now-recent-section'))).bottom,
+      lessThanOrEqualTo(tester.getRect(scroll).bottom),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('上半屏跨越可用高度边界时首屏可滚到底，键盘上方仍能发送', (tester) async {
     setSafeArea(tester, const FakeViewPadding(top: 40, bottom: 16));
     await openApp(tester, size: const Size(390, 479));
@@ -170,12 +215,8 @@ void main() {
       final noteTop = tester
           .getRect(find.byKey(const ValueKey('now-signed-out-note')))
           .top;
-      if (height < 592) {
-        expect(viewport.top, greaterThanOrEqualTo(headerBottom));
-        expect(viewport.bottom, lessThanOrEqualTo(noteTop));
-      } else {
-        expect(viewport.height, height);
-      }
+      expect(viewport.top, greaterThanOrEqualTo(headerBottom));
+      expect(viewport.bottom, lessThanOrEqualTo(noteTop));
       expect(
         tester.getRect(composer).bottom,
         lessThanOrEqualTo(tester.getRect(find.byType(ZhixinBottomBar)).top),
@@ -198,12 +239,10 @@ void main() {
       final send = find.byKey(const ValueKey('now-composer-send'));
       expect(send.hitTestable(), findsOneWidget);
       expect(tester.getRect(composer).bottom, lessThanOrEqualTo(height - 260));
-      if (height < 592) {
-        expect(
-          tester.getRect(scroll).bottom,
-          lessThanOrEqualTo(tester.getRect(composer).top),
-        );
-      }
+      expect(
+        tester.getRect(scroll).bottom,
+        lessThanOrEqualTo(tester.getRect(composer).top),
+      );
       expect(tester.getRect(composer).top, greaterThanOrEqualTo(headerBottom));
       tester.view.resetViewInsets();
       tester.testTextInput.hide();

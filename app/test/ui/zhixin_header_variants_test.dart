@@ -1,5 +1,8 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -29,6 +32,76 @@ const _featherKey = ValueKey('zhixin-header-feather');
 Finder _feather() => find.byKey(_featherKey);
 
 void main() {
+  testWidgets('滚过首行留白后，标题和系统栏上不再透出正文，只留底部渐变', (tester) async {
+    final progress = ValueNotifier<double>(0.25);
+    addTearDown(progress.dispose);
+    const key = ValueKey('header-contrast');
+    await tester.pumpWidget(
+      _host(
+        RepaintBoundary(
+          key: key,
+          child: SizedBox(
+            width: 300,
+            height: 100,
+            child: ColoredBox(
+              color: const Color(0xFF000000),
+              child: HeaderScrollFeather(
+                progress: progress,
+                surface: const Color(0xFFFFFFFF),
+                reduceTransparency: false,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(key),
+    );
+    final pixels = await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      try {
+        return await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      } finally {
+        image.dispose();
+      }
+    });
+    int red(int y) => pixels!.getUint8((300 * y + 150) * 4);
+    expect(red(5), 255);
+    expect(red(70), 255);
+    expect(red(92), 255);
+    expect(red(99), lessThan(160));
+  });
+
+  testWidgets('顶栏空白处不触发滚到下方的标签等操作', (tester) async {
+    final progress = ValueNotifier<double>(1);
+    addTearDown(progress.dispose);
+    var taps = 0;
+    for (final nested in [true, false]) {
+      await tester.pumpWidget(
+        _host(
+          Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => taps++,
+                ),
+              ),
+              ZhixinHeaderScrollScope(
+                progress: progress,
+                child: ZhixinHeader(nested: nested, title: const Text('标题')),
+              ),
+            ],
+          ),
+        ),
+      );
+      final rect = tester.getRect(_feather());
+      await tester.tapAt(rect.centerLeft + const Offset(120, 0));
+      expect(taps, 0);
+    }
+  });
+
   testWidgets('主栏顶栏没有滚动进度时标题仍贴左，并让过一行图标的位置', (tester) async {
     await tester.pumpWidget(
       _host(const ZhixinHeader(nested: false, title: Text('现在'))),

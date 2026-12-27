@@ -4,9 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/ui/design/date_time_dialogs.dart';
 import 'package:zhixin/ui/design/theme.dart';
 
-/// 日期与时间选择：Android 与桌面端的日期走 Forui 现成的月历，时间仍由
-/// Material 选择器承担；这里验证范围钳制、月份切换、确认与取消，以及深色
-/// 外观与放大字号下的排布。
+/// 验证月历的日期范围与月份切换、时分的输入和校验，以及深色外观与放大字号下的排布。
 void main() {
   testWidgets('日期范围之外的日期不可点，确认后返回本地日期', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 640));
@@ -186,7 +184,8 @@ void main() {
 
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
-    expect(find.byType(TimePickerDialog), findsOneWidget);
+    expect(find.text('选择时间'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
     expect(result, initialTime);
@@ -196,6 +195,116 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(result, isNull);
+  });
+
+  testWidgets('窄屏大字号两格完整等宽，点按可直接替换，小时输满后转到分钟', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    addTearDown(tester.view.reset);
+    TimeOfDay? result;
+    await tester.pumpWidget(
+      _host((context) async {
+        result = await showZhixinTimePicker(
+          context: context,
+          initialTime: const TimeOfDay(hour: 9, minute: 0),
+          helpText: '选择开始时刻',
+        );
+      }, textScale: 1.5),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择开始时刻'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+    final inputs = find.byType(EditableText);
+    final fields = find.byType(forui.FTextField);
+    void checkFields() {
+      final hour = tester.getRect(fields.first);
+      final minute = tester.getRect(fields.last);
+      expect(hour.width, closeTo(minute.width, 0.1));
+      expect(hour.left, closeTo(320 - minute.right, 0.1));
+      expect(hour.right, lessThan(minute.left));
+      expect(inputs.hitTestable(), findsNWidgets(2));
+      expect(find.text('确定').hitTestable(), findsOneWidget);
+    }
+
+    checkFields();
+    await tester.tap(inputs.first);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 245);
+    await tester.pumpAndSettle();
+    checkFields();
+    const selected = TextSelection(baseOffset: 0, extentOffset: 2);
+    expect(
+      tester.widget<EditableText>(inputs.first).controller.selection,
+      selected,
+    );
+    tester.testTextInput.enterText('2');
+    await tester.pump();
+    expect(
+      tester.widget<EditableText>(inputs.first).focusNode.hasFocus,
+      isTrue,
+    );
+    tester.testTextInput.enterText('21');
+    await tester.pumpAndSettle();
+    final minute = tester.widget<EditableText>(inputs.last);
+    expect(minute.focusNode.hasFocus, isTrue);
+    expect(minute.controller.selection, selected);
+    tester.testTextInput.enterText('05');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(result, const TimeOfDay(hour: 21, minute: 5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('横屏放大时分越界后标签与错误提示并存，可改为一位数再确认', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(568, 320);
+    addTearDown(tester.view.reset);
+    TimeOfDay? result;
+    await tester.pumpWidget(
+      _host(
+        (context) async {
+          result = await showZhixinTimePicker(
+            context: context,
+            initialTime: const TimeOfDay(hour: 9, minute: 0),
+          );
+        },
+        textScale: 1.5,
+        brightness: Brightness.dark,
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    final inputs = find.byType(EditableText);
+    await tester.enterText(inputs.first, '24');
+    await tester.enterText(inputs.last, '60');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 120);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('确定'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(result, isNull);
+    expect(find.text('小时'), findsOneWidget);
+    expect(find.text('分钟'), findsOneWidget);
+    final error = find.text('请输入有效的时间');
+    expect(error, findsOneWidget);
+    await tester.ensureVisible(error);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(error).dy, lessThanOrEqualTo(200));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.enterText(inputs.first, '7');
+    await tester.pumpAndSettle();
+    expect(error, findsOneWidget, reason: '分钟仍超出范围');
+    await tester.enterText(inputs.last, '5');
+    await tester.pumpAndSettle();
+    expect(error, findsNothing);
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(result, const TimeOfDay(hour: 7, minute: 5));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('连续选两次时间时标题说明这次选的是开始还是结束', (tester) async {
