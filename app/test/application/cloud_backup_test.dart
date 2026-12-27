@@ -86,11 +86,10 @@ void main() {
       final bytes = record.bytes;
       expect(sha256.convert(bytes).toString(), uploaded.sha256);
       expect(bytes.length, uploaded.size);
+      final archive = ZipDecoder().decodeBytes(bytes);
+      expect(archive.findFile('index.html'), isNull);
       final manifest = jsonDecode(
-        utf8.decode(
-          ZipDecoder().decodeBytes(bytes).findFile('manifest.json')!.content
-              as List<int>,
-        ),
+        utf8.decode(archive.findFile('manifest.json')!.content as List<int>),
       ) as Map<String, Object?>;
       expect(manifest['schema_version'], zhixinSchemaVersion);
       expect(manifest['asset_count'], isA<int>());

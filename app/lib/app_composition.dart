@@ -783,7 +783,10 @@ class AppComposition {
             RestoreInspection? inspection;
             try {
               final candidatePath = '${temp.path}/candidate.zhixin.zip';
-              await packages.exportPackageTo(candidatePath);
+              await packages.exportPackageTo(
+                candidatePath,
+                includeReadingPage: false,
+              );
               final ready = await packages.inspectPackageFile(candidatePath);
               inspection = ready;
               check();

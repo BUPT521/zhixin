@@ -58,7 +58,7 @@ void main() {
     matching: find.widgetWithText(GroupRow, title),
   );
 
-  testWidgets('导出本地备份：保存成功给一句提示，取消不提示，失败说明本机数据没动', (tester) async {
+  testWidgets('导出本地备份：导出时提示未加密，取消不报成功，失败说明本机数据没动', (tester) async {
     String? savedPath = '/tmp/zhixin-backup.zhixin.zip';
     Object? saveError;
     final messenger =
@@ -80,16 +80,18 @@ void main() {
     await settle(tester);
     expect(find.byType(MinePage), findsOneWidget);
 
+    expect(find.textContaining('未加密'), findsNothing);
     await tester.tap(mineRow('导出本地备份'));
-    await pumpUntil(tester, find.text('已导出本地备份包'));
-    expect(find.text('已导出本地备份包'), findsOneWidget);
+    await pumpUntil(tester, find.text('备份未加密，请妥善保管'));
+    await pumpUntil(tester, find.text('备份已导出，解压后打开 index.html 阅读'));
+    expect(find.text('备份已导出，解压后打开 index.html 阅读'), findsOneWidget);
     await settle(tester);
 
     // 用户在系统保存对话框里取消：没有保存位置，也不给“已导出”。
     savedPath = null;
     await tester.tap(mineRow('导出本地备份'));
     await pumpUntilExportDone(tester);
-    expect(find.text('已导出本地备份包'), findsNothing);
+    expect(find.text('备份已导出，解压后打开 index.html 阅读'), findsNothing);
     await settle(tester);
 
     // 保存这一步报错：说明本机学习数据没有改动。
@@ -103,7 +105,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('另存阅读副本经系统保存，缺少附件可先取消，返回保留已有数据', (tester) async {
+  testWidgets('本地只保存一个可阅读的整库备份，缺件时不交付残缺的备份', (tester) async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final saves = <String>[];
@@ -114,8 +116,9 @@ void main() {
       final bytes = File(path).readAsBytesSync();
       final package = ZipDecoder().decodeBytes(bytes);
       document = utf8.decode(package.findFile('index.html')!.readBytes()!);
-      expect(package.findFile('zhixin.db'), isNull);
-      expect(call.arguments['fileName'], 'zhixin-reading.zip');
+      expect(package.findFile('zhixin.db'), isNotNull);
+      expect(package.findFile('manifest.json'), isNotNull);
+      expect(call.arguments['fileName'], 'zhixin-backup.zhixin.zip');
       saves.add(path);
       return 'content://test/reading';
     });
@@ -130,11 +133,12 @@ void main() {
       ),
     );
     await settle(tester);
-    final export = mineRow('另存阅读副本');
+    expect(mineRow('另存阅读副本'), findsNothing);
+    final export = mineRow('导出本地备份');
     await tester.ensureVisible(export);
     await settle(tester);
     await tester.tap(export);
-    await pumpUntil(tester, find.text('已另存阅读副本，解压后打开 index.html'));
+    await pumpUntil(tester, find.text('备份已导出，解压后打开 index.html 阅读'));
     expect(saves, hasLength(1));
     expect(document, contains(title));
     expect(File(saves.single).existsSync(), isFalse);
@@ -146,26 +150,15 @@ void main() {
       ),
     );
     await tester.tap(export);
-    await pumpUntil(tester, find.textContaining('有 1 个附件不在本机'));
-    await tester.pump(const Duration(milliseconds: 600));
-    await tester.tap(find.text('取消'));
-    await settle(tester);
+    await pumpUntil(tester, find.textContaining('本机缺少 1 个附件'));
+    expect(find.textContaining('传输管理'), findsOneWidget);
     expect(saves, hasLength(1));
-    await tester.tap(export);
-    await pumpUntil(tester, find.text('只保存已有内容'));
-    await tester.pump(const Duration(milliseconds: 600));
-    await tester.tap(find.text('只保存已有内容'));
-    await pumpUntil(tester, find.text('已另存阅读副本，解压后打开 index.html'));
-    expect(saves, hasLength(2));
-    expect(document, contains('本机缺少这张图片'));
-    expect(document, contains('尚未下载的题图'));
-    expect(File(saves.last).existsSync(), isFalse);
     final q = await tester.runAsync(() => scope!.testing.questions.byId(qid!));
     expect(q!.imageHashes, ['a' * 64]);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('阅读副本确认期间切换空间，不再调起系统保存器', (tester) async {
+  testWidgets('导出过程中切换空间，不再为原空间调起系统保存器', (tester) async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var calls = 0;
@@ -175,30 +168,15 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(exportChannel, null));
     await openApp(tester, size: const Size(340, 780));
-    await tester.runAsync(
-      () =>
-          scope!.testing.questions.create(stem: '原空间', imageHashes: ['b' * 64]),
-    );
-    await tester.tap(
-      find.descendant(
-        of: find.byType(ZhixinBottomBar),
-        matching: find.text(tabMine),
-      ),
-    );
+    await tester.tap(find.text(tabMine).last);
     await settle(tester);
-    final export = mineRow('另存阅读副本');
+    final export = mineRow('导出本地备份');
     await tester.ensureVisible(export);
     await settle(tester);
-    await preview(tester, 'reading-entry');
+    await preview(tester, 'backup-entry');
     await tester.tap(export);
-    await pumpUntil(tester, find.text('只保存已有内容'));
-    await tester.pump(const Duration(milliseconds: 600));
-    await preview(tester, 'reading-missing');
     await tester.runAsync(() => scope!.closeSpace());
-    await tester.pump();
-    if (find.text('只保存已有内容').evaluate().isNotEmpty) {
-      await tester.tap(find.text('只保存已有内容'));
-    }
+    await pumpUntilExportDone(tester);
     await settle(tester);
     expect(calls, 0);
     expect(tester.takeException(), isNull);

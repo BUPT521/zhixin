@@ -25,7 +25,7 @@ void main() {
     dir = await Directory.systemTemp.createTemp('zhixin_reading_');
     dbPath = p.join(dir.path, 'zhixin.db');
     db = await openZhixinDatabase(path: dbPath);
-    copy = File(p.join(dir.path, 'reading.zip'));
+    copy = File(p.join(dir.path, 'zhixin-backup.zhixin.zip'));
   });
   tearDown(() async {
     await db.close();
@@ -88,18 +88,24 @@ void main() {
         for (final data in [gif, gif87, bmp, binary]) await asset(data),
       ]),
     });
-    await service().exportReadingCopyTo(copy.path);
+    await service().exportPackageTo(copy.path);
     final contents = await archive();
     final page = html(contents);
-    expect(contents.findFile('files/1.gif')?.readBytes(), gif);
-    expect(contents.findFile('files/2.gif')?.readBytes(), gif87);
-    expect(contents.findFile('files/3.bmp')?.readBytes(), bmp);
-    expect(contents.findFile('files/4.bin')?.readBytes(), binary);
+    for (final (data, ext) in [
+      (gif, 'gif'),
+      (gif87, 'gif'),
+      (bmp, 'bmp'),
+      (binary, 'bin'),
+    ]) {
+      final path = '${assetZipPath(AssetStore.hashBytes(data))}.$ext';
+      expect(contents.findFile(path)?.readBytes(), data);
+      expect(page, contains('href="$path"'));
+    }
     expect('alt="原图"'.allMatches(page), hasLength(3));
     expect('另存原始附件'.allMatches(page), hasLength(1));
   });
 
-  test('保留手填出处与非连续页码，缺少原件时仍能按文件名辨认材料', () async {
+  test('保留手填出处与非连续页码，原件只显示文件名', () async {
     await add('material', 'book', {
       'title': '节选',
       'source_kind': 'text',
@@ -116,14 +122,14 @@ void main() {
       'title': '附录',
       'source_kind': 'pdf',
       'source_file_name': r'C:\私有目录\附表.pdf',
-      'source_file_hash': 'd' * 64,
+      'source_file_hash': await asset(utf8.encode('%PDF-1.7')),
     });
-    expect(await service().exportReadingCopyTo(copy.path), 1);
+    await service().exportPackageTo(copy.path);
     final page = html(await archive());
     expect(page, contains('概率论教材 &lt;修订版&gt; 第 8 章'));
     expect(page, contains('第 67 页'));
     expect(page, contains('第 83 页'));
-    expect(page, contains('本机缺少这份原件'));
+    expect(page, contains('.pdf">查看原件'));
     expect(page, contains('附表.pdf'));
     expect(page, isNot(contains('私有目录')));
   });
@@ -232,14 +238,26 @@ void main() {
       'content': '撤回的句子',
       'deleted_at': now,
     });
-    expect(await service().exportReadingCopyTo(copy.path), 0);
+    await service().exportPackageTo(copy.path);
     final contents = await archive();
     expect(
       contents.files.map((f) => f.name),
-      unorderedEquals(['index.html', 'files/1.png', 'files/2.md']),
+      unorderedEquals([
+        'index.html',
+        manifestEntryName,
+        dbEntryName,
+        '${assetZipPath(imageHash)}.png',
+        '${assetZipPath(originalHash)}.md',
+      ]),
     );
-    expect(contents.findFile('files/1.png')!.readBytes(), picture);
-    expect(contents.findFile('files/2.md')!.readBytes(), original);
+    expect(
+      contents.findFile('${assetZipPath(imageHash)}.png')!.readBytes(),
+      picture,
+    );
+    expect(
+      contents.findFile('${assetZipPath(originalHash)}.md')!.readBytes(),
+      original,
+    );
     final page = html(contents);
     for (final value in [
       '原讲义.md',
@@ -296,7 +314,7 @@ void main() {
     if (preview != null) {
       final out = Directory(p.join(preview, 'reading'));
       await out.create(recursive: true);
-      await copy.copy(p.join(out.path, 'zhixin-reading.zip'));
+      await copy.copy(p.join(out.path, 'zhixin-backup.zhixin.zip'));
       for (final item in contents.files) {
         final file = File(p.join(out.path, item.name));
         await file.parent.create(recursive: true);
@@ -322,7 +340,7 @@ void main() {
         ],
       }),
     });
-    await service().exportReadingCopyTo(copy.path);
+    await service().exportPackageTo(copy.path);
     final page = html(await archive());
     expect(page, contains('原书 · 第 5 页'));
     expect(page, isNot(contains('待核实')));
@@ -347,14 +365,16 @@ void main() {
     });
     await add('attempt', 'picture', {
       'question_id': 'q',
-      'image_hashes_json': jsonEncode(['f' * 64]),
+      'image_hashes_json': jsonEncode([
+        await asset(Uint8List.fromList([255, 216, 255])),
+      ]),
     });
-    await service().exportReadingCopyTo(copy.path);
+    await service().exportPackageTo(copy.path);
     final page = html(await archive());
     expect('作答草稿'.allMatches(page), hasLength(2));
     expect(page, contains('先考虑特殊情况'));
     expect(page, contains('我的判定 · 正确'));
-    expect(page, contains('本机缺少这张图片'));
+    expect(page, contains('.jpg" alt="原图"'));
     expect(page, contains('回到求助讨论'));
     expect(page, contains('href="#question-'));
     expect(page, isNot(contains('相关作答')));
@@ -396,7 +416,7 @@ void main() {
         ],
       }),
     });
-    expect(await service().exportReadingCopyTo(copy.path), 0);
+    await service().exportPackageTo(copy.path);
     final page = html(await archive());
     const label = '讲义 &lt;新版&gt; · 第 5 页 · 待核实';
     expect(label.allMatches(page), hasLength(1));
@@ -442,7 +462,7 @@ void main() {
       });
     }
 
-    await service().exportReadingCopyTo(copy.path);
+    await service().exportPackageTo(copy.path);
     final page = html(await archive());
     final sections = RegExp(
       '<section [^>]*>.*?</section>',
@@ -458,7 +478,7 @@ void main() {
     expect(page, isNot(contains('answer_truncated')));
   });
 
-  test('用户改判后仍保留搭子当时的批改和错行，未确认建议与内部字段不进入副本', () async {
+  test('用户改判后仍保留搭子当时的批改和错行，未确认建议与内部字段不进入网页', () async {
     await add('question', 'q', {'stem': '比较两式的大小', 'mastery': 'unrated'});
     await add('attempt', 'graded', {
       'question_id': 'q',
@@ -484,7 +504,7 @@ void main() {
       'deleted_at': now,
     });
 
-    await service().exportReadingCopyTo(copy.path);
+    await service().exportPackageTo(copy.path);
     final page = html(await archive());
     for (final value in [
       '我的判定 · 正确',
@@ -541,7 +561,7 @@ void main() {
       }),
     });
 
-    await service().exportReadingCopyTo(copy.path);
+    await service().exportPackageTo(copy.path);
     final page = html(await archive());
     expect(page, contains('作答草稿'));
     expect(page, contains('搭子的批改 · 部分正确'));
@@ -600,7 +620,7 @@ void main() {
       'stem': '未知值仍可阅读',
       'mastery': 'future_value',
     });
-    expect(await service().exportReadingCopyTo(copy.path), 0);
+    await service().exportPackageTo(copy.path);
     final page = html(await archive());
     for (final value in [
       '<b>',
@@ -621,7 +641,63 @@ void main() {
     expect(page, contains('a &lt; b &amp;&amp; c &gt; d\n保留换行'));
     expect(page, contains('未知值仍可阅读'));
   });
-  test('本机缺件时副本标明缺项，同一个文件只计一次，完整备份仍拒绝缺件', () async {
+  test('同一份本地备份能离线阅读和恢复整库，网页不参与恢复', () async {
+    final bytes = Uint8List.fromList([255, 216, 255]);
+    final hash = await asset(bytes);
+    await pictureQuestion(hash);
+    await add('memory', 'm', {'content': '只在数据库中保留'});
+    await service().exportPackageTo(copy.path);
+    final page = html(await archive());
+    expect(page, contains('条件概率'));
+    expect(page, isNot(contains('只在数据库中保留')));
+    expect(page, contains('原始 .zhixin.zip'));
+    await db.execute("UPDATE question SET stem='导出之后的修改'");
+    await db.execute("DELETE FROM memory");
+    final original = File(
+      p.join(dir.path, assetsDirName, assetRelativePath(hash)),
+    );
+    await original.delete();
+    final inspection = await service().inspectPackageFile(copy.path);
+    expect(
+      File(p.join(inspection.stagingDirectory, 'index.html')).existsSync(),
+      isFalse,
+    );
+    db = await service().restorePackage(
+      inspection,
+      currentDb: db,
+      openDb: () => openZhixinDatabase(path: dbPath),
+    );
+    expect(
+      (await db.rawQuery('SELECT stem FROM question')).single['stem'],
+      '条件概率',
+    );
+    expect(
+      (await db.rawQuery('SELECT content FROM memory')).single['content'],
+      '只在数据库中保留',
+    );
+    expect(await original.readAsBytes(), bytes);
+    expect(File(p.join(dir.path, 'index.html')).existsSync(), isFalse);
+  });
+
+  test('空库可导出，阅读页计入预算，不带网页的备份也可正常预检', () async {
+    await service().exportPackageTo(copy.path);
+    expect(html(await archive()), contains('没有可在此阅读'));
+    final constrained = service(budget: const PackageBudget(maxEntries: 2));
+    await expectLater(
+      constrained.exportPackageTo(copy.path),
+      throwsA(isA<BackupException>()),
+    );
+    await expectLater(
+      constrained.inspectPackageFile(copy.path),
+      throwsA(isA<BackupException>()),
+    );
+    await constrained.exportPackageTo(copy.path, includeReadingPage: false);
+    expect((await archive()).findFile('index.html'), isNull);
+    final checked = await constrained.inspectPackageFile(copy.path);
+    await checked.dispose();
+  });
+
+  test('本机缺件时拒绝导出，同一份原件只计一次', () async {
     final hash = 'a' * 64;
     await pictureQuestion(hash);
     await add('attempt', 'a', {
@@ -629,10 +705,6 @@ void main() {
       'image_hashes_json': jsonEncode([hash]),
       'answer_text': '只有这段文字已同步',
     });
-    expect(await service().exportReadingCopyTo(copy.path), 1);
-    final page = html(await archive());
-    expect(page, contains('本机缺少这张图片'));
-    expect(page, contains('只有这段文字已同步'));
     final target = File(p.join(dir.path, 'all.zhixin.zip'));
     await expectLater(
       service().exportPackageTo(target.path),
@@ -646,33 +718,29 @@ void main() {
     );
     expect(target.existsSync(), isFalse);
   });
-  test('空库不生成副本，损坏或超出预算时保留原有目标文件', () async {
+  test('损坏或超出预算时保留原有目标文件', () async {
     await copy.writeAsString('已有文件');
-    await expectLater(
-      service().exportReadingCopyTo(copy.path),
-      throwsA(isA<BackupException>()),
-    );
     final hash = await asset(Uint8List.fromList([1, 2, 3]));
     await pictureQuestion(hash);
     await expectLater(
       service(budget: const PackageBudget(maxAttachmentBytes: 1))
-          .exportReadingCopyTo(copy.path),
+          .exportPackageTo(copy.path),
       throwsA(isA<BackupException>()),
     );
     await expectLater(
       service(budget: const PackageBudget(maxEntries: 1))
-          .exportReadingCopyTo(copy.path),
+          .exportPackageTo(copy.path),
       throwsA(isA<BackupException>()),
     );
     await expectLater(
       service(budget: const PackageBudget(maxPackageBytes: 30))
-          .exportReadingCopyTo(copy.path),
+          .exportPackageTo(copy.path),
       throwsA(isA<BackupException>()),
     );
     await File(p.join(dir.path, assetsDirName, assetRelativePath(hash)))
         .writeAsBytes([1, 2, 4]);
     await expectLater(
-      service().exportReadingCopyTo(copy.path),
+      service().exportPackageTo(copy.path),
       throwsA(
         isA<BackupException>().having(
           (e) => e.message,
@@ -683,7 +751,9 @@ void main() {
     );
     expect(await copy.readAsString(), '已有文件');
     expect(
-      dir.listSync().where((f) => p.basename(f.path).startsWith('reading-')),
+      dir.listSync().where(
+        (f) => p.basename(f.path).startsWith('.zhixin_export_'),
+      ),
       isEmpty,
     );
   });

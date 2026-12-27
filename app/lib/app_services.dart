@@ -128,9 +128,6 @@ class DataServices {
   /// 按路径导出整包：本机保存与云端备份共用，调用方只拿文件，不拿整包字节。
   Future<void> exportPackageTo(String path) => packages.exportPackageTo(path);
 
-  Future<int> exportReadingCopyTo(String path) =>
-      packages.exportReadingCopyTo(path);
-
   /// 仍然可以撤销、且撤销载荷指向 [table] 中 [rowId] 那一行的回执。
   ///
   /// [actionKind] 给出时只返回这一种操作；回执载荷由服务解析核对，界面不再

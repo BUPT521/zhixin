@@ -61,16 +61,6 @@ class DataPackageService {
   }) : _createStagingDirectory =
            createStagingDirectory ?? _createDefaultStagingDirectory;
 
-  /// 只在本机另存可直接阅读的正文和原件，不参与备份恢复或云端上传。
-  Future<int> exportReadingCopyTo(String path) => writeReadingCopy(
-    dbPath: dbPath,
-    filesDir: filesDir,
-    schemaVersion: schemaVersion,
-    destination: path,
-    budget: budget,
-    now: clock(),
-  );
-
   final String filesDir;
   final String dbPath;
   final String appVersion;
@@ -104,20 +94,32 @@ class DataPackageService {
   /// 压缩缓冲区；因此导出 1 GiB 上限的包不再需要先把附件、档案与整包各留
   /// 一份。哈希核对同样按文件流计算。每次导出在目标目录下独立暂存，
   /// 通过预算检查后才改名替换旧包，失败时只清理本次导出的文件。
-  Future<void> exportPackageTo(String path) async {
+  /// 本地备份附带离线阅读页，云端备份与同步暂存包只需恢复数据。
+  Future<void> exportPackageTo(
+    String path, {
+    bool includeReadingPage = true,
+  }) async {
     // 在调用方登记目录，后台压缩与维护清理才能看到同一份活动清单。
     final staging = await File(path).parent.createTemp(_exportPrefix);
     final key = p.normalize(staging.absolute.path);
     _activeExports.add(key);
     try {
-      await _writePackage(path, staging.path);
+      await _writePackage(
+        path,
+        staging.path,
+        includeReadingPage: includeReadingPage,
+      );
     } finally {
       await _removeExportStage(staging);
       _activeExports.remove(key);
     }
   }
 
-  Future<void> _writePackage(String path, String stagingPath) async {
+  Future<void> _writePackage(
+    String path,
+    String stagingPath, {
+    required bool includeReadingPage,
+  }) async {
     final source = dbPath,
         root = filesDir,
         version = appVersion,
@@ -155,8 +157,7 @@ class DataPackageService {
         } finally {
           snapshot.close();
         }
-        final assets = <({String name, File file, int size})>[];
-        final digests = <String, String>{};
+        final verified = <String, ({File file, int size})>{};
         late final ReferenceReport referenceReport;
         final read = openReadOnlyDatabase(copy);
         var missing = 0;
@@ -167,7 +168,6 @@ class DataPackageService {
             if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
               throw const BackupException('附件哈希格式不正确');
             }
-            final name = assetZipPath(hash);
             final file = File(
               p.join(root, assetsEntryDir, assetRelativePath(hash)),
             );
@@ -182,13 +182,10 @@ class DataPackageService {
             if (await _sha256OfFile(file) != hash) {
               throw const BackupException('附件校验失败');
             }
-            assets.add((name: name, file: file, size: size));
-            digests[name] = hash;
+            verified[hash] = (file: file, size: size);
           }
           if (missing > 0) {
-            throw BackupException(
-              '本机缺少 $missing 个附件，未生成备份。可在“传输管理”核对下载，或另存已有内容的阅读副本',
-            );
+            throw BackupException('本机缺少 $missing 个附件，未生成备份。请在“传输管理”中补齐后再导出');
           }
           // 导出前先跑一次 B11 同款检查，结果写进清单（清单 B23）。检查的是
           // 清空同步状态之后要打包的这份副本，报告说明的才是包里的真实数据。
@@ -196,6 +193,23 @@ class DataPackageService {
         } finally {
           await read.close();
         }
+        final page = includeReadingPage
+            ? File(p.join(temp.path, readingPageEntryName))
+            : null;
+        final paths = page == null
+            ? const <String, String>{}
+            : writeReadingPage(
+                snapshotPath: copy,
+                destination: page,
+                assets: verified,
+                budget: limits,
+                now: now,
+              );
+        // 回收站等不在网页展示的附件仍按原哈希路径保存。
+        final digests = {
+          for (final hash in verified.keys)
+            paths[hash] ?? assetZipPath(hash): hash,
+        };
         final manifest = BackupManifest(
           schemaVersion: schema,
           appVersion: version,
@@ -214,8 +228,9 @@ class DataPackageService {
               ArchiveFile.bytes(manifestEntryName, manifestBytes),
             );
             encoder.addFileSync(File(copy), dbEntryName);
-            for (final asset in assets) {
-              encoder.addFileSync(asset.file, asset.name);
+            if (page != null) encoder.addFileSync(page, readingPageEntryName);
+            for (final asset in digests.entries) {
+              encoder.addFileSync(verified[asset.value]!.file, asset.key);
             }
           } finally {
             await encoder.close();
@@ -236,10 +251,16 @@ class DataPackageService {
             uncompressedBytes: await File(copy).length(),
             isDirectory: false,
           ),
-          for (final asset in assets)
+          if (page != null)
             PackageBudgetEntry(
-              name: asset.name,
-              uncompressedBytes: asset.size,
+              name: readingPageEntryName,
+              uncompressedBytes: await page.length(),
+              isDirectory: false,
+            ),
+          for (final asset in digests.entries)
+            PackageBudgetEntry(
+              name: asset.key,
+              uncompressedBytes: verified[asset.value]!.size,
               isDirectory: false,
             ),
         ];
@@ -376,7 +397,7 @@ class DataPackageService {
       );
       if (problem != null) throw BackupException(problem);
 
-      // 只接受清单、数据库和清单逐项指明的附件条目。
+      // 阅读页计入解压预算，恢复只提取数据库和清单逐项指明的附件。
       final manifestFile = files[manifestEntryName];
       if (manifestFile == null) {
         throw const BackupException('数据包缺少备份清单', detail: '缺少 manifest.json');
@@ -399,19 +420,28 @@ class DataPackageService {
       if (dbFile == null || dbFile.size <= 0) {
         throw const BackupException('数据包中没有可用的学习数据库', detail: 'zhixin.db 不可用');
       }
+      final hasReadingPage = files.containsKey(readingPageEntryName);
       final archiveAssets =
           <String, ({ArchiveFile file, String sha256, String relativePath})>{};
       for (final entry in files.entries) {
-        if (entry.key == manifestEntryName || entry.key == dbEntryName) {
+        if (entry.key == manifestEntryName ||
+            entry.key == dbEntryName ||
+            entry.key == readingPageEntryName) {
           continue;
         }
         final hash = manifest.assets[entry.key];
-        if (hash == null ||
-            !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash) ||
-            assetZipPath(hash) != entry.key) {
+        if (hash == null || !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
           throw const BackupException('附件路径或清单不合法');
         }
-        archiveAssets[entry.key] = (
+        // 只认可阅读页生成器使用的固定扩展名，恢复到本机时仍以哈希为唯一文件名。
+        final canonical = assetZipPath(hash);
+        final validPath =
+            entry.key == canonical ||
+            (hasReadingPage && isReadingAssetPath(entry.key, hash));
+        if (!validPath || archiveAssets.containsKey(canonical)) {
+          throw const BackupException('附件路径或清单不合法');
+        }
+        archiveAssets[canonical] = (
           file: entry.value,
           sha256: hash,
           relativePath: '$assetsEntryDir/${assetRelativePath(hash)}',

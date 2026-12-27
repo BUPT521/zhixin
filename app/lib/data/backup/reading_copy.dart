@@ -1,9 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
-import 'package:archive/archive_io.dart';
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
@@ -17,142 +14,36 @@ import '../../domain/rules/attachments.dart';
 import '../../domain/rules/notices.dart';
 import '../../domain/rules/package_budget.dart';
 import '../../domain/rules/text.dart' show truncateCodePoints;
-import '../db/sqlite_settings.dart';
 
-/// 仅供本人离线阅读。按当前可见的正文逐条取数据，不复制整库或同步元数据。
-/// 返回未能附上的原件数，用户可在选择保存位置前决定是否仍然保留这份副本。
-Future<int> writeReadingCopy({
-  required String dbPath,
-  required String filesDir,
-  required int schemaVersion,
-  required String destination,
+const readingPageEntryName = 'index.html';
+
+// 本地文件链接不能依赖浏览器采纳 download 属性，扩展名直接写入包内路径。
+enum _AssetType { jpg, png, gif, bmp, webp, pdf, pptx, docx, md, txt, bin }
+
+bool isReadingAssetPath(String name, String hash) {
+  final base = assetZipPath(hash);
+  return _AssetType.values.any((type) => name == '$base.${type.name}');
+}
+
+/// 从已清理的备份快照生成网页，返回网页实际引用的附件路径，供打包时共用。
+Map<String, String> writeReadingPage({
+  required String snapshotPath,
+  required File destination,
+  required Map<String, ({File file, int size})> assets,
   required PackageBudget budget,
   required DateTime now,
-}) => Isolate.run(() async {
-  final target = File(destination);
-  final temp = await target.parent.createTemp('reading-');
+}) {
+  final db = sqlite.sqlite3.open(snapshotPath, mode: sqlite.OpenMode.readOnly);
   try {
-    final html = File(p.join(temp.path, 'index.html'));
-    final partial = File(p.join(temp.path, 'reading.zip'));
-    final files = _Files(filesDir, budget);
-    final db = sqlite.sqlite3.open(dbPath, mode: sqlite.OpenMode.readOnly);
+    final out = destination.openSync(mode: FileMode.write);
     try {
-      db.execute('PRAGMA busy_timeout = $zhixinSqliteBusyTimeoutMillis');
-      db.execute('BEGIN');
-      if (db.userVersion != schemaVersion) {
-        throw const BackupException('数据版本不一致，请先核对本机数据');
-      }
-      final out = html.openSync(mode: FileMode.write);
-      try {
-        _ReadingPage(db, out, files).write(now);
-      } finally {
-        out.closeSync();
-      }
+      final page = _ReadingPage(db, out, assets, budget)..write(now);
+      return page.assetPaths;
     } finally {
-      db.close();
+      out.closeSync();
     }
-    await files.save(html, partial);
-    await partial.rename(target.path);
-    return files.missing.length;
   } finally {
-    await temp.delete(recursive: true);
-  }
-});
-
-/// 目录和链接都用生成的相对路径。原文件名只作为经过转义的文字显示。
-class _Files {
-  _Files(this.root, this.budget);
-
-  final String root;
-  final PackageBudget budget;
-  final _included = <String, ({File file, String path, int bytes})>{};
-  final missing = <String>{};
-  int _bytes = 0;
-  static final _hash = RegExp(r'^[0-9a-f]{64}$');
-
-  String? add(String hash, {String? extension}) {
-    if (!_hash.hasMatch(hash)) {
-      throw const BackupException('附件标识不完整，请先核对数据');
-    }
-    if (_included[hash] case final saved?) return saved.path;
-    if (missing.contains(hash)) return null;
-    final bucket = p.join(root, assetsDirName, hash.substring(0, 2));
-    final file = File(p.join(root, assetsDirName, assetRelativePath(hash)));
-    if (FileSystemEntity.isLinkSync(p.join(root, assetsDirName)) ||
-        FileSystemEntity.isLinkSync(bucket) ||
-        FileSystemEntity.typeSync(file.path, followLinks: false) !=
-            FileSystemEntityType.file) {
-      missing.add(hash);
-      return null;
-    }
-    final size = file.lengthSync();
-    if (size > budget.maxAttachmentBytes) {
-      throw const BackupException('单个原件超过大小限制，未保存阅读副本');
-    }
-    if (_included.length + 2 > budget.maxEntries) {
-      throw const BackupException('原件数量超过限制，未保存阅读副本');
-    }
-    _bytes += size;
-    _checkSize(_bytes);
-    final ext = extension ?? _pictureExtension(file);
-    final path = 'files/${_included.length + 1}.$ext';
-    _included[hash] = (file: file, path: path, bytes: size);
-    return path;
-  }
-
-  String _pictureExtension(File file) {
-    final input = file.openSync();
-    try {
-      final bytes = input.readSync(12);
-      if (bytes.length >= 2 && bytes[0] == 255 && bytes[1] == 216) return 'jpg';
-      if (bytes.length >= 4 &&
-          bytes[0] == 137 &&
-          bytes[1] == 80 &&
-          bytes[2] == 78 &&
-          bytes[3] == 71) {
-        return 'png';
-      }
-      final header = ascii.decode(bytes, allowInvalid: true);
-      if (header.startsWith('GIF87a') || header.startsWith('GIF89a')) {
-        return 'gif';
-      }
-      if (header.startsWith('BM')) return 'bmp';
-      if (header.startsWith('RIFF') &&
-          header.endsWith('WEBP') &&
-          header.length == 12) {
-        return 'webp';
-      }
-      return 'bin';
-    } finally {
-      input.closeSync();
-    }
-  }
-
-  void _checkSize(int count) {
-    if (count > budget.maxPackageBytes || count > budget.maxUncompressedBytes) {
-      throw const BackupException('内容超过大小限制，未保存阅读副本');
-    }
-  }
-
-  Future<void> save(File html, File file) async {
-    _checkSize(_bytes + html.lengthSync());
-    final zip = ZipFileEncoder()
-      ..create(file.path, level: ZipFileEncoder.store);
-    try {
-      zip.addFileSync(html, 'index.html');
-      for (final entry in _included.entries) {
-        final item = entry.value;
-        final digest = await sha256.bind(item.file.openRead()).first;
-        if (item.file.lengthSync() != item.bytes ||
-            digest.toString() != entry.key) {
-          throw const BackupException('有原件未通过校验，请重新下载后再试');
-        }
-        zip.addFileSync(item.file, item.path);
-      }
-    } finally {
-      await zip.close();
-    }
-    _checkSize(file.lengthSync());
+    db.close();
   }
 }
 
@@ -164,12 +55,54 @@ const _activeThread = '''
   ))''';
 
 class _ReadingPage {
-  _ReadingPage(this.db, this.out, this.files);
+  _ReadingPage(this.db, this.out, this.assets, this.budget);
   final sqlite.Database db;
   final RandomAccessFile out;
-  final _Files files;
+  final Map<String, ({File file, int size})> assets;
+  final PackageBudget budget;
+  final assetPaths = <String, String>{};
 
-  // 大段正文逐条读取并写出，整个过程使用同一只读事务。
+  String _asset(String hash, {_AssetType? type}) =>
+      assetPaths.putIfAbsent(hash, () {
+        final file = assets[hash]?.file;
+        if (file == null) {
+          throw const BackupException('阅读页引用的附件不在备份中，未生成备份');
+        }
+        final kind = type ?? _pictureType(file);
+        return '${assetZipPath(hash)}.${kind.name}';
+      });
+
+  _AssetType _pictureType(File file) {
+    final input = file.openSync();
+    try {
+      final bytes = input.readSync(12);
+      if (bytes.length >= 2 && bytes[0] == 255 && bytes[1] == 216) {
+        return _AssetType.jpg;
+      }
+      if (bytes.length >= 4 &&
+          bytes[0] == 137 &&
+          bytes[1] == 80 &&
+          bytes[2] == 78 &&
+          bytes[3] == 71) {
+        return _AssetType.png;
+      }
+      final header = ascii.decode(bytes, allowInvalid: true);
+      if (header.startsWith('GIF87a') || header.startsWith('GIF89a')) {
+        return _AssetType.gif;
+      }
+      if (header.startsWith('BM')) return _AssetType.bmp;
+      if (header.startsWith('RIFF') &&
+          header.endsWith('WEBP') &&
+          header.length == 12) {
+        return _AssetType.webp;
+      }
+      return _AssetType.bin;
+    } finally {
+      input.closeSync();
+    }
+  }
+
+  // 大段正文逐条读取并写出，整个过程读取同一份备份快照。
   Iterable<sqlite.Row> _rows(
     String query, [
     List<Object?> args = const [],
@@ -187,8 +120,8 @@ class _ReadingPage {
 
   void _write(String html) {
     out.writeStringSync(html);
-    if (out.positionSync() > files.budget.maxDatabaseBytes) {
-      throw const BackupException('正文超过大小限制，未保存阅读副本');
+    if (out.positionSync() > budget.maxDatabaseBytes) {
+      throw const BackupException('阅读页超过大小限制，未生成备份');
     }
   }
 
@@ -224,11 +157,9 @@ class _ReadingPage {
       throw const BackupException('图片列表不完整，请先核对数据');
     }
     for (final hash in decoded.cast<String>()) {
-      final path = files.add(hash);
-      if (path == null) {
-        _write('<p class="meta">本机缺少这张图片</p>');
-      } else if (path.endsWith('.bin')) {
-        _write('<a href="$path" download>另存原始附件</a>');
+      final path = _asset(hash);
+      if (path.endsWith('.bin')) {
+        _write('<a href="$path" download="附件.bin">另存原始附件</a>');
       } else {
         _write('<a href="$path"><img loading="lazy" src="$path" alt="原图"></a>');
       }
@@ -433,22 +364,18 @@ class _ReadingPage {
       _article('material', row, title.isEmpty ? kind.label : title);
       final sourceRef = (row['source_file_name'] as String? ?? '').trim();
       if (row['source_file_hash'] case final String hash when hash.isNotEmpty) {
-        final extension = switch (kind) {
-          MaterialSourceKind.pdf => 'pdf',
-          MaterialSourceKind.pptx => 'pptx',
-          MaterialSourceKind.docx => 'docx',
-          MaterialSourceKind.markdown => 'md',
-          MaterialSourceKind.text => 'txt',
+        final type = switch (kind) {
+          MaterialSourceKind.pdf => _AssetType.pdf,
+          MaterialSourceKind.pptx => _AssetType.pptx,
+          MaterialSourceKind.docx => _AssetType.docx,
+          MaterialSourceKind.markdown => _AssetType.md,
+          MaterialSourceKind.text => _AssetType.txt,
           MaterialSourceKind.image => null,
-          _ => 'bin',
+          _ => _AssetType.bin,
         };
-        final source = files.add(hash, extension: extension);
+        final path = _asset(hash, type: type);
         final name = p.posix.basename(sourceRef.replaceAll('\\', '/'));
-        _write(
-          source == null
-              ? '<p class="meta">本机缺少这份原件 ${_text(name)}</p>'
-              : '<a class="source" href="$source">查看原件 ${_text(name)}</a>',
-        );
+        _write('<a class="source" href="$path">查看原件 ${_text(name)}</a>');
       } else if (sourceRef.isNotEmpty) {
         // 粘贴原文可以只填出处。旧文件记录只显示名称，不显示设备路径。
         final path = sourceRef.replaceAll('\\', '/');
@@ -606,7 +533,6 @@ class _ReadingPage {
           .isNotEmpty)
         ('questions', '题目与作答', _questions),
     ];
-    if (sections.isEmpty) throw const BackupException('当前空间还没有可另存的学习内容');
     _write(_head);
     _write(
       '<header id="start"><p>知新 · ${_date(now.toIso8601String())}</p>'
@@ -616,9 +542,12 @@ class _ReadingPage {
       _write('<a href="#${s.$1}">${s.$2}</a>');
     }
     _write(
-      '</nav><p class="meta">用浏览器的页内查找定位原话。请将网页与附件目录放在一起。'
-      '本副本未加密，不能用于恢复数据。</p></header><main>',
+      '</nav><p class="meta">用浏览器的页内查找定位原话。请将网页与 assets 目录放在一起。'
+      '备份未加密，含网页未展示的记录。恢复整库时，请在知新中选择原始 .zhixin.zip 文件。</p></header><main>',
     );
+    if (sections.isEmpty) {
+      _write('<p>备份中没有可在此阅读的讨论、材料或题目。</p>');
+    }
     for (final s in sections) {
       _write('<h2 id="${s.$1}">${s.$2}</h2>');
       s.$3();

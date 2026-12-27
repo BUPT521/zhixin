@@ -8,7 +8,7 @@ import (
 
 // legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
 // 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
-const legalTextVersion = 12
+const legalTextVersion = 13
 
 // legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
 const legalUpdatedAt = "2026-12-27"
@@ -122,7 +122,7 @@ func TestEmbeddedDocuments(t *testing.T) {
 		t.Fatal("缺少消费授权、未完成任务或计量记录的处理说明")
 	}
 	for _, doc := range []string{terms.Markdown, privacy.Markdown} {
-		for _, want := range []string{"同步或云端备份可以上传整份原件", "临时 PDF", "自建解析服务", "普通查找在本机完成", "阅读副本", "作答草稿", "未加密"} {
+		for _, want := range []string{"同步或云端备份可以上传整份原件", "临时 PDF", "自建解析服务", "普通查找在本机完成", "导出本地备份", "index.html", "作答草稿", "未加密"} {
 			if !strings.Contains(doc, want) {
 				t.Errorf("缺少数据传输范围说明 %q", want)
 			}
@@ -132,10 +132,10 @@ func TestEmbeddedDocuments(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(terms.Markdown, "副本不能用于恢复数据") ||
+	if !strings.Contains(terms.Markdown, "在知新中选择原压缩包") ||
 		!strings.Contains(terms.Markdown, "备份格式和数据结构") ||
 		strings.Contains(terms.Markdown, "长期向后兼容期") {
-		t.Fatal("用户须知须说明阅读副本与同版恢复的边界")
+		t.Fatal("用户须知须说明原包恢复与版本要求")
 	}
 	// 两份正文的版本号一致，且与 legalTextVersion 同版。
 	wantVersion := fmt.Sprintf("第 %d 版", legalTextVersion)

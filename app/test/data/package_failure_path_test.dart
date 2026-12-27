@@ -155,6 +155,42 @@ void main() {
     expect(created.single.existsSync(), isFalse);
   });
 
+  test('阅读页只允许已知附件扩展名，同一哈希不能以两个路径恢复', () async {
+    final package = await _exportPackage(dir);
+    final (:manifest, :entries) = _unpack(await package.readAsBytes());
+    final assets = manifest['assets'] as Map;
+    final name = assets.keys.single as String;
+    final hash = assets[name] as String;
+    expect(name, endsWith('.pdf'));
+    final base = name.substring(0, name.length - 4);
+    final data = entries.remove(name)!;
+    for (final paths in [
+      ['$base.html'],
+      ['$base.pdf', base],
+    ]) {
+      final altered = {
+        ...manifest,
+        'asset_count': paths.length,
+        'assets': {for (final path in paths) path: hash},
+      };
+      final bytes = _zip({
+        ...entries,
+        manifestEntryName: utf8.encode(jsonEncode(altered)),
+        for (final path in paths) path: data,
+      });
+      await expectLater(
+        _service(dir).inspectPackage(bytes),
+        throwsA(
+          isA<BackupException>().having(
+            (e) => e.message,
+            'message',
+            contains('附件路径'),
+          ),
+        ),
+      );
+    }
+  });
+
   test('预检逐项计入同名目录，恰好达到条目上限时仍可读取', () async {
     final package = await _exportPackage(dir);
     final valid = _unpack(await package.readAsBytes());

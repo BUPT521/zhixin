@@ -199,7 +199,7 @@ void main() {
     await settle(tester);
   });
 
-  testWidgets('备份区说明备份包未加密，不再提供加密导出与口令恢复', (tester) async {
+  testWidgets('备份区只列出导出与恢复，保管提示和阅读方法不常驻', (tester) async {
     await openApp(tester);
     await tester.tap(find.text(tabMine).last);
     await settle(tester);
@@ -217,8 +217,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('备份和阅读副本均未加密，请妥善保存'), findsOneWidget);
+    expect(find.textContaining('未加密'), findsNothing);
     expect(find.text('导出本地备份'), findsOneWidget);
+    expect(find.textContaining('index.html'), findsNothing);
+    expect(find.text('另存阅读副本'), findsNothing);
     expect(find.text('导出加密备份'), findsNothing);
     expect(tester.takeException(), isNull);
   });

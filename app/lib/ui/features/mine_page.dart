@@ -28,7 +28,6 @@ import '../shared/tab_aware_state.dart';
 import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
-import '../design/zhixin_dialog.dart';
 import '../design/zhixin_toast.dart';
 
 /// 底栏“我的”（02 第 2.1 节）：账号卡在最上，下面按常用、数据与备份、其他
@@ -71,7 +70,6 @@ class _MinePageState extends State<MinePage>
   bool? _lastNetworkAllowed;
   bool _syncing = false;
   bool _exportingBackup = false;
-  bool _exportingReadingCopy = false;
   bool _restoringBackup = false;
   String? _activeStyleLabel;
 
@@ -343,8 +341,7 @@ class _MinePageState extends State<MinePage>
     if (mounted) await _load(keepNotice: true);
   }
 
-  bool get _fileBusy =>
-      _exportingBackup || _exportingReadingCopy || _restoringBackup;
+  bool get _fileBusy => _exportingBackup || _restoringBackup;
 
   Future<void> _exportBackup() async {
     if (_fileBusy) return;
@@ -352,6 +349,7 @@ class _MinePageState extends State<MinePage>
     final scope = AppScope.of(context);
     final version = scope.dataVersion.value;
     setState(() => _exportingBackup = true);
+    showToast(context, '备份未加密，请妥善保管');
     try {
       final saved = await saveDataPackage(
         fileName: 'zhixin-backup.zhixin.zip',
@@ -360,7 +358,7 @@ class _MinePageState extends State<MinePage>
       );
       if (!mounted || !scope.isCurrentData(version)) return;
       if (saved != null) {
-        showToast(context, '已导出本地备份包');
+        showToast(context, '备份已导出，解压后打开 index.html 阅读');
       }
     } catch (error, stack) {
       if (!mounted || !scope.isCurrentData(version)) return;
@@ -378,55 +376,6 @@ class _MinePageState extends State<MinePage>
       );
     } finally {
       if (mounted) setState(() => _exportingBackup = false);
-    }
-  }
-
-  Future<void> _exportReadingCopy() async {
-    if (_fileBusy) return;
-    final scope = AppScope.of(context);
-    final version = scope.dataVersion.value;
-    bool currentSpace() => mounted && scope.isCurrentData(version);
-    setState(() => _exportingReadingCopy = true);
-    var missing = 0;
-    try {
-      final saved = await saveDataPackage(
-        fileName: 'zhixin-reading.zip',
-        writePackage: (path) async {
-          missing = await scope.data.exportReadingCopyTo(path);
-        },
-        beforeSave: () async {
-          if (!currentSpace()) return false;
-          if (missing == 0) return true;
-          final proceed = await confirmZhixin(
-            context: context,
-            title: '有 $missing 个附件不在本机',
-            content: const Text(
-              '可以先在“传输管理”中核对下载，也可以只保存已有的正文和附件。缺少原件的位置会在网页中注明。',
-            ),
-            confirmLabel: '只保存已有内容',
-          );
-          return proceed && currentSpace();
-        },
-      );
-      if (saved != null && mounted && currentSpace()) {
-        showToast(context, '已另存阅读副本，解压后打开 index.html');
-      }
-    } catch (error, stack) {
-      if (!mounted || !currentSpace()) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '另存阅读副本',
-          kind: 'mine_reading_export',
-          kept: '本机学习数据没有改动',
-          next: retryNext,
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _exportingReadingCopy = false);
     }
   }
 
@@ -573,10 +522,7 @@ class _MinePageState extends State<MinePage>
                   ),
                 ],
               ),
-              const SectionHeading(
-                title: '数据与备份',
-                subtitle: '备份和阅读副本均未加密，请妥善保存',
-              ),
+              const SectionHeading(title: '数据与备份'),
               GroupCard(
                 children: [
                   // 登录状态是读回来的：这一行按登录状态展开收起，不整行插进去，
@@ -604,15 +550,6 @@ class _MinePageState extends State<MinePage>
                         ? const forui.FCircularProgress(size: .sm)
                         : null,
                     onPress: _fileBusy ? null : _restoreBackup,
-                  ),
-                  GroupRow(
-                    icon: FLucideIcons.bookOpen,
-                    title: '另存阅读副本',
-                    subtitle: '含讨论、材料与笔记、题目与作答（含草稿）及本机原件。解压后用浏览器阅读，不能用于恢复。',
-                    suffix: _exportingReadingCopy
-                        ? const forui.FCircularProgress(size: .sm)
-                        : null,
-                    onPress: _fileBusy ? null : _exportReadingCopy,
                   ),
                   GroupRow(
                     icon: FLucideIcons.trash2,

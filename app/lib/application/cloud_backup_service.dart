@@ -82,7 +82,7 @@ class CloudBackupService {
           throw const FormatException('暂存的备份已损坏，请重新上传当前数据');
         }
       } else {
-        await packages.exportPackageTo(file.path);
+        await packages.exportPackageTo(file.path, includeReadingPage: false);
         sha = await _sha256OfFile(file);
         await _clearPending();
         if (await file.length() > ServerClient.resumableUploadThreshold) {
