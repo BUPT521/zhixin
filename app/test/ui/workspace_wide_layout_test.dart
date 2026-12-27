@@ -286,6 +286,12 @@ void main() {
     await tester.tap(create);
     await settle(tester);
     expect(find.byKey(const ValueKey('quick-create-question')), findsOneWidget);
+    final todo = find.byKey(const ValueKey('quick-create-todo'));
+    await tester.ensureVisible(todo);
+    await settle(tester);
+    await tester.tap(todo);
+    await settle(tester);
+    expect(find.text('待办名称'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets('窄横屏放大字号后，三张空卡片都完整位于列表可视区内', (tester) async {

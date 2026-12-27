@@ -73,23 +73,34 @@ class DiscussionComposer extends StatelessWidget {
                 source: page,
               ),
             if (hasSources)
-              OverflowBar(
-                alignment: MainAxisAlignment.spaceBetween,
-                overflowAlignment: OverflowBarAlignment.end,
-                spacing: theme.space.xs,
-                children: [
-                  SelectedSourcesLabel(
-                    '已加入 $broughtSourcesCount 条来源',
-                    onReview: onReviewBroughtSources,
-                  ),
-                  forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: onClearBroughtSources,
-                    child: const Text('不带入'),
-                  ),
-                ],
+              LayoutBuilder(
+                builder: (context, size) {
+                  // 能与“不带入”并排时先缩短说明。再窄就分行，保留完整文字。
+                  final scaler = MediaQuery.textScalerOf(context);
+                  final compact =
+                      size.maxWidth >= scaler.scale(126) &&
+                      size.maxWidth < scaler.scale(202);
+                  return OverflowBar(
+                    alignment: MainAxisAlignment.spaceBetween,
+                    overflowAlignment: OverflowBarAlignment.end,
+                    spacing: theme.space.xs,
+                    children: [
+                      SelectedSourcesLabel(
+                        compact
+                            ? '$broughtSourcesCount 条来源'
+                            : '已加入 $broughtSourcesCount 条来源',
+                        onReview: onReviewBroughtSources,
+                      ),
+                      forui.FButton(
+                        variant: forui.FButtonVariant.ghost,
+                        size: forui.FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: onClearBroughtSources,
+                        child: const Text('不带入'),
+                      ),
+                    ],
+                  );
+                },
               ),
           ],
           photos: hasPhotos

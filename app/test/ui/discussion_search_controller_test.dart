@@ -46,6 +46,43 @@ void main() {
     search.close();
   });
 
+  testWidgets('补全关键词和键盘提交都留在当前原句，删字后能再次找到先前排除的记录', (tester) async {
+    search.openBar(offset: 0);
+    search.input.text = '概率';
+    search.refresh(messages);
+    search.step(-1);
+    expect(search.highlightedId, '3');
+    search.input.text = '条件概率';
+    expect(search.hits.map((m) => m.id), ['2', '3']);
+    expect(search.highlightedId, '3');
+    final before = search.hits;
+    search.run(search.input.text);
+    expect(search.hits, same(before));
+    expect(search.highlightedId, '3');
+    search.input.text = '概率';
+    expect(search.hits.map((m) => m.id), ['1', '2', '3']);
+    search.close();
+  });
+
+  testWidgets('更改从学习库带来的词时可以接着查原本不符合词边界的消息', (tester) async {
+    final history = [
+      for (final text in ['unit 1', 'unit 2', 'units'])
+        ChatMessage(
+          id: text,
+          conversationId: 'discussion',
+          role: MessageRole.user,
+          content: text,
+        ),
+    ];
+    search.openAt(history, 'unit', 'unit 2');
+    expect(search.hits, hasLength(2));
+    search.run('unit');
+    expect(search.highlightedId, 'unit 2');
+    search.input.text = 'units';
+    expect(search.highlightedId, 'units');
+    search.close();
+  });
+
   testWidgets('关闭和清空后不保留历史，读取失败后可以重新查询', (tester) async {
     search.openBar(offset: 120);
     search.input.text = '概率';

@@ -31,7 +31,7 @@ class HomeQuestionDraft {
 }
 
 typedef HomeDraftHandoff = ({
-  HomeQuestionDraft? initial,
+  HomeQuestionDraft initial,
   ValueChanged<HomeQuestionDraft> onReturn,
 });
 

@@ -291,14 +291,21 @@ class _NowPageState extends State<NowPage>
       }
       if (!mounted) return;
       var revision = ++_draftRevision;
-      final initial = _pending;
+      final pending = _pending;
+      final initial = HomeQuestionDraft(
+        input: _input.value.copyWith(composing: TextRange.empty),
+        images: pending?.images ?? const [],
+        documents: pending?.documents ?? const {},
+        tags: pending?.tags ?? const [],
+        materialId: pending?.materialId,
+        pageNo: pending?.pageNo,
+      );
       FocusManager.instance.primaryFocus?.unfocus();
       await openNewDiscussion(
         context,
-        initialText: _input.text,
         initialDocumentId: imported,
         initialImages: photos,
-        autoSend: initial == null && imported == null && photos.isEmpty,
+        autoSend: !initial.hasSelections && imported == null && photos.isEmpty,
         homeDraft: (
           initial: initial,
           onReturn: (draft) {

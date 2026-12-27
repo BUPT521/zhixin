@@ -5,10 +5,10 @@ import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../shared/workspace_widgets.dart';
 
-/// 底栏右侧加号里可以新建的三类内容。
-enum QuickCreateKind { material, discussion, question }
+/// 底栏和侧栏的加号共用一个菜单。
+enum QuickCreateKind { material, discussion, question, todo }
 
-/// 新建菜单：材料、讨论与题目都从这里开始，具体表单与写入沿用各自的入口。
+/// 各类内容沿用已有表单与写入流程。
 ///
 /// 取消时返回 null；选中之后由调用方打开对应流程，这里不直接写任何记录。
 Future<QuickCreateKind?> showQuickCreateSheet(BuildContext context) {
@@ -37,6 +37,12 @@ Future<QuickCreateKind?> showQuickCreateSheet(BuildContext context) {
               icon: FLucideIcons.squarePen,
               title: '新建题目',
               onPress: () => Navigator.of(sheet).pop(QuickCreateKind.question),
+            ),
+            ZhixinSheetOption(
+              key: const ValueKey('quick-create-todo'),
+              icon: FLucideIcons.listPlus,
+              title: '新建待办',
+              onPress: () => Navigator.of(sheet).pop(QuickCreateKind.todo),
             ),
           ],
         ),

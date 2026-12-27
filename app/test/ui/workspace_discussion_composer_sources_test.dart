@@ -168,6 +168,54 @@ void main() {
     });
   }
 
+  testWidgets('提问前核对原话和文件，逐项移除后仍能看到原文失效，清除时保留草稿', (tester) async {
+    await openApp(tester, size: const Size(360, 800));
+    final seed = (await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final id = await repo.create(title: '抽样时，放回和不放回有什么区别？');
+      final message = await repo.append(
+        id,
+        role: MessageRole.user,
+        content: '两次抽球，第二次抽到红球的概率会变吗？',
+      );
+      final file = await scope!.testing.materials.create(title: '概率论讲义');
+      return (message: message.id, file: file);
+    }))!;
+    final source = 'message/${seed.message}';
+    expect(scope!.broughtSources.add(source), isTrue);
+    const draft = '如果第一次抽出的是蓝球呢？';
+    await pushDiscussion(tester, initialText: draft, documentId: seed.file);
+    const quote = '两次抽球，第二次抽到红球的概率会变吗？';
+    await waitFor(tester, find.text(quote));
+    await settle(tester);
+    expect(find.text(quote).hitTestable(), findsOneWidget);
+    expect(find.text('你 · 抽样时，放回和不放回有什么区别？'), findsOneWidget);
+    expect(find.text('概率论讲义').hitTestable(), findsOneWidget);
+    await preview(tester, 'discussion-sources');
+    await tester.tap(find.byKey(ValueKey('selected-remove-${seed.file}')));
+    await waitForGone(tester, find.text('概率论讲义'));
+    await waitFor(tester, find.text(quote));
+    expect(find.text('已加入 1 条来源'), findsOneWidget);
+    expect(scope!.broughtSources.identities, {source});
+    await tester.runAsync(
+      () => scope!.testing.conversations.deleteMessage(seed.message),
+    );
+    await waitFor(tester, find.textContaining('原文已变化'));
+    expect(find.text(quote), findsNothing);
+    await tester.tap(find.text('不带入'));
+    await settle(tester);
+    expect(find.text('本次提问的来源'), findsNothing);
+    expect(
+      tester.widget<EditableText>(editableFields()).controller.text,
+      draft,
+    );
+    expect(
+      (await tester.runAsync(() => scope!.chat.discussion.records()))!,
+      hasLength(1),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('进页面已经带入的来源写成一行说明，点「不带入」之后整行收起', (tester) async {
     await openApp(tester);
     final materialId = await tester.runAsync(
@@ -175,6 +223,7 @@ void main() {
     );
     await pushDiscussion(tester, documentId: materialId);
     expect(find.text('已加入 1 条来源'), findsOneWidget);
+    await waitFor(tester, find.text('概率论讲义'));
 
     await tester.tap(find.text('不带入'));
     await tester.pumpAndSettle();
@@ -182,12 +231,15 @@ void main() {
     expect(find.text('已加入 1 条来源'), findsNothing);
     expect(find.text('不带入'), findsNothing);
     expect(scope!.broughtSources.isEmpty, isTrue);
+    expect(find.text('概率论讲义'), findsNothing);
     await tester.tap(find.text('撤销'));
     await settle(tester);
     expect(find.text('已加入 1 条来源'), findsOneWidget);
-    await tester.tap(find.text('已加入 1 条来源'));
     await waitFor(tester, find.text('概率论讲义'));
-    expect(find.textContaining('已附文件'), findsOneWidget);
+    await tester.tap(find.text('已加入 1 条来源'));
+    await waitFor(tester, find.byKey(ValueKey('selected-remove-$materialId')));
+    await settle(tester);
+    expect(find.textContaining('已附文件').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

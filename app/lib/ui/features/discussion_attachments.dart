@@ -25,6 +25,10 @@ class DiscussionAttachments {
     if (materialId.trim().isNotEmpty) documents.add(materialId);
   }
 
+  void removeSource(String materialId) {
+    if (documents.remove(materialId)) onChanged();
+  }
+
   /// 正在选文件、存材料；与取图分开，两个入口不能同时开。
   bool pickingDocument = false;
 

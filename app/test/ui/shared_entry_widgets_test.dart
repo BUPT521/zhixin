@@ -99,7 +99,7 @@ void main() {
       ),
     );
 
-    testWidgets('列出三类内容，选中之后返回对应的类型', (tester) async {
+    testWidgets('列出各类可新建内容，选中之后返回对应的类型', (tester) async {
       final results = <QuickCreateKind?>[];
       await tester.pumpWidget(host(results));
 
@@ -107,6 +107,7 @@ void main() {
         ('quick-create-material', QuickCreateKind.material),
         ('quick-create-discussion', QuickCreateKind.discussion),
         ('quick-create-question', QuickCreateKind.question),
+        ('quick-create-todo', QuickCreateKind.todo),
       ]) {
         await tester.tap(find.text('打开新建菜单'));
         await tester.pumpAndSettle();
@@ -114,11 +115,12 @@ void main() {
         expect(find.text('新建材料'), findsOneWidget);
         expect(find.text('新建讨论'), findsOneWidget);
         expect(find.text('新建题目'), findsOneWidget);
+        expect(find.text('新建待办'), findsOneWidget);
         await tester.tap(find.byKey(ValueKey(key)));
         await tester.pumpAndSettle();
         expect(results.last, kind, reason: '$key 选中之后返回对应类型');
       }
-      expect(results, hasLength(3));
+      expect(results, hasLength(QuickCreateKind.values.length));
       expect(tester.takeException(), isNull);
     });
 
