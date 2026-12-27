@@ -214,7 +214,7 @@ void main() {
     sources
       ..add('question/$id')
       ..add('message/new');
-    await waitFor(tester, find.text('登录后使用模型'));
+    await waitFor(tester, find.text('登录后继续使用'));
     await settle(tester);
     expect(sources.identities, {'question/$id', 'message/new'});
     expect(tester.takeException(), isNull);
@@ -238,19 +238,19 @@ void main() {
 
     // 缺少登录时只提供一个能进入账号页的操作。
     await tester.tap(find.byKey(const ValueKey('learning-hint-button')));
-    await waitFor(tester, find.text('登录后使用模型'));
+    await waitFor(tester, find.text('登录后继续使用'));
     await settle(tester);
     expect(find.text('重试'), findsNothing);
 
-    await tester.ensureVisible(find.text('登录后使用模型'));
-    await tester.tap(find.text('登录后使用模型'));
+    await tester.ensureVisible(find.text('登录后继续使用'));
+    await tester.tap(find.text('登录后继续使用'));
     await settle(tester);
     expect(find.byType(AccountPage), findsOneWidget);
 
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
-    expect(find.text('登录后使用模型'), findsOneWidget);
+    expect(find.text('登录后继续使用'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

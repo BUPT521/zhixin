@@ -9,6 +9,28 @@ import 'failure_feedback.dart';
 import '../design/theme.dart';
 import '../design/zhixin_toast.dart';
 
+/// 讨论与作答共用的登录入口。返回时由所在页面刷新可用操作。
+class BuddySignInButton extends StatelessWidget {
+  const BuddySignInButton({super.key, required this.onPress});
+
+  final VoidCallback? onPress;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: ZhixinSpace.controlHeight),
+    child: forui.FButton(
+      variant: forui.FButtonVariant.secondary,
+      style: .delta(
+        decoration: .delta([.all(.shapeDelta(shape: const StadiumBorder()))]),
+      ),
+      mainAxisSize: MainAxisSize.min,
+      onPress: onPress,
+      suffix: const Icon(FLucideIcons.chevronRight, size: 16),
+      child: const Text('登录后继续使用'),
+    ),
+  );
+}
+
 /// 模型未配置或调用失败时，回答下方的恢复入口。
 ///
 /// 讨论与作答原先各写一遍这一组按钮，文案与图标已经对不上；现在两处共用，
@@ -26,12 +48,10 @@ class ModelRecoveryButtons extends StatelessWidget {
     this.enabled = true,
   });
 
-  /// 是否已经登录；未登录时主按钮换成“登录后使用模型”。
+  /// 是否已经登录；未登录时主按钮换成“登录后继续使用”。
   final bool signedIn;
 
-  /// 这次失败是因为还没有登录知新服务：主按钮换成“登录后使用模型”，
-  /// 也不再给模型设置入口。模型只有知新服务一种来源（ADR-0050），
-  /// 没登录时改设置页里的模型名或上限解决不了问题。
+  /// 保存时是否因未登录而没有得到回答。只有当前仍未登录时才隐藏重试。
   final bool loginRequired;
 
   /// 已登录时主按钮的文字，例如“重试这次回答”。
@@ -48,21 +68,14 @@ class ModelRecoveryButtons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showSignIn = !signedIn || loginRequired;
+    final showSignIn = !signedIn;
     final space = context.zhixin.space;
     return Wrap(
       spacing: space.sm,
       runSpacing: space.xs,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (showSignIn)
-          forui.FButton(
-            variant: forui.FButtonVariant.secondary,
-            mainAxisSize: MainAxisSize.min,
-            onPress: enabled ? onSignIn : null,
-            prefix: const Icon(FLucideIcons.logIn),
-            child: const Text('登录后使用模型'),
-          ),
+        if (showSignIn) BuddySignInButton(onPress: enabled ? onSignIn : null),
         // 缺少登录时，重试和登录会打开同一页。已经恢复登录的旧记录仍可重试。
         if (signedIn || !loginRequired)
           forui.FButton(

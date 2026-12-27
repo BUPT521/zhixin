@@ -26,15 +26,9 @@ extension _AccountSections on _AccountPageState {
   String _modelQuotaText() {
     final quota = _quota;
     if (quota == null) return '额度暂时无法读取';
-    final prefix = _quotaStale ? '上次读取时已用' : '今日模型已用';
+    final prefix = _quotaStale ? '上次读取时已用' : '今日已用';
     return '$prefix ${groupDigits(quota.usedPoints)} 积分 · '
         '${freeQuotaText(quota.freePoints)}';
-  }
-
-  String _quotaDetailText() {
-    final quota = _quota;
-    if (quota == null) return '稍后重新进入这一页重试。';
-    return '按 ${quota.day} 统计，每天 0 点（北京时间）重置。';
   }
 
   Widget _content(BuildContext context) {
@@ -140,20 +134,19 @@ extension _AccountSections on _AccountPageState {
     // 同意状态没有写进设备文件时（本机模式）不提供登录入口：登录会把内容发到
     // 服务端，先要把用户须知与隐私政策同意回来。
     if (!NetworkAllowedScope.of(context)) return _localModeOnly(context);
-    // 页头已经是“登录”或“找回密码”，这里不再放一条同名节标题，只留一句说明。
     return [
       if (_visibleNotice != null) SizedBox(height: theme.space.md),
-      Text(
-        _showReset
-            ? '向已登记邮箱发送六位验证码，重设后其他设备需重新登录'
-            : widget.addAccount
-            ? '登录成功后切换到该账号，各账号记录分开保存'
-            : '登录后可备份、同步并使用模型额度',
-        style: theme.text.bodySmall.copyWith(
-          color: theme.colors.onSurfaceVariant,
+      if (_showReset || widget.addAccount) ...[
+        Text(
+          _showReset
+              ? '重设后，所有设备都需要重新登录，原有 API Key 和其他验证码将失效。'
+              : '登录后切换到该账号，各账号的记录分开保存。',
+          style: theme.text.bodySmall.copyWith(
+            color: theme.colors.onSurfaceVariant,
+          ),
         ),
-      ),
-      SizedBox(height: theme.space.sm),
+        SizedBox(height: theme.space.sm),
+      ],
       // 登录与找回密码两套表单在原地换，旧的一套收起、新的一套展开，页面高度
       // 跟着变，不在同一帧里整块换掉。表单不套卡片：输入框自己就是一块卡片色
       // 的面，外面再包一层白卡只是把同一块面画两遍。
@@ -273,12 +266,7 @@ extension _AccountSections on _AccountPageState {
                 SizedBox(height: theme.space.sm),
                 Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        '没收到先看垃圾邮件；一分钟内只能发一封，反复重发要等几小时。',
-                        style: muted,
-                      ),
-                    ),
+                    Expanded(child: Text('没收到验证码？请查看垃圾邮件。', style: muted)),
                     SizedBox(width: theme.space.sm),
                     _sendCodeButton(variant: forui.FButtonVariant.secondary),
                   ],
@@ -367,13 +355,6 @@ extension _AccountSections on _AccountPageState {
     final theme = context.zhixin;
     return [
       if (_visibleNotice != null) SizedBox(height: theme.space.md),
-      Text(
-        '同意状态还没有写进这台设备；同意用户须知与隐私政策之后才能登录。',
-        style: theme.text.bodySmall.copyWith(
-          color: theme.colors.onSurfaceVariant,
-        ),
-      ),
-      SizedBox(height: theme.space.sm),
       forui.FCard(
         child: Padding(
           padding: EdgeInsets.all(theme.space.lg),
@@ -381,8 +362,7 @@ extension _AccountSections on _AccountPageState {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '现在匿名使用统计、更新检查与登录都已停用，学习记录、材料、查找、'
-                '导出与恢复照常可用。',
+                '同意《用户须知》和《隐私政策》后可登录。现在仍可查看本机记录、导出和恢复备份。',
                 style: theme.text.bodyMedium,
               ),
               SizedBox(height: theme.space.md),
@@ -413,8 +393,7 @@ extension _AccountSections on _AccountPageState {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  '现在只在本机使用；同意《用户须知》与《隐私政策》之后恢复云同步、'
-                  '云端备份与模型额度。',
+                  '当前仅使用本机功能。同意《用户须知》和《隐私政策》后，可恢复同步、云端备份和在线问答。',
                   style: theme.text.bodyMedium,
                 ),
                 SizedBox(height: theme.space.md),
@@ -475,7 +454,7 @@ extension _AccountSections on _AccountPageState {
               SizedBox(height: theme.space.sm),
               ZhixinSwitch(
                 label: const Text('自动同步'),
-                description: const Text('写入后自动推送并定期拉取更新'),
+                description: const Text('自动上传本机改动，接收其他设备的更新'),
                 value: snapshot.autoSync,
                 onChange: _state.busy || !networkAllowed ? null : _setAutoSync,
               ),
@@ -506,7 +485,7 @@ extension _AccountSections on _AccountPageState {
               if (sync?.restoreNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(
-                  '备份已恢复，点“立即同步”确认对齐云端',
+                  '备份已恢复。选择“立即同步”后，需确认是否替换云端记录。',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),
@@ -515,7 +494,7 @@ extension _AccountSections on _AccountPageState {
               if (sync?.baselineNeedsConfirmation == true) ...[
                 SizedBox(height: theme.space.xs),
                 Text(
-                  '点“立即同步”确认首次同步',
+                  '首次上传前会请你确认。',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),
@@ -566,64 +545,49 @@ extension _AccountSections on _AccountPageState {
           ),
         ),
       ),
-      const SectionHeading(title: '模型额度', subtitle: '聊天、嵌入与 PDF 解析共用每日免费额度'),
-      forui.FCard(
-        child: Padding(
-          padding: EdgeInsets.all(theme.space.lg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 额度要走一次网络：先显示“额度暂时无法读取”，读回来之后换数字时
-              // 淡入；多出来的两行按高度展开，下面的说明与购买入口不整块跳。
-              AnimatedLabel(
-                _modelQuotaText(),
-                style: theme.text.bodyMedium,
-                maxLines: 2,
-                alignment: Alignment.centerLeft,
-              ),
-              ExpandReveal(
-                visible: _quota != null,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_quota case final quota?
-                        when quota.freeRemaining != null)
-                      Text(
-                        [
-                          if (quota.freePoints > 0)
-                            '免费剩余 ${pointAmount(quota.freeRemaining!)} 分',
-                          '预留 ${pointAmount(quota.reservedPoints ?? 0)} 分',
-                        ].join(' · '),
-                        style: theme.text.bodyMedium,
-                      ),
-                    if (_quota case final quota?)
-                      Text(
-                        modelUsageText(
+      if (networkAllowed && snapshot.contactVerified) ...[
+        const SectionHeading(title: '模型额度', subtitle: '免费额度每天北京时间 0 点重置。'),
+        forui.FCard(
+          child: Padding(
+            padding: EdgeInsets.all(theme.space.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_quota == null && _quotaLoading)
+                  const DelayedListSkeleton(rows: 1)
+                else if (_quota == null)
+                  InlineNotice(
+                    message: '暂时无法读取积分',
+                    onRetry: _state.busy ? null : _load,
+                  )
+                else ...[
+                  Text(_modelQuotaText(), style: theme.text.bodyMedium),
+                  if (_quota case final quota?) ...[
+                    if (quota.freePoints > 0 && quota.freeRemaining != null)
+                      Text('免费剩余 ${pointAmount(quota.freeRemaining!)} 分'),
+                    if (quota.reservedPoints case final reserved?
+                        when reserved > 0)
+                      Text('已预留 ${pointAmount(reserved)} 分，暂未扣除'),
+                    if (modelUsageText(
                           chatPoints: quota.chatUsedPoints,
                           embeddingPoints: quota.embeddingUsedPoints,
                           pdfPoints: quota.pdfUsedPoints,
-                        ),
-                        style: theme.text.bodyMedium,
-                      ),
-                    if (pointsQuotaText(
-                          chargedPoints: _quota?.chargedPoints,
-                          remainingPoints: _quota?.remainingPoints,
                         )
-                        case final pointsText when pointsText.isNotEmpty)
-                      Text(pointsText, style: theme.text.bodyMedium),
+                        case final text when text.isNotEmpty)
+                      Text(text, style: theme.text.bodyMedium),
+                    if (pointsQuotaText(
+                          chargedPoints: quota.chargedPoints,
+                          remainingPoints: quota.remainingPoints,
+                        )
+                        case final text when text.isNotEmpty)
+                      Text(text, style: theme.text.bodyMedium),
                   ],
-                ),
-              ),
-              SizedBox(height: theme.space.xs),
-              AnimatedLabel(
-                _quotaDetailText(),
-                maxLines: 4,
-                alignment: Alignment.centerLeft,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
-              if (networkAllowed && _snapshot?.contactVerified == true) ...[
+                  if (_quotaStale)
+                    InlineNotice(
+                      message: '刷新失败，显示的是上次读取的积分。',
+                      onRetry: _quotaLoading || _state.busy ? null : _load,
+                    ),
+                ],
                 SizedBox(height: theme.space.sm),
                 forui.FButton(
                   variant: forui.FButtonVariant.secondary,
@@ -634,32 +598,17 @@ extension _AccountSections on _AccountPageState {
                   child: const Text('积分明细与消费设置'),
                 ),
               ],
-            ],
+            ),
           ),
         ),
-      ),
-      // 购买积分面板要等账号确认过登录方式之后才有，插进列表时同样按高度展开，
-      // 后面的入口不会整块跳下去。
-      ExpandReveal(
-        visible: networkAllowed && _snapshot?.contactVerified == true,
-        child: !networkAllowed || _snapshot?.contactVerified != true
-            ? const SizedBox.shrink()
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  QuotaPurchasePanel(
-                    key: ValueKey((
-                      _snapshot!.serverBaseUrl,
-                      _snapshot!.session!.userId,
-                    )),
-                    account: AppScope.of(context).accountServices.account,
-                    enabled: !_state.busy,
-                    freePoints: _quota?.freePoints,
-                    onPaid: _load,
-                  ),
-                ],
-              ),
-      ),
+        QuotaPurchasePanel(
+          key: ValueKey((snapshot.serverBaseUrl, snapshot.session!.userId)),
+          account: AppScope.of(context).accountServices.account,
+          enabled: !_state.busy,
+          freePoints: _quota?.freePoints,
+          onPaid: _load,
+        ),
+      ],
       ..._devicesSection(context),
       if (!_focusedReset && !widget.addAccount && _spaces.isNotEmpty)
         ..._localSpaces(context, first: false),
@@ -692,10 +641,11 @@ extension _AccountSections on _AccountPageState {
 
   /// 设备一节：名册里的每台设备一行，本机标“本机”，行尾提供改名（ADR-0048）。
   ///
-  /// 名册只记录发过同步请求的设备；缓存为空时说明原因，不显示一张只有空白的卡片。
+  /// 名册只记录发过同步请求的设备；没有设备时省略这一组。
   List<Widget> _devicesSection(BuildContext context) {
     final theme = context.zhixin;
     final sync = AppScope.of(context).accountServices.sync;
+    if (sync.devices.isEmpty) return const [];
     return [
       const SectionHeading(title: '设备'),
       forui.FCard(
@@ -704,21 +654,13 @@ extension _AccountSections on _AccountPageState {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (sync.devices.isEmpty)
-                Text(
-                  '同步一次后这里会显示这台设备',
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                )
-              else
-                for (final device in sync.devices)
-                  _deviceRow(
-                    theme,
-                    sync,
-                    device,
-                    networkAllowed: NetworkAllowedScope.of(context),
-                  ),
+              for (final device in sync.devices)
+                _deviceRow(
+                  theme,
+                  sync,
+                  device,
+                  networkAllowed: NetworkAllowedScope.of(context),
+                ),
             ],
           ),
         ),
@@ -801,7 +743,13 @@ extension _AccountSections on _AccountPageState {
     if ((sync.serverHead ?? 0) > sync.localHead) {
       return const StatusTag('云端有更新', tone: TagTone.muted);
     }
-    return const StatusTag('空闲', tone: TagTone.muted);
+    if (sync.restoreNeedsConfirmation || sync.needsBootstrap) {
+      return const StatusTag('待确认', tone: TagTone.attention);
+    }
+    if (sync.pendingAssets > 0 || sync.pendingCommits > 0) {
+      return const StatusTag('待同步', tone: TagTone.muted);
+    }
+    return const StatusTag('已同步', tone: TagTone.accent);
   }
 
   String _syncSummary(SyncStatus? sync) {
@@ -809,8 +757,8 @@ extension _AccountSections on _AccountPageState {
     if (!sync.signedIn) return '还没有登录';
     final last = sync.lastSyncedAt;
     final lastText = last == null ? '还没有同步过' : '上次同步 ${shortTime(last)}';
-    if (sync.restoreNeedsConfirmation) return '$lastText · 恢复后待对齐';
-    if (sync.needsBootstrap) return '$lastText · 待首次同步';
+    if (sync.restoreNeedsConfirmation) return '同步已暂停';
+    if (sync.needsBootstrap) return '待首次同步';
     if (sync.pendingCommits > 0) {
       return '$lastText · 待同步 ${sync.pendingCommits} 条';
     }

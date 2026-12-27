@@ -352,10 +352,10 @@ void main() {
     await waitFor(tester, find.textContaining('生成回答没有完成'));
     await settle(tester);
 
-    // 问题已经落库并显示，输入框随发送清空，失败说明指出可以重试这次回答。
+    // 问题已经落库并显示，输入框随发送清空，卡片保留重试入口。
     expect(find.textContaining('发送这条消息没有完成'), findsNothing);
     expect(find.textContaining('问题已保存'), findsOneWidget);
-    expect(find.textContaining('可以点下方「重试」'), findsOneWidget);
+    expect(find.textContaining('可以点下方'), findsNothing);
     expect(find.text('这一问会存下来'), findsWidgets);
     expect(
       tester.widget<EditableText>(composerField()).controller.text,

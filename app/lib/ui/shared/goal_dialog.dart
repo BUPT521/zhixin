@@ -83,7 +83,7 @@ class _GoalDialogState extends State<_GoalDialog> {
               onChange: (_) => setState(() => _titleError = null),
             ),
             label: ZhixinFieldLabel('标签名称', error: _titleError),
-            hint: '期中前过完极限与连续',
+            hint: '例如，高等数学或极限与连续',
             error: fieldErrorMarker(_titleError),
           ),
           SizedBox(height: theme.space.gap),

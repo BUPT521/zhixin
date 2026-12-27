@@ -1350,11 +1350,14 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
     final hasVerdict =
         form.graded && result != null && result != AttemptModelResult.unknown;
     final hasText = form.answer.trim().isNotEmpty;
-    final errorIndex =
-        hasText && hasVerdict && result != AttemptModelResult.correct
-        ? form.errorLineIndex
-        : null;
-    final correctVerdict = hasVerdict && result == AttemptModelResult.correct;
+    final hasError =
+        hasVerdict &&
+        (result == AttemptModelResult.wrong ||
+            result == AttemptModelResult.partial);
+    final errorIndex = hasText && hasError ? form.errorLineIndex : null;
+    final gradeText = form.gradeText.trim();
+    final where = hasError ? form.wrongWhereText : null;
+    final basis = form.modelBasis.trim();
     final editable = enabled && !confirmed && !form.grading;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1371,15 +1374,22 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
           ),
           if (gradingBody != null) ...[const SizedBox(height: 8), gradingBody],
         ] else if (hasVerdict) ...[
-          Text(
-            verdictLabel(result),
-            style: theme.text.headlineSmall.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
+          Wrap(
+            spacing: theme.space.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('AI 批改', style: _noteStyle(theme)),
+              Text(
+                verdictLabel(result),
+                style: theme.text.headlineSmall.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
           ),
-          if (form.gradeText.trim().isNotEmpty) ...[
+          if (gradeText.isNotEmpty) ...[
             const SizedBox(height: 6),
-            MarkdownText(form.gradeText.trim(), large: false),
+            MarkdownText(gradeText, large: false),
           ],
         ] else if (form.gradeAttempted) ...[
           InlineNotice(
@@ -1387,9 +1397,9 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
             tone: NoticeTone.failure,
             margin: EdgeInsets.zero,
           ),
-          if (form.gradeText.trim().isNotEmpty) ...[
+          if (gradeText.isNotEmpty) ...[
             const SizedBox(height: 8),
-            MarkdownText(form.gradeText.trim(), large: false),
+            MarkdownText(gradeText, large: false),
           ],
           if (gradeActions != null) ...[
             const SizedBox(height: 8),
@@ -1459,18 +1469,14 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
             QuizAttemptImages(hashes: form.images, size: hasText ? 64 : 120),
           ],
         ],
-        if (hasVerdict) ...[
-          const SizedBox(height: 14),
-          if (correctVerdict)
-            Text('没有发现错误', style: theme.text.bodyMedium)
-          else ...[
-            if (form.wrongWhereText case final where?)
-              _LabeledBlock(label: '错在哪', value: where),
-            if (form.modelBasis.trim().isNotEmpty)
-              _LabeledBlock(label: '依据', value: form.modelBasis.trim()),
-          ],
-        ],
         const SizedBox(height: 14),
+        if (where != null && where != gradeText)
+          _LabeledBlock(label: '错在哪', value: where),
+        if (hasVerdict &&
+            basis.isNotEmpty &&
+            basis != gradeText &&
+            basis != where)
+          _LabeledBlock(label: '依据', value: basis),
         if (form.referenceSolution.trim().isNotEmpty)
           QuizFold(
             title: '参考解法',
@@ -1483,9 +1489,10 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
         ],
         if (!confirmed && !form.grading) ...[
           const SizedBox(height: 16),
-          Text('判定', style: theme.text.sectionTitle),
+          Text('我的判定（可选）', style: theme.text.sectionTitle),
           const SizedBox(height: 8),
           Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 8,
             runSpacing: 8,
             children: [
@@ -1503,12 +1510,14 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
                 enabled: editable,
                 onPressed: () => onSelectVerdict(false),
               ),
+              if (verdict != null)
+                forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: editable ? () => onSelectVerdict(verdict) : null,
+                  child: const Text('取消判定'),
+                ),
             ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _verdictHint(result, hasVerdict, verdict),
-            style: _noteStyle(theme),
           ),
           const SizedBox(height: 14),
           Wrap(
@@ -1571,7 +1580,7 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
             ),
           if (manualMastery == QuestionMastery.mastered) ...[
             const SizedBox(height: 8),
-            Text('不再自动复习（可在学习库里抽查）', style: _noteStyle(theme)),
+            Text('确认后不再建议复习这道题', style: _noteStyle(theme)),
           ] else if (plan.nextReviewAt case final due?
               when verdict != null || manualMastery?.isRated == true) ...[
             const SizedBox(height: 8),
@@ -1593,21 +1602,6 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
           ),
       ],
     );
-  }
-
-  /// 判定区的一句说明：模型给没给结论、用户选没选，分开写清楚。
-  static String _verdictHint(
-    AttemptModelResult? result,
-    bool hasVerdict,
-    bool? verdict,
-  ) {
-    if (hasVerdict) {
-      final label = verdictLabel(result!);
-      if (verdict == null) return '批改结果「$label」，对错可以留空。';
-      return '批改结果「$label」，可改判或再次点按取消选择。';
-    }
-    if (verdict == null) return '对错可以留空。';
-    return '可改判或再次点按取消选择。';
   }
 }
 
@@ -1735,7 +1729,6 @@ class _VerdictPill extends StatelessWidget {
           enabled: enabled,
           child: Container(
             constraints: const BoxConstraints(minHeight: 48, minWidth: 72),
-            alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: ShapeDecoration(
               color: selected ? theme.colors.primarySoft : theme.colors.card,
@@ -1748,15 +1741,19 @@ class _VerdictPill extends StatelessWidget {
                 ),
               ),
             ),
-            child: Text(
-              label,
-              style: theme.text.labelLarge.copyWith(
-                color: selected
-                    ? theme.colors.primary
-                    : enabled
-                    ? theme.colors.onSurface
-                    : theme.colors.onSurfaceVariant,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                label,
+                style: theme.text.labelLarge.copyWith(
+                  color: selected
+                      ? theme.colors.primary
+                      : enabled
+                      ? theme.colors.onSurface
+                      : theme.colors.onSurfaceVariant,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                ),
               ),
             ),
           ),
@@ -1933,7 +1930,6 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
             minLines: 2,
             maxLines: 6,
             label: const Text('参考解法（可选）'),
-            hint: '提交后可展开查看',
           ),
         ],
       ),

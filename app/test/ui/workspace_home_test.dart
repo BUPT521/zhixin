@@ -10,6 +10,7 @@ import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_composer.dart';
 import 'package:zhixin/ui/design/zhixin_toast.dart';
 
+import '../support/ui_harness.dart' show waitFor;
 import 'workspace_support.dart';
 
 void main() {
@@ -71,7 +72,7 @@ void main() {
     });
     // 记忆从“我的”进入：首页不再放记忆入口。
     await openMineEntry(tester, '学习记忆');
-    expect(find.text('已过期'), findsOneWidget);
+    expect(find.text('过期记忆'), findsOneWidget);
     expect(find.text('本周只有半小时可用于复习'), findsOneWidget);
     final memories = await tester.runAsync(
       () async =>
@@ -340,6 +341,24 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('首页取消登录后仍能继续编辑本机问题', (tester) async {
+    await openApp(tester, size: const Size(390, 844));
+    const text = '为什么函数在这里不可导？';
+    await tester.enterText(editableFields().first, text);
+    await settle(tester);
+    final login = find.bySemanticsLabel('登录后使用在线讲解');
+    await tester.tap(login);
+    await waitFor(tester, find.text('还没有账号？注册'));
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await waitFor(tester, login);
+    await settle(tester);
+    expect(
+      tester.widget<EditableText>(editableFields().first).controller.text,
+      text,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('未登录提示显隐不卸载首页输入条，焦点与输入状态保持原实例', (tester) async {
     await openApp(tester, size: const Size(424, 924));

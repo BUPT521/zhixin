@@ -134,7 +134,7 @@ void main() {
     await tester.tap(find.text('改名').first);
     await settle(tester);
     expect(find.text('设备改名'), findsOneWidget);
-    expect(find.textContaining('用于在设备列表中区分本机'), findsOneWidget);
+    expect(find.text('最多 64 个字符，留空即清除。'), findsOneWidget);
 
     await tester.enterText(find.byType(EditableText).last, '小明的备用手机');
     await tester.tap(find.text('保存'));

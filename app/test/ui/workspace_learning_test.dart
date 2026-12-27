@@ -813,7 +813,8 @@ void main() {
     await settle(tester);
     expect(find.text('我的作答'), findsOneWidget);
     expect(find.text('未启用自动批改，请手动判定。'), findsNothing);
-    expect(find.text('对错可以留空。'), findsOneWidget);
+    expect(find.text('我的判定（可选）'), findsOneWidget);
+    expect(find.text('按未判定记录'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('learning-confirm-button')),
       findsOneWidget,

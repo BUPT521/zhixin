@@ -277,30 +277,35 @@ Widget memoryRow(
   void edit() => run(() => editMemory(context, memory, reload: reload));
   void remove() => run(() => deleteMemory(context, memory, reload: reload));
   final canRestore = memory.deleted || expired;
-  final validLine = '有效期：${memory.validLabel}';
-  final muted = theme.text.bodySmall.copyWith(
-    color: theme.colors.onSurfaceVariant,
-  );
-  final subtitle = Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      if (memory.isPinned || !memory.hasLink || memory.deleted || expired)
-        TagRow(
-          children: [
-            if (memory.isPinned)
-              const StatusTag('置顶', tone: TagTone.accent, animated: false),
-            if (!memory.hasLink) const StatusTag('手动整理', tone: TagTone.neutral),
-            if (memory.deleted)
-              const StatusTag('已删除', tone: TagTone.muted, animated: false)
-            else if (expired)
-              const StatusTag('已过期', tone: TagTone.muted, animated: false),
-          ],
+  // 记忆页已有分组标题。查找结果不分组，才需要逐条标明状态。
+  final details = <Widget>[
+    if (searchTitle != null && (memory.isPinned || memory.deleted || expired))
+      TagRow(
+        children: [
+          if (memory.isPinned)
+            const StatusTag('置顶', tone: TagTone.accent, animated: false),
+          if (memory.deleted)
+            const StatusTag('已删除', tone: TagTone.muted, animated: false)
+          else if (expired)
+            const StatusTag('已过期', tone: TagTone.muted, animated: false),
+        ],
+      ),
+    ?sourceLine,
+    if (memory.validUntil != null)
+      Text(
+        memory.validLabel,
+        style: theme.text.bodySmall.copyWith(
+          color: theme.colors.onSurfaceVariant,
         ),
-      ?sourceLine,
-      SizedBox(height: theme.space.xs),
-      Text(validLine, style: muted),
-    ],
-  );
+      ),
+  ];
+  final subtitle = details.isEmpty
+      ? null
+      : Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: theme.space.xs,
+          children: details,
+        );
   const more = ZhixinRowMenuButton(label: '更多记忆操作');
   final open = memory.deleted ? restore : edit;
   return ZhixinInteractiveRow(
@@ -310,7 +315,7 @@ Widget memoryRow(
           : 'memory-search-row-${memory.id}',
     ),
     previewTitle: memory.content,
-    previewSubtitle: validLine,
+    previewSubtitle: memory.validLabel,
     clipRadius: BorderRadius.zero,
     leadingSwipe: expired
         ? ZhixinSwipeAction(

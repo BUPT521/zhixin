@@ -486,16 +486,14 @@ class _DiscussionChatState extends State<DiscussionChat> {
       );
     }
 
-    final localQuestion =
-        recovery &&
+    // 未登录时保存的问题没有在线回答。账号状态变化后只替换该操作，
+    // 不再用保存时的登录状态解释当下，也不代替用户重新发送。
+    if (recovery &&
         !fromModel &&
         saved.loginRequired &&
-        !_controller.configured;
-    if (localQuestion) {
-      return BuddySignInEntry(
-        onSignIn: _controller.generating
-            ? null
-            : () => _controller.openModelAccount(context),
+        (!_controller.configured || _controller.result == null)) {
+      return BuddyQuestionActionEntry(
+        action: _recoveryButtons(label: '重试', saved: saved),
       );
     }
     final notice =

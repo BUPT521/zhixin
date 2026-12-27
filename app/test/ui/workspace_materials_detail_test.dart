@@ -187,7 +187,7 @@ void main() {
       );
     });
     await pushDetail(tester, navigator, pdfId);
-    await pumpUntil(tester, find.text('这一页还没有原文。'));
+    await pumpUntil(tester, find.text('本页没有提取到文字。'));
     // PDF 的空页给的是精细解析这一页，不是“添加一页”。
     expect(find.text('添加一页'), findsNothing);
 
@@ -209,7 +209,7 @@ void main() {
       tester,
       find.textContaining(RegExp('原始 PDF 文件不在本机|尚未允许联网|需要登录')),
     );
-    expect(find.text('这一页还没有原文。'), findsOneWidget);
+    expect(find.text('本页没有提取到文字。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -257,7 +257,7 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('空正文的一页：本页题目只提示、更正记录说明为空、空页给添加一页', (tester) async {
+  testWidgets('已有空白页可直接补充正文，空的关联与更正记录只给短提示', (tester) async {
     final navigator = await pumpShell(tester);
     late String materialId;
     await tester.runAsync(() async {
@@ -276,8 +276,8 @@ void main() {
     });
     await pushDetail(tester, navigator, materialId);
     await pumpUntil(tester, find.text('这一页还没有原文。'));
-    // 普通材料的空页给“添加一页”，与 PDF 的精细解析分开。
-    expect(find.text('添加一页'), findsOneWidget);
+    expect(find.text('补充正文'), findsOneWidget);
+    expect(find.text('添加一页'), findsNothing);
 
     // 本页没有关联题目：只提示一句，不打开题目面板。
     await openMoreMenu(tester);
@@ -285,14 +285,32 @@ void main() {
     await pumpUntil(tester, find.text('第 1 页暂无关联的讨论或题目'));
     expect(find.text('第 1 页的题目'), findsNothing);
 
-    // 更正记录为空：面板里写一句没有可撤销的近期更正。
+    await clearToasts(tester);
     await openMoreMenu(tester);
     await tester.tap(find.text('更正记录'));
-    await pumpUntil(tester, find.text('这一页暂无可撤销的近期更正。'));
-    expect(find.text('第 1 页的更正记录'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await finishTransition(tester);
-    expect(find.text('这一页暂无可撤销的近期更正。'), findsNothing);
+    await pumpUntil(tester, find.text('第 1 页暂无可撤销的更正'));
+    expect(find.text('第 1 页的更正记录'), findsNothing);
+    await clearToasts(tester);
+
+    await tester.tap(find.text('补充正文'));
+    await pumpUntil(tester, find.text('保存更正'));
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(forui.FDialog),
+        matching: find.byType(EditableText),
+      ),
+      '补写的第 1 页',
+    );
+    await tester.tap(find.text('保存更正'));
+    await pumpUntil(
+      tester,
+      find.byKey(const ValueKey('material-page-content-1')),
+    );
+    final pages = await tester.runAsync(
+      () => scope!.library.material.pages(materialId),
+    );
+    expect(pages!.single.content, '补写的第 1 页');
+    expect(pages.single.pageNo, 1);
     expect(tester.takeException(), isNull);
   });
 
@@ -310,7 +328,7 @@ void main() {
 
     await pushDetail(tester, navigator, textId);
     await pumpUntil(tester, find.text('这份材料还没有原文'));
-    expect(find.text('添加原文后可引用或发起讨论。'), findsOneWidget);
+    expect(find.text('添加原文后可引用或发起讨论。'), findsNothing);
     expect(find.text('添加一页'), findsOneWidget);
     navigator.currentState!.pop();
     await finishTransition(tester);
@@ -318,7 +336,7 @@ void main() {
     // Word 材料的片段随导入写入，空态里不再给添加入口。
     await pushDetail(tester, navigator, docxId);
     await pumpUntil(tester, find.text('这份材料还没有原文'));
-    expect(find.text('Word 材料的片段随导入写入，如需更新请重新导入。'), findsOneWidget);
+    expect(find.text('请重新导入 Word 文件。'), findsOneWidget);
     expect(find.text('添加一页'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -385,6 +403,7 @@ void main() {
     expect(find.text('我以为零向量有方向。'), findsNothing);
     await pumpUntil(tester, find.text('来源已删除'));
     expect(find.text('来源已删除'), findsNWidgets(2));
+    expect(find.text('这条来源已经删除'), findsNothing);
     expect(reader.subscriptions, 2);
     await tester.runAsync(
       () => scope!.testing.conversations.restore(conversationId),
@@ -733,7 +752,7 @@ void main() {
     // 页面之外的删除由订阅读到空值，页面换成“未找到”与返回，不再留着旧正文。
     await tester.runAsync(() => scope!.library.material.delete(materialId));
     await pumpUntil(tester, find.text('未找到这份材料'));
-    expect(find.text('它可能已经被删除。'), findsOneWidget);
+    expect(find.textContaining('如果误删，可在“我的 → 回收站”中查找。'), findsOneWidget);
     await tester.tap(find.text('返回'));
     await finishTransition(tester);
     expect(find.byType(MaterialDetailPage), findsNothing);

@@ -59,7 +59,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
   final Set<String> _selectedMaterials = {};
   List<Material> _materials = const [];
   IndexStats? _stats;
-  bool _statsFailed = false;
+  String? _statsError;
   bool _busy = false;
   String? _status;
   bool _canPurchasePoints = false;
@@ -113,15 +113,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
     } catch (_) {
       // 登录状态只影响知新服务的说明；读不到时按未登录处理。
     }
-    IndexStats? stats;
-    Object? statsFailure;
-    StackTrace? statsStack;
-    try {
-      stats = await scope.library.searchIndex.stats();
-    } catch (error, stack) {
-      statsFailure = error;
-      statsStack = stack;
-    }
+    final (stats, statsError) = await _readStats(scope);
     if (!mounted) return;
     String? notice;
     if (loadFailure != null) {
@@ -131,16 +123,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         loadStack!,
         action: '读取语义索引设置',
         kind: 'embedding_config',
-        next: '可以重新打开这一页',
-      );
-    } else if (statsFailure != null) {
-      notice = describeFailure(
-        context,
-        statsFailure,
-        statsStack!,
-        action: '读取索引状态',
-        kind: 'semantic_index',
-        next: '可以点“更新索引”再试',
+        next: retryInline,
       );
     }
     // 结果回来时若还在推入动画里，等动画结束再填入。
@@ -151,12 +134,43 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
       _loadFailed = loadFailure != null;
       _materials = materials;
       _stats = stats;
-      _statsFailed = statsFailure != null;
+      _statsError = statsError;
       _notice = notice;
       _signedIn = signedIn;
       if (config != null) _applyConfig(config);
     });
     if (signedIn && !_loadFailed) unawaited(_loadServerModels(scope));
+  }
+
+  Future<(IndexStats?, String?)> _readStats(AppScopeState scope) async {
+    try {
+      return (await scope.library.searchIndex.stats(), null);
+    } catch (error, stack) {
+      if (!mounted) return (null, null);
+      return (
+        null,
+        describeFailure(
+          context,
+          error,
+          stack,
+          action: '读取索引状态',
+          kind: 'semantic_index',
+        ),
+      );
+    }
+  }
+
+  /// 只重读状态，保留尚未保存的模型选项与发送范围。
+  Future<void> _retryStats() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final (stats, error) = await _readStats(AppScope.of(context));
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _stats = stats;
+      _statsError = error;
+    });
   }
 
   /// 把一份已经保存的嵌入配置填回表单；预读与本次读取共用这一处。
@@ -322,7 +336,6 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
       setState(() {
         _busy = false;
         _stats = stats;
-        _statsFailed = false;
         _notice = null;
         _canPurchasePoints = result.canPurchasePoints;
         _status = _describeRefresh(result);
@@ -347,7 +360,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
   /// 一次更新的摘要：只说处理了多少来源、写入了多少条，规则写清楚。
   String _describeRefresh(IndexRefreshResult result) {
     if (result.failure == IndexFailure.notConfigured) {
-      return '没有启用语义索引，本次没有读写向量库。';
+      return '语义索引未启用。';
     }
     if (result.failure == IndexFailure.cancelled) {
       return '本次索引更新已经取消。';
@@ -359,11 +372,11 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         : '';
     final problem = result.sourceProblem;
     if (problem != null) {
-      return '本次更新在中途停下：$problem。已经写入 ${result.embedded} 条，'
-          '其余 ${result.failed} 条等下一次更新再补。';
+      return '索引更新中断，$problem。已更新 ${result.embedded} 条，'
+          '剩余 ${result.failed} 条将在下次更新时重试。';
     }
     if (result.total == 0) {
-      return '没有需要更新的来源；下一次记录或材料变化后会自动补上。';
+      return '没有需要更新的来源。';
     }
     return '本次检查 ${result.total} 条来源：写入 ${result.embedded} 条$text，'
         '跳过 ${result.skipped} 条$failed，清理 ${result.removed} 条旧向量。';
@@ -402,24 +415,20 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           _statusDetail = null;
         } else if (result.semanticOnly) {
           _status =
-              '测试查询只取了语义一路：全文这一路没有完成'
+              '仅返回语义检索结果。全文检索失败'
               '（${_failureLabel(result.textFailure)}），'
-              '索引里现在有 ${result.hits.length} 条相关记录。';
+              '找到 ${result.hits.length} 条相关记录。';
           _statusDetail = null;
         } else if (result.keywordOnly) {
           // 查询向量没算出来与向量集合这一路失败是两回事，分开说明，排查方向
           // 不同（前者看网络与凭据，后者看索引这一份本身）。
           final reason = result.embedFailure != IndexFailure.none
-              ? '查询向量没有取到（${_failureLabel(result.embedFailure)}）'
-              : '向量集合这一路没有完成（${_failureLabel(result.vectorFailure)}）';
-          _status =
-              '测试查询只取了关键词一路：$reason，'
-              '索引里现在有 ${result.entries} 条片段。';
+              ? '无法获取查询向量（${_failureLabel(result.embedFailure)}）'
+              : '向量检索失败（${_failureLabel(result.vectorFailure)}）';
+          _status = '仅返回关键词结果。$reason。';
           _statusDetail = null;
         } else {
-          _status =
-              '测试查询成功，找到 ${result.hits.length} 条相关记录；'
-              '索引里现在有 ${result.entries} 条片段。';
+          _status = '测试查询成功，找到 ${result.hits.length} 条相关记录。';
           _statusDetail =
               '嵌入耗时 ${result.timings.embedMs} 毫秒，'
               '查索引 ${result.timings.indexMs} 毫秒，'
@@ -461,10 +470,9 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
       setState(() {
         _busy = false;
         _stats = stats;
-        _statsFailed = false;
         _notice = null;
         _canPurchasePoints = false;
-        _status = '语义索引已经清空，可以按当前数据重新更新。';
+        _status = '语义索引已清空。';
         _statusDetail = null;
       });
     } catch (error, stack) {
@@ -542,12 +550,13 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
           InlineNotice(message: _notice!, onRetry: _retry),
         SectionHeading(
           title: '索引状态',
-          subtitle: '用于按语义检索材料页、题干与参考解法；未启用时仍可用原文与关键词检索。',
           first: true,
-          action: StatusTag(
-            configured ? '已启用' : '未启用',
-            tone: configured ? TagTone.accent : TagTone.muted,
-          ),
+          action: stats == null
+              ? null
+              : StatusTag(
+                  configured ? '已启用' : '未启用',
+                  tone: configured ? TagTone.accent : TagTone.muted,
+                ),
         ),
         forui.FCard(
           child: Padding(
@@ -557,19 +566,12 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
               children: [
                 ZhixinSwitch(
                   label: const Text('启用语义索引'),
-                  description: const Text('关闭时不读取向量库，也不发送任何原文；改动在保存后生效。'),
+                  description: const Text('保存后生效。关闭后仍可按关键词查找，索引不再上传原文。'),
                   value: _enabled,
                   onChange: (value) => setState(() => _enabled = value),
                 ),
-                SizedBox(height: theme.space.md),
-                if (stats == null)
-                  Text(
-                    _statsFailed ? '索引状态暂时无法读取；可以点“更新索引”再试。' : '还没有读取索引状态。',
-                    style: theme.text.bodyMedium,
-                  )
-                else if (!stats.configured)
-                  Text('语义索引没有启用；回答只使用原文与关键词检索。', style: theme.text.bodyMedium)
-                else ...[
+                if (stats != null && stats.configured) ...[
+                  SizedBox(height: theme.space.md),
                   TagRow(
                     children: [
                       StatusTag('${stats.sources} 条来源'),
@@ -591,7 +593,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                   if (stats.vectorProblem != null) ...[
                     SizedBox(height: theme.space.xs),
                     Text(
-                      '向量索引这一份现在读不出来，检索只按关键词：'
+                      '向量索引无法读取，仅按关键词查找。'
                       '${stats.vectorProblem}',
                       style: theme.text.bodySmall.copyWith(
                         color: theme.colors.onSurfaceVariant,
@@ -627,6 +629,13 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                       ],
                     ),
                 ],
+                if (!_loadFailed && stats == null && _statsError != null) ...[
+                  SizedBox(height: theme.space.sm),
+                  InlineNotice(
+                    message: _statsError!,
+                    onRetry: _busy ? null : _retryStats,
+                  ),
+                ],
                 if (!_loadFailed && _notice != null) ...[
                   SizedBox(height: theme.space.sm),
                   InlineNotice(message: _notice!),
@@ -661,10 +670,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
             ),
           ),
         ),
-        const SectionHeading(
-          title: '嵌入来源',
-          subtitle: '知新服务按账号计额度；本机哈希不联网，效果有限。',
-        ),
+        SizedBox(height: theme.space.section),
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),
@@ -701,11 +707,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (!_signedIn)
-                          Text(
-                            '还没有登录。知新服务用登录账号的访问令牌，按账号计每天的嵌入额度；'
-                            '先登录，登录之后回到这一页选择模型。',
-                            style: theme.text.bodyMedium,
-                          )
+                          Text('登录后可选择嵌入模型。', style: theme.text.bodyMedium)
                         else if (_loadFailed)
                           Text('请先重试读取语义索引设置。', style: theme.text.bodyMedium)
                         else if (_serverModelsLoading)
@@ -722,7 +724,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                           ZhixinSelect<String>(
                             value: _serverModel,
                             label: '嵌入模型',
-                            description: '原文经知新服务转发，与聊天、PDF 精细解析共用额度。',
+                            description: '所选原文经知新服务转发，与对话和识别共用积分。',
                             options: {
                               for (final model in _serverModels)
                                 model.id: model.dimensions == null
@@ -755,21 +757,20 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
             ),
           ),
         ),
-        SectionHeading(
-          title: '可发送范围',
-          subtitle: sendsText
-              ? '启用后，保存和后台更新索引时会发送所选范围内的材料页、题干和参考解法片段，可能消耗积分。讨论与作答只在本机检索。'
-              : '本机索引使用材料页、题干和参考解法。',
-        ),
+        if (sendsText)
+          const SectionHeading(
+            title: '可发送范围',
+            subtitle: '保存和后台更新索引时会发送所选范围内的材料页、题干和参考解法片段，可能消耗积分。讨论与作答只在本机检索。',
+          )
+        else
+          SizedBox(height: theme.space.md),
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!sendsText)
-                  Text('本机哈希不联网，不需要选择发送范围。', style: theme.text.bodyMedium)
-                else ...[
+                if (sendsText) ...[
                   for (final scope in EmbeddingShareScope.values)
                     forui.FRadio(
                       value: _shareScope == scope,
@@ -781,7 +782,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                     SizedBox(height: theme.space.sm),
                     if (_materials.isEmpty)
                       Text(
-                        '还没有材料；可以先在记录里导入材料。',
+                        '请先在学习库导入材料。',
                         style: theme.text.bodySmall.copyWith(
                           color: theme.colors.onSurfaceVariant,
                         ),
@@ -800,8 +801,8 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                           }),
                         ),
                   ],
+                  SizedBox(height: theme.space.md),
                 ],
-                SizedBox(height: theme.space.md),
                 forui.FButton(
                   onPress: _busy || _loadFailed || needsModels ? null : _save,
                   child: const Text('保存并更新索引'),
@@ -810,7 +811,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
             ),
           ),
         ),
-        const SectionHeading(title: '危险操作', subtitle: '仅删除本机索引，不影响原文与记录。'),
+        const SectionHeading(title: '危险操作'),
         GroupCard(
           children: [
             GroupRow(
@@ -819,7 +820,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
                 tone: TagTone.muted,
               ),
               title: '清空索引',
-              subtitle: '清空后可按当前数据重新生成。',
+              subtitle: '只清空本机索引，保留原文和记录。',
               destructive: true,
               onPress: canRunIndexAction ? _clearIndex : null,
             ),

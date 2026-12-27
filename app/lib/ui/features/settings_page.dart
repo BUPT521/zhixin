@@ -275,16 +275,12 @@ class _SettingsPageState extends State<SettingsPage>
         case UpdateCheckStatus.upToDate:
           _report(
             SettingsArea.updates,
-            result.noRelease ? '服务端还没有发布清单，暂时无法检查更新' : '已经是最新版本（$appVersion）',
+            result.noRelease ? '暂无版本信息，请稍后再试' : '已经是最新版本（$appVersion）',
+            failed: result.noRelease,
           );
         case UpdateCheckStatus.failed:
           _report(SettingsArea.updates, result.failureMessage, failed: true);
         case UpdateCheckStatus.updateAvailable:
-          final release = result.release!;
-          _report(
-            SettingsArea.updates,
-            '有新版本 ${release.version}（构建号 ${release.build}），可以打开下载地址更新。',
-          );
           await showUpdateNotice(context, result);
       }
     } finally {
@@ -303,9 +299,8 @@ class _SettingsPageState extends State<SettingsPage>
       context: context,
       title: '清空全部记录',
       content: const Text(
-        '将删除本机的标签、题目、作答、待办、记忆、讨论记录、材料和附件，'
-        '以及本机语义索引，且无法撤销。模型配置与外观会保留，人格等设置回到'
-        '默认。确定清空？',
+        '将清空本机当前空间的学习记录、附件和搜索索引，且无法撤销。'
+        '保留账号、模型配置与外观，对话风格等设置恢复默认。',
       ),
       confirmLabel: '清空',
       destructive: true,
@@ -422,7 +417,6 @@ class _SettingsPageState extends State<SettingsPage>
           ZhixinSwitch.group(
             icon: FLucideIcons.bell,
             title: '回答进度通知',
-            description: const Text('在通知栏显示生成进度'),
             value: progressNotification,
             onChange: (value) async {
               try {
@@ -481,7 +475,7 @@ class _SettingsPageState extends State<SettingsPage>
           ZhixinSwitch.group(
             icon: FLucideIcons.chartColumn,
             title: '匿名使用统计与崩溃报告',
-            description: const Text('仅含匿名活跃与崩溃摘要，不含学习内容，详见隐私政策'),
+            description: const Text('分享匿名使用情况和崩溃摘要，不含学习内容'),
             value: _reporting,
             onChange: (value) async {
               final previous = _reporting;
@@ -543,7 +537,7 @@ class _SettingsPageState extends State<SettingsPage>
           GroupRow(
             icon: FLucideIcons.trash2,
             title: '清空全部记录',
-            subtitle: '保留账号与外观，清空后无法撤销',
+            subtitle: '只清空本机当前空间，无法撤销',
             destructive: true,
             onPress: _resetAll,
           ),
@@ -559,7 +553,6 @@ class _SettingsPageState extends State<SettingsPage>
             GroupRow(
               icon: FLucideIcons.terminal,
               title: '开发者模式',
-              subtitle: '服务地址、密钥、模型与语义索引',
               onPress: _openDeveloper,
             ),
           ],

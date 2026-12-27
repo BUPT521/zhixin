@@ -139,8 +139,8 @@ void main() {
       tester,
       find.byKey(const ValueKey('material-pdf-page-state-empty')),
     );
-    expect(find.text('无文字'), findsOneWidget);
-    expect(find.text('这一页还没有原文。'), findsOneWidget);
+    expect(find.text('无文字'), findsNothing);
+    expect(find.text('本页没有提取到文字。'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('material-refine-page-button')),
       findsOneWidget,
@@ -158,8 +158,8 @@ void main() {
       find.byKey(const ValueKey('material-pdf-page-state-empty')),
       findsNothing,
     );
-    expect(find.text('文字较少'), findsOneWidget);
-    expect(find.text('本页文字较少（9 字）'), findsOneWidget);
+    expect(find.text('提取的文字较少，正文可能不完整。'), findsOneWidget);
+    expect(find.text('文字较少'), findsNothing);
     expect(
       find.textContaining('图 1-2 函数示意图', findRichText: true),
       findsOneWidget,
@@ -171,8 +171,10 @@ void main() {
         .onCommitPage(3);
     await pumpUntil(
       tester,
-      find.byKey(const ValueKey('material-pdf-page-state-normal')),
+      find.byKey(const ValueKey('material-page-markdown-3')),
     );
+    expect(find.text('精细解析这一页'), findsNothing);
+    expect(find.textContaining('排版、表格或公式有误'), findsNothing);
     expect(
       find.byKey(const ValueKey('material-pdf-page-state-empty')),
       findsNothing,
@@ -191,9 +193,9 @@ void main() {
     expect(find.textContaining('<table', findRichText: true), findsNothing);
     expect(find.textContaining('<img', findRichText: true), findsNothing);
     expect(find.textContaining('2x', findRichText: true), findsWidgets);
-    expect(find.text('文档插图'), findsOneWidget);
-    expect(find.text('img_in_image_box_1.jpg'), findsOneWidget);
-    expect(find.text('外链图片：点击打开'), findsOneWidget);
+    expect(find.text('插图暂时无法显示'), findsWidgets);
+    expect(find.text('img_in_image_box_1.jpg'), findsNothing);
+    expect(find.text('打开外部图片 · example.com'), findsOneWidget);
     // 公式字体异步加载完成时会触发一次系统字体重排帧，先等异步完成再推进帧。
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 100)),
@@ -252,11 +254,16 @@ void main() {
     );
     expect(find.bySemanticsLabel('PDF 原件第 2 页，点按全屏缩放阅读'), findsOneWidget);
 
+    expect(
+      find.byKey(const ValueKey('material-pdf-page-state-empty')),
+      findsNothing,
+    );
     // 切到正文后仍可一键切回原件。
     await tester.tap(find.text('正文'));
-    await pumpUntil(tester, find.text('切换回“原件”可直接浏览这一页的 PDF 内容。'));
+    await pumpUntil(tester, find.text('本页没有提取到文字。'));
+    expect(find.text('精细解析这一页'), findsOneWidget);
     expect(find.byType(MaterialPdfPageView), findsNothing);
-    await tester.tap(find.text('查看原件'));
+    await tester.tap(find.text('原件'));
     await pumpUntil(tester, find.byType(MaterialPdfPageView));
     expect(tester.takeException(), isNull);
   });
@@ -288,7 +295,7 @@ void main() {
       tester,
       find.byKey(const ValueKey('material-pdf-page-state-sparse')),
     );
-    expect(find.text('文档插图'), findsOneWidget);
+    expect(find.text('插图暂时无法显示'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 

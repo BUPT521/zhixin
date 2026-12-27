@@ -37,11 +37,7 @@ void main() {
         failure: LlmFailure.auth,
       ),
     );
-    expect(
-      text,
-      '回答失败（登录已失效或没有访问权限）。'
-      '请先登录并确认所用模型可用，再点「重试」。',
-    );
+    expect(text, '回答失败，登录已失效或没有访问权限，请重新登录后再试。');
 
     final offline = answerNoticeText(
       outcome(
@@ -49,10 +45,10 @@ void main() {
         failure: LlmFailure.offline,
       ),
     );
-    expect(offline, contains('请检查网络后点「重试」。'));
+    expect(offline, contains('请检查网络连接。'));
   });
 
-  test('未配置与配置读取失败的下一步分别给出登录与重试', () {
+  test('未登录与无法读取设置给出不同原因，不复述重试按钮', () {
     final notConfigured = answerNoticeText(
       outcome(
         notices: const [Notice.modelCallFailed],
@@ -60,14 +56,13 @@ void main() {
       ),
     );
     expect(notConfigured, contains('还没有登录知新服务'));
-    expect(notConfigured, contains('登录后请点「重试」。'));
+    expect(notConfigured, isNot(contains('重试')));
     expect(notConfigured, isNot(contains('本地规则')));
 
     final readFailed = answerNoticeText(
       outcome(notices: const [Notice.modelConfigReadFailed]),
     );
-    expect(readFailed, contains('读取配置失败，请点「重试」。'));
-    expect(readFailed, contains('请点「重试」'));
+    expect(readFailed, '暂时无法读取在线讲解设置。');
   });
 
   test('额度用完按原因给出购买入口，超出授权时不引导购买', () {
@@ -83,13 +78,13 @@ void main() {
     expect(account, contains('今日免费额度已经用完'));
     expect(account, contains('购买积分'));
     expect(account, contains('等次日恢复'));
-    expect(account, contains('再点「重试」。'));
+    expect(account, isNot(contains('再点')));
 
     final points = quotaText(QuotaExhaustedReason.points);
     expect(points, contains('积分余额不足'));
     expect(points, contains('购买积分'));
     expect(points, isNot(contains('等次日恢复')));
-    expect(points, contains('再点「重试」。'));
+    expect(points, isNot(contains('再点')));
 
     // 超出消费授权或服务端未提供原因时，购买积分不能解决问题，不写购买入口。
     for (final reason in [QuotaExhaustedReason.policy, null]) {
@@ -121,8 +116,7 @@ void main() {
         failure: LlmFailure.busy,
       ),
     );
-    expect(busy, contains('模型服务暂时繁忙'));
-    expect(busy, contains('服务繁忙，请稍后点「重试」。'));
+    expect(busy, '回答失败，服务繁忙，请稍后再试。');
     expect(busy, isNot(contains('额度已经用完')));
 
     final quota = answerNoticeText(
@@ -134,14 +128,14 @@ void main() {
     expect(quota, contains('今日额度已经用完'));
   });
 
-  test('未知失败不带原因括号，也没有重试以外的说法', () {
+  test('未知失败不推测原因，也不复述按钮', () {
     final text = answerNoticeText(
       outcome(
         notices: const [Notice.modelCallFailed],
         failure: LlmFailure.unknown,
       ),
     );
-    expect(text, '回答失败。请点「重试」。');
+    expect(text, '回答失败。');
   });
 
   test('模型不可用时写明要先登录，没有可发送内容时只讲一遍', () {
@@ -181,7 +175,7 @@ void main() {
       answerNoticeText(
         outcome(notices: const [Notice.toolsUnavailable], fromModel: true),
       ),
-      '这次回答仅包含正文，不包含引用与记忆建议。',
+      '这次回答没有附上出处或记忆建议。',
     );
   });
 

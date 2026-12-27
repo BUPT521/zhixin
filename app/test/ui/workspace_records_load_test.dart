@@ -357,7 +357,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(queries, ['甲乙', '丙']);
-    expect(find.text('输入要查找的文字'), findsOneWidget);
+    expect(find.text('搜索题干、解法或作答'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -403,10 +403,9 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
     expect(find.textContaining('题目里没有找到‘乙’'), findsOneWidget);
-    expect(find.text('可换用原句或更短的关键词。'), findsOneWidget);
     await tester.tap(find.text('清除查询'));
     await tester.pumpAndSettle();
-    expect(find.text('输入要查找的文字'), findsOneWidget);
+    expect(find.text('搜索题干、解法或作答'), findsOneWidget);
     expect(tester.widget<EditableText>(field).controller.text, isEmpty);
     expect(queries, ['甲', '甲', '乙']);
     expect(tester.takeException(), isNull);
@@ -464,6 +463,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('清空记录'));
     await settle(tester);
+    expect(find.text('清空讨论“要清空的查找结果”'), findsOneWidget);
     expect(find.textContaining('可在“我的 → 回收站”还原'), findsOneWidget);
     await tester.tap(
       find.descendant(

@@ -112,10 +112,9 @@ void main() {
     await openBackups(tester, signedIn: false);
     await waitFor(tester, find.text('需要登录'));
 
-    expect(find.text('登录后可使用云端备份与同步。'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '去登录'), findsOneWidget);
-    expect(find.text('重试'), findsOneWidget, reason: '未登录说明旁边也给一次重新读取');
-    expect(find.textContaining('登录后可上传整库备份，换机时下载恢复。'), findsOneWidget);
+    expect(find.text('重试'), findsNothing, reason: '未登录时只能先登录');
+    expect(find.textContaining('登录后可上传或恢复云端备份。'), findsOneWidget);
     expect(find.text('上传当前数据'), findsNothing, reason: '未登录不显示上传入口');
 
     await tester.tap(find.widgetWithText(forui.FButton, '去登录'));

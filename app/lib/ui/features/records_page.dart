@@ -693,33 +693,27 @@ class _RecordsPageState extends State<RecordsPage>
 
   Future<void> _manageTags() async {
     final tags = _goals;
-    if (tags.isEmpty) {
-      showToast(context, '请先新建标签');
-      return;
-    }
     try {
       final counts = await AppScope.of(context).chat.learning.masteryByTag();
       if (!mounted) return;
       final id = await showTaskPage<String>(
         context: context,
         title: '管理标签与掌握度',
-        subtitle: '一道题计入所属的每个标签；点按可编辑。',
+        subtitle: counts.isEmpty ? null : '一道题可以计入多个标签。',
         builder: (sheet) => ZhixinSheetList(
           children: [
             for (final tag in tags)
               // 日期与各档题数都要完整显示，不使用只保留两行的选项说明。
               GroupRow(
-                chevron: false,
                 title: tag.isPinned ? '${tag.title} · 常用' : tag.title,
-                subtitle: [
-                  if (tag.targetDate != null) '截止 ${tag.targetDate}',
-                  if (counts[tag.id] == null)
-                    '暂无题目'
-                  else
+                subtitle: nullableText(
+                  [
+                    if (tag.targetDate != null) '截止 ${tag.targetDate}',
                     for (final level in QuestionMastery.values)
                       if (counts[tag.id]?[level] case final count?)
                         '${level.label} $count',
-                ].join('  '),
+                  ].join('  '),
+                ),
                 onPress: () => Navigator.of(sheet).pop(tag.id),
               ),
           ],
@@ -1218,14 +1212,15 @@ class _RecordsPageState extends State<RecordsPage>
     return ZhixinChipBar(
       key: const ValueKey('records-goal-bar'),
       children: [
-        ZhixinChip(
-          key: const ValueKey('records-goal-chip-all'),
-          label: '全部标签',
-          selected: _goalId == null,
-          exclusive: true,
-          dense: compact,
-          onPressed: () => _selectGoal(null),
-        ),
+        if (active.isNotEmpty || _goalId != null)
+          ZhixinChip(
+            key: const ValueKey('records-goal-chip-all'),
+            label: '全部标签',
+            selected: _goalId == null,
+            exclusive: true,
+            dense: compact,
+            onPressed: () => _selectGoal(null),
+          ),
         for (final goal in active)
           ZhixinChip(
             key: ValueKey('records-goal-chip-${goal.id}'),
@@ -1257,12 +1252,13 @@ class _RecordsPageState extends State<RecordsPage>
           ..._materialFilters(dense: true),
         if (compact && _tab == RecordsTab.questions)
           ..._questionFilters(dense: true),
-        ZhixinChip(
-          key: const ValueKey('records-manage-tags'),
-          label: '管理标签与掌握度',
-          dense: compact,
-          onPressed: _manageTags,
-        ),
+        if (_goals.isNotEmpty)
+          ZhixinChip(
+            key: const ValueKey('records-manage-tags'),
+            label: '管理标签与掌握度',
+            dense: compact,
+            onPressed: _manageTags,
+          ),
       ],
     );
   }
@@ -1371,16 +1367,12 @@ class _RecordsPageState extends State<RecordsPage>
                             ? EmptyCard.filtered(
                                 compactHeight: height,
                                 title: '没有符合筛选的题目',
-                                description: '可调整或清除筛选条件。',
                                 onClear: _clearAllFilters,
                               )
                             : EmptyCard(
                                 compactHeight: height,
                                 icon: FLucideIcons.notebookPen,
                                 title: emptyQuestions,
-                                description: height == null
-                                    ? '提问、拍题或手动录入的题目会显示在这里。'
-                                    : '可拍题或手动录入。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -1615,9 +1607,7 @@ class _RecordsPageState extends State<RecordsPage>
                             ? EmptyCard.filtered(
                                 compactHeight: height,
                                 title: '没有符合筛选的材料',
-                                description: _goalId != null
-                                    ? '当前标签下没有这类材料，可清除类型筛选。'
-                                    : '可切换类型、清除筛选或导入新材料。',
+                                clearLabel: '清除类型筛选',
                                 onClear: () => setState(
                                   () =>
                                       _materialFilter = _MaterialTypeFilter.all,
@@ -1627,16 +1617,12 @@ class _RecordsPageState extends State<RecordsPage>
                             ? EmptyCard.filtered(
                                 compactHeight: height,
                                 title: '这个标签下还没有材料',
-                                description: '可导入材料、新建笔记，或查看全部标签。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
                                 compactHeight: height,
                                 icon: FLucideIcons.bookOpenText,
                                 title: emptyMaterials,
-                                description: height == null
-                                    ? '可以拍照、从相册或文件导入，也可以直接写笔记。'
-                                    : '可拍照、选图或导入文档。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -1879,7 +1865,7 @@ class _RecordsPageState extends State<RecordsPage>
   Future<List<({String id, String title, bool active})>?> _loadGoals() =>
       loadMaterialGoalChoices(context, pinnedOnly: true);
 
-  /// 粘贴原文导入：先填材料名称、类型、出处、标签与第一页原文。
+  /// 粘贴原文即可导入，名称、格式、出处和页码可另行指定。
   Future<void> _importPaste() async {
     final goals = await _loadGoals();
     if (goals == null || !mounted) return;
@@ -2190,16 +2176,12 @@ class _RecordsPageState extends State<RecordsPage>
                             ? EmptyCard.filtered(
                                 compactHeight: height,
                                 title: '这个标签下还没有讨论',
-                                description: '可新建讨论，或查看全部标签。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
                                 compactHeight: height,
                                 icon: FLucideIcons.messageCircle,
                                 title: emptyDiscussions,
-                                description: widget.onStartQuestion != null
-                                    ? '在对话页开始提问。'
-                                    : '在对话页提问或直接新建讨论。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,

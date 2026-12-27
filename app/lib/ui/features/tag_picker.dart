@@ -26,7 +26,7 @@ Future<List<Tag>?> showTagPicker(
   required List<Tag> selected,
   Set<String> unusedTagIds = const {},
   String title = '选择标签',
-  String subtitle = '常用标签会显示在学习库筛选条上。',
+  String? subtitle,
   Future<Tag?> Function()? onCreate,
   Future<bool> Function(Tag tag)? onDelete,
 }) {
@@ -255,13 +255,14 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
           child: ListView(
             padding: EdgeInsets.zero,
             children: [
-              ZhixinSearchField(
-                key: const ValueKey('tag-picker-search'),
-                controller: _query,
-                hint: '按名称查找标签',
-                onChanged: (text) => setState(() => _keyword = text),
-                onCleared: () => setState(() => _keyword = ''),
-              ),
+              if (_all.isNotEmpty)
+                ZhixinSearchField(
+                  key: const ValueKey('tag-picker-search'),
+                  controller: _query,
+                  hint: '按名称查找标签',
+                  onChanged: (text) => setState(() => _keyword = text),
+                  onCleared: () => setState(() => _keyword = ''),
+                ),
               if (pinned.isNotEmpty) ...[
                 const ZhixinSheetSection(title: '常用标签', first: false),
                 GroupCard(
@@ -275,10 +276,7 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
                 ),
               ],
               if (unused.isNotEmpty) ...[
-                const ZhixinSheetSection(
-                  title: '未使用标签',
-                  description: '未被使用，可删除。',
-                ),
+                const ZhixinSheetSection(title: '未使用标签'),
                 GroupCard(
                   children: [
                     for (final tag in unused)
@@ -286,7 +284,8 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
                   ],
                 ),
               ],
-              if (empty)
+              if (empty &&
+                  (_keyword.trim().isNotEmpty || widget.onCreate == null))
                 Padding(
                   padding: EdgeInsets.symmetric(vertical: theme.space.lg),
                   child: Text(
@@ -298,7 +297,7 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
                   ),
                 ),
               if (widget.onCreate != null) ...[
-                const ZhixinSheetSection(title: '新建'),
+                SizedBox(height: theme.space.gap),
                 GroupCard(
                   children: [
                     GroupRow(
@@ -345,18 +344,29 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
             ),
           )
         : null;
-    return GroupRow(
+    return Semantics(
+      selected: selected,
       key: ValueKey('tag-picker-option-${tag.id}'),
-      title: tag.title,
-      subtitle: tag.targetDate == null ? null : '截止 ${tag.targetDate}',
-      icon: tag.isPinned ? FLucideIcons.star : null,
-      suffix:
-          delete ??
-          (selected
-              ? Icon(FLucideIcons.check, size: 20, color: theme.colors.primary)
-              : null),
-      onPress: () => _toggle(tag),
-      chevron: false,
+      child: GroupRow(
+        title: tag.title,
+        subtitle: tag.targetDate == null ? null : '截止 ${tag.targetDate}',
+        icon: tag.isPinned ? FLucideIcons.star : null,
+        suffix: selected
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    FLucideIcons.check,
+                    size: 20,
+                    color: theme.colors.primary,
+                  ),
+                  ?delete,
+                ],
+              )
+            : delete,
+        onPress: () => _toggle(tag),
+        chevron: false,
+      ),
     );
   }
 }

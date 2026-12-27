@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:forui/forui.dart' as forui;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/plan_service.dart';
@@ -221,7 +222,8 @@ void main() {
 
     await tester.tap(find.text('打开标签'));
     await settlePlan(tester);
-    expect(find.text('还没有标签'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tag-picker-search')), findsNothing);
+    expect(find.byKey(const ValueKey('tag-picker-create')), findsOneWidget);
 
     // 先取消一次新建：页面保持原样，选项没有多出来。
     await tester.tap(find.byKey(const ValueKey('tag-picker-create')));
@@ -233,7 +235,8 @@ void main() {
     );
     await tester.tap(find.text('取消').last);
     await settlePlan(tester);
-    expect(find.text('还没有标签'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tag-picker-search')), findsNothing);
+    expect(find.byKey(const ValueKey('tag-picker-create')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('tag-picker-create')));
     await tester.pumpAndSettle();
@@ -273,7 +276,7 @@ void main() {
     await tester.tap(find.text('打开标签'));
     await settlePlan(tester);
     expect(find.text('未使用标签'), findsOneWidget);
-    expect(find.text('未被使用，可删除。'), findsOneWidget);
+    expect(find.text('未被使用，可删除。'), findsNothing);
 
     final option = find.byKey(ValueKey('tag-picker-option-${created.id}'));
     await tester.tap(option);
@@ -284,6 +287,10 @@ void main() {
     await settlePlan(tester);
     expect(option, findsOneWidget);
     expect(find.text('保存（已选 1 个）'), findsOneWidget);
+    expect(
+      find.descendant(of: option, matching: find.byIcon(FLucideIcons.check)),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byKey(ValueKey('tag-picker-delete-${created.id}')));
     await tester.pumpAndSettle();

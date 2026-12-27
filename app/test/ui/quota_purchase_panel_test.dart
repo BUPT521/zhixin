@@ -464,6 +464,8 @@ void main() {
     await pumpPanel(tester, freePoints: 40);
 
     expect(find.textContaining('40 积分'), findsOneWidget);
+    expect(find.textContaining('图片和 PDF 识别共用积分'), findsOneWidget);
+    expect(find.textContaining('购买积分不过期'), findsOneWidget);
     expect(find.textContaining('2.5 天用量'), findsOneWidget);
     expect(find.textContaining('微元'), findsNothing);
     await settle(tester);

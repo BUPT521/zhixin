@@ -273,7 +273,7 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
               enabled: enabled,
               control: .managed(controller: _title),
               label: ZhixinFieldLabel(widget.note ? '笔记标题' : '材料名称'),
-              hint: '留空时取正文首行或保存时间',
+              hint: '可选',
             ),
             for (final (index, page) in _pages.indexed)
               KeyedSubtree(
@@ -310,9 +310,7 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
                             ? '笔记正文'
                             : '页面原文',
                       ),
-                      hint: page.photo == null
-                          ? '也可以直接输入或粘贴正文'
-                          : '可补充或更正文字，也可只存图片',
+                      hint: page.photo == null ? '输入或粘贴正文' : '补充文字（可选）',
                     ),
                   ],
                 ),

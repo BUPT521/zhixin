@@ -5,7 +5,6 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app_scope.dart';
@@ -326,55 +325,46 @@ class MaterialAskComposer extends StatelessWidget {
     return Padding(
       key: const ValueKey('material-ask-panel'),
       padding: EdgeInsets.fromLTRB(
-        theme.space.lg,
+        QuestionComposer.horizontalInset,
         theme.space.xs,
-        theme.space.lg,
+        QuestionComposer.horizontalInset,
         theme.space.sm,
       ),
-      child: ComposerFrame(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ComposerContextBand(
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ComposerPageLabel(
-                      key: const ValueKey('material-ask-context'),
-                      source: source,
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: onCollapse,
-                    style: TextButton.styleFrom(
-                      padding: EdgeInsets.symmetric(horizontal: theme.space.sm),
-                      minimumSize: const Size(44, 44),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      foregroundColor: theme.colors.onSurfaceVariant,
-                      textStyle: theme.text.labelMedium,
-                    ),
-                    child: const Text('收起'),
-                  ),
-                ],
+      child: QuestionComposer(
+        contextItems: [
+          Row(
+            children: [
+              Expanded(
+                child: ComposerPageLabel(
+                  key: const ValueKey('material-ask-context'),
+                  source: source,
+                ),
               ),
-            ),
-            Padding(
-              padding: EdgeInsetsDirectional.only(start: theme.space.sm),
-              child: ComposerBar(
-                voiceInput: VoiceInputButton(controller: controller),
-                controller: controller,
-                focusNode: focusNode,
-                maxLines: 4,
-                requireText: true,
-                textInputAction: TextInputAction.send,
-                onSubmit: (value) {
-                  if (value.trim().isNotEmpty) onSend();
-                },
-                onSend: onSend,
-                hint: '输入你的问题',
+              TextButton(
+                onPressed: onCollapse,
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.symmetric(horizontal: theme.space.sm),
+                  minimumSize: const Size(44, 44),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  foregroundColor: theme.colors.onSurfaceVariant,
+                  textStyle: theme.text.labelMedium,
+                ),
+                child: const Text('收起'),
               ),
-            ),
-          ],
+            ],
+          ),
+        ],
+        input: ComposerBar(
+          voiceInput: VoiceInputButton(controller: controller),
+          controller: controller,
+          focusNode: focusNode,
+          maxLines: 4,
+          requireText: true,
+          textInputAction: TextInputAction.send,
+          onSubmit: (value) {
+            if (value.trim().isNotEmpty) onSend();
+          },
+          onSend: onSend,
         ),
       ),
     );
@@ -533,113 +523,43 @@ class PdfModeBar extends StatelessWidget {
   }
 }
 
-/// 根据 PDF 文本状态返回页首右侧的精简状态标签；正常文字不额外占位。
-Widget? pdfPageStatusTag(PdfPageTextAssessment assessment) =>
-    switch (assessment.state) {
-      PdfPageTextState.empty => const StatusTag(
-        '无文字',
-        key: ValueKey('material-pdf-status-tag'),
-        tone: TagTone.muted,
-        icon: FLucideIcons.scanText,
-        animated: false,
-      ),
-      PdfPageTextState.sparse => switch (assessment.sparseReason) {
-        PdfSparseReason.garbled => const StatusTag(
-          '异常字符',
-          key: ValueKey('material-pdf-status-tag'),
-          tone: TagTone.attention,
-          icon: FLucideIcons.triangleAlert,
-          animated: false,
-        ),
-        PdfSparseReason.formulaDense => const StatusTag(
-          '公式较密',
-          key: ValueKey('material-pdf-status-tag'),
-          tone: TagTone.attention,
-          icon: FLucideIcons.sigma,
-          animated: false,
-        ),
-        PdfSparseReason.shortText || null => const StatusTag(
-          '文字较少',
-          key: ValueKey('material-pdf-status-tag'),
-          tone: TagTone.attention,
-          icon: FLucideIcons.alignLeft,
-          animated: false,
-        ),
-      },
-      PdfPageTextState.normal => null,
-    };
-
-/// PDF 空文字与文字较少/存疑两种状态的状态条，集中承载精细解析与切回原件入口。
+/// 只在提取的正文不完整时提醒核对。多页解析和进度始终可从“更多”打开。
 class PdfPageStateBanner extends StatelessWidget {
   const PdfPageStateBanner({
     super.key,
     required this.assessment,
-    required this.hasLocalPdf,
     required this.missingLocalPdf,
-    required this.showingOriginal,
     required this.refining,
     required this.onRefine,
-    this.onRefineRange,
-    this.onViewOriginal,
   });
 
   final PdfPageTextAssessment assessment;
-  final bool hasLocalPdf;
   final bool missingLocalPdf;
-  final bool showingOriginal;
   final bool refining;
   final VoidCallback? onRefine;
-  final VoidCallback? onRefineRange;
-  final VoidCallback? onViewOriginal;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
-    final isEmpty = assessment.isEmpty;
-    final background = isEmpty
-        ? colors.surfaceContainerHigh
-        : colors.attentionContainer;
-    final foreground = isEmpty ? colors.onSurface : colors.onAttentionContainer;
-    final secondaryText = isEmpty
-        ? colors.onSurfaceVariant
-        : colors.onAttentionContainer.withValues(alpha: 0.86);
-    final icon = isEmpty
-        ? FLucideIcons.scanText
+    final empty = assessment.isEmpty;
+    final message = empty
+        ? missingLocalPdf
+              ? '本页没有提取到文字，原件尚未下载。'
+              : '本页没有提取到文字。'
         : switch (assessment.sparseReason) {
-            PdfSparseReason.garbled => FLucideIcons.triangleAlert,
-            PdfSparseReason.formulaDense => FLucideIcons.sigma,
-            PdfSparseReason.shortText || null => FLucideIcons.alignLeft,
-          };
-    final title = isEmpty
-        ? '这一页还没有原文。'
-        : switch (assessment.sparseReason) {
-            PdfSparseReason.garbled => '可能存在乱码',
-            PdfSparseReason.formulaDense => '公式符号较多',
-            PdfSparseReason.shortText || null =>
-              assessment.charCount == 0
-                  ? '本页正文文字极少'
-                  : '本页文字较少（${assessment.charCount} 字）',
-          };
-    final description = isEmpty
-        ? hasLocalPdf
-              ? '可浏览原件，需要查找或引用时可精细解析。'
-              : missingLocalPdf
-              ? '本机暂无原件，联网后可精细解析补全。'
-              : '可发起精细解析识别内容。'
-        : switch (assessment.sparseReason) {
-            PdfSparseReason.garbled => '轻量提取可能失真，建议对照原件或精细解析。',
-            PdfSparseReason.formulaDense => '轻量提取可能漏掉公式，建议对照原件或精细解析。',
-            PdfSparseReason.shortText || null => '可能仅含页眉或图注，可对照原件或精细解析。',
+            PdfSparseReason.garbled => '本页文字可能有乱码。',
+            PdfSparseReason.formulaDense => '公式较多，可能有遗漏。',
+            PdfSparseReason.shortText || null => '提取的文字较少，正文可能不完整。',
           };
     return DecoratedBox(
       key: ValueKey(
-        isEmpty
+        empty
             ? 'material-pdf-page-state-empty'
             : 'material-pdf-page-state-sparse',
       ),
       decoration: ShapeDecoration(
-        color: background,
+        color: empty ? colors.surfaceContainerHigh : colors.attentionContainer,
         shape: RoundedSuperellipseBorder(borderRadius: theme.radius.control),
       ),
       child: Padding(
@@ -647,142 +567,31 @@ class PdfPageStateBanner extends StatelessWidget {
           horizontal: theme.space.md,
           vertical: theme.space.sm,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: EdgeInsets.only(top: theme.space.xs),
-                  child: Icon(icon, size: 16, color: foreground),
-                ),
-                SizedBox(width: theme.space.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: theme.text.labelLarge.copyWith(
-                          color: foreground,
-                        ),
-                      ),
-                      Text(
-                        description,
-                        style: theme.text.bodySmall.copyWith(
-                          color: secondaryText,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: theme.space.tight),
-            Wrap(
-              spacing: theme.space.xs,
-              runSpacing: theme.space.xs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                forui.FButton(
-                  key: const ValueKey('material-refine-page-button'),
-                  variant: forui.FButtonVariant.secondary,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: refining ? null : onRefine,
-                  prefix: const Icon(FLucideIcons.scanText, size: 15),
-                  child: const Text('精细解析这一页'),
-                ),
-                if (hasLocalPdf && !showingOriginal && onViewOriginal != null)
-                  forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: onViewOriginal,
-                    child: const Text('查看原件'),
-                  ),
-                if (isEmpty && onRefineRange != null)
-                  forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: refining ? null : onRefineRange,
-                    child: const Text('按范围解析'),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// PDF 正常文字状态下的页尾轻提示：不打断正文阅读，仍保留便捷解析入口。
-class PdfNormalFooter extends StatelessWidget {
-  const PdfNormalFooter({
-    super.key,
-    required this.assessment,
-    required this.refining,
-    required this.onRefine,
-    this.onRefineRange,
-  });
-
-  final PdfPageTextAssessment assessment;
-  final bool refining;
-  final VoidCallback? onRefine;
-  final VoidCallback? onRefineRange;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final colors = theme.colors;
-    return Column(
-      key: const ValueKey('material-pdf-page-state-normal'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        HairlineDivider(color: colors.outlineVariant),
-        SizedBox(height: theme.space.sm),
-        Wrap(
+        child: Wrap(
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: theme.space.sm,
           runSpacing: theme.space.xs,
           children: [
             Text(
-              '共 ${assessment.charCount} 字 · 排版、表格或公式有误时可重新识别',
+              message,
               style: theme.text.bodySmall.copyWith(
-                color: colors.onSurfaceVariant,
+                color: empty ? colors.onSurface : colors.onAttentionContainer,
               ),
             ),
-            Wrap(
-              spacing: theme.space.xs,
-              runSpacing: theme.space.xs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                forui.FButton(
-                  key: const ValueKey('material-refine-page-button'),
-                  variant: forui.FButtonVariant.ghost,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: refining ? null : onRefine,
-                  prefix: const Icon(FLucideIcons.scanText, size: 15),
-                  child: const Text('精细解析这一页'),
-                ),
-                if (onRefineRange != null)
-                  forui.FButton(
-                    variant: forui.FButtonVariant.ghost,
-                    size: forui.FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: refining ? null : onRefineRange,
-                    child: const Text('按范围'),
-                  ),
-              ],
-            ),
+            if (onRefine != null)
+              forui.FButton(
+                key: const ValueKey('material-refine-page-button'),
+                variant: forui.FButtonVariant.secondary,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: refining ? null : onRefine,
+                prefix: const Icon(FLucideIcons.scanText, size: 15),
+                child: const Text('精细解析这一页'),
+              ),
           ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -871,11 +680,8 @@ class MaterialMarkdownBody extends StatelessWidget {
                     width: width,
                     height: height,
                     fit: BoxFit.contain,
-                    errorBuilder: (context, error, stack) => _figurePlaceholder(
-                      context,
-                      title: '插图未保存到本机',
-                      subtitle: null,
-                    ),
+                    errorBuilder: (context, error, stack) =>
+                        _figurePlaceholder(context),
                   ),
                 ),
               ),
@@ -885,12 +691,13 @@ class MaterialMarkdownBody extends StatelessWidget {
       }
     }
     final uri = Uri.tryParse(trimmed);
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+    if (uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'http' || uri.scheme == 'https')) {
       return Padding(
         padding: EdgeInsets.symmetric(vertical: theme.space.xs),
         child: Semantics(
           button: true,
-          label: '外链图片未自动加载，点击打开',
           child: GestureDetector(
             onTap: () => _openExternalImage(context, uri),
             child: PressFeedback.dim(
@@ -917,7 +724,8 @@ class MaterialMarkdownBody extends StatelessWidget {
                       SizedBox(width: theme.space.xs),
                       Flexible(
                         child: Text(
-                          '外链图片：点击打开',
+                          '打开外部图片 · ${uri.host}',
+                          semanticsLabel: '在外部应用打开图片，${uri.host}',
                           style: theme.text.bodySmall.copyWith(
                             color: colors.primary,
                             fontWeight: FontWeight.w500,
@@ -933,15 +741,11 @@ class MaterialMarkdownBody extends StatelessWidget {
         ),
       );
     }
-    final name = _displayImageName(trimmed);
-    return _figurePlaceholder(context, title: '文档插图', subtitle: name);
+    return _figurePlaceholder(context);
   }
 
-  Widget _figurePlaceholder(
-    BuildContext context, {
-    required String title,
-    required String? subtitle,
-  }) {
+  Widget _figurePlaceholder(BuildContext context) {
+    const title = '插图暂时无法显示';
     final theme = context.zhixin;
     final colors = theme.colors;
     final openOriginal = onOpenOriginal;
@@ -963,27 +767,12 @@ class MaterialMarkdownBody extends StatelessWidget {
             Icon(FLucideIcons.image, size: 18, color: colors.onSurfaceVariant),
             SizedBox(width: theme.space.sm),
             Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.text.bodySmall.copyWith(
-                      color: colors.onSurface,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  if (subtitle != null && subtitle.isNotEmpty)
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.text.caption.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                ],
+              child: Text(
+                title,
+                style: theme.text.bodySmall.copyWith(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
             if (openOriginal != null) ...[
@@ -1014,14 +803,6 @@ class MaterialMarkdownBody extends StatelessWidget {
               ),
             ),
     );
-  }
-
-  static String? _displayImageName(String raw) {
-    if (raw.isEmpty || raw.startsWith('data:')) return null;
-    final clean = raw.split('?').first.split('#').first;
-    final base = p.posix.basename(clean.replaceAll('\\', '/')).trim();
-    if (base.isEmpty || base == '.' || base == '/') return null;
-    return base;
   }
 
   static Future<void> _openExternalImage(BuildContext context, Uri uri) async {

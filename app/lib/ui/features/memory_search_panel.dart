@@ -131,6 +131,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   }
 
   Future<void> _search() async {
+    if (!mounted) return;
     final query = _queryCondition;
     await _matches.refresh(
       active: true,
@@ -146,11 +147,6 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       query: query,
       fetch: _pageFetcher(query),
     );
-  }
-
-  void _resetFilters() {
-    _query.clear();
-    _filter.value = (onlyPinned: false, onlyDeleted: false);
   }
 
   void _clearFilters() {
@@ -205,11 +201,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
         onOpenFilter: _openFilterSheet,
         onClearFilter: _clearFilters,
         loadingPadding: EdgeInsets.zero,
-        entry: const EmptyCard(
-          icon: FLucideIcons.search,
-          title: '输入要查找的文字',
-          description: '按关键词、置顶或状态查找。',
-        ),
+        entry: const SizedBox.shrink(),
         empty: (context) {
           final keyword = query.text.trim();
           if (keyword.isEmpty) {
@@ -218,19 +210,25 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
                 icon: FLucideIcons.brain,
                 title: emptyMemory,
                 description: memoryEmptyDescription,
+                action: forui.FButton(
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () async {
+                    if (await addMemory(context, reload: _search)) {
+                      await _search();
+                    }
+                  },
+                  prefix: const Icon(FLucideIcons.plus),
+                  child: const Text('添加记忆'),
+                ),
               );
             }
             return EmptyCard.filtered(
               title: '没有找到符合条件的记忆',
-              description: '换个关键词，或清除筛选重试。',
-              onClear: _resetFilters,
+              onClear: _clearFilters,
             );
           }
           return SearchEmptyState(
             message: '${SearchRange.memory.label}里没有找到‘$keyword’',
-            description: _filtersActive
-                ? '当前筛选：$_filterSummary。可以清除筛选再试。'
-                : '可以换一个关键词再试。',
             action: _filtersActive
                 ? forui.FButton(
                     variant: forui.FButtonVariant.secondary,
@@ -247,9 +245,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
             : Padding(
                 padding: EdgeInsets.only(bottom: theme.space.xs),
                 child: Text(
-                  query.isDefault
-                      ? '共 ${page.total ?? page.length} 条'
-                      : '共 ${page.total ?? page.length} 条命中',
+                  '共 ${page.total ?? page.length} 条',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),

@@ -16,6 +16,7 @@ import 'material_picker.dart';
 import 'question_picker.dart';
 import 'capture_entry.dart';
 import '../shared/failure_feedback.dart';
+import '../shared/workspace_widgets.dart' show InlineNotice;
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_toast.dart';
 
@@ -87,6 +88,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
 
   /// 既没有文字也没有图片就点保存：问题写在题目内容的字段标题旁。
   String? _stemError;
+  String? _saveError;
 
   @override
   void initState() {
@@ -165,7 +167,10 @@ class _CaptureSheetState extends State<_CaptureSheet> {
       showToast(context, '学习空间已变化，请重新录题');
       return;
     }
-    setState(() => _submitted = true);
+    setState(() {
+      _submitted = true;
+      _saveError = null;
+    });
     final stem = _stem.text.trim();
     var sourceUnavailable = false;
     try {
@@ -186,22 +191,22 @@ class _CaptureSheetState extends State<_CaptureSheet> {
             .pop((id: id, sourceUnavailable: sourceUnavailable));
       }
     } on CaptureCancelled {
-      if (mounted) Navigator.of(context).pop();
+      // 查重页返回后继续编辑。只有退出录题框时才清理本次所选图片。
+      if (mounted) setState(() => _submitted = false);
     } catch (error, stack) {
       if (!mounted) return;
-      setState(() => _submitted = false);
-      showToast(
+      final message = describeFailure(
         context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '保存这道题',
-          kind: 'question_capture',
-          kept: '已保留图片和文字',
-          next: retryInline,
-        ),
+        error,
+        stack,
+        action: '保存这道题',
+        kind: 'question_capture',
+        kept: '已保留录入内容',
       );
+      setState(() {
+        _submitted = false;
+        _saveError = message;
+      });
     }
   }
 
@@ -250,7 +255,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
               minLines: _hasText ? 2 : 1,
               maxLines: 8,
               label: ZhixinFieldLabel('题目内容（文字或图片）', error: _stemError),
-              hint: _photos.isEmpty ? '也可以直接输入或粘贴题干' : '可补充题干，也可只存图片',
+              hint: _photos.isEmpty ? '输入或粘贴题干' : '补充题干（可选）',
               error: fieldErrorMarker(_stemError),
             ),
             if (_hasText || _photos.isNotEmpty || _details)
@@ -307,6 +312,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
                 ],
               ),
             ),
+            if (_saveError != null) InlineNotice(message: _saveError!),
           ],
         ),
         actions: [
@@ -314,7 +320,13 @@ class _CaptureSheetState extends State<_CaptureSheet> {
           forui.FButton(
             mainAxisSize: MainAxisSize.min,
             onPress: busy || changed ? null : _save,
-            child: Text(_submitted ? '保存中…' : '保存'),
+            child: Text(
+              _submitted
+                  ? '保存中…'
+                  : _saveError == null
+                  ? '保存'
+                  : '重试保存',
+            ),
           ),
         ],
       ),

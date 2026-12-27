@@ -684,7 +684,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     BuildContext context, {
     required OnboardingStage stage,
     required String title,
-    required String description,
+    String? description,
     required List<Widget> children,
     Widget? leading,
   }) {
@@ -701,13 +701,15 @@ class _OnboardingPageState extends State<OnboardingPage> {
       children: [
         if (leading != null) ...[leading, SizedBox(height: theme.space.md)],
         Text(title, style: theme.text.titleLarge),
-        SizedBox(height: theme.space.sm),
-        Text(
-          description,
-          style: theme.text.bodyMedium.copyWith(
-            color: theme.colors.onSurfaceVariant,
+        if (description != null) ...[
+          SizedBox(height: theme.space.sm),
+          Text(
+            description,
+            style: theme.text.bodyMedium.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
         SizedBox(height: theme.space.section),
         ...children,
         if (error != null) ...[
@@ -791,14 +793,16 @@ class _OnboardingPageState extends State<OnboardingPage> {
           textAlign: TextAlign.center,
           style: theme.text.titleLarge,
         ),
-        SizedBox(height: theme.space.sm),
-        Text(
-          _otherAccounts.isEmpty
-              ? '在线讲解、云端备份与多设备同步已就绪。'
-              : '各账号的学习记录分开保存，只同步当前账号。',
-          textAlign: TextAlign.center,
-          style: theme.text.bodyMedium.copyWith(color: colors.onSurfaceVariant),
-        ),
+        if (_otherAccounts.isNotEmpty) ...[
+          SizedBox(height: theme.space.sm),
+          Text(
+            '各账号的学习记录分开保存，只同步当前账号。',
+            textAlign: TextAlign.center,
+            style: theme.text.bodyMedium.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
         SizedBox(height: theme.space.section),
         GroupCard(
           children: [
@@ -894,7 +898,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
       context,
       stage: OnboardingStage.appearance,
       title: '选择外观',
-      description: '之后也可以在设置中随时调整。',
       children: [
         forui.FCard(
           child: Padding(

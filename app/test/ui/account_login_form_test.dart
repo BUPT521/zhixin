@@ -250,8 +250,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('密码'), findsNothing, reason: '验证码登录不输入密码');
-    expect(find.textContaining('请先注册，再用验证码登录'), findsOneWidget);
-    expect(find.textContaining('10 分钟内有效，未收到请查垃圾邮件'), findsOneWidget);
+    expect(find.textContaining('请先注册，再用验证码登录'), findsNothing);
+    expect(find.textContaining('10 分钟内有效，未收到请查垃圾邮件'), findsNothing);
     expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '获取验证码'), findsOneWidget);
@@ -440,7 +440,8 @@ void main() {
       await tester.enterText(find.byType(EditableText).at(0), email);
       await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
       await waitFor(tester, find.textContaining('请查收'));
-      expect(find.textContaining('请先注册，再用验证码登录'), findsOneWidget);
+      expect(find.textContaining('10 分钟内有效，未收到请查垃圾邮件'), findsOneWidget);
+      expect(find.textContaining('请先注册，再用验证码登录'), findsNothing);
       expect(
         find.textContaining('秒后重发'),
         findsOneWidget,

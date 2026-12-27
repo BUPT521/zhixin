@@ -669,7 +669,6 @@ class _NowPageState extends State<NowPage>
           key: const ValueKey('now-start-photo'),
           icon: FLucideIcons.camera,
           title: '拍一道题',
-          subtitle: '拍照提问，可直接发图',
           onPressed: _opening
               ? null
               : () =>
@@ -680,7 +679,6 @@ class _NowPageState extends State<NowPage>
           key: const ValueKey('now-start-import'),
           icon: FLucideIcons.fileText,
           title: '导入材料',
-          subtitle: '拍照、选图、导入文件或粘贴原文',
           onPressed: widget.onOpenMaterials,
         ),
         const SizedBox(height: 10),
@@ -688,7 +686,6 @@ class _NowPageState extends State<NowPage>
           key: const ValueKey('now-start-ask'),
           icon: FLucideIcons.messageCircle,
           title: '直接问一个问题',
-          subtitle: '在下方输入框提问',
           onPressed: _focusComposer,
         ),
       ],
@@ -709,16 +706,29 @@ class _NowPageState extends State<NowPage>
       bounded: bounded,
       onHeightChanged: _composerClearance.report,
       note: _signedIn == false
-          ? Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-              child: Text(
-                '未登录 · 提问仅保存到本机',
-                key: const ValueKey('now-signed-out-note'),
-                textAlign: TextAlign.center,
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
+          ? Row(
+              key: const ValueKey('now-signed-out-note'),
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    '提问仅存本机',
+                    style: theme.text.caption.copyWith(
+                      color: theme.colors.onSurfaceVariant,
+                    ),
+                  ),
                 ),
-              ),
+                NowTextLink(
+                  label: '登录',
+                  semanticsLabel: '登录后使用在线讲解',
+                  onPressed: _opening
+                      ? null
+                      : () async {
+                          await openAccount(context);
+                          if (mounted) _loadAccountState();
+                        },
+                ),
+              ],
             )
           : null,
       child: ListenableBuilder(

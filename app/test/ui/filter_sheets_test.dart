@@ -247,7 +247,7 @@ void main() {
 
       await tester.tap(find.text('筛选记录'));
       await tester.pumpAndSettle();
-      expect(find.text('仅作用于本次查找'), findsOneWidget);
+      expect(find.text('仅作用于本次查找'), findsNothing);
       expect(find.text('清除'), findsNothing);
       expect(
         selected(tester, const ValueKey('records-search-filter-scope-all')),

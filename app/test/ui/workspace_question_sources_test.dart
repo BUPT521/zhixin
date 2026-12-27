@@ -96,7 +96,7 @@ void main() {
     expect(find.textContaining('材料出处'), findsNothing);
     await menu(tester, '添加材料出处');
     await tap(tester, '概率论讲义');
-    expect(find.textContaining('点选即可添加出处'), findsOneWidget);
+    expect(find.text('选中的页面会添加到题目出处。'), findsOneWidget);
     await tap(tester, '第 2 页');
     await waitFor(tester, find.text('关联材料第 2 页'));
     await clearToasts(tester);

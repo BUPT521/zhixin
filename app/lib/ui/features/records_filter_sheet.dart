@@ -65,7 +65,6 @@ Future<void> showRecordsTagSheet(
   final picked = await showTaskPage<({String? value})>(
     context: context,
     title: '标签',
-    subtitle: '仅作用于题目',
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(
@@ -100,7 +99,6 @@ Future<void> showRecordsDueSheet(
   final picked = await showZhixinSheet<({RecordsDueFilter? value})>(
     context: context,
     title: '到期',
-    subtitle: '仅作用于题目',
     builder: (sheet) => ZhixinSheetList(
       children: [
         GroupCard(

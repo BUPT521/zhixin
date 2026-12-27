@@ -54,6 +54,7 @@ class _TrashPageState extends State<TrashPage> {
       if (!mounted) return;
       setState(() {
         _entries = entries;
+        if (entries.isEmpty) _filter = null;
         _notice = null;
       });
     } catch (error, stack) {
@@ -128,7 +129,7 @@ class _TrashPageState extends State<TrashPage> {
     final second = await confirmZhixin(
       context: context,
       title: '再次确认清理',
-      content: const Text('确认永久清理本机数据？清理后无法还原。'),
+      content: Text('永久清理本机的“${entry.title}”及其附件？清理后无法还原。'),
       confirmLabel: '清理',
       destructive: true,
     );
@@ -188,19 +189,22 @@ class _TrashPageState extends State<TrashPage> {
                 controller: _scroll,
                 padding: theme.space.scrollInsets(context),
                 children: [
-                  _intro(theme),
-                  SizedBox(height: theme.space.sm),
-                  _filters(),
-                  SizedBox(height: theme.space.sm),
+                  if (entries.isNotEmpty) ...[
+                    _filters(),
+                    SizedBox(height: theme.space.sm),
+                  ],
                   if (_notice != null)
                     InlineNotice(message: _notice!, onRetry: _load),
-                  if (visible.isEmpty && _notice == null && !_loading)
-                    EmptyCard(
+                  if (entries.isEmpty && _notice == null && !_loading)
+                    const EmptyCard(
                       icon: FLucideIcons.trash2,
-                      title: _filter == null ? '回收站是空的' : '没有这一类内容',
-                      description: _filter == null
-                          ? '删除的标签、材料、题目、待办、记忆与讨论会在这里保留 14 天。'
-                          : '换一个类型看看。',
+                      title: '回收站是空的',
+                      description: '已删除内容在本机保留 14 天，到期自动清理。',
+                    )
+                  else if (visible.isEmpty && _notice == null && !_loading)
+                    EmptyCard.filtered(
+                      title: '没有这一类内容',
+                      onClear: () => setState(() => _filter = null),
                     )
                   else
                     for (final entry in visible) ...[
@@ -212,16 +216,6 @@ class _TrashPageState extends State<TrashPage> {
       ),
     );
   }
-
-  Widget _intro(ZhixinTheme theme) => Padding(
-    padding: EdgeInsets.only(bottom: theme.space.tight),
-    child: Text(
-      '已删除内容在本机保留 14 天，到期自动清理。',
-      style: theme.text.bodySmall.copyWith(
-        color: theme.colors.onSurfaceVariant,
-      ),
-    ),
-  );
 
   Widget _filters() => Wrap(
     children: [

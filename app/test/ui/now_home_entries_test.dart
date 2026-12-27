@@ -75,7 +75,8 @@ void main() {
     await openApp(tester, size: const Size(390, 1200));
 
     expect(find.text('想从哪里开始？'), findsOneWidget);
-    expect(find.text('拍照提问，可直接发图'), findsOneWidget);
+    expect(find.text('拍照提问，可直接发图'), findsNothing);
+    expect(find.text('在下方输入框提问'), findsNothing);
     await openCameraThenBack(tester);
     expect(tester.takeException(), isNull);
   });

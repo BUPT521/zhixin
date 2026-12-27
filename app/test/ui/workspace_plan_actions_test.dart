@@ -289,7 +289,7 @@ void main() {
     await tester.tap(find.text('删除待办'));
     await tester.pumpAndSettle();
     expect(find.text('删除「整理错题」'), findsOneWidget);
-    expect(find.text('关联的题目与作答会保留。'), findsOneWidget);
+    expect(find.text('只删除这条待办，关联的题目、作答和材料都会保留。'), findsOneWidget);
 
     await tester.tap(find.text('取消').last);
     await settlePlan(tester);

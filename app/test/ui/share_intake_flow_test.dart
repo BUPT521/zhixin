@@ -515,7 +515,8 @@ void main() {
     );
     await waitFor(tester, find.text('分享到知新'));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('拖入文本文件'), findsOneWidget);
+    expect(find.text('拖入文本文件'), findsNothing);
+    expect(find.textContaining('带入讨论只预填正文'), findsOneWidget);
     expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
     expect(find.text(sharedName), findsOneWidget);
     expect(find.text('2 个片段'), findsOneWidget);

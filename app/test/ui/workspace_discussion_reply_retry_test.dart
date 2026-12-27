@@ -244,7 +244,7 @@ void main() {
 
     // 首次回答因为读不到模型配置没有生成正文，恢复入口在回答下方。
     await sendText(tester, '这一问没有模型可用');
-    await waitFor(tester, find.textContaining('回答失败（还没有登录知新服务）'));
+    await waitFor(tester, find.textContaining('回答失败，还没有登录知新服务'));
     await settle(tester);
     final retry = find.text('重试');
     expect(retry, findsOneWidget);
@@ -253,7 +253,7 @@ void main() {
     await tester.tap(retry);
     await waitFor(tester, find.textContaining('重新回答失败'));
     await settle(tester);
-    expect(find.textContaining('登录知新服务之后再试'), findsOneWidget);
+    expect(find.textContaining('重新回答失败，还没有登录知新服务'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget, reason: '失败之后仍可再点一次');
     final history = await tester.runAsync(
       () => scope!.chat.discussion.history(id!),

@@ -259,7 +259,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
               SizedBox(height: theme.space.gap),
             ],
             if (latest != null) ...[
-              const Text('这条记忆已在别处修改。请核对最新内容，确认后保存表单中的内容。'),
+              const Text('这条记忆已在别处修改。确认后会采用这里的修改。'),
               Text('最新记录：${latest.content}'),
               Text('${latest.isPinned ? '已置顶' : '未置顶'} · ${latest.validLabel}'),
               SizedBox(height: theme.space.gap),
@@ -282,7 +282,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
             SizedBox(height: theme.space.gap),
             ZhixinSwitch(
               label: const Text('置顶为常驻记忆'),
-              description: const Text('在有效期内优先参考，以你当次的要求为准。'),
+              description: const Text('搭子在有效期内优先参考这条记忆。'),
               value: _isPinned,
               onChange: _saving
                   ? null
@@ -291,7 +291,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
             if (_similar.isNotEmpty) ...[
               SizedBox(height: theme.space.sm),
               Text(
-                '已有相似的记忆，可以改这一条：',
+                '相似记忆',
                 style: theme.text.bodySmall.copyWith(
                   color: theme.colors.onSurfaceVariant,
                 ),
@@ -344,10 +344,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
                 style: theme.text.bodySmall,
               )
             else if (expired && suggestion == null)
-              Text(
-                '这条记忆已过期，搭子不会再参考。延长有效期或改回长期后才会重新生效。',
-                style: theme.text.bodySmall,
-              ),
+              Text('记忆已过期，搭子不会再参考。延长有效期可恢复。', style: theme.text.bodySmall),
             if (_failure != null) InlineNotice(message: _failure!),
           ],
         ),

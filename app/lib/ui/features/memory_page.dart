@@ -186,7 +186,7 @@ class _MemoryPageState extends State<MemoryPage>
     }
     final sections = <(String title, List<Memory> items)>[
       if (pinned.isNotEmpty) ('置顶常驻', pinned),
-      if (normal.isNotEmpty) ('其他记忆', normal),
+      if (normal.isNotEmpty) (pinned.isEmpty ? '有效记忆' : '其他记忆', normal),
       if (expired.isNotEmpty) ('过期记忆', expired),
     ];
 
@@ -194,7 +194,11 @@ class _MemoryPageState extends State<MemoryPage>
     var first = true;
     for (final (title, ordered) in sections) {
       final isFirstSection = first;
-      builders.add((_) => SectionHeading(title: title, first: isFirstSection));
+      if (sections.length > 1 || normal.isEmpty) {
+        builders.add(
+          (_) => SectionHeading(title: title, first: isFirstSection),
+        );
+      }
       if (ordered.length <= 6) {
         builders.add(
           (context) => GroupCard(

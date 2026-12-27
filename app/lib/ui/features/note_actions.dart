@@ -107,18 +107,13 @@ String questionNoteTitle(Question question) {
 
 /// 笔记正文：题干、最近一次作答与批改要点，旧记录的思路保留在作答正文里。
 ///
-/// 没有作答时只写题干，并说明这份笔记记的是题目本身；作答里的判定按用户改判
-/// 后的结论写，批改要点只取模型给出的首个错点、依据与建议掌握度，空着的项目
-/// 不写占位。
+/// 没有作答时只写题干。草稿与已提交作答分开标明，用户判定和模型批改分别保留。
 String questionNoteContent(Question question, Attempt? attempt) {
   final buffer = StringBuffer();
   final stem = question.stem.trim();
   buffer.write('题干\n');
   buffer.write(stem.isEmpty ? '（见附图）' : stem);
-  if (attempt == null) {
-    buffer.write('\n\n这份笔记记的是题目本身，还没有提交过作答。');
-    return buffer.toString();
-  }
+  if (attempt == null) return buffer.toString();
   final answer = attempt.fullAnswerText;
   final parts = [
     if (attempt.answerText.trim().isEmpty && attempt.imageHashes.isNotEmpty)
@@ -126,7 +121,7 @@ String questionNoteContent(Question question, Attempt? attempt) {
     if (answer.isNotEmpty) answer,
   ];
   if (parts.isNotEmpty) {
-    buffer.write('\n\n我的作答\n');
+    buffer.write(attempt.submitted ? '\n\n我的作答\n' : '\n\n我的作答（草稿）\n');
     buffer.write(parts.join('\n'));
   }
   if (!attempt.submitted) return buffer.toString();
@@ -141,8 +136,11 @@ String questionNoteContent(Question question, Attempt? attempt) {
   if (basis.isNotEmpty) points.add('依据：$basis');
   final feedback = attempt.feedback.trim();
   if (feedback.isNotEmpty) points.add('反馈：$feedback');
-  buffer.write('\n\n批改要点\n');
-  buffer.write('- 判定：${attempt.judgmentLabel}');
+  if (attempt.isCorrect == null && points.isEmpty) return buffer.toString();
+  buffer.write('\n\n批改要点');
+  if (attempt.isCorrect != null) {
+    buffer.write('\n- 判定：${attempt.judgmentLabel}');
+  }
   for (final point in points) {
     buffer.write('\n- $point');
   }

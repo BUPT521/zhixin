@@ -182,12 +182,12 @@ void main() {
 
   testWidgets('本机哈希不选发送范围也能保存，换回知新服务时先要求登录', (tester) async {
     await openPage(tester, signIn: false);
-    expect(find.textContaining('还没有登录。知新服务用登录账号'), findsOneWidget);
+    expect(find.textContaining('登录后可选择嵌入模型。'), findsOneWidget);
 
     await enableIndex(tester);
     // 本机哈希不联网，页面上不再出现发送范围。
     await pickProvider(tester, '本机哈希（不联网，效果有限）');
-    expect(find.text('本机哈希不联网，不需要选择发送范围。'), findsOneWidget);
+    expect(find.text('可发送范围'), findsNothing);
     expect(find.textContaining('后台更新索引时'), findsNothing);
     expect(find.text('本机全部记录'), findsNothing);
 
@@ -200,7 +200,7 @@ void main() {
 
     // 换回知新服务：未登录时说明要先登录，列表里的配置没有被替换。
     await pickProvider(tester, '知新服务（登录账号）');
-    expect(find.textContaining('还没有登录。知新服务用登录账号'), findsOneWidget);
+    expect(find.textContaining('登录后可选择嵌入模型。'), findsOneWidget);
     await save(tester);
     await waitFor(tester, find.textContaining('知新服务要先登录'), rounds: 200);
     expect(storedConfig(), stored);
@@ -209,7 +209,7 @@ void main() {
     // 还没有材料时先说明怎么导入。
     await tester.tap(find.text('仅选定的材料'));
     await tester.pumpAndSettle();
-    await waitFor(tester, find.textContaining('还没有材料；可以先在记录里导入材料'));
+    await waitFor(tester, find.textContaining('请先在学习库导入材料'));
     await save(tester);
     await waitFor(tester, find.textContaining('知新服务要先登录'), rounds: 200);
     expect(find.textContaining('需要明确选择可发送的原文范围'), findsNothing);
@@ -344,7 +344,7 @@ void main() {
       replace: (base) => flaky = _FlakyEmbedding(base)..failRead = true,
     );
     await waitFor(tester, find.textContaining('读取语义索引设置没有完成'), rounds: 300);
-    expect(find.textContaining('可以重新打开这一页'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
 
     final button = find.widgetWithText(forui.FButton, '保存并更新索引');
     expect(tester.widget<forui.FButton>(button).onPress, isNull);

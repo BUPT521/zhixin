@@ -279,7 +279,8 @@ void main() {
     );
 
     await receive(tester);
-    await pumpUntil(tester, find.text('拖入文本文件'));
+    await pumpUntil(tester, find.text('分享笔记.md'));
+    expect(titleField(), findsNothing);
     await tapPageAction(tester, '带入新讨论');
     await pumpUntil(tester, find.byType(DiscussionPage));
     await pumpUntilFinished(tester);
@@ -318,10 +319,13 @@ void main() {
     await pumpFrames(tester);
 
     expect(
-      find.textContaining('保存为材料时将按'),
+      find.textContaining('导入时保存全文'),
       findsOneWidget,
       reason: '截断只影响预览，导入仍按完整片段',
     );
+    expect(titleField(), findsNothing);
+    await tapPageAction(tester, '修改材料名称和标签');
+    await pumpFrames(tester);
     expect(
       find.byType(ZhixinSelect<GoalChoice>),
       findsOneWidget,
@@ -351,9 +355,11 @@ void main() {
 
     await receive(tester);
     await pumpUntil(tester, find.text('导入为材料'));
+    await tapPageAction(tester, '修改材料名称');
+    await pumpFrames(tester);
     await tester.enterText(titleField().first, '');
     await tester.tap(find.text('导入为材料'));
-    await pumpUntil(tester, find.text('请输入材料标题。'));
+    await pumpUntil(tester, find.text('请填写材料名称。'));
 
     expect(find.text('分享到知新'), findsOneWidget, reason: '校验失败时页面留着');
     expect(await materialCount(tester), 0);
@@ -377,6 +383,7 @@ void main() {
     useImageReader(Future.value('纸上原文'));
     await receive(tester);
     await pumpUntil(tester, find.text('导入为材料'));
+    expect(titleField(), findsNothing);
     await tapPageAction(tester, '导入为材料');
     await pumpUntil(tester, find.text('导入图片'));
     await tester.binding.handlePopRoute();
@@ -392,6 +399,7 @@ void main() {
       of: find.byType(forui.FDialog),
       matching: find.byType(EditableText),
     );
+    expect(tester.widget<EditableText>(fields.first).controller.text, '分享的说明');
     expect(
       tester.widget<EditableText>(fields.at(1)).controller.text,
       '分享的说明\n纸上原文',
@@ -415,7 +423,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('分享图片超过上限时说明只保留前两张，标题取首行前 32 字', (tester) async {
+  testWidgets('区分未收到的图片和讨论上限，图片名称在导入时核对', (tester) async {
     final images = [
       for (var index = 0; index < 3; index++) tempJpeg('many-$index.jpg'),
     ];
@@ -431,15 +439,10 @@ void main() {
     );
 
     await receive(tester);
-    await pumpUntil(tester, find.textContaining('单次讨论最多带入 2 张图片'));
+    await pumpUntil(tester, find.textContaining('讨论只带入前 2 张图片'));
     await pumpFrames(tester);
-
-    expect(find.textContaining('已保留前 2 张。'), findsOneWidget);
-    expect(
-      tester.widget<EditableText>(titleField().first).controller.text,
-      List<String>.filled(32, 'A').join(),
-      reason: '标题取第一行并截到 32 个字',
-    );
+    expect(find.textContaining('另有 2 张图片未收到'), findsOneWidget);
+    expect(titleField(), findsNothing);
 
     await tester.binding.handlePopRoute();
     await pumpUntilFinished(tester);
@@ -581,7 +584,7 @@ void main() {
     final field = titleField().first;
     await tester.enterText(field, '');
     await tester.tap(find.widgetWithText(forui.FButton, '导入为材料'));
-    await pumpUntil(tester, find.text('请输入材料名称。'));
+    await pumpUntil(tester, find.text('请填写材料名称。'));
 
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await pumpUntilFinished(tester);

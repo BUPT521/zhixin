@@ -268,7 +268,7 @@ void main() {
     // 题目行：题干、标签、下次复习日期和掌握度。
     expect(find.text('用泰勒展开估计 e^0.1 的误差'), findsOneWidget);
     expect(find.textContaining('高等数学'), findsWidgets);
-    expect(find.textContaining('下次复习'), findsOneWidget);
+    expect(find.textContaining(RegExp('建议.+复习')), findsOneWidget);
     expect(find.text('基本掌握'), findsOneWidget);
     expect(find.byType(ZhixinMasteryTicks), findsOneWidget);
 
@@ -347,6 +347,13 @@ void main() {
       '泰勒',
     );
 
+    await tester.tap(find.text('搜索全部'));
+    await pumpUntil(tester, find.text('材料 · 1'));
+    expect(
+      tester.widget<EditableText>(fieldIn(SearchRange.all)).controller.text,
+      '泰勒',
+    );
+
     await tapRange(tester, SearchRange.discussions);
     await pumpUntil(tester, find.text('讨论里没有找到‘泰勒’'));
 
@@ -408,7 +415,7 @@ void main() {
     );
     expect(clearButton, findsOneWidget);
     await tester.tap(clearButton);
-    await pumpUntil(tester, find.text('输入要查找的文字'));
+    await pumpUntil(tester, find.text('搜索讨论里的消息'));
     expect(
       tester.widget<EditableText>(discussionField).controller.text,
       isEmpty,
@@ -416,7 +423,8 @@ void main() {
 
     await tapRange(tester, SearchRange.all);
     await tester.pump();
-    expect(find.text('输入要查找的文字'), findsOneWidget);
+    expect(find.text('输入要查找的文字'), findsNothing);
+    expect(find.text('输入关键词或记得的原话'), findsOneWidget);
     expect(find.text('讨论 · 1'), findsNothing);
     expect(find.text('泰勒展开的余项为什么要这样写'), findsNothing);
     expect(
@@ -612,7 +620,7 @@ void main() {
         matching: find.byIcon(FLucideIcons.search),
       ),
     );
-    final hintRect = tester.getRect(find.text('搜索题目、材料、讨论和记忆'));
+    final hintRect = tester.getRect(find.text('输入关键词或记得的原话'));
     final cancelRect = tester.getRect(cancelFinder);
     final cancelTextRect = tester.getRect(
       find.descendant(of: cancelFinder, matching: find.text('取消')),

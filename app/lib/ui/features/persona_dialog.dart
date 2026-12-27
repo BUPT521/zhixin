@@ -8,7 +8,7 @@ import '../../domain/models/persona.dart';
 import '../../domain/rules/builtin_personas.dart';
 import '../../domain/rules/text.dart';
 import '../../platform/system_share_channel.dart';
-import '../shared/copy.dart';
+import '../design/zhixin_list_actions.dart';
 import '../shared/failure_feedback.dart';
 import '../design/theme.dart';
 import '../design/zhixin_form.dart';
@@ -19,7 +19,7 @@ import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../design/zhixin_toast.dart';
 
-/// 在“设置 / 现在”里选择、停用或自定义对话与学习风格（ADR-0124）。
+/// 从“我的”选择、停用或自定义对话与学习风格（ADR-0124）。
 Future<void> showPersonaStyleSheet(BuildContext context) async {
   final catalog = AppScope.of(context).settings.personas;
   try {
@@ -43,7 +43,6 @@ Future<void> showPersonaStyleSheet(BuildContext context) async {
   await showTaskPage<void>(
     context: context,
     title: '对话与学习风格',
-    subtitle: '仅影响提问、引导与语气。',
     builder: (sheetContext) => _PersonaStyleSheet(catalog: catalog),
   );
 }
@@ -83,25 +82,9 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
       context,
       editing: editing,
       existing: widget.catalog.items,
+      onSave: widget.catalog.save,
     );
     if (saved == null || !mounted) return;
-    try {
-      await widget.catalog.save(saved);
-    } catch (error, stack) {
-      if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '保存自定义风格',
-          kind: 'persona_save',
-          next: error is PersonaValidationException ? '请按提示修改后重新保存' : retryNext,
-        ),
-      );
-      return;
-    }
     try {
       await widget.catalog.setActive(saved.id);
       if (mounted) setState(() {});
@@ -125,6 +108,16 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
   }
 
   Future<void> _delete(Persona item) async {
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '删除“${item.name}”？',
+      content: Text(
+        widget.catalog.activeId == item.id ? '删除后将使用默认语气。此操作无法撤销。' : '删除后无法撤销。',
+      ),
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!mounted || !confirmed) return;
     try {
       await widget.catalog.delete(item.id);
       if (mounted) setState(() {});
@@ -178,6 +171,14 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
   }
 
   Future<void> _resetToBuiltins() async {
+    final confirmed = await confirmZhixin(
+      context: context,
+      title: '恢复内置风格？',
+      content: const Text('所有自定义风格都会删除，之后使用默认语气。此操作无法撤销。'),
+      confirmLabel: '删除并恢复',
+      destructive: true,
+    );
+    if (!mounted || !confirmed) return;
     try {
       await widget.catalog.resetToBuiltins();
       if (!mounted) return;
@@ -224,7 +225,6 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           children: [
             ZhixinSheetOption(
               title: '默认语气',
-              subtitle: personaDefaultTone,
               selected: activeId == null,
               onPress: () => _select(null),
             ),
@@ -236,36 +236,48 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
                       selected: item.id == activeId,
                       onPress: () => _select(item.id),
                     )
-                  : GroupRow(
-                      title: item.name,
-                      subtitle: item.description,
-                      suffix: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (item.id == activeId)
-                            Icon(
-                              FLucideIcons.check,
-                              size: 16,
-                              color: theme.colors.primary,
-                            ),
-                          IconButton(
-                            tooltip: '分享风格',
-                            icon: const Icon(FLucideIcons.share2, size: 16),
-                            onPressed: () => _share(item),
+                  : ZhixinInteractiveRow(
+                      rowKey: ValueKey('persona-${item.id}'),
+                      previewTitle: item.name,
+                      previewSubtitle: item.author,
+                      contextActions: [
+                        ZhixinContextAction(
+                          label: '编辑风格',
+                          icon: FLucideIcons.pencil,
+                          onSelected: () => _addOrEdit(item),
+                        ),
+                        ZhixinContextAction(
+                          label: '分享风格',
+                          icon: FLucideIcons.share2,
+                          onSelected: () => _share(item),
+                        ),
+                        ZhixinContextAction(
+                          label: '删除风格',
+                          icon: FLucideIcons.trash2,
+                          destructive: true,
+                          onSelected: () => _delete(item),
+                        ),
+                      ],
+                      child: Semantics(
+                        selected: item.id == activeId,
+                        child: GroupRow(
+                          title: item.name,
+                          subtitle: item.description,
+                          suffix: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (item.id == activeId)
+                                Icon(
+                                  FLucideIcons.check,
+                                  size: 16,
+                                  color: theme.colors.primary,
+                                ),
+                              ZhixinRowMenuButton(label: '更多风格操作，${item.name}'),
+                            ],
                           ),
-                          IconButton(
-                            tooltip: '编辑',
-                            icon: const Icon(FLucideIcons.pencil, size: 16),
-                            onPressed: () => _addOrEdit(item),
-                          ),
-                          IconButton(
-                            tooltip: '删除',
-                            icon: const Icon(FLucideIcons.trash2, size: 16),
-                            onPressed: () => _delete(item),
-                          ),
-                        ],
+                          onPress: () => _select(item.id),
+                        ),
                       ),
-                      onPress: () => _select(item.id),
                     ),
           ],
         ),
@@ -285,26 +297,37 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
 /// 弹出导入、新建或编辑人格对话框。
 ///
 /// [editing] 非空时保留原标识并只编辑字段；[seed] 非空时用外部传入的草案预填。
-/// 返回校验通过的 [Persona]，取消时返回 `null`。
+/// 写入成功后返回 [Persona]，取消时返回 `null`。
 Future<Persona?> showPersonaDialog(
   BuildContext context, {
   Persona? editing,
   PersonaPlainTextDraft? seed,
   required Iterable<Persona> existing,
+  required Future<void> Function(Persona) onSave,
 }) {
   return showZhixinDialog<Persona>(
     context: context,
-    builder: (_) =>
-        _PersonaDialog(editing: editing, seed: seed, existing: existing),
+    builder: (_) => _PersonaDialog(
+      editing: editing,
+      seed: seed,
+      existing: existing,
+      onSave: onSave,
+    ),
   );
 }
 
 class _PersonaDialog extends StatefulWidget {
-  const _PersonaDialog({this.editing, this.seed, required this.existing});
+  const _PersonaDialog({
+    this.editing,
+    this.seed,
+    required this.existing,
+    required this.onSave,
+  });
 
   final Persona? editing;
   final PersonaPlainTextDraft? seed;
   final Iterable<Persona> existing;
+  final Future<void> Function(Persona) onSave;
 
   @override
   State<_PersonaDialog> createState() => _PersonaDialogState();
@@ -317,9 +340,10 @@ class _PersonaDialogState extends State<_PersonaDialog> {
   final _author = TextEditingController();
   final _text = TextEditingController();
   String? _preferredId;
+  bool _importing = false;
+  bool _saving = false;
 
-  /// 各字段的校验问题分别写在对应字段标题旁；[_notice] 只留给标识这类没法挂到
-  /// 单个字段上的整份配置问题。
+  /// 字段问题写在对应标题旁，整份风格的保存错误由 [_notice] 显示。
   String? _rawImportError;
   String? _nameError;
   String? _descriptionError;
@@ -364,11 +388,12 @@ class _PersonaDialogState extends State<_PersonaDialog> {
   void _parseRawText() {
     final draft = tryDecodePersonaPlainText(_rawImport.text);
     if (draft == null) {
-      setState(() => _rawImportError = '请先粘贴要导入的纯文本内容');
+      setState(() => _rawImportError = '请粘贴分享文本');
       return;
     }
     setState(() {
       _rawImportError = null;
+      _importing = false;
       // 识别出的内容填进哪一项，就把那一项上次的校验提示清掉。
       if (draft.id != null) _preferredId = draft.id;
       if (draft.name.isNotEmpty) {
@@ -391,7 +416,8 @@ class _PersonaDialogState extends State<_PersonaDialog> {
     });
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_saving) return;
     final id =
         widget.editing?.id ??
         allocateCustomPersonaId(
@@ -410,7 +436,12 @@ class _PersonaDialogState extends State<_PersonaDialog> {
       _nameError = candidate.name.isEmpty ? '请填写名称' : null;
       _descriptionError = candidate.description.isEmpty ? '请填写说明' : null;
       _authorError = candidate.author.isEmpty ? '请填写作者' : null;
-      _textError = validatePersonaText(candidate.text);
+      final extra = candidate.text.runes.length - personaTextLimit;
+      _textError = candidate.text.isEmpty
+          ? '请填写讲解方式'
+          : extra > 0
+          ? '请删减 $extra 字'
+          : null;
       // 名称、说明、作者与设定都逐项写在字段旁；标识由本机按已有清单生成，
       // 只有它不合格时才需要一条整份配置的说明。
       _notice =
@@ -428,7 +459,25 @@ class _PersonaDialogState extends State<_PersonaDialog> {
         _notice != null) {
       return;
     }
-    Navigator.of(context).pop(candidate);
+    setState(() => _saving = true);
+    try {
+      await widget.onSave(candidate);
+      if (mounted) Navigator.of(context).pop(candidate);
+    } catch (error, stack) {
+      if (!mounted) return;
+      final message = describeFailure(
+        context,
+        error,
+        stack,
+        action: '保存自定义风格',
+        kind: 'persona_save',
+        next: error is PersonaValidationException ? '请按提示修改后重新保存' : retryNext,
+      );
+      setState(() {
+        _saving = false;
+        _notice = message;
+      });
+    }
   }
 
   @override
@@ -436,97 +485,124 @@ class _PersonaDialogState extends State<_PersonaDialog> {
     final theme = context.zhixin;
     final runesCount = _text.text.runes.length;
     final overLimit = runesCount > personaTextLimit;
-    return ZhixinDialogLayout(
-      title: Text(_isEditing ? '编辑自定义风格' : '新增或导入风格'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (!_isEditing) ...[
-            forui.FTextField.multiline(
-              control: .managed(
-                controller: _rawImport,
-                onChange: (_) => setState(() => _rawImportError = null),
-              ),
-              label: ZhixinFieldLabel('粘贴分享文本（可选）', error: _rawImportError),
-              hint: '粘贴“知新人格”分享文本后点击识别。',
-              minLines: 2,
-              maxLines: 4,
-              error: fieldErrorMarker(_rawImportError),
-            ),
-            SizedBox(height: theme.space.xs),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: forui.FButton(
-                variant: forui.FButtonVariant.secondary,
-                size: forui.FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _parseRawText,
-                child: const Text('识别内容'),
-              ),
-            ),
-            SizedBox(height: theme.space.md),
-          ],
-          forui.FTextField(
+    if (_importing) {
+      return PopScope<Persona>(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) setState(() => _importing = false);
+        },
+        child: ZhixinDialogLayout(
+          title: const Text('导入风格'),
+          content: forui.FTextField.multiline(
             control: .managed(
-              controller: _name,
-              onChange: (_) => setState(() => _nameError = null),
+              controller: _rawImport,
+              onChange: (_) => setState(() => _rawImportError = null),
             ),
-            label: ZhixinFieldLabel('名称', error: _nameError),
-            hint: '例如：严谨审题',
-            error: fieldErrorMarker(_nameError),
-          ),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(
-              controller: _description,
-              onChange: (_) => setState(() => _descriptionError = null),
-            ),
-            label: ZhixinFieldLabel('说明', error: _descriptionError),
-            hint: '一句话说明适用场景或风格',
-            error: fieldErrorMarker(_descriptionError),
-          ),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(
-              controller: _author,
-              onChange: (_) => setState(() => _authorError = null),
-            ),
-            label: ZhixinFieldLabel('作者', error: _authorError),
-            hint: '署名或来源',
-            error: fieldErrorMarker(_authorError),
-          ),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField.multiline(
-            control: .managed(
-              controller: _text,
-              onChange: (_) => setState(() => _textError = null),
-            ),
-            label: ZhixinFieldLabel('设定文本', error: _textError),
-            hint: '描述搭子的语气、称呼、讲解方式与篇幅倾向',
+            label: ZhixinFieldLabel('分享文本', error: _rawImportError),
+            hint: '粘贴收到的风格或一段讲解要求',
             minLines: 4,
             maxLines: 8,
-            error: fieldErrorMarker(_textError),
+            error: fieldErrorMarker(_rawImportError),
           ),
-          SizedBox(height: theme.space.xs),
-          Text(
-            '$runesCount / $personaTextLimit 字',
-            style: theme.text.bodySmall.copyWith(
-              color: overLimit
-                  ? theme.colors.error
-                  : theme.colors.onSurfaceVariant,
+          actions: [
+            forui.FButton(
+              variant: forui.FButtonVariant.ghost,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => setState(() => _importing = false),
+              child: const Text('返回'),
             ),
-          ),
-          if (_notice case final notice?) ...[
-            SizedBox(height: theme.space.sm),
-            InlineNotice(message: notice, margin: EdgeInsets.zero),
+            confirmZhixinButton(context, label: '填入风格', onPress: _parseRawText),
           ],
+        ),
+      );
+    }
+    return PopScope<Persona>(
+      canPop: !_saving,
+      child: ZhixinDialogLayout(
+        title: Text(_isEditing ? '编辑自定义风格' : '新增或导入风格'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!_isEditing) ...[
+              forui.FButton(
+                variant: forui.FButtonVariant.secondary,
+                onPress: _saving
+                    ? null
+                    : () => setState(() => _importing = true),
+                child: const Text('从分享文本导入'),
+              ),
+              SizedBox(height: theme.space.md),
+            ],
+            forui.FTextField(
+              enabled: !_saving,
+              control: .managed(
+                controller: _name,
+                onChange: (_) => setState(() => _nameError = null),
+              ),
+              label: ZhixinFieldLabel('名称', error: _nameError),
+              hint: '例如，严谨审题',
+              error: fieldErrorMarker(_nameError),
+            ),
+            SizedBox(height: theme.space.gap),
+            forui.FTextField(
+              enabled: !_saving,
+              control: .managed(
+                controller: _description,
+                onChange: (_) => setState(() => _descriptionError = null),
+              ),
+              label: ZhixinFieldLabel('说明', error: _descriptionError),
+              hint: '适合核对解题步骤',
+              error: fieldErrorMarker(_descriptionError),
+            ),
+            SizedBox(height: theme.space.gap),
+            forui.FTextField(
+              enabled: !_saving,
+              control: .managed(
+                controller: _author,
+                onChange: (_) => setState(() => _authorError = null),
+              ),
+              label: ZhixinFieldLabel('作者', error: _authorError),
+              hint: '署名或来源',
+              error: fieldErrorMarker(_authorError),
+            ),
+            SizedBox(height: theme.space.gap),
+            forui.FTextField.multiline(
+              enabled: !_saving,
+              control: .managed(
+                controller: _text,
+                onChange: (_) => setState(() => _textError = null),
+              ),
+              label: ZhixinFieldLabel('讲解方式', error: _textError),
+              hint: '例如，先指出第一处错误，再解释原因。',
+              minLines: 4,
+              maxLines: 8,
+              error: fieldErrorMarker(_textError),
+            ),
+            SizedBox(height: theme.space.xs),
+            Text(
+              '$runesCount / $personaTextLimit 字',
+              style: theme.text.bodySmall.copyWith(
+                color: overLimit
+                    ? theme.colors.error
+                    : theme.colors.onSurfaceVariant,
+              ),
+            ),
+            if (_notice case final notice?) ...[
+              SizedBox(height: theme.space.sm),
+              InlineNotice(message: notice, margin: EdgeInsets.zero),
+            ],
+          ],
+        ),
+        actions: [
+          cancelZhixinButton(context, enabled: !_saving),
+          forui.FButton(
+            mainAxisSize: MainAxisSize.min,
+            onPress: _saving ? null : _submit,
+            child: Text(_saving ? '保存中…' : '保存并启用'),
+          ),
         ],
       ),
-      actions: [
-        cancelZhixinButton(context),
-        confirmZhixinButton(context, label: '保存', onPress: _submit),
-      ],
     );
   }
 }

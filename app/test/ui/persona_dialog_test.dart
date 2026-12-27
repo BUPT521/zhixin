@@ -2,12 +2,12 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/domain/rules/builtin_personas.dart';
 import 'package:zhixin/domain/rules/uuid_v5.dart';
 import 'package:zhixin/platform/system_share_channel.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
@@ -62,6 +62,9 @@ void main() {
 
     await tester.tap(find.text('恢复内置风格'));
     await settle(tester);
+    expect(find.textContaining('所有自定义风格都会删除'), findsOneWidget);
+    await tester.tap(find.text('删除并恢复'));
+    await settle(tester);
 
     expect(find.textContaining('条自定义人格设置读不出来'), findsNothing);
     expect(find.text('恢复内置风格'), findsNothing);
@@ -93,12 +96,12 @@ void main() {
       ),
     );
     await settle(tester);
-    await waitFor(tester, find.text('人格清单异常'));
+    await waitFor(tester, find.text('暂时无法读取风格'));
 
     expect(
       find.descendant(
         of: find.widgetWithText(GroupRow, '对话与学习风格'),
-        matching: find.text('人格清单异常'),
+        matching: find.text('暂时无法读取风格'),
       ),
       findsOneWidget,
     );
@@ -217,13 +220,16 @@ void main() {
 
     await openMineEntry(tester, '对话与学习风格');
     await waitFor(tester, find.text('验收船长'));
-    expect(find.text('使用默认语气'), findsOneWidget);
+    expect(find.text('默认语气'), findsOneWidget);
+    expect(find.text('使用默认语气'), findsNothing);
     expect(find.textContaining('当前未启用人格'), findsNothing);
-    final share = find.byIcon(FLucideIcons.share2);
-    await tester.ensureVisible(share);
+    final more = find.byType(ZhixinRowMenuButton);
+    await tester.ensureVisible(more);
     await tester.pumpAndSettle();
-    await tester.tap(share);
-    await tester.pump();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分享风格'));
+    await tester.pumpAndSettle();
 
     expect(calls, hasLength(1));
     expect(calls.single.method, 'shareText');

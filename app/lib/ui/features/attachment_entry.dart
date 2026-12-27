@@ -49,7 +49,7 @@ Future<AttachmentChoice?> chooseAttachment(BuildContext context) {
   return showZhixinSheet<AttachmentChoice>(
     context: context,
     title: '添加内容',
-    subtitle: '图片随提问发送。文件先存成材料，发送问题时可查找并发送相关页的内容。$materialFileSyncNotice',
+    subtitle: '图片随提问发送。文件先存成材料，提问时可发送相关页的内容。$materialFileSyncNotice',
     builder: (sheetContext) => ZhixinSheetList(
       children: [
         GroupCard(

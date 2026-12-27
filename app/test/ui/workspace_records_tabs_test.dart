@@ -419,12 +419,10 @@ void main() {
     await selectTab(tester, recordsTabQuestions);
     await pumpUntil(tester, find.text('今天到期的题'));
 
-    // 一门标签都没有时，管理入口只给一句“请先新建标签”，不打开空面板。
-    await tester.tap(find.byKey(const ValueKey('records-manage-tags')));
-    await settleFrames(tester, scope, rounds: 4);
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('请先新建标签'), findsOneWidget);
-    await clearToasts(tester);
+    // 没有标签时直接新建，不提供没有内容可管理的入口。
+    expect(find.byKey(const ValueKey('records-manage-tags')), findsNothing);
+    expect(find.byKey(const ValueKey('records-goal-chip-all')), findsNothing);
+    expect(find.byKey(const ValueKey('records-goal-chip-add')), findsOneWidget);
 
     // 按掌握度（类型）：只剩基本掌握的那一道。
     await pick(
@@ -452,7 +450,7 @@ void main() {
       const ValueKey('records-filter-mastery-vague'),
     );
     await pumpUntil(tester, find.text('没有符合筛选的题目'));
-    expect(find.text('可调整或清除筛选条件。'), findsOneWidget);
+    expect(find.text('可调整或清除筛选条件。'), findsNothing);
     await tester.tap(find.text('清除筛选'));
     await settle(tester);
     await pumpUntil(tester, find.text('已经过期的题'));

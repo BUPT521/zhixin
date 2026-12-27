@@ -13,17 +13,20 @@ import '../shared/failure_feedback.dart';
 import '../shared/image_preview.dart';
 import '../shared/workspace_widgets.dart';
 
+const _proposalHint = '这条建议会关联到原题，已有作答会保留。';
+
 /// 返回时取消本次操作，空字符串表示另存新题，其余值为选中的原题编号。
 Future<String?> chooseDuplicateQuestion(
   BuildContext context,
   List<Question> candidates,
-  String stem,
-) {
+  String stem, {
+  bool fromProposal = false,
+}) {
   if (!context.mounted) return Future.value();
   return showTaskPage<String>(
     context: context,
     title: '发现可能重复的题目',
-    subtitle: '发现相似题。选择原题将直接作答，不另存本次内容',
+    subtitle: fromProposal ? _proposalHint : '选择原题可继续作答，本次录入的内容不会保存。',
     builder: (sheet) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -66,14 +69,16 @@ Future<String?> showQuestionPicker(
   }
   if (!context.mounted) return null;
   if (questions.isEmpty) {
-    showToast(context, '题库里还没有题目，可以先收进题库');
+    showToast(context, '还没有可选的题目，请先保存为新题');
     return null;
   }
   final stem = proposalStem.trim();
   return showTaskPage<String>(
     context: context,
     title: '追加到哪道题',
-    subtitle: stem.isEmpty ? '仅新增一次作答。' : '对照“${_clip(stem, 24)}”选择原题，仅新增一次作答。',
+    subtitle: stem.isEmpty
+        ? _proposalHint
+        : '“${_clip(stem, 24)}”\n$_proposalHint',
     builder: (_) => QuestionPicker(questions: questions),
   );
 }
@@ -133,7 +138,7 @@ class _QuestionPickerState extends State<QuestionPicker> {
         ZhixinSearchField(
           key: const ValueKey('question-picker-search'),
           controller: _query,
-          hint: '按题干或标签查找',
+          hint: '查找标题、题干或标签',
           onChanged: _apply,
           onSubmitted: _apply,
           onCleared: () => _apply(''),
@@ -146,7 +151,6 @@ class _QuestionPickerState extends State<QuestionPicker> {
                   child: EmptyState(
                     icon: FLucideIcons.searchX,
                     title: '没有找到匹配的题目',
-                    description: '可以换题干里的几个字再试。',
                     action: forui.FButton(
                       variant: forui.FButtonVariant.secondary,
                       mainAxisSize: MainAxisSize.min,

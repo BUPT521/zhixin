@@ -123,7 +123,7 @@ String usagePurposeLabel(String purpose) => switch (purpose) {
   'grade' => '作答批改',
   'query' => '语义检索',
   'document' => '语义索引',
-  'pdf' => 'PDF 精细解析',
+  'pdf' => '图片与 PDF 识别',
   'open' => '个人 API',
   _ => '在线服务',
 };

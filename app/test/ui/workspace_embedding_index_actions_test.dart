@@ -68,19 +68,20 @@ void main() {
     await tester.pumpAndSettle();
     final probe = tester.widget<Text>(probeResult()).data!;
     expect(probe, contains('测试查询成功，找到'), reason: '本机哈希与空索引也能完成一次固定查询');
-    expect(probe, contains('索引里现在有 0 条片段'));
+    expect(find.text('0 条片段'), findsOneWidget);
+    expect(probe, isNot(contains('条片段')), reason: '片段数已在索引状态中显示');
 
     await tester.ensureVisible(find.text('清空索引'));
     await tester.tap(find.text('清空索引'));
     await waitFor(tester, find.text('清空语义索引'));
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('语义索引已经清空'), findsNothing);
+    expect(find.textContaining('语义索引已清空'), findsNothing);
 
     await tester.tap(find.text('清空索引'));
     await waitFor(tester, find.text('清空语义索引'));
     await tester.tap(find.widgetWithText(forui.FButton, '清空'));
-    await waitFor(tester, find.textContaining('语义索引已经清空'));
-    expect(find.textContaining('语义索引已经清空，可以按当前数据重新更新。'), findsOneWidget);
+    await waitFor(tester, find.textContaining('语义索引已清空'));
+    expect(find.textContaining('语义索引已清空。'), findsOneWidget);
   });
 }

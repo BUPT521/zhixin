@@ -6,6 +6,7 @@ import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/persona_catalog.dart';
 import 'package:zhixin/domain/models/persona.dart';
 import 'package:zhixin/platform/system_share_channel.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/features/persona_dialog.dart';
 
 import '../support/app_settle.dart';
@@ -72,7 +73,21 @@ void main() {
     expect(find.text('新增或导入风格'), findsOneWidget);
   }
 
-  /// 对话框里的输入框：新建时依次是粘贴框、名称、说明、作者与设定文本。
+  Future<void> selectAction(WidgetTester tester, String action) async {
+    await tester.tap(find.byType(ZhixinRowMenuButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(action));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openPaste(WidgetTester tester) async {
+    expect(find.byType(EditableText), findsNWidgets(4));
+    await tester.tap(find.text('从分享文本导入'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditableText), findsOneWidget);
+  }
+
+  /// 对话框里的输入框依次是名称、说明、作者与讲解方式。
   Finder fields() => find.byType(EditableText);
 
   String fieldText(WidgetTester tester, int index) => tester
@@ -85,10 +100,10 @@ void main() {
     WidgetTester tester, {
     String name = '新风格',
   }) async {
-    await tester.enterText(find.byType(EditableText).at(1), name);
-    await tester.enterText(find.byType(EditableText).at(2), '一句说明');
-    await tester.enterText(find.byType(EditableText).at(3), '署名');
-    await tester.enterText(find.byType(EditableText).at(4), '设定正文。');
+    await tester.enterText(fields().at(0), name);
+    await tester.enterText(fields().at(1), '一句说明');
+    await tester.enterText(fields().at(2), '署名');
+    await tester.enterText(fields().at(3), '设定正文。');
   }
 
   const sharedText =
@@ -112,24 +127,25 @@ void main() {
     await pumpEntry(tester);
     await tapEntry(tester);
     await openImportDialog(tester);
+    await openPaste(tester);
 
     // 空文本点识别只提示先粘贴，不覆盖任何字段。
-    await tester.tap(find.text('识别内容'));
+    await tester.tap(find.text('填入风格'));
     // 错误行从字段下方展开有一段短动画，等它画完再断言。
     await tester.pumpAndSettle();
-    expect(find.text('请先粘贴要导入的纯文本内容'), findsOneWidget);
+    expect(find.text('请粘贴分享文本'), findsOneWidget);
 
     await tester.enterText(fields().first, sharedText);
-    await tester.tap(find.text('识别内容'));
+    await tester.tap(find.text('填入风格'));
     await settle(tester);
-    expect(find.text('请先粘贴要导入的纯文本内容'), findsNothing);
-    expect(fieldText(tester, 1), '验收船长');
-    expect(fieldText(tester, 2), '语气沉稳，结尾带固定称呼');
-    expect(fieldText(tester, 3), '验收样例');
-    expect(fieldText(tester, 4), '称呼用户为船员，每次回答最后单独一行写验收船长。');
+    expect(find.text('请粘贴分享文本'), findsNothing);
+    expect(fieldText(tester, 0), '验收船长');
+    expect(fieldText(tester, 1), '语气沉稳，结尾带固定称呼');
+    expect(fieldText(tester, 2), '验收样例');
+    expect(fieldText(tester, 3), '称呼用户为船员，每次回答最后单独一行写验收船长。');
     expect(find.textContaining('/ 800 字'), findsOneWidget);
 
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.text('保存并启用'));
     await settle(tester);
 
     final catalog = scope!.settings.personas;
@@ -155,28 +171,28 @@ void main() {
     await tapEntry(tester);
     await openImportDialog(tester);
 
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.text('保存并启用'));
     await settle(tester);
 
     expect(find.byType(EditableText), findsWidgets, reason: '校验不通过时对话框不关闭');
     expect(find.text('请填写名称'), findsOneWidget);
     expect(find.text('请填写说明'), findsOneWidget);
     expect(find.text('请填写作者'), findsOneWidget);
-    expect(find.text('人格设定不能为空'), findsOneWidget);
+    expect(find.text('请填写讲解方式'), findsOneWidget);
     expect(
       scope!.settings.personas.items.map((item) => item.id),
       isNot(contains('custom-1')),
     );
 
     // 改哪一项就清掉那一项上一次的提示。
-    await tester.enterText(find.byType(EditableText).at(1), '严谨审题');
+    await tester.enterText(fields().at(0), '严谨审题');
     await tester.pumpAndSettle();
     expect(find.text('请填写名称'), findsNothing);
     expect(find.text('请填写说明'), findsOneWidget);
-    await tester.enterText(find.byType(EditableText).at(2), '先圈条件再动笔');
-    await tester.enterText(find.byType(EditableText).at(3), '验收样例');
-    await tester.enterText(find.byType(EditableText).at(4), '先把已知条件圈出来再讲下一步。');
-    await tester.tap(find.text('保存'));
+    await tester.enterText(fields().at(1), '先圈条件再动笔');
+    await tester.enterText(fields().at(2), '验收样例');
+    await tester.enterText(fields().at(3), '先把已知条件圈出来再讲下一步。');
+    await tester.tap(find.text('保存并启用'));
     await settle(tester);
 
     final saved = scope!.settings.personas.items.singleWhere(
@@ -187,15 +203,13 @@ void main() {
 
     // 设定文本超过 800 字时拒绝保存，并说明超出了多少字。
     await openImportDialog(tester);
-    await tester.enterText(find.byType(EditableText).at(1), '超长设定');
-    await tester.enterText(find.byType(EditableText).at(2), '一句说明');
-    await tester.enterText(find.byType(EditableText).at(3), '署名');
-    await tester.enterText(find.byType(EditableText).at(4), '长' * 801);
+    await fillNewPersona(tester, name: '超长设定');
+    await tester.enterText(fields().at(3), '长' * 801);
     await tester.pumpAndSettle();
     expect(find.text('801 / 800 字'), findsOneWidget);
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.text('保存并启用'));
     await tester.pumpAndSettle();
-    expect(find.text('人格设定 801 字，超出上限 1 字（上限 800 字）'), findsOneWidget);
+    expect(find.text('请删减 1 字'), findsOneWidget);
     expect(
       scope!.settings.personas.items.map((item) => item.name),
       isNot(contains('超长设定')),
@@ -220,10 +234,11 @@ void main() {
     await tapEntry(tester);
     await openImportDialog(tester);
 
+    await openPaste(tester);
     await tester.enterText(fields().first, sharedText);
-    await tester.tap(find.text('识别内容'));
+    await tester.tap(find.text('填入风格'));
     await settle(tester);
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.text('保存并启用'));
     await settle(tester);
 
     final items = scope!.settings.personas.items;
@@ -245,17 +260,17 @@ void main() {
     await tester.runAsync(() => scope!.settings.personas.save(seedPersona));
     await tapEntry(tester);
 
-    await tester.tap(find.byTooltip('编辑'));
+    await selectAction(tester, '编辑风格');
     await settle(tester);
     expect(find.text('编辑自定义风格'), findsOneWidget);
     expect(fieldText(tester, 0), '验收船长');
     expect(fieldText(tester, 1), '语气沉稳');
     expect(fieldText(tester, 2), '验收样例');
     expect(fieldText(tester, 3), '称呼用户为船员。');
-    expect(find.textContaining('粘贴分享文本'), findsNothing, reason: '编辑时不再显示导入框');
+    expect(find.text('从分享文本导入'), findsNothing, reason: '编辑时不再显示导入框');
 
     await tester.enterText(find.byType(EditableText).at(1), '改成新的说明');
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.text('保存并启用'));
     await settle(tester);
 
     final catalog = scope!.settings.personas;
@@ -292,7 +307,13 @@ void main() {
     await tester.tap(find.text('验收船长'));
     await settle(tester);
     expect(scope!.settings.personas.activeId, 'accept-captain');
-    await tester.tap(find.byTooltip('删除'));
+    await selectAction(tester, '删除风格');
+    expect(find.textContaining('删除后将使用默认语气'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    expect(scope!.settings.personas.activeId, 'accept-captain');
+    await selectAction(tester, '删除风格');
+    await tester.tap(find.text('删除'));
     await settle(tester);
 
     expect(
@@ -321,7 +342,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byTooltip('分享风格'));
+    await selectAction(tester, '分享风格');
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.textContaining('当前设备无法打开系统分享面板'), findsOneWidget);
@@ -332,7 +353,7 @@ void main() {
       const MethodChannel(SystemShareChannel.channelName),
       (call) async => throw PlatformException(code: 'unsupported'),
     );
-    await tester.tap(find.byTooltip('分享风格'));
+    await selectAction(tester, '分享风格');
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('分享对话风格没有完成，可以检查系统是否禁用分享服务后重试。'), findsOneWidget);
@@ -378,20 +399,23 @@ void main() {
     // 保存新条目也失败，清单里不出现这一条。
     await openImportDialog(tester);
     await fillNewPersona(tester);
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.text('保存并启用'));
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('保存自定义风格没有完成，请重试。'), findsOneWidget);
-    expect(find.text('新风格'), findsNothing);
+    expect(fieldText(tester, 0), '新风格');
+    expect(fieldText(tester, 3), '设定正文。');
     expect(
       scope!.settings.personas.items.map((item) => item.id),
       isNot(contains('custom-1')),
     );
-    await clearToasts(tester);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
 
     // 删除写入失败：条目还在，提示说明删除没有完成。
-    await tester.tap(find.byTooltip('删除'));
+    await selectAction(tester, '删除风格');
+    await tester.tap(find.text('删除'));
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.textContaining('删除自定义风格没有完成'), findsOneWidget);
@@ -407,7 +431,7 @@ void main() {
 
     await openImportDialog(tester);
     await fillNewPersona(tester);
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.text('保存并启用'));
     await settleFrames(tester, scope, rounds: 8);
     await tester.pump(const Duration(milliseconds: 200));
 
@@ -434,6 +458,8 @@ void main() {
 
     (scope!.settings.personas.store as _FlakyPersonaStore).failDeletes = true;
     await tester.tap(find.text('恢复内置风格'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除并恢复'));
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
 
@@ -445,6 +471,8 @@ void main() {
     // 写入恢复之后重试：说明与入口一起收起，提示条说明已经恢复默认语气。
     (scope!.settings.personas.store as _FlakyPersonaStore).failDeletes = false;
     await tester.tap(find.text('恢复内置风格'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除并恢复'));
     await settleFrames(tester, scope, rounds: 8);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('已恢复为内置风格，当前使用默认语气'), findsOneWidget);

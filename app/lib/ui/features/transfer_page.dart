@@ -116,7 +116,14 @@ class _TransferPageState extends State<TransferPage> {
                 SectionHeading(
                   first: true,
                   title: widget.name ?? '同步附件',
-                  subtitle: focus == null ? '暂停或取消不会删除原件。' : null,
+                  subtitle:
+                      rows.any(
+                        (task) =>
+                            task.state != AttachmentState.complete &&
+                            task.state != AttachmentState.cancelled,
+                      )
+                      ? '暂停后可续传，取消后需重新传输。已有原件不会删除。'
+                      : null,
                 ),
                 if (focus == null)
                   const SyncProgressLine(attachmentsOnly: true),
@@ -252,7 +259,7 @@ class _TransferPageState extends State<TransferPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeading(title: '本机传输设置', subtitle: '仅适用于同步附件。'),
+        const SectionHeading(title: '本机传输设置'),
         forui.FCard(
           child: Padding(
             padding: EdgeInsets.all(theme.space.lg),
@@ -262,14 +269,14 @@ class _TransferPageState extends State<TransferPage> {
                 ZhixinSwitch(
                   value: tasks.onDemand,
                   label: const Text('按需下载原件'),
-                  description: const Text('打开材料时再下载原件。'),
+                  description: const Text('文字和图片照常同步，其他原件等打开材料时再下载。'),
                   onChange: (v) => _act(() => tasks.configure(onDemand: v)),
                 ),
                 SizedBox(height: theme.space.md),
                 ZhixinSwitch(
                   value: tasks.wifiOnly,
                   label: const Text('仅在 Wi-Fi 下传输'),
-                  description: const Text('仅影响附件，文字仍会同步。'),
+                  description: const Text('只限制同步附件，不限制整库备份或手动解析。'),
                   onChange: (v) => _act(() => tasks.configure(wifiOnly: v)),
                 ),
                 if (!tasks.wifiOnly) ...[
@@ -277,7 +284,7 @@ class _TransferPageState extends State<TransferPage> {
                   Text('计费网络每日限额', style: theme.text.bodyMedium),
                   SizedBox(height: theme.space.xs),
                   Text(
-                    '今日已用约 ${formatBytes(tasks.used)}（估算值，达到后暂停）。',
+                    '今日已用约 ${formatBytes(tasks.used)}，达到限额后暂停传输。',
                     style: theme.text.bodySmall,
                   ),
                   SizedBox(height: theme.space.sm),

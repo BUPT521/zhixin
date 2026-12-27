@@ -43,49 +43,50 @@ class MaterialSelection {
 /// 转存笔记的去向：新建一份，或追加到已有笔记（清单 B12）。
 enum NoteSaveTarget { create, append, view }
 
-/// 问一句这次转存是新建笔记还是追加到已有笔记。
-///
-/// 面板只回答去向；选完“追加”之后再由 [showNotePicker] 选哪一份。没有笔记
-/// 时“追加”一行写清原因且不可点。预读失败时在同一行提示，点按后由选择器重读。
+/// 确认没有笔记可追加时直接新建。预读失败仍给出去向选择，点追加后重新读取。
 Future<NoteSaveTarget?> showNoteSaveTarget(
   BuildContext context, {
   bool hasNotes = true,
   String? appendFailure,
   String? savedTitle,
-}) => showZhixinSheet<NoteSaveTarget>(
-  context: context,
-  title: '转存为笔记',
-  builder: (context) => ZhixinSheetList(
-    children: [
-      GroupCard(
-        children: [
-          if (savedTitle != null)
+}) async {
+  if (!hasNotes && savedTitle == null && appendFailure == null) {
+    return NoteSaveTarget.create;
+  }
+  return showZhixinSheet<NoteSaveTarget>(
+    context: context,
+    title: '转存为笔记',
+    builder: (context) => ZhixinSheetList(
+      children: [
+        GroupCard(
+          children: [
+            if (savedTitle != null)
+              ZhixinSheetOption(
+                icon: FLucideIcons.notebook,
+                title: '查看上次转存的笔记',
+                subtitle: savedTitle.isEmpty ? null : savedTitle,
+                onPress: () => Navigator.of(context).pop(NoteSaveTarget.view),
+              ),
             ZhixinSheetOption(
-              icon: FLucideIcons.notebook,
-              title: '查看上次转存的笔记',
-              subtitle: savedTitle.isEmpty ? null : savedTitle,
-              onPress: () => Navigator.of(context).pop(NoteSaveTarget.view),
+              key: const ValueKey('note-target-create'),
+              icon: FLucideIcons.filePlus,
+              title: '新建笔记',
+              onPress: () => Navigator.of(context).pop(NoteSaveTarget.create),
             ),
-          ZhixinSheetOption(
-            key: const ValueKey('note-target-create'),
-            icon: FLucideIcons.filePlus,
-            title: '新建笔记',
-            onPress: () => Navigator.of(context).pop(NoteSaveTarget.create),
-          ),
-          ZhixinSheetOption(
-            key: const ValueKey('note-target-append'),
-            icon: FLucideIcons.notebookPen,
-            title: '追加到已有笔记',
-            subtitle: appendFailure ?? (hasNotes ? null : '还没有笔记，请先新建'),
-            onPress: hasNotes
-                ? () => Navigator.of(context).pop(NoteSaveTarget.append)
-                : null,
-          ),
-        ],
-      ),
-    ],
-  ),
-);
+            if (hasNotes || appendFailure != null)
+              ZhixinSheetOption(
+                key: const ValueKey('note-target-append'),
+                icon: FLucideIcons.notebookPen,
+                title: '追加到已有笔记',
+                subtitle: appendFailure,
+                onPress: () => Navigator.of(context).pop(NoteSaveTarget.append),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+}
 
 /// 选一份笔记追加：只列 `source_kind=note` 的材料，按最近改动从新到旧。
 ///
@@ -134,7 +135,9 @@ Future<Material?> showNotePicker(
               ZhixinSheetOption(
                 key: ValueKey('note-pick-${note.id}'),
                 title: note.title,
-                subtitle: '笔记 · ${note.effectiveTotalPages} 页',
+                subtitle: note.effectiveTotalPages > 1
+                    ? '${note.effectiveTotalPages} 页'
+                    : null,
                 selected: note.id == initialMaterialId,
                 onPress: () => Navigator.of(context).pop(note),
               ),
@@ -452,7 +455,6 @@ class _MaterialPickerState extends State<MaterialPicker> {
         EmptyState(
           icon: FLucideIcons.searchX,
           title: '没有找到匹配的材料',
-          description: '可以换一个标题、来源或页标签再试。',
           action: forui.FButton(
             variant: forui.FButtonVariant.secondary,
             mainAxisSize: MainAxisSize.min,
@@ -491,9 +493,11 @@ class _MaterialPickerState extends State<MaterialPicker> {
   }) {
     final snippet = match?.snippet;
     final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
-    final summary =
-        '${material.kindLabel} · ${material.pageCount} $unit'
-        '${material.sourceFileName == null ? '' : ' · ${material.sourceFileName}'}';
+    final summary = [
+      material.kindLabel,
+      if (material.pageCount > 0) '${material.pageCount} $unit',
+      if (material.sourceFileName case final name? when name.isNotEmpty) name,
+    ].join(' · ');
     final title = Text(material.title);
     return GroupRow(
       icon: selected ? FLucideIcons.circleDot : FLucideIcons.bookOpen,

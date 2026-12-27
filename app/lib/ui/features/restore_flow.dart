@@ -23,6 +23,7 @@ class RestorePrompt {
     required this.impactLines,
     required this.rollbackLine,
     this.reportLines = const [],
+    this.referenceWarning,
   });
 
   final String title;
@@ -31,6 +32,7 @@ class RestorePrompt {
 
   /// 引用检查报告：导出时的结果与包内重查的结果（清单 B23）。
   final List<String> reportLines;
+  final String? referenceWarning;
   final String rollbackLine;
 }
 
@@ -57,10 +59,19 @@ Future<bool> showRestoreConfirmDialog(
             padding: EdgeInsets.only(bottom: theme.space.xs),
             child: Text(line),
           ),
-        for (final line in prompt.reportLines)
-          Padding(
-            padding: EdgeInsets.only(bottom: theme.space.xs),
-            child: Text(line, style: theme.text.bodySmall),
+        if (prompt.referenceWarning case final warning?)
+          Text(warning, style: theme.text.bodyMedium),
+        if (prompt.reportLines.isNotEmpty)
+          forui.FAccordion(
+            children: [
+              forui.FAccordionItem(
+                title: const Text('引用检查详情'),
+                child: SelectableText(
+                  prompt.reportLines.join('\n'),
+                  style: theme.text.bodySmall,
+                ),
+              ),
+            ],
           ),
         SizedBox(height: theme.space.gap),
         Text(prompt.rollbackLine, style: theme.text.bodySmall),
@@ -98,13 +109,15 @@ Future<String?> runPackageRestore(
           onStatus: onStatus,
         );
       } else {
-        final picked = await FilePicker.pickFile(dialogTitle: '选择数据包');
+        final picked = await FilePicker.pickFile(
+          dialogTitle: '选择 .zhixin.zip 备份',
+        );
         attempt = await readPickedFile<_InspectionAttempt>(picked, (
           file,
         ) async {
           if (!context.mounted) return null;
           sourceLabel = file.name;
-          onStatus?.call('正在读取数据包…');
+          onStatus?.call('正在读取备份…');
           return _inspectPickedPackage(context, file, onStatus: onStatus);
         });
       }
@@ -117,7 +130,8 @@ Future<String?> runPackageRestore(
       }
 
       if (!context.mounted) return null;
-      final reportLines = _referenceReportLines(inspection);
+      final staged = inspection.referenceReport;
+      final exported = inspection.manifestReferenceReport;
       final confirmed = await showRestoreConfirmDialog(
         context,
         prompt: RestorePrompt(
@@ -131,7 +145,12 @@ Future<String?> runPackageRestore(
             '共包含 ${inspection.rowCount} 条记录与 ${inspection.assets.length} 个附件。',
             '备份将替换本机当前空间的全部数据。尚未同步的改动和撤销记录不会保留。',
           ],
-          reportLines: reportLines,
+          referenceWarning: !staged.isEmpty
+              ? '备份中有 ${staged.count} 处引用找不到对应记录，恢复后仍可能无法打开。'
+              : !exported.isEmpty
+              ? '导出时有 ${exported.count} 处引用异常，本次检查未发现异常。'
+              : null,
+          reportLines: _referenceReportLines(inspection),
           rollbackLine: '恢复后会暂停同步，确认后才会替换云端记录。',
         ),
       );
@@ -160,9 +179,7 @@ Future<String?> runPackageRestore(
   }
 }
 
-/// 恢复确认框里的引用检查报告：导出时的结果与包内重查的结果分别写一行。
-///
-/// 两部分都干净时说明一句；有问题时列出最近一份报告的前两处明细（清单 B23）。
+/// 检查结果保留在详情中，确认前先说明对阅读原文的影响。
 List<String> _referenceReportLines(RestoreInspection inspection) {
   final manifest = inspection.manifestReferenceReport;
   final staged = inspection.referenceReport;
@@ -172,7 +189,10 @@ List<String> _referenceReportLines(RestoreInspection inspection) {
   return [
     if (!manifest.isEmpty) '导出时引用检查：${manifest.summary}',
     if (!staged.isEmpty) '包内引用检查：${staged.summary}',
-    for (final line in staged.briefLines(limit: 2)) '· $line',
+    for (final line in (staged.isEmpty ? manifest : staged).briefLines(
+      limit: 2,
+    ))
+      '· $line',
   ];
 }
 
@@ -181,10 +201,10 @@ String _referenceReportTail(RestoreInspection inspection) {
   final staged = inspection.referenceReport;
   final manifest = inspection.manifestReferenceReport;
   if (!staged.isEmpty) {
-    return '；引用检查发现 ${staged.count} 处问题，恢复后的数据保持原样';
+    return '，${staged.count} 处引用异常';
   }
   if (!manifest.isEmpty) {
-    return '；导出时引用检查发现 ${manifest.count} 处问题，数据保持原样';
+    return '，导出时有 ${manifest.count} 处引用异常';
   }
   return '';
 }
@@ -287,7 +307,7 @@ Future<_InspectionAttempt> _inspectPlainPackage(
   required bool allowReselect,
   void Function(String message)? onStatus,
 }) async {
-  onStatus?.call('正在校验数据包…');
+  onStatus?.call('正在检查备份…');
   try {
     final inspection = await AppScope.of(context).data
         .inspectRestorePackageFile(path);
@@ -319,7 +339,7 @@ Future<bool> _showRejectedPackage(
   if (!allowReselect) {
     await showZhixinAlert<void>(
       context: context,
-      title: '数据包不能恢复',
+      title: '无法恢复这份备份',
       content: Text(message),
       actions: [
         forui.FButton(
@@ -334,7 +354,7 @@ Future<bool> _showRejectedPackage(
   }
   final reselect = await showZhixinAlert<bool>(
     context: context,
-    title: '数据包不能恢复',
+    title: '无法恢复这份备份',
     content: Text(message),
     cancelLabel: '取消',
     actions: [

@@ -12,8 +12,7 @@ import '../design/zhixin_sheet_options.dart';
 ///
 /// 与记录列表的筛选面板（`records_filter_sheet.dart`）分开：列表页筛的是作答
 /// 状态与标签归属，查找页筛的是这一次查找的范围，选项来源与作用都不同。选中
-/// 一项就生效并返回；已经筛过时标题右侧给出“清除”。范围只影响这一次查找，
-/// 回答时使用的范围由当前讨论决定，这一句写在页面副标题里，不随选项滚动。
+/// 一项就生效并返回；已经筛过时标题右侧给出“清除”。范围只影响这一次查找。
 Future<void> showRecordsSearchFilterSheet(
   BuildContext context, {
   required List<Tag> goals,
@@ -24,8 +23,7 @@ Future<void> showRecordsSearchFilterSheet(
   final scoped = scope.kind != EvidenceScopeKind.all;
   await showTaskPage<void>(
     context: context,
-    title: '筛选记录',
-    subtitle: '仅作用于本次查找',
+    title: '查找范围',
     trailing: scoped
         ? ZhixinSheetClearButton(
             key: const ValueKey('records-search-filter-clear'),
@@ -41,7 +39,6 @@ Future<void> showRecordsSearchFilterSheet(
 
       return ZhixinSheetList(
         children: [
-          const ZhixinSheetSection(first: true, title: '查找范围'),
           GroupCard(
             children: [
               ZhixinSheetOption(

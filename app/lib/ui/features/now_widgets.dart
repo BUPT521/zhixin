@@ -13,7 +13,7 @@ import 'discussion_draft.dart';
 import '../shared/copy.dart';
 
 /// 对话首屏的左右页边；比其它页面收一档，方案第 5 节写 20。
-const double nowPageInset = 20;
+const double nowPageInset = QuestionComposer.horizontalInset;
 
 /// 区块之间用留白与细线分开，间距取 28。
 const double nowBlockGap = 28;
@@ -489,19 +489,17 @@ class NowDiscussionRow extends StatelessWidget {
   }
 }
 
-/// 空库首屏的一行起步动作：浅灰底、左边类型图标、右边标题与一句说明。
+/// 首次打开时直接选择要做的事，具体操作留到选择之后。
 class NowStarterTile extends StatelessWidget {
   const NowStarterTile({
     super.key,
     required this.icon,
     required this.title,
-    required this.subtitle,
     required this.onPressed,
   });
 
   final IconData icon;
   final String title;
-  final String subtitle;
   final VoidCallback? onPressed;
 
   @override
@@ -520,7 +518,7 @@ class NowStarterTile extends StatelessWidget {
           enabled: onPressed != null,
           color: colors.pressed,
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(
               children: [
                 Container(
@@ -536,24 +534,12 @@ class NowStarterTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 14),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: theme.text.rowTitle.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: colors.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        style: theme.text.caption.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    title,
+                    style: theme.text.rowTitle.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: colors.onSurface,
+                    ),
                   ),
                 ),
               ],
@@ -679,7 +665,6 @@ class NowComposerBar extends StatelessWidget {
       maxLines: maxLines,
       textInputAction: TextInputAction.send,
       onSubmit: busy ? null : (_) => onSend(),
-      hint: '问点什么，或拍一道题',
       leadingKey: const ValueKey('now-composer-add'),
       fieldKey: const ValueKey('now-composer-input'),
       sendKey: const ValueKey('now-composer-send'),
@@ -693,27 +678,19 @@ class NowComposerBar extends StatelessWidget {
       emptyTooltip: pending == null ? null : '查看并继续编辑',
       onEmptyAction: pending == null ? onCamera : onSend,
     );
-    // 保持输入行的位置和焦点。清理草稿时只移除相应的附带内容。
-    return ComposerFrame(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (sourceReview != null || pending != null)
-            ComposerContextBand(
-              child: Row(
-                children: [
-                  if (pending != null)
-                    Expanded(flex: 5, child: _selectionRow(context, pending)),
-                  if (sourceReview case final review?)
-                    Flexible(flex: 4, child: review),
-                ],
-              ),
-            )
-          else
-            const SizedBox.shrink(),
-          input,
-        ],
-      ),
+    return QuestionComposer(
+      input: input,
+      contextItems: [
+        if (sourceReview != null || pending != null)
+          Row(
+            children: [
+              if (pending != null)
+                Expanded(flex: 5, child: _selectionRow(context, pending)),
+              if (sourceReview case final review?)
+                Flexible(flex: 4, child: review),
+            ],
+          ),
+      ],
     );
   }
 

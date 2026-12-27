@@ -102,7 +102,12 @@ void main() {
 
     // 默认条件下列出的就是全部有效记忆；库是空的，用记忆自己的空态。
     expect(find.text('还没有学习记忆'), findsOneWidget);
-    expect(find.textContaining('经过你确认才会保存'), findsOneWidget);
+    expect(find.textContaining('经你确认后才会保存'), findsOneWidget);
+    await tester.tap(find.text('添加记忆'));
+    await settle(tester);
+    expect(find.text('记一条'), findsOneWidget);
+    await tester.tap(find.text('取消').last);
+    await settle(tester);
 
     // 点中已经生效的那一项不重复查询，面板照常收起。
     await selectOption(tester, '全部记忆');
@@ -112,14 +117,25 @@ void main() {
     await selectOption(tester, '仅置顶常驻');
     expect(find.text('没有找到符合条件的记忆'), findsOneWidget);
     expect(find.text('仅置顶常驻'), findsOneWidget);
-    expect(find.textContaining('换个关键词，或清除筛选重试。'), findsOneWidget);
+    expect(find.text('添加记忆'), findsNothing);
     expect(find.text('还没有学习记忆'), findsNothing);
 
-    // 卡上的“清除筛选”同时清掉关键词与筛选条件，回到默认列表。
+    // 没有关键词时清除筛选，回到默认列表。
     await tester.tap(find.widgetWithText(forui.FButton, '清除筛选'));
     await settle(tester);
     expect(find.text('还没有学习记忆'), findsOneWidget);
     expect(find.text('仅置顶常驻'), findsNothing);
+    await tester.tap(find.text('添加记忆'));
+    await settle(tester);
+    await tester.enterText(find.byType(EditableText).last, '先从定义讲起');
+    await tester.tap(find.text('保存'));
+    await waitForReceipt(tester);
+    expect(find.text('先从定义讲起'), findsOneWidget);
+    expect(find.text('还没有学习记忆'), findsNothing);
+    await tester.tap(undoButton());
+    await waitForReceipt(tester);
+    expect(find.text('还没有学习记忆'), findsOneWidget);
+    await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -137,19 +153,19 @@ void main() {
     await tester.enterText(searchField(), '泰勒展开');
     await settle(tester);
     expect(find.text('记忆里没有找到‘泰勒展开’'), findsOneWidget);
-    expect(find.text('可以换一个关键词再试。'), findsOneWidget);
+    expect(find.text('可以换一个关键词再试。'), findsNothing);
     expect(find.widgetWithText(forui.FButton, '清除筛选'), findsNothing);
 
-    // 加上筛选之后，说明里写清当前条件，并给清掉筛选的按钮。
+    // 已选条件只出现一次，空结果可以直接清除筛选。
     await selectOption(tester, '仅置顶常驻');
     expect(find.text('记忆里没有找到‘泰勒展开’'), findsOneWidget);
-    expect(find.text('当前筛选：仅置顶常驻。可以清除筛选再试。'), findsOneWidget);
+    expect(find.textContaining('仅置顶常驻'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(forui.FButton, '清除筛选'));
     await settle(tester);
-    // 只清筛选、保留关键词：胶囊回到未选中，说明回到“换一个关键词”。
+    // 只清筛选，保留原关键词。
     expect(find.text('仅置顶常驻'), findsNothing);
-    expect(find.text('可以换一个关键词再试。'), findsOneWidget);
+    expect(find.text('记忆里没有找到‘泰勒展开’'), findsOneWidget);
     expect(searchFieldText(tester), '泰勒展开');
     expect(tester.takeException(), isNull);
   });

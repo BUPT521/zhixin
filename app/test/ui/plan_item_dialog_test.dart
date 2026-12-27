@@ -74,19 +74,17 @@ void main() {
     expect(find.text('新建待办'), findsNothing);
   });
 
-  testWidgets('新建时两个开始字段都留空，没选日期之前时刻字段不可点', (tester) async {
+  testWidgets('新建时可以只填名称，选择日期之前不显示时刻', (tester) async {
     await tester.pumpWidget(app());
     await tester.tap(find.text('打开待办'));
     await tester.pumpAndSettle();
 
     expect(find.text('选择日期'), findsOneWidget);
-    expect(find.text('全天'), findsOneWidget);
+    expect(find.text('全天'), findsNothing);
     expect(find.text('开始日期（可选）'), findsOneWidget);
-    expect(find.text('开始时刻（可选）'), findsOneWidget);
-    // 没选日期时时刻字段置灰，并在字段下方说明先后顺序。
+    expect(find.text('开始时刻（可选）'), findsNothing);
     expect(fieldButton(tester, '选择日期').onPress, isNotNull);
-    expect(fieldButton(tester, '全天').onPress, isNull);
-    expect(find.text('请先选择开始日期'), findsOneWidget);
+    expect(find.text('请先选择开始日期'), findsNothing);
 
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -108,6 +106,7 @@ void main() {
     expect(find.text('2026-11-12'), findsOneWidget);
     // 只选日期读回设备本地零点，时刻字段仍写“全天”。
     expect(find.text('全天'), findsOneWidget);
+    expect(fieldButton(tester, '全天').onPress, isNotNull);
     expect(find.text('请先选择开始日期'), findsNothing);
 
     await tester.tap(find.text('保存'));
@@ -175,9 +174,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('选择日期'), findsOneWidget);
-    expect(find.text('全天'), findsOneWidget);
-    expect(find.text('请先选择开始日期'), findsOneWidget);
-    expect(fieldButton(tester, '全天').onPress, isNull);
+    expect(find.text('全天'), findsNothing);
+    expect(find.text('开始时刻（可选）'), findsNothing);
 
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();

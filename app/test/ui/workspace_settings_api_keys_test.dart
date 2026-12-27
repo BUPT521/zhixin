@@ -235,15 +235,23 @@ void main() {
   testWidgets('积分明细显示本次用量、统一价目与任务回执，保存时保留密钥限额', (tester) async {
     await openKeys(tester, signIn: true, usage: true);
     await waitFor(tester, find.text('免费剩余 3.5 分'), rounds: 200);
-    expect(find.text('已使用购买积分 1.1 分 · 预留 2 分'), findsOneWidget);
-    expect(find.text('PDF 每个新识别成功的页面 1.25 分'), findsOneWidget);
+    expect(find.text('已用购买积分 1.1 分'), findsOneWidget);
+    expect(find.text('已预留 2 分，暂未扣除'), findsOneWidget);
+    expect(find.text('图片与 PDF 识别每页 1.25 分'), findsOneWidget);
+    expect(find.textContaining('复用结果不扣分'), findsOneWidget);
     expect(find.text('问答 · 已完成 · 1.25 分'), findsOneWidget);
+    expect(find.text('任务号 task-a').hitTestable(), findsNothing);
+    await tester.tap(find.text('问答 · 已完成 · 1.25 分'));
+    await tester.pumpAndSettle();
+    expect(find.text('任务号 task-a'), findsOneWidget);
     final daily = find.descendant(
       of: find.widgetWithText(forui.FTextField, '每日购买积分上限（0 表示不限）'),
       matching: find.byType(EditableText),
     );
     expect(tester.widget<EditableText>(daily).controller.text, '0');
     await tester.enterText(daily, '20');
+    await tester.pumpAndSettle();
+    await tester.tap(button('刷新用量'));
     await tester.pumpAndSettle();
     expect(tester.widget<EditableText>(daily).controller.text, '20');
     await tester.tap(button('保存消费设置'));
@@ -276,18 +284,16 @@ void main() {
 
     await waitFor(tester, find.text('请登录知新账号后管理 API Key'), rounds: 200);
     expect(find.text('还没有 API Key'), findsNothing, reason: '没有读成功时不给空状态');
-    expect(button('申请 API Key'), findsOneWidget);
-    expect(button('刷新列表'), findsOneWidget);
+    expect(button('申请 API Key'), findsNothing);
+    expect(button('刷新列表'), findsNothing);
     expect(button('撤销全部'), findsNothing, reason: '未登录时没有可撤销的密钥');
 
-    // 刷新仍失败：说明换成新的一次结果，重试按钮照常可点。
-    await tester.tap(button('刷新列表'));
-    await waitFor(tester, find.text('请登录知新账号后管理 API Key'));
+    expect(button('去登录'), findsOneWidget);
     expect(
       find.widgetWithText(InlineNotice, '请登录知新账号后管理 API Key'),
       findsOneWidget,
     );
-    expect(button('重试'), findsOneWidget, reason: '失败说明旁边给一次重试');
+    expect(button('重试'), findsNothing, reason: '未登录时没有可重试的请求');
   });
 
   testWidgets('空密钥列表说明仅扣购买积分，对话与嵌入均复制开放接口地址', (tester) async {
@@ -388,7 +394,7 @@ void main() {
 
     // 回到列表：只有掩码前缀与状态，完整密钥不再出现在页面上。
     await waitFor(tester, find.text('本机脚本'), rounds: 200);
-    expect(find.textContaining('$secret… · 有效'), findsOneWidget);
+    expect(find.textContaining('$secret… · 创建于'), findsOneWidget);
     expect(find.textContaining('尚未使用'), findsOneWidget);
     expect(find.textContaining('zk_live_key-1_secret_value'), findsNothing);
     expect(button('撤销全部'), findsOneWidget);
@@ -437,7 +443,7 @@ void main() {
     await tester.tap(button('撤销'));
     await waitFor(tester, find.text('已撤销'));
     expect(backend.keys.first.revoked, isTrue);
-    expect(find.textContaining('· 已撤销 ·'), findsOneWidget);
+    expect(find.text('已撤销'), findsOneWidget);
     expect(button('撤销全部'), findsOneWidget, reason: '还有一把有效密钥');
 
     // 撤销全部：确认之后列表里都记成已撤销，这一枚按钮随之收起。
@@ -445,9 +451,11 @@ void main() {
     await waitFor(tester, find.text('撤销全部 API Key'));
     await tester.tap(button('撤销'));
     await waitForGone(tester, find.text('撤销全部 API Key'));
-    await waitFor(tester, find.textContaining('zk_live_bb… · 已撤销'));
+    // 前缀在撤销前就已显示，等最后一把密钥变成已撤销后再核对服务端。
+    await waitForGone(tester, button('撤销全部'));
+    expect(find.textContaining('zk_live_bb… · 创建于'), findsOneWidget);
     expect(backend.keys.every((key) => key.revoked), isTrue);
-    expect(find.textContaining('· 已撤销 ·'), findsNWidgets(2));
+    expect(find.text('已撤销'), findsNWidgets(2));
     expect(button('撤销全部'), findsNothing);
   });
 

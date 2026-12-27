@@ -134,7 +134,8 @@ void main() {
     final entry = find.byKey(const ValueKey('now-review-sources'));
     expect(entry, findsOneWidget);
     expect(find.bySemanticsLabel('查看并继续编辑'), findsOneWidget);
-    expect(find.text('未登录 · 提问仅保存到本机'), findsOneWidget);
+    expect(find.text('提问仅存本机'), findsOneWidget);
+    expect(find.bySemanticsLabel('登录后使用在线讲解'), findsOneWidget);
     await preview(tester, 'home-sources');
     await tester.tap(entry);
     final remove = find.byKey(ValueKey('selected-remove-$id'));
