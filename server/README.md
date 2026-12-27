@@ -383,6 +383,8 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 | 接口 | 用途 |
 |---|---|
+| `GET /admin/v1/session` | 仅校验管理令牌，有效时返回 204，不创建服务端会话。模型目录读取失败时仍可登录并使用其他页面 |
+| `GET /admin/v1/catalog` | 从同一份路由快照读取模型、来源与健康记录，不向上游发送测试请求 |
 | `GET /admin/v1/providers` | 列出来源、key 末四位与健康状态（连续失败次数、最近错误、冷却到何时） |
 | `POST /admin/v1/providers` | 新建来源，编号放在请求体里；编号已存在时返回 409，不覆盖原来源 |
 | `PUT /admin/v1/providers/{id}` | 修改已有来源，编号不存在时返回 404。省略 `api_key` 时保留原值，空字符串表示清除。已保存密钥的来源更换地址时须重新填写或清除密钥 |

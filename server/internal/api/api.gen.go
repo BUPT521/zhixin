@@ -627,6 +627,12 @@ type AdminActiveWindows struct {
 	Users7d int64 `json:"users_7d"`
 }
 
+// AdminCatalog defines model for AdminCatalog.
+type AdminCatalog struct {
+	Models    []AdminModel    `json:"models"`
+	Providers []AdminProvider `json:"providers"`
+}
+
 // AdminErrorEvent defines model for AdminErrorEvent.
 type AdminErrorEvent struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -3034,6 +3040,9 @@ type ServerInterface interface {
 	// PutAdminV1AccountsIdQuota 调整一个账号的每日模型额度
 	// (PUT /admin/v1/accounts/{id}/quota)
 	PutAdminV1AccountsIdQuota(w http.ResponseWriter, r *http.Request, id string)
+	// GetAdminV1Catalog 读取同一次加载的模型和来源，不发起上游请求
+	// (GET /admin/v1/catalog)
+	GetAdminV1Catalog(w http.ResponseWriter, r *http.Request)
 	// GetAdminV1ErrorsIssues 只读列出 GlitchTip 错误问题
 	// (GET /admin/v1/errors/issues)
 	GetAdminV1ErrorsIssues(w http.ResponseWriter, r *http.Request, params GetAdminV1ErrorsIssuesParams)
@@ -3094,6 +3103,9 @@ type ServerInterface interface {
 	// GetAdminV1Retention 留存统计的每日活跃与一周、四周留存
 	// (GET /admin/v1/retention)
 	GetAdminV1Retention(w http.ResponseWriter, r *http.Request, params GetAdminV1RetentionParams)
+	// GetAdminV1Session 仅校验管理令牌，不创建会话或读取业务数据
+	// (GET /admin/v1/session)
+	GetAdminV1Session(w http.ResponseWriter, r *http.Request)
 	// GetAdminV1Settings 读取可动态调整的实例运行配置
 	// (GET /admin/v1/settings)
 	GetAdminV1Settings(w http.ResponseWriter, r *http.Request)
@@ -3498,6 +3510,20 @@ func (siw *ServerInterfaceWrapper) PutAdminV1AccountsIdQuota(w http.ResponseWrit
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutAdminV1AccountsIdQuota(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1Catalog operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1Catalog(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1Catalog(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4208,6 +4234,20 @@ func (siw *ServerInterfaceWrapper) GetAdminV1Retention(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAdminV1Retention(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1Session operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1Session(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1Session(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6383,6 +6423,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/device", wrapper.PostV1TelemetryDevice)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/features", wrapper.PostV1TelemetryFeatures)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/feedback", wrapper.PostV1Feedback)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/session", wrapper.GetAdminV1Session)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/catalog", wrapper.GetAdminV1Catalog)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/providers", wrapper.GetAdminV1Providers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/providers", wrapper.PostAdminV1Providers)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/providers/{id}", wrapper.DeleteAdminV1ProvidersId)

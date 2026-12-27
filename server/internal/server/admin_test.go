@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -60,12 +61,66 @@ func fakeProvider(t *testing.T) (*httptest.Server, func() string) {
 
 func TestAdminDisabledWithoutToken(t *testing.T) {
 	h := newHarness(t, nil)
-	for _, path := range []string{"/admin", "/admin/", "/admin/app.js", "/admin/icons.js", "/admin/key-usage.js", "/admin/mark.png", "/admin/v1/providers", "/admin/v1/key-usage?days=invalid"} {
+	for _, path := range []string{"/admin", "/admin/", "/admin/app.js", "/admin/icons.js", "/admin/key-usage.js", "/admin/mark.png", "/admin/v1/session", "/admin/v1/catalog", "/admin/v1/providers", "/admin/v1/key-usage?days=invalid"} {
 		resp := h.do("GET", path, testAdminToken, nil, nil)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("%s: 没有配置管理令牌时应 404，得到 %d", path, resp.StatusCode)
 		}
+	}
+}
+
+type countedCatalog struct {
+	llmproxy.Catalog
+	reads atomic.Int32
+	fail  atomic.Bool
+}
+
+func (c *countedCatalog) Providers(ctx context.Context) ([]llmproxy.ProviderRecord, error) {
+	c.reads.Add(1)
+	if c.fail.Load() {
+		return nil, fmt.Errorf("catalog unavailable")
+	}
+	return c.Catalog.Providers(ctx)
+}
+
+func TestAdminSessionAndCatalog(t *testing.T) {
+	catalog := &countedCatalog{}
+	h := newHarnessWithStores(t, map[string]string{"ZHIXIN_ADMIN_TOKEN": testAdminToken}, func(st *Stores) {
+		catalog.Catalog, st.Catalog = st.Catalog, catalog
+	})
+	for _, path := range []string{"/admin/v1/session", "/admin/v1/catalog"} {
+		if code := h.json("GET", path, "", nil, nil); code != http.StatusUnauthorized {
+			t.Fatalf("%s without a token: %d", path, code)
+		}
+	}
+	var empty api.AdminCatalog
+	if code := h.json("GET", "/admin/v1/catalog", testAdminToken, nil, &empty); code != 200 || empty.Models == nil || empty.Providers == nil {
+		t.Fatalf("empty catalog: %d %+v", code, empty)
+	}
+	upstream, last := fakeProvider(t)
+	h.configureModel(upstream.URL+"/v1", "sample")
+	catalog.reads.Store(0)
+	res := h.do("GET", "/admin/v1/catalog", testAdminToken, nil, nil)
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != 200 || strings.Contains(string(body), "test-key") || res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("catalog status=%d read error=%v, check redaction and cache policy", res.StatusCode, err)
+	}
+	var data api.AdminCatalog
+	if err := json.Unmarshal(body, &data); err != nil || len(data.Models) != 1 || len(data.Models[0].Routes) != 1 ||
+		len(data.Providers) != 1 || data.Providers[0].Id != data.Models[0].Routes[0].ProviderId || !data.Providers[0].HasKey {
+		t.Fatalf("catalog must return one model and its configured source, error=%v", err)
+	}
+	if catalog.reads.Load() != 1 || last() != "" {
+		t.Fatal("reading the catalog should load it once without probing an upstream")
+	}
+	catalog.fail.Store(true)
+	if code := h.json("GET", "/admin/v1/catalog", testAdminToken, nil, nil); code != http.StatusInternalServerError {
+		t.Fatalf("failed reload returned %d", code)
+	}
+	if code := h.json("GET", "/admin/v1/session", testAdminToken, nil, nil); code != http.StatusNoContent || catalog.reads.Load() != 2 {
+		t.Fatalf("token verification must not depend on catalog availability: %d", code)
 	}
 }
 

@@ -3,11 +3,22 @@ import { svgEl, svgIcon, zhixinMark } from './icons.js';
 const $ = (sel) => document.querySelector(sel);
 
 const state = {
-  token: sessionStorage.getItem('zhixin-admin-token') || '',
+  token: '',
   providers: [],
   models: [],
   upstreamNames: new Map(),
+  catalogAt: null,
+  catalogError: '',
 };
+
+// 退出后，即使在同一标签页重新使用相同令牌，旧请求也不能写回新会话。
+let session = new AbortController();
+
+function endSession() {
+  state.token = '';
+  session.abort();
+  session = new AbortController();
+}
 
 const number = new Intl.NumberFormat('zh-CN');
 const compactNumber = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 });
@@ -75,38 +86,57 @@ function copyChip(value, display = value) {
   return btn;
 }
 
-async function api(method, path, body, signal) {
+async function api(method, path, body, cancel) {
   const token = state.token;
-  const res = await fetch('/admin/v1' + path, {
-    method,
-    headers: {
-      Authorization: 'Bearer ' + token,
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-    signal,
-  });
+  const signal = cancel ? AbortSignal.any([session.signal, cancel]) : session.signal;
+  let res;
+  try {
+    res = await fetch('/admin/v1' + path, {
+      method, signal, redirect: 'error',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    signal.throwIfAborted();
+    throw new Error(method === 'GET'
+      ? '无法连接服务，请检查网络后重试。'
+      : '连接中断，未能确认操作结果。请先刷新核对。');
+  }
+  signal.throwIfAborted();
   if (res.status === 204) return null;
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => null);
+  signal.throwIfAborted();
   if (!res.ok) {
     const unauthorized = res.status === 401;
-    const message = unauthorized ? '管理令牌不正确或已失效。' : problemText(data, res.status);
+    const message = unauthorized ? '管理令牌不正确或已失效。' : problemText(data || {}, res.status);
     if (unauthorized && token === state.token && !$('#app').hidden) {
       document.dispatchEvent(new CustomEvent('admin:unauthorized', { detail: message }));
     }
     const err = new Error(message);
     err.status = res.status;
-    err.data = data;
+    err.data = data || {};
     throw err;
   }
+  if (data == null) throw new Error('未收到有效的响应，请刷新核对。');
   return data;
 }
 
 function problemText(p, status) {
-  const parts = [p.detail || p.title || ('HTTP ' + status)];
+  const fallback = {
+    429: '请求过于频繁，请稍后重试',
+    500: '服务处理请求时出错，请稍后重试',
+    502: '上游服务暂时没有响应',
+    503: '服务暂时不可用',
+    504: '等待服务响应超时',
+  };
+  const parts = [fallback[status] || p.detail || p.title || ('HTTP ' + status)];
   if (p.extra && Array.isArray(p.extra.models) && p.extra.models.length) {
     parts.push('相关模型：' + p.extra.models.join('、'));
   }
+  if (p.request_id) parts.push('请求编号 ' + p.request_id);
   return parts.join('。');
 }
 
@@ -565,7 +595,7 @@ async function runSave(button, action, errorID) {
 }
 
 export {
-  $, state, el, svgEl, svgIcon, zhixinMark, api, toast, copyText, copyChip,
+  $, state, endSession, el, svgEl, svgIcon, zhixinMark, api, toast, copyText, copyChip,
   number, compactNumber, percent, kindName, kindList, moment, clock,
   routeShare, formatMicroYuanPerMillion, formatCostYuan, kpiCard, emptyCard, renderBarChart,
   initSegmented, syncSegmented, positionSegmentedThumb, initSearchFields, syncSearchField,

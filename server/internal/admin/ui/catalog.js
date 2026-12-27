@@ -1,6 +1,7 @@
 import {
   $, state, api, el, svgIcon, toast, copyChip, kindName, moment, clock, routeShare,
   formatMicroYuanPerMillion, kpiCard, emptyCard, syncSegmented, markClean, askConfirm, showError, clearError, runSave,
+  setBanner, clearBanner, syncSearchField,
 } from './shared.js';
 
 function sameProviderConfig(before, after) {
@@ -8,25 +9,85 @@ function sameProviderConfig(before, after) {
     before.base_url === after.base_url && before.protocol === after.protocol;
 }
 
-async function loadCatalog() {
-  const token = state.token;
-  const [p, m] = await Promise.all([api('GET', '/providers'), api('GET', '/models')]);
-  if (token !== state.token) return;
+let catalogRequest;
+
+function applyCatalog({ providers, models }) {
+  if (!Array.isArray(providers) || !Array.isArray(models)) {
+    throw new Error('未收到完整的模型与来源清单。');
+  }
   for (const id of state.upstreamNames.keys()) {
     const before = state.providers.find((item) => item.id === id);
-    const after = p.data.find((item) => item.id === id);
+    const after = providers.find((item) => item.id === id);
     if (!sameProviderConfig(before, after)) state.upstreamNames.delete(id);
   }
-  state.providers = p.data;
-  state.models = m.data;
+  state.providers = providers;
+  state.models = models;
   renderProviders();
   renderModels();
   if ($('#model-dialog').open) renderRoutePreview();
+  state.catalogAt = new Date();
+  state.catalogError = '';
+}
+
+function syncCatalogStatus() {
+  for (const tab of ['models', 'providers']) {
+    const status = tab + '-status';
+    const panel = $('#tab-' + tab);
+    const loading = Boolean(catalogRequest);
+    const ready = Boolean(state.catalogAt);
+    $('#refresh-' + tab).disabled = loading;
+    $('#' + (tab === 'models' ? 'add-model' : 'add-provider')).disabled = loading || !ready || Boolean(state.catalogError);
+    for (const part of panel.querySelectorAll('.kpi-grid, .toolbar, .model-cards')) {
+      part.hidden = !ready;
+      part.inert = loading || Boolean(state.catalogError);
+    }
+    if (loading) setBanner(status, '正在读取模型和来源…');
+    else if (state.catalogError) {
+      const previous = ready ? '上次读取于 ' + clock(state.catalogAt) + '，刷新成功后可继续操作。' : '';
+      setBanner(status, [state.catalogError, previous].filter(Boolean).join(' '), { tone: 'error' });
+    } else clearBanner(status);
+  }
   document.dispatchEvent(new CustomEvent('admin:catalog-updated'));
 }
 
-function refresh() {
-  return loadCatalog().catch((err) => toast(err.message, { error: true }));
+async function refresh() {
+  catalogRequest?.abort();
+  const request = catalogRequest = new AbortController();
+  syncCatalogStatus();
+  try {
+    const catalog = await api('GET', '/catalog', null, request.signal);
+    if (!request.signal.aborted) applyCatalog(catalog);
+  } catch (err) {
+    if (!request.signal.aborted) state.catalogError = '模型目录读取失败。' + err.message;
+  } finally {
+    if (catalogRequest === request) {
+      catalogRequest = null;
+      syncCatalogStatus();
+    }
+  }
+}
+
+function resetCatalog() {
+  catalogRequest?.abort();
+  catalogRequest = null;
+  state.catalogAt = null;
+  state.catalogError = '';
+  state.models = [];
+  state.providers = [];
+  state.upstreamNames.clear();
+  editingModel = editingProvider = null;
+  $('#provider-form').reset();
+  $('#model-form').reset();
+  $('#route-rows').replaceChildren();
+  modelFilter.query = '';
+  modelFilter.kind = $('#model-kind').value = 'all';
+  modelFilter.attention = $('#model-attention').checked = false;
+  $('#model-search').value = '';
+  syncSearchField($('#model-search'));
+  syncSegmented($('#model-kind'));
+  resetProviderFilters();
+  $('#models-list').replaceChildren();
+  syncCatalogStatus();
 }
 
 // ---- 来源 ----
@@ -1454,6 +1515,6 @@ function closeProbe() {
 $('#probe-close').addEventListener('click', closeProbe);
 
 export {
-  loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters,
+  refresh as loadCatalog, resetCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters,
   routeGroups, candidateGroups, modelInput, readRouteRow, updateAliasCheck,
 };

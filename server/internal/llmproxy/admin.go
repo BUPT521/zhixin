@@ -153,16 +153,27 @@ func (a *Admin) modelView(snap *snapshot, m *liveModel) api.AdminModel {
 	return v
 }
 
-func (a *Admin) ListProviders(w http.ResponseWriter, r *http.Request) {
-	snap, ok := a.fresh(w, r)
-	if !ok {
-		return
+// Catalog 在一次重载后读取同一份路由快照，避免后台分两次读取时混用两版配置。
+func (a *Admin) Catalog(w http.ResponseWriter, r *http.Request) {
+	if snap, ok := a.fresh(w, r); ok {
+		httpx.WriteJSON(w, http.StatusOK, api.AdminCatalog{
+			Models: a.modelsView(snap), Providers: a.providersView(snap),
+		})
 	}
-	out := api.AdminProviderList{Data: make([]api.AdminProvider, 0, len(snap.providers))}
+}
+
+func (a *Admin) providersView(snap *snapshot) []api.AdminProvider {
+	providers := make([]api.AdminProvider, 0, len(snap.providers))
 	for _, p := range snap.providers {
-		out.Data = append(out.Data, a.providerView(p))
+		providers = append(providers, a.providerView(p))
 	}
-	httpx.WriteJSON(w, http.StatusOK, out)
+	return providers
+}
+
+func (a *Admin) ListProviders(w http.ResponseWriter, r *http.Request) {
+	if snap, ok := a.fresh(w, r); ok {
+		httpx.WriteJSON(w, http.StatusOK, api.AdminProviderList{Data: a.providersView(snap)})
+	}
 }
 
 // validBaseURL 要求绝对的 http 或 https 地址，不带用户名、查询串与片段；
@@ -550,16 +561,18 @@ func (a *Admin) testDashScopeProvider(w http.ResponseWriter, r *http.Request, sn
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (a *Admin) ListModels(w http.ResponseWriter, r *http.Request) {
-	snap, ok := a.fresh(w, r)
-	if !ok {
-		return
-	}
-	out := api.AdminModelList{Data: make([]api.AdminModel, 0, len(snap.models))}
+func (a *Admin) modelsView(snap *snapshot) []api.AdminModel {
+	models := make([]api.AdminModel, 0, len(snap.models))
 	for _, m := range snap.models {
-		out.Data = append(out.Data, a.modelView(snap, m))
+		models = append(models, a.modelView(snap, m))
 	}
-	httpx.WriteJSON(w, http.StatusOK, out)
+	return models
+}
+
+func (a *Admin) ListModels(w http.ResponseWriter, r *http.Request) {
+	if snap, ok := a.fresh(w, r); ok {
+		httpx.WriteJSON(w, http.StatusOK, api.AdminModelList{Data: a.modelsView(snap)})
+	}
 }
 
 // CreateModel 新建一个对外模型。名称已经存在时返回 409，不覆盖原模型的路由：

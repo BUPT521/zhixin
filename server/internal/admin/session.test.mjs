@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+const app = new EventTarget();
+globalThis.ResizeObserver = class {};
+globalThis.document = Object.assign(new EventTarget(), {
+  querySelector: () => app,
+  querySelectorAll: () => [],
+});
+
+const { api, state, endSession } = await import('./ui/shared.js');
+
+test('重新登录同一令牌后，旧请求既不能回填数据也不能结束新会话', async () => {
+  let expired = 0;
+  document.addEventListener('admin:unauthorized', () => expired++);
+  for (const status of [200, 401, 204]) {
+    const delayed = Promise.withResolvers();
+    globalThis.fetch = () => delayed.promise;
+    state.token = 'same';
+    const old = api('GET', '/catalog');
+    endSession();
+    state.token = 'same';
+    delayed.resolve(status === 204 ? new Response(null, { status }) : Response.json({}, { status }));
+    await assert.rejects(old, { name: 'AbortError' });
+  }
+  assert.equal(expired, 0);
+  globalThis.fetch = async () => Response.json({}, { status: 401 });
+  await assert.rejects(api('GET', '/catalog'), { status: 401 });
+  assert.equal(expired, 1);
+});
+
+test('代理错误页和中断的写入不能报告成功，后台错误保留请求编号', async () => {
+  globalThis.fetch = async () => new Response('<html>proxy</html>');
+  await assert.rejects(api('GET', '/catalog'), /响应/);
+  globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
+  await assert.rejects(api('PUT', '/settings', {}), /未能确认操作结果/);
+  globalThis.fetch = async () => Response.json({ request_id: 'trace-example' }, { status: 500 });
+  await assert.rejects(api('GET', '/catalog'), /trace-example/);
+});

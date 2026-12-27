@@ -1,8 +1,8 @@
 import {
-  $, state, el, svgIcon, zhixinMark, clearError, showError, settleConfirm,
+  $, state, api, endSession, el, svgIcon, zhixinMark, clearError, showError, settleConfirm,
   initSegmented, initSearchFields, positionSegmentedThumb,
 } from './shared.js';
-import { loadCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters } from './catalog.js';
+import { loadCatalog, resetCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters } from './catalog.js';
 import { loadStatistics, resetStatistics } from './statistics.js';
 import { loadKeyUsage, resetKeyUsage, openKeyUsage } from './key-usage.js';
 import { loadAccounts, resetAccounts, openAccountSearch } from './accounts.js';
@@ -180,17 +180,19 @@ $('#logout').addEventListener('click', () => logout());
 async function signIn(token) {
   const button = $('#login-submit');
   if (button.disabled) return;
+  if (!token) return showError('login-error', '请输入管理令牌。', tokenInput);
   button.disabled = true;
   button.textContent = '连接中…';
   clearError('login-error');
   state.token = token;
   try {
-    await loadCatalog();
+    if (await api('GET', '/session') !== null) throw new Error('未能确认令牌，请核对服务地址。');
     sessionStorage.setItem('zhixin-admin-token', token);
     tokenInput.value = '';
     tokenInput.type = 'password';
     syncTokenToggle(false);
     showApp(true);
+    loadCatalog();
     const initial = tabFromHash() || tabs[0];
     selectTab(initial, undefined, { updateHash: false });
     initial.focus({ preventScroll: true });
@@ -204,7 +206,7 @@ async function signIn(token) {
 
 function logout(msg) {
   const wasSignedIn = !$('#app').hidden;
-  state.token = '';
+  endSession();
   sessionStorage.removeItem('zhixin-admin-token');
   resetStatistics();
   resetKeyUsage();
@@ -213,11 +215,7 @@ function logout(msg) {
   resetFeedback();
   resetSettings();
   resetErrors();
-  state.providers = [];
-  state.models = [];
-  state.upstreamNames.clear();
-  resetProviderFilters();
-  updateGlobalHealth();
+  resetCatalog();
   settleConfirm(false);
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   selectTab(tabs[0], undefined, { updateHash: false });
@@ -252,6 +250,16 @@ function updateGlobalHealth() {
     return;
   }
 
+  if (state.catalogError || !state.catalogAt) {
+    pill.hidden = !state.catalogError;
+    pill.classList.remove('is-ok');
+    pill.classList.add('is-warn');
+    pill.textContent = '模型状态未知';
+    pill.title = '前往模型调度重新读取';
+    modelBadge.hidden = providerBadge.hidden = mobileModelsDot.hidden = mobileMoreDot.hidden = true;
+    return;
+  }
+
   const totalModels = state.models.length;
   const availableModels = state.models.filter((m) => m.available).length;
   const attentionModels = state.models.filter(modelNeedsAttention).length;
@@ -281,6 +289,11 @@ function updateGlobalHealth() {
 
 $('#header-health').addEventListener('click', () => {
   if (!state.token) return;
+  if (state.catalogError) {
+    selectTab($('#nav-models'));
+    loadCatalog();
+    return;
+  }
   const attentionModels = state.models.filter(modelNeedsAttention).length;
   if (attentionModels > 0) {
     selectTab($('#nav-models'));
@@ -463,4 +476,5 @@ document.addEventListener('admin:navigate', ({ detail }) => {
 document.addEventListener('admin:unauthorized', (event) => logout(event.detail));
 
 renderMobileSheet();
-if (state.token) signIn(state.token);
+const savedToken = sessionStorage.getItem('zhixin-admin-token');
+if (savedToken) signIn(savedToken);

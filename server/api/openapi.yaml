@@ -1832,6 +1832,30 @@ paths:
         "413": { $ref: "#/components/responses/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /admin/v1/session:
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 仅校验管理令牌，不创建会话或读取业务数据
+      responses:
+        "204": { description: 令牌有效 }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /admin/v1/catalog:
+    get:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 读取同一次加载的模型和来源，不发起上游请求
+      responses:
+        "200":
+          description: 当前路由配置及健康记录
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminCatalog" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
   /admin/v1/providers:
     get:
       tags: [admin]
@@ -2822,6 +2846,16 @@ components:
         note: { type: string }
         updated_at: { type: string, format: date-time }
         health: { $ref: "#/components/schemas/AdminHealth" }
+    AdminCatalog:
+      type: object
+      required: [providers, models]
+      properties:
+        providers:
+          type: array
+          items: { $ref: "#/components/schemas/AdminProvider" }
+        models:
+          type: array
+          items: { $ref: "#/components/schemas/AdminModel" }
     AdminProviderList:
       type: object
       required: [data]

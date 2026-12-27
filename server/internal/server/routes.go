@@ -235,7 +235,15 @@ func (rt routes) PostV1OpenEmbeddings(w http.ResponseWriter, r *http.Request) {
 	rt.llm.OpenEmbeddings(w, r)
 }
 
-// 管理接口：管理令牌由 internal/admin.Middleware 校验，这里只转发。
+// 管理令牌由 internal/admin.Middleware 校验，登录检查不依赖数据库或模型目录。
+func (rt routes) GetAdminV1Session(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (rt routes) GetAdminV1Catalog(w http.ResponseWriter, r *http.Request) {
+	rt.llmAdmin.Catalog(w, r)
+}
+
 func (rt routes) GetAdminV1Providers(w http.ResponseWriter, r *http.Request) {
 	rt.llmAdmin.ListProviders(w, r)
 }
