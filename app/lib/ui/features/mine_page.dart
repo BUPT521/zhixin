@@ -461,6 +461,7 @@ class _MinePageState extends State<MinePage>
         child: Builder(
           builder: (context) => ListView(
             controller: _scroll,
+            dragStartBehavior: pageDragStartBehavior,
             padding: theme.space.scrollInsets(
               context,
               bottom: theme.space.page,

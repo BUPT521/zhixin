@@ -237,6 +237,7 @@ class SearchResultsView<T> extends StatelessWidget {
       onLoadMore: _loadMore,
       child: ListView.builder(
         controller: controller,
+        dragStartBehavior: pageDragStartBehavior,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: theme.space.pageInsets(
           top: theme.space.xs,

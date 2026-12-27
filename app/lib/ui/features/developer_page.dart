@@ -431,6 +431,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
     ];
     return ListView.builder(
       controller: _scroll,
+      dragStartBehavior: pageDragStartBehavior,
       padding: theme.space.scrollInsets(context),
       itemCount: sections.length,
       itemBuilder: (context, index) => sections[index](context),

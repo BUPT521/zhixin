@@ -39,6 +39,7 @@ extension _AccountSections on _AccountPageState {
     final visibleNotice = _visibleNotice;
     return ListView(
       controller: _scroll,
+      dragStartBehavior: pageDragStartBehavior,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: theme.space.scrollInsets(context, bottom: 96),
       children: [

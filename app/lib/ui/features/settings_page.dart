@@ -561,6 +561,7 @@ class _SettingsPageState extends State<SettingsPage>
     ];
     return ListView.builder(
       controller: _scroll,
+      dragStartBehavior: pageDragStartBehavior,
       padding: theme.space.scrollInsets(context),
       itemCount: sections.length,
       itemBuilder: (context, index) => sections[index](context),

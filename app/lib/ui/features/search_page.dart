@@ -290,6 +290,7 @@ class _SearchPageState extends State<SearchPage> {
       banner: SearchSourcesBanner(onStartQuestion: _input.onStartQuestion),
       results: SingleChildScrollView(
         controller: _scroll,
+        dragStartBehavior: pageDragStartBehavior,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: theme.space.pageInsets(
           top: theme.space.xs,

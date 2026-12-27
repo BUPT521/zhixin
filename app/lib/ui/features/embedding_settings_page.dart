@@ -501,6 +501,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         child: Builder(
           builder: (context) => ListView(
             controller: _scroll,
+            dragStartBehavior: pageDragStartBehavior,
             padding: theme.space.scrollInsets(context),
             children: const [DelayedListSkeleton(rows: 3, rowHeight: 96)],
           ),
@@ -544,6 +545,7 @@ class _EmbeddingSettingsPageState extends State<EmbeddingSettingsPage> {
         _enabled && server && (_serverModelsLoading || _serverModelsFailed);
     return ListView(
       controller: _scroll,
+      dragStartBehavior: pageDragStartBehavior,
       padding: theme.space.scrollInsets(context),
       children: [
         if (_loadFailed && _notice != null)

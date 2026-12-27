@@ -447,6 +447,7 @@ class _NowPageState extends State<NowPage>
     return CustomScrollView(
       key: const PageStorageKey('now-scroll'),
       controller: _scroll,
+      dragStartBehavior: pageDragStartBehavior,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverPadding(

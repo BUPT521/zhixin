@@ -382,6 +382,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     final theme = context.zhixin;
     return ListView(
       controller: _scroll,
+      dragStartBehavior: pageDragStartBehavior,
       padding: theme.space.scrollInsets(context, bottom: 96),
       children: [
         if (_notice case final message?)
@@ -410,6 +411,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     final backups = _backups ?? const <ServerBackup>[];
     return ListView(
       controller: _scroll,
+      dragStartBehavior: pageDragStartBehavior,
       padding: theme.space.scrollInsets(context, bottom: 96),
       children: [
         SectionHeading(

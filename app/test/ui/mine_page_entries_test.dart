@@ -59,6 +59,38 @@ void main() {
     matching: find.widgetWithText(GroupRow, title),
   );
 
+  testWidgets('从我的设置行起滑保留首段位移，反向拖动和接着滑都不会误点', (tester) async {
+    await openApp(tester, size: const Size(360, 640));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ZhixinBottomBar),
+        matching: find.text(tabMine),
+      ),
+    );
+    await settle(tester);
+    final row = mineRow('设置');
+    final start = tester.getCenter(row);
+    final drag = await tester.startGesture(start);
+    await drag.moveBy(const Offset(0, -4));
+    await tester.pump();
+    expect(tester.getCenter(row), start);
+    await drag.moveBy(const Offset(0, -40));
+    await tester.pump();
+    expect(tester.getCenter(row).dy, start.dy - 44);
+    await drag.moveBy(const Offset(0, 12));
+    await tester.pump();
+    expect(tester.getCenter(row).dy, start.dy - 32);
+    await drag.up();
+    await tester.pump();
+
+    final next = await tester.startGesture(tester.getCenter(row));
+    await next.moveBy(const Offset(0, 28));
+    await next.up();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(row).dy, start.dy - 4);
+    expect(row.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('导出本地备份：导出前提示未加密，取消不报成功，失败说明本机数据没动', (tester) async {
     String? savedPath = '/tmp/zhixin-backup.zhixin.zip';
     Object? saveError;

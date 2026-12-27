@@ -97,6 +97,7 @@ class _AboutPageState extends State<AboutPage> {
       child: Builder(
         builder: (context) => ListView(
           controller: _scroll,
+          dragStartBehavior: pageDragStartBehavior,
           padding: theme.space.scrollInsets(context, top: theme.space.xl),
           children: [
             const Center(child: ZhixinMark(size: 64)),

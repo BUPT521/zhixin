@@ -1332,6 +1332,7 @@ class _RecordsPageState extends State<RecordsPage>
       );
       return SingleChildScrollView(
         controller: controller,
+        dragStartBehavior: pageDragStartBehavior,
         padding: padding,
         child: builder(
           _compactViewport ? constraints.maxHeight - padding.vertical : null,
@@ -1389,6 +1390,7 @@ class _RecordsPageState extends State<RecordsPage>
                     : ListView.builder(
                         key: const ValueKey('records-questions-list'),
                         controller: _questionsScroll,
+                        dragStartBehavior: pageDragStartBehavior,
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
                         padding: EdgeInsets.fromLTRB(
@@ -1636,6 +1638,7 @@ class _RecordsPageState extends State<RecordsPage>
                     : ListView.builder(
                         key: const ValueKey('records-materials-list'),
                         controller: _materialsScroll,
+                        dragStartBehavior: pageDragStartBehavior,
                         keyboardDismissBehavior:
                             ScrollViewKeyboardDismissBehavior.onDrag,
                         padding: EdgeInsets.fromLTRB(
@@ -2287,6 +2290,7 @@ class _RecordsPageState extends State<RecordsPage>
       child: ListView.builder(
         key: const ValueKey('records-discussions-list'),
         controller: _discussionsScroll,
+        dragStartBehavior: pageDragStartBehavior,
         padding: EdgeInsets.fromLTRB(
           theme.space.page,
           0,

@@ -126,6 +126,7 @@ class _MemoryPageState extends State<MemoryPage>
             final itemCount = (notice != null ? 1 : 0) + entries.length;
             return ListView.builder(
               controller: _scroll,
+              dragStartBehavior: pageDragStartBehavior,
               padding: theme.space.scrollInsets(context),
               itemCount: itemCount,
               itemBuilder: (context, index) {

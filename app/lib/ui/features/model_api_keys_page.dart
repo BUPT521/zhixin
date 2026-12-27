@@ -226,6 +226,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
         child: Builder(
           builder: (context) => ListView(
             controller: _scroll,
+            dragStartBehavior: pageDragStartBehavior,
             padding: theme.space.scrollInsets(context),
             children: [
               const SectionHeading(

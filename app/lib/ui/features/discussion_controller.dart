@@ -606,7 +606,6 @@ class DiscussionController extends ChangeNotifier {
       return;
     }
     final beforeId = current.first.id;
-    final oldOffset = currentScrollOffset();
     _loadingOlder = true;
     _notify();
     try {
@@ -620,9 +619,10 @@ class DiscussionController extends ChangeNotifier {
       }
       _historyStart = page.messages.firstOrNull?.id ?? beforeId;
       _expandedLimit = current.length + page.messages.length;
+      // 倒序列表从最新消息计算偏移，补入较早消息不会挪动已有行。
+      // 此时即使跳到相同位置，jumpTo 也会中断正在进行的拖动或惯性滑行。
       _setStream(_createStream(context));
       _notify();
-      onJumpToOffset(oldOffset);
     } catch (error, stack) {
       if (_disposed || !context.mounted) return;
       _loadingOlder = false;
