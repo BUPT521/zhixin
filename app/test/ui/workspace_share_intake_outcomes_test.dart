@@ -395,16 +395,19 @@ void main() {
     // 两张图依次读取，第二页可编辑时仍可能有识别请求尚未结束。
     await pumpUntil(tester, find.text('纸上原文'));
     await tester.pumpAndSettle();
-    final fields = find.descendant(
-      of: find.byType(forui.FDialog),
+    Finder field(String key) => find.descendant(
+      of: find.byKey(ValueKey(key)),
       matching: find.byType(EditableText),
     );
-    expect(tester.widget<EditableText>(fields.first).controller.text, '分享的说明');
     expect(
-      tester.widget<EditableText>(fields.at(1)).controller.text,
+      tester.widget<EditableText>(field('note-title-field')).controller.text,
+      '分享的说明',
+    );
+    expect(
+      tester.widget<EditableText>(field('note-content-field')).controller.text,
       '分享的说明\n纸上原文',
     );
-    await tester.enterText(fields.last, '核对过的第二页');
+    await tester.enterText(field('material-page-content-1'), '核对过的第二页');
     await tester.pump();
     await tester.tap(find.text('保存'));
     await pumpUntilFinished(tester);

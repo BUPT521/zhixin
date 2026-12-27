@@ -44,8 +44,14 @@ void main() {
       matching: editableFields(),
     );
     expect(fields, findsNWidgets(3));
-    await tester.enterText(fields.at(0), '1');
-    await tester.enterText(fields.at(2), '后来粘贴的原文');
+    await tester.enterText(
+      find.byKey(const ValueKey('material-input-page-number')),
+      '1',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('material-input-content')),
+      '后来粘贴的原文',
+    );
     await tester.tap(find.text('保存').last);
     await settle(tester);
     expect(find.textContaining('第 1 页已有原文'), findsOneWidget);

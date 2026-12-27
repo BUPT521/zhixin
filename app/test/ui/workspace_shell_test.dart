@@ -156,7 +156,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('quick-create-question')));
     await settle(tester);
     expect(find.text('贴一道题'), findsOneWidget);
-    expect(find.text('题目内容（文字或图片）'), findsOneWidget);
+    expect(find.text('题干'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await settle(tester);
     expect(find.text('贴一道题'), findsNothing);

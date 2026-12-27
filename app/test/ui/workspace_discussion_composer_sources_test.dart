@@ -210,13 +210,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('首页取好的图片摆进输入区，点叉号移除后不再显示这一张', (tester) async {
+  testWidgets('点待发图片中央可预览，关闭后图片仍在，点叉号才移除', (tester) async {
     await openApp(tester);
     final image = await writeImage(tester, 'draft-photo.jpg');
     await pushDiscussion(tester, images: [XFile(image.path)]);
     expect(find.bySemanticsLabel('已选图片 1'), findsOneWidget);
     expect(find.bySemanticsLabel('移除图片'), findsOneWidget);
 
+    await tester.tap(find.bySemanticsLabel('已选图片 1'));
+    await waitFor(tester, find.byType(InteractiveViewer));
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.bySemanticsLabel('已选图片 1'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('移除图片'));
     await settle(tester);
 

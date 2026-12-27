@@ -218,7 +218,7 @@ void main() {
     // 面板上的“贴一道题”打开录题对话框；取消之后题目与待办都没有改动。
     await tester.tap(find.text('贴一道题'));
     await tester.pumpAndSettle();
-    expect(find.text('题目内容（文字或图片）'), findsOneWidget);
+    expect(find.text('题干'), findsOneWidget);
     await tester.tap(find.text('取消').last);
     await settlePlan(tester);
     expect(
@@ -537,7 +537,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(
       find.descendant(
-        of: find.widgetWithText(forui.FTextField, '题目内容（文字或图片）'),
+        of: find.widgetWithText(forui.FTextField, '题干'),
         matching: find.byType(EditableText),
       ),
       '求条件概率',

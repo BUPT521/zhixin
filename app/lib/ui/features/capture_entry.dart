@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
@@ -20,6 +19,7 @@ import 'question_crop_page.dart'
     show CropSubject, shrinkCaptureImage, resizeSharedPhoto;
 export 'question_crop_page.dart' show CropSubject;
 import '../design/theme.dart';
+import '../design/zhixin_icon_button.dart';
 import '../design/zhixin_toast.dart';
 
 /// 一次最多添加几张题目图片；讨论、首页提问与“贴一道题”共用这一个上限。
@@ -310,185 +310,56 @@ Future<void> deleteTemporaryCaptures(Iterable<XFile> photos) async {
   }
 }
 
-/// 每张图只记录这次自动补入的原文。移除时保留已有文字和用户改过的部分。
-class RecognizedText {
-  final _inserted = <String, String>{};
-  final _pending = <String, Completer<void>>{};
-  bool get reading => _pending.isNotEmpty;
-  final _failed = <String>{};
-
-  Widget? retryButton(ValueChanged<String>? retry) {
-    if (reading || _failed.isEmpty) return null;
-    final key = _failed.first;
-    return forui.FButton(
-      variant: forui.FButtonVariant.ghost,
-      onPress: retry == null ? null : () => retry(key),
-      child: const Text('识别未完成，重新识别'),
-    );
-  }
-
-  Future<void> fill(
-    BuildContext context,
-    TextEditingController input,
-    String key,
-    String path, {
-    bool shared = false,
-  }) async {
-    final library = AppScope.of(context).library;
-    final epoch = library.material.dataEpoch;
-    final ocr = library.imageOcr;
-    if (ocr == null) return;
-    final cancel = Completer<void>();
-    _failed.remove(key);
-    _pending[key] = cancel;
-    Future<String> read() async {
-      final upload = shared ? await sharedUploadPath(path) : path;
-      try {
-        if (cancel.isCompleted ||
-            !context.mounted ||
-            library.material.dataEpoch != epoch) {
-          return '';
-        }
-        return await ocr.file(
-          upload,
-          cancelled: cancel.future,
-          onRetryableFailure: () {
-            if (!cancel.isCompleted &&
-                context.mounted &&
-                library.material.dataEpoch == epoch) {
-              _failed.add(key);
-            }
-          },
-        );
-      } finally {
-        if (upload != path) await deleteTemporaryCapture(upload);
-      }
-    }
-
-    try {
-      final text = await Future.any([read(), cancel.future.then((_) => '')]);
-      if (context.mounted &&
-          !cancel.isCompleted &&
-          library.material.dataEpoch == epoch) {
-        append(input, key, text);
-      }
-    } finally {
-      if (_pending[key] == cancel) _pending.remove(key);
-    }
-  }
-
-  void append(TextEditingController input, String key, String text) {
-    final block = text.trim();
-    if (block.isEmpty) return;
-    final current = input.text;
-    if (current.contains(block)) {
-      // 相同图片的识别段只显示一次，最后一张移除时才清掉这段文字。
-      if (_inserted.containsValue(block)) _inserted[key] = block;
-      return;
-    }
-    final next = current.isEmpty ? block : '$current\n$block';
-    _inserted[key] = block;
-    // 输入法正在组词时，保留原来的光标和组词范围。
-    input.value = current.isNotEmpty && input.selection.isValid
-        ? input.value.copyWith(text: next)
-        : TextEditingValue(
-            text: next,
-            selection: TextSelection.collapsed(offset: next.length),
-          );
-  }
-
-  void remove(TextEditingController input, String key) {
-    _failed.remove(key);
-    _pending.remove(key)?.complete();
-    final block = _inserted.remove(key);
-    if (block == null || _inserted.containsValue(block)) return;
-    final current = input.text;
-    final start = current.indexOf(block);
-    if (start < 0 || start != current.lastIndexOf(block)) return;
-    final end = start + block.length;
-    if ((start > 0 && current[start - 1] != '\n') ||
-        (end < current.length && current[end] != '\n')) {
-      return;
-    }
-    final next = current.replaceRange(
-      start > 0 ? start - 1 : start,
-      start == 0 && end < current.length ? end + 1 : end,
-      '',
-    );
-    input.value = TextEditingValue(
-      text: next,
-      selection: TextSelection.collapsed(offset: next.length),
-    );
-  }
-
-  void stop() {
-    for (final pending in _pending.values) {
-      pending.complete();
-    }
-    _pending.clear();
-  }
-
-  void clear() {
-    stop();
-    _inserted.clear();
-    _failed.clear();
-  }
-}
-
-class ReadingImage extends StatelessWidget {
-  const ReadingImage({super.key, required this.onSkip});
-  final VoidCallback onSkip;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(child: Text('正在识别文字…', style: context.zhixin.text.bodySmall)),
-      forui.FButton(
-        variant: forui.FButtonVariant.ghost,
-        mainAxisSize: MainAxisSize.min,
-        onPress: onSkip,
-        child: const Text('跳过'),
-      ),
-    ],
-  );
-}
-
 /// 拍照和相册直接并列，避免先点一次“添加图片”。
 class CaptureButtons extends StatelessWidget {
   const CaptureButtons({
     super.key,
     required this.onPick,
     this.keyPrefix = 'capture',
+    this.compact = false,
   });
 
   final ValueChanged<ImageSource>? onPick;
   final String keyPrefix;
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(
-        child: forui.FButton(
-          key: ValueKey('$keyPrefix-take-photo'),
-          mainAxisSize: MainAxisSize.max,
-          onPress: onPick == null ? null : () => onPick!(ImageSource.camera),
-          prefix: const Icon(FLucideIcons.camera),
-          child: const Text('拍照'),
-        ),
-      ),
-      SizedBox(width: context.zhixin.space.sm),
-      Expanded(
-        child: forui.FButton(
-          key: ValueKey('$keyPrefix-pick-gallery'),
+  Widget build(BuildContext context) {
+    Widget button(ImageSource source, IconData icon, String label, String id) {
+      final key = ValueKey('$keyPrefix-$id');
+      final pick = onPick == null ? null : () => onPick!(source);
+      if (compact) {
+        return ZhixinIconButton(
+          key: key,
+          icon: icon,
+          tooltip: label,
+          onPressed: pick,
           variant: forui.FButtonVariant.secondary,
+        );
+      }
+      return Expanded(
+        child: forui.FButton(
+          key: key,
+          variant: source == ImageSource.camera
+              ? forui.FButtonVariant.primary
+              : forui.FButtonVariant.secondary,
           mainAxisSize: MainAxisSize.max,
-          onPress: onPick == null ? null : () => onPick!(ImageSource.gallery),
-          prefix: const Icon(FLucideIcons.images),
-          child: const Text('相册'),
+          onPress: pick,
+          prefix: Icon(icon),
+          child: Text(label),
         ),
-      ),
-    ],
-  );
+      );
+    }
+
+    return Row(
+      mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+      spacing: context.zhixin.space.sm,
+      children: [
+        button(ImageSource.camera, FLucideIcons.camera, '拍照', 'take-photo'),
+        button(ImageSource.gallery, FLucideIcons.images, '相册', 'pick-gallery'),
+      ],
+    );
+  }
 }
 
 /// 录入区里的图片缩略图；点叉号移除一张。
@@ -498,21 +369,26 @@ class CapturePhotoStrip extends StatelessWidget {
     required this.photos,
     required this.onRemove,
     this.size = 56,
-    this.preview = false,
+    this.keyPrefix = 'capture',
+    this.label,
+    this.actions = const [],
   });
 
   final List<XFile> photos;
-  final ValueChanged<int> onRemove;
+  final ValueChanged<int>? onRemove;
   final double size;
-  final bool preview;
+  final String keyPrefix;
+  final String? label;
+  final List<Widget> actions;
 
-  /// 移除按钮超出缩略图外的那一截，给按钮留出放得下 44 点可点区域的外边距。
-  static const double _overhang = 12;
+  /// 44 点的移除热区最多盖住 26 点，不覆盖最小 56 点缩略图的中心。
+  static const double _overhang = 18;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       spacing: theme.space.sm,
       runSpacing: theme.space.sm,
       children: [
@@ -520,41 +396,53 @@ class CapturePhotoStrip extends StatelessWidget {
           SizedBox(
             width: size + _overhang,
             height: size + _overhang,
-            // 叉号一半压在缩略图外，这一层不裁剪，外面再留出 [_overhang] 的
-            // 空白；按钮自己有 44 的可点区域，整张缩略图只有 56 时也点得中。
             child: Stack(
-              clipBehavior: Clip.none,
               children: [
                 Positioned(
                   left: 0,
-                  bottom: 0,
+                  top: _overhang,
                   child: Semantics(
+                    key: ValueKey('$keyPrefix-image-$index'),
                     image: true,
-                    label: '已选图片 ${index + 1}',
-                    button: preview,
+                    label: label == null ? '已选图片 ${index + 1}' : '查看$label',
+                    button: true,
                     child: GestureDetector(
-                      onTap: preview
-                          ? () => showImagePreview(context, photos[index].path)
-                          : null,
-                      child: ImageThumbnail(
-                        path: photos[index].path,
-                        width: size,
-                        height: size,
-                        fit: preview ? BoxFit.contain : BoxFit.cover,
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () =>
+                          showImagePreview(context, photos[index].path),
+                      child: DecoratedBox(
+                        decoration: ShapeDecoration(
+                          color: theme.colors.surfaceContainerHigh,
+                          shape: RoundedSuperellipseBorder(
+                            borderRadius: theme.radius.control,
+                          ),
+                        ),
+                        child: ImageThumbnail(
+                          path: photos[index].path,
+                          width: size,
+                          height: size,
+                        ),
                       ),
                     ),
                   ),
                 ),
-                Positioned(
-                  top: 0,
-                  right: 0,
-                  child: ThumbnailRemoveButton(
-                    label: '移除图片',
-                    onPressed: () => onRemove(index),
+                if (onRemove case final remove?)
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: ThumbnailRemoveButton(
+                      key: ValueKey('$keyPrefix-image-remove-$index'),
+                      label: label == null ? '移除图片' : '移除$label',
+                      onPressed: () => remove(index),
+                    ),
                   ),
-                ),
               ],
             ),
+          ),
+        for (final action in actions)
+          Padding(
+            padding: const EdgeInsets.only(top: _overhang / 2),
+            child: action,
           ),
       ],
     );

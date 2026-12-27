@@ -94,7 +94,7 @@ void main() {
       ),
     );
     await expandAnswer(tester);
-    await tester.tap(find.byKey(const ValueKey('learning-draft-camera')));
+    await tester.tap(find.byKey(const ValueKey('learning-draft-take-photo')));
     final draftImage = find.byKey(const ValueKey('learning-draft-image-0'));
     await waitForFinder(tester, draftImage);
     await settle(tester);
@@ -174,7 +174,7 @@ void main() {
     await expandAnswer(tester);
     expect(find.text('拍照'), findsOneWidget);
     expect(find.text('相册'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('learning-draft-camera')));
+    await tester.tap(find.byKey(const ValueKey('learning-draft-take-photo')));
     await waitForFinder(tester, find.text('已自动保存'));
     await settle(tester);
 
@@ -188,7 +188,7 @@ void main() {
     );
     expect(find.text('已自动保存'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
+    await tester.tap(find.byKey(const ValueKey('learning-draft-pick-gallery')));
     final secondImage = find.byKey(const ValueKey('learning-draft-image-1'));
     await waitForFinder(tester, secondImage);
     await waitForFinder(tester, find.text('已自动保存'));

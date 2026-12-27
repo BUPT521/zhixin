@@ -97,7 +97,10 @@ void main() {
       matching: find.byType(EditableText),
     );
     expect(fields, findsNWidgets(3));
-    await tester.enterText(fields.at(2), '从详情空态补上的第一页。');
+    await tester.enterText(
+      find.byKey(const ValueKey('material-input-content')),
+      '从详情空态补上的第一页。',
+    );
     await tester.tap(find.text('保存'));
     // 写入期间表单仍保留输入。等详情订阅读到正文，避免命中输入框中的同一段文字。
     final body = find.byKey(const ValueKey('material-page-content-1'));

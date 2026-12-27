@@ -249,6 +249,11 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    Finder pageField(String name) => find.descendant(
+      of: find.byKey(ValueKey('material-input-$name')),
+      matching: editableFields(),
+    );
+
     testWidgets('补页按实际末页续号，保存时页码被占用仍可改号保留原文', (tester) async {
       await openApp(tester, size: const Size(390, 1200));
       final service = scope!.library.material;
@@ -263,12 +268,10 @@ void main() {
       );
       await pumpUntil(tester, find.byType(forui.FDialog));
       await finishTransition(tester);
-      final fields = find.descendant(
-        of: find.byType(forui.FDialog),
-        matching: editableFields(),
-      );
-      expect(tester.widget<EditableText>(fields.first).controller.text, '9');
-      await tester.enterText(fields.last, '准备补充的原文');
+      final pageNumber = pageField('page-number');
+      final content = pageField('content');
+      expect(tester.widget<EditableText>(pageNumber).controller.text, '9');
+      await tester.enterText(content, '准备补充的原文');
       await tester.runAsync(
         () => service.addPage(
           materialId: material.id,
@@ -278,11 +281,8 @@ void main() {
       );
       await tester.tap(find.text('保存'));
       await pumpUntil(tester, find.textContaining('第 9 页已有原文'));
-      expect(
-        tester.widget<EditableText>(fields.last).controller.text,
-        '准备补充的原文',
-      );
-      await tester.enterText(fields.first, '10');
+      expect(tester.widget<EditableText>(content).controller.text, '准备补充的原文');
+      await tester.enterText(pageNumber, '10');
       await tester.tap(find.text('保存'));
       await waitForDone(tester, dialog);
       await finishTransition(tester);
@@ -319,35 +319,34 @@ void main() {
           of: find.byType(forui.FDialog),
           matching: editableFields(),
         );
+        final pageNumber = pageField('page-number');
+        final content = pageField('content');
         expect(fields, findsNWidgets(3));
-        expect(tester.widget<EditableText>(fields.at(0)).controller.text, '2');
+        expect(tester.widget<EditableText>(pageNumber).controller.text, '2');
 
-        await tester.enterText(fields.at(0), '0');
+        await tester.enterText(pageNumber, '0');
         await tester.tap(find.text('保存'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.text('页码从 1 开始。'), findsOneWidget);
         expect(find.text('请填写正文或添加图片。'), findsOneWidget);
 
-        await tester.enterText(fields.at(2), '第二页原文。');
+        await tester.enterText(content, '第二页原文。');
         await finishTransition(tester);
-        await tester.enterText(fields.at(0), '1');
+        await tester.enterText(pageNumber, '1');
         await finishTransition(tester);
         await tester.tap(find.text('保存'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.text('第 1 页已有原文。请换个页码，或在原页选择“更正这一页”。'), findsOneWidget);
 
-        await tester.enterText(fields.at(0), '2');
+        await tester.enterText(pageNumber, '2');
         final service = scope!.library.material;
         _replaceLibrary(material: _FailingMaterialWrites(service));
         await tester.tap(find.text('保存'));
         await finishTransition(tester);
         expect(find.textContaining('保存这一页没有完成'), findsOneWidget);
-        expect(
-          tester.widget<EditableText>(fields.at(2)).controller.text,
-          '第二页原文。',
-        );
+        expect(tester.widget<EditableText>(content).controller.text, '第二页原文。');
         expect(
           await tester.runAsync(() => service.pages(created.id)),
           hasLength(1),

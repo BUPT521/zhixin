@@ -148,8 +148,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
     await settle(tester);
     await tester.enterText(draftField(), '我的答案');
-    await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
-    await waitFor(tester, find.text('正在识别文字…'));
+    await tester.tap(find.byKey(const ValueKey('learning-draft-pick-gallery')));
+    await waitFor(tester, find.text('正在识别…'));
     await settle(tester);
     expect(find.text('跳过').hitTestable(), findsOneWidget);
     ocr.complete('纸上算式\n第一步\n第二步\n第三步');
@@ -194,8 +194,8 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
     await settle(tester);
-    final camera = find.byKey(const ValueKey('learning-draft-camera'));
-    final gallery = find.byKey(const ValueKey('learning-draft-gallery'));
+    final camera = find.byKey(const ValueKey('learning-draft-take-photo'));
+    final gallery = find.byKey(const ValueKey('learning-draft-pick-gallery'));
     final submit = find.byKey(const ValueKey('learning-submit-button'));
     await tester.enterText(draftField(), 'B');
     await tester.pump();
@@ -563,8 +563,8 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
     await settle(tester);
-    final camera = find.byKey(const ValueKey('learning-draft-camera'));
-    final gallery = find.byKey(const ValueKey('learning-draft-gallery'));
+    final camera = find.byKey(const ValueKey('learning-draft-take-photo'));
+    final gallery = find.byKey(const ValueKey('learning-draft-pick-gallery'));
     for (final button in [camera, gallery]) {
       expect(button.hitTestable(), findsOneWidget);
       expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
@@ -668,7 +668,7 @@ void main() {
     await settle(tester);
     final submit = find.byKey(const ValueKey('learning-submit-button'));
     expect(submit, findsNothing);
-    final gallery = find.byKey(const ValueKey('learning-draft-gallery'));
+    final gallery = find.byKey(const ValueKey('learning-draft-pick-gallery'));
     await tester.tap(gallery);
     await settle(tester);
     expect(submit, findsNothing);
@@ -872,9 +872,11 @@ void main() {
       findsOneWidget,
     );
 
-    // 四张已经是上限：再点拍照只说明上限，不再调用取图。
-    await tester.tap(find.byKey(const ValueKey('learning-draft-camera')));
-    await waitFor(tester, find.text('最多 4 张图，请先移除一张'));
+    expect(
+      find.byKey(const ValueKey('learning-draft-take-photo')),
+      findsNothing,
+    );
+    expect(find.text('4 / 4'), findsOneWidget);
     expect(picks, 0);
 
     // 移除一张之后可以继续取图；取图本身失败时说明可以换一张。
@@ -882,12 +884,12 @@ void main() {
       find.byKey(const ValueKey('learning-draft-image-remove-0')),
     );
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('learning-draft-camera')));
+    await tester.tap(find.byKey(const ValueKey('learning-draft-take-photo')));
     await waitFor(tester, find.text('这张图片没有读取成功，可以换一张再试。'));
     expect(picks, 1);
 
     // 取到的文件读不进来时只说明，不往草稿里加一张空图。
-    await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
+    await tester.tap(find.byKey(const ValueKey('learning-draft-pick-gallery')));
     await waitFor(tester, find.text('图片读取失败，请换一张'));
     expect(picks, 2);
     // 移除图片之后草稿在停顿 600 毫秒后自动保存，等它落完再读库。

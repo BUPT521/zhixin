@@ -20,6 +20,7 @@ import '../shared/undo_feedback.dart';
 import '../shared/workspace_widgets.dart' show InlineNotice;
 import 'capture_entry.dart';
 import 'image_material_dialog.dart';
+import 'image_input_bar.dart';
 import 'tag_picker.dart';
 
 /// 删除材料：材料与页码一起进入回收站，提示条提供撤销。
@@ -215,10 +216,10 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
     }
   }
 
-  Future<void> _retryImage(String path) async {
+  Future<void> _retryImage() async {
     if (_saving ||
         _picking ||
-        path != _draft.photo?.path ||
+        _draft.photo == null ||
         AppScope.of(context).library.material.dataEpoch != _epoch) {
       return;
     }
@@ -405,10 +406,10 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
     final theme = context.zhixin;
     final material = widget.material;
     final changed = AppScope.of(context).library.material.dataEpoch != _epoch;
+    final busy = _saving || _picking || changed;
     final contentField = forui.FTextField(
-      suffixBuilder: _voice
-          ? null
-          : voiceSuffix(_content, enabled: !_saving && !_picking && !changed),
+      key: const ValueKey('material-input-content'),
+      suffixBuilder: _voice ? null : voiceSuffix(_content, enabled: !busy),
       enabled: !_saving,
       control: .managed(
         controller: _content,
@@ -419,7 +420,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
       minLines: 4,
       maxLines: 10,
       label: ZhixinFieldLabel(_voice ? '正文' : '页面原文', error: _contentError),
-      hint: _draft.photo == null ? null : '可补充或更正文字，也可只存图片',
+      hint: _draft.photo == null ? null : '补充文字（可选）',
       error: fieldErrorMarker(_contentError),
     );
     return PopScope<ImportedMaterial>(
@@ -440,29 +441,21 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
           children: [
             if (changed) const InlineNotice(message: '数据已切换，请重新导入。'),
             if (material != null) ...[
-              if (_draft.photo case final image?)
-                CapturePhotoStrip(
-                  photos: [image],
-                  size: 90,
-                  preview: true,
-                  onRemove: (_) {
-                    if (!_saving) setState(_draft.remove);
-                  },
-                )
-              else
-                CaptureButtons(
-                  keyPrefix: 'add-page',
-                  onPick: _picking || _saving || changed ? null : _pick,
-                ),
-              if (_draft.inputOcr.reading)
-                ReadingImage(onSkip: _draft.inputOcr.stop),
-              ?_draft.inputOcr.retryButton(
-                _picking || _saving || changed ? null : _retryImage,
+              ImageInputBar(
+                input: _draft.input,
+                photos: [?_draft.photo],
+                keyPrefix: 'add-page',
+                limit: 1,
+                onPick: busy ? null : _pick,
+                onRetry: busy ? null : (_) => _retryImage(),
+                onRemove: _saving || changed
+                    ? null
+                    : (_) => setState(_draft.remove),
               ),
-              SizedBox(height: theme.space.gap),
+              SizedBox(height: theme.space.sm),
             ],
+            contentField,
             if (material == null) ...[
-              contentField,
               if (_voice)
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -543,6 +536,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
               ),
               SizedBox(height: theme.space.gap),
             ],
+            if (material != null) SizedBox(height: theme.space.gap),
             if (material != null || _showOptions)
               Row(
                 children: [
@@ -552,6 +546,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
                     SizedBox(
                       width: 104,
                       child: forui.FTextField(
+                        key: const ValueKey('material-input-page-number'),
                         enabled: !_saving,
                         control: .managed(
                           controller: _pageNo,
@@ -583,10 +578,6 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
                 child: FormMessage(error: _pageNoError),
               ),
             ],
-            if (material != null) ...[
-              SizedBox(height: theme.space.gap),
-              contentField,
-            ],
             if (_failure != null) InlineNotice(message: _failure),
           ],
         ),
@@ -602,7 +593,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
             cancelZhixinButton(context, enabled: !_saving),
           forui.FButton(
             mainAxisSize: MainAxisSize.min,
-            onPress: _saving || _picking || changed ? null : _save,
+            onPress: busy ? null : _save,
             child: Text(
               _saving
                   ? '保存中…'
