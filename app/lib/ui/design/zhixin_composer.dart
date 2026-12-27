@@ -5,8 +5,34 @@ import 'package:material_ui/material_ui.dart';
 import 'theme.dart';
 import 'zhixin_glass.dart';
 
-/// 材料页与讨论页共用的提问范围。两行放不下完整标题时先写页码，
-/// 让用户在发送之前仍能核对位置，读屏保留完整材料名。
+/// 已选内容和提问共用同一层外框。只有带入内容时才在输入行上方留出浅色区域。
+class ComposerContextBand extends StatelessWidget {
+  const ComposerContextBand({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 2, 2, 4),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: theme.colors.primarySoft,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 12, end: 6),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// 页码始终在标题前面。长标题只占一行，读屏仍能读完整材料名。
 class ComposerPageLabel extends StatelessWidget {
   const ComposerPageLabel({super.key, required this.source});
 
@@ -15,30 +41,53 @@ class ComposerPageLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final style = theme.text.bodySmall.copyWith(
-      color: theme.colors.onSurfaceVariant,
-    );
+    final colors = theme.colors;
     final page = '第 ${source.pageNo} 页';
-    final label = '关于《${source.title}》$page';
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final painter = TextPainter(
-          text: TextSpan(text: label, style: style),
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-          maxLines: 2,
-          ellipsis: '…',
-        )..layout(maxWidth: constraints.maxWidth);
-        final short = painter.didExceedMaxLines;
-        painter.dispose();
-        return Text(
-          short ? '$page · 《${source.title}》' : label,
-          semanticsLabel: label,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: style,
-        );
-      },
+    return Semantics(
+      label: '关于《${source.title}》$page',
+      excludeSemantics: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 36),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final scale = MediaQuery.textScalerOf(context);
+            final compact = bounds.maxWidth < scale.scale(126);
+            final position = Text(
+              page,
+              maxLines: 1,
+              style: theme.text.labelMedium.copyWith(color: colors.primary),
+            );
+            if (bounds.maxWidth < scale.scale(80)) {
+              return Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FittedBox(fit: BoxFit.scaleDown, child: position),
+              );
+            }
+            return Row(
+              children: [
+                if (!compact) ...[
+                  Icon(FLucideIcons.bookOpen, size: 15, color: colors.primary),
+                  SizedBox(width: theme.space.tight),
+                ],
+                position,
+                SizedBox(width: theme.space.sm),
+                Container(width: 1, height: 12, color: colors.outlineVariant),
+                SizedBox(width: theme.space.sm),
+                Expanded(
+                  child: Text(
+                    source.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.text.bodySmall.copyWith(
+                      color: colors.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -135,6 +184,7 @@ class ComposerBar extends StatelessWidget {
     this.fieldKey,
     this.focusNode,
     this.enabled = true,
+    this.requireText = false,
     this.maxLines = 5,
     this.textInputAction = TextInputAction.newline,
     this.onSubmit,
@@ -168,6 +218,9 @@ class ComposerBar extends StatelessWidget {
 
   /// 为假时整行控件不可交互；仍保留当前应该显示的按钮图标。
   final bool enabled;
+
+  /// 材料页只发文字。讨论页允许空正文配图，首页还支持拍题。
+  final bool requireText;
   final int maxLines;
   final TextInputAction textInputAction;
   final ValueChanged<String>? onSubmit;
@@ -213,6 +266,7 @@ class ComposerBar extends StatelessWidget {
     final trailing = _ComposerTrailingButton(
       controller: controller,
       enabled: enabled,
+      requireText: requireText,
       sending: sending,
       onSend: onSend,
       onStop: onStop,
@@ -285,6 +339,7 @@ class _ComposerTrailingButton extends StatefulWidget {
   const _ComposerTrailingButton({
     required this.controller,
     required this.enabled,
+    required this.requireText,
     required this.sending,
     required this.onSend,
     required this.onStop,
@@ -299,6 +354,7 @@ class _ComposerTrailingButton extends StatefulWidget {
 
   final TextEditingController controller;
   final bool enabled;
+  final bool requireText;
   final bool sending;
   final VoidCallback? onSend;
   final VoidCallback? onStop;
@@ -319,7 +375,10 @@ class _ComposerTrailingButtonState extends State<_ComposerTrailingButton> {
   String _lastText = '';
   bool _isEmpty = true;
 
-  bool get _tracksEmpty => !widget.sending && widget.onEmptyAction != null;
+  bool _tracks(_ComposerTrailingButton button) =>
+      !button.sending && (button.requireText || button.onEmptyAction != null);
+
+  bool get _tracksEmpty => _tracks(widget);
 
   static bool _isBlank(String text) {
     if (text.isEmpty) return true;
@@ -358,7 +417,7 @@ class _ComposerTrailingButtonState extends State<_ComposerTrailingButton> {
   @override
   void didUpdateWidget(covariant _ComposerTrailingButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final wasTracking = !oldWidget.sending && oldWidget.onEmptyAction != null;
+    final wasTracking = _tracks(oldWidget);
     final nowTracking = _tracksEmpty;
     if (oldWidget.controller != widget.controller ||
         wasTracking != nowTracking) {
@@ -397,7 +456,8 @@ class _ComposerTrailingButtonState extends State<_ComposerTrailingButton> {
               ? (widget.emptyIcon ?? FLucideIcons.camera)
               : FLucideIcons.arrowUp);
     final iconSize = isStop ? 16.0 : 20.0;
-    final onPressed = !widget.enabled
+    final onPressed =
+        !widget.enabled || (!isStop && widget.requireText && _isEmpty)
         ? null
         : (isStop
               ? widget.onStop

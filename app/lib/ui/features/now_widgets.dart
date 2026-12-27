@@ -670,47 +670,48 @@ class NowComposerBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pending = selected;
-    final input = ComposerFrame(
-      child: ComposerBar(
-        controller: controller,
-        focusNode: focusNode,
-        enabled: !busy,
-        maxLines: maxLines,
-        textInputAction: TextInputAction.send,
-        onSubmit: busy ? null : (_) => onSend(),
-        hint: '问点什么，或拍一道题',
-        leadingKey: const ValueKey('now-composer-add'),
-        fieldKey: const ValueKey('now-composer-input'),
-        sendKey: const ValueKey('now-composer-send'),
-        emptyActionKey: pending == null
-            ? const ValueKey('now-composer-camera')
-            : const ValueKey('now-composer-resume'),
-        onPickImage: onAdd,
-        onSend: onSend,
-        sendTooltip: pending == null && sourceReview == null ? '发送' : '查看并继续编辑',
-        emptyIcon: pending == null ? null : FLucideIcons.arrowRight,
-        emptyTooltip: pending == null ? null : '查看并继续编辑',
-        onEmptyAction: pending == null ? onCamera : onSend,
-      ),
+    final input = ComposerBar(
+      controller: controller,
+      focusNode: focusNode,
+      enabled: !busy,
+      maxLines: maxLines,
+      textInputAction: TextInputAction.send,
+      onSubmit: busy ? null : (_) => onSend(),
+      hint: '问点什么，或拍一道题',
+      leadingKey: const ValueKey('now-composer-add'),
+      fieldKey: const ValueKey('now-composer-input'),
+      sendKey: const ValueKey('now-composer-send'),
+      emptyActionKey: pending == null
+          ? const ValueKey('now-composer-camera')
+          : const ValueKey('now-composer-resume'),
+      onPickImage: onAdd,
+      onSend: onSend,
+      sendTooltip: pending == null && sourceReview == null ? '发送' : '查看并继续编辑',
+      emptyIcon: pending == null ? null : FLucideIcons.arrowRight,
+      emptyTooltip: pending == null ? null : '查看并继续编辑',
+      onEmptyAction: pending == null ? onCamera : onSend,
     );
-    // 输入行保持同一个位置和焦点，选定的内容在键盘展开时也要可见。
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (sourceReview case final review?)
-          Row(
-            children: [
-              if (pending != null)
-                Expanded(flex: 5, child: _selectionRow(context, pending)),
-              Flexible(flex: 4, child: review),
-            ],
-          )
-        else
-          pending == null
-              ? const SizedBox.shrink()
-              : _selectionRow(context, pending),
-        input,
-      ],
+    // 保持输入行的位置和焦点。清理草稿时只移除相应的附带内容。
+    return ComposerFrame(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (sourceReview != null || pending != null)
+            ComposerContextBand(
+              child: Row(
+                children: [
+                  if (pending != null)
+                    Expanded(flex: 5, child: _selectionRow(context, pending)),
+                  if (sourceReview case final review?)
+                    Flexible(flex: 4, child: review),
+                ],
+              ),
+            )
+          else
+            const SizedBox.shrink(),
+          input,
+        ],
+      ),
     );
   }
 
@@ -732,7 +733,7 @@ class NowComposerBar extends StatelessWidget {
               onTap: busy ? null : onSend,
               borderRadius: BorderRadius.circular(22),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: const EdgeInsetsDirectional.only(end: 4),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 44),
                   child: Align(

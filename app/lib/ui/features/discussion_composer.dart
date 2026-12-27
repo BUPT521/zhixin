@@ -33,7 +33,7 @@ class DiscussionComposer extends StatelessWidget {
   final TextEditingController controller;
 
   /// 材料上下文：从材料页进入或在讨论里选过材料时，在输入行上方写
-  /// “关于《材料名》第 N 页”；没有材料上下文时不占位置。
+  /// 页码与标题，未选定材料页时不占位置。
   final ({String title, int pageNo})? page;
 
   final int broughtSourcesCount;
@@ -51,7 +51,6 @@ class DiscussionComposer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final colors = theme.colors;
     final hasSources = broughtSourcesCount > 0;
     final hasPhotos = pickedPhotos.isNotEmpty;
     final page = this.page;
@@ -70,62 +69,36 @@ class DiscussionComposer extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               ExpandReveal(
-                visible: page != null,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    theme.space.xs,
-                    0,
-                    theme.space.xs,
-                    theme.space.tight,
-                  ),
-                  child: Row(
+                visible: page != null || hasSources,
+                child: ComposerContextBand(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Icon(
-                        FLucideIcons.bookOpen,
-                        size: 14,
-                        color: colors.primary,
-                      ),
-                      SizedBox(width: theme.space.xs),
-                      Expanded(
-                        child: page == null
-                            ? const SizedBox.shrink()
-                            : ComposerPageLabel(
-                                key: const ValueKey(
-                                  'discussion-composer-context',
-                                ),
-                                source: page,
-                              ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              ExpandReveal(
-                visible: hasSources,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    theme.space.xs,
-                    0,
-                    theme.space.xs,
-                    theme.space.tight,
-                  ),
-                  // 大字号下先让操作换行，避免按钮把来源说明挤成逐字竖排。
-                  child: OverflowBar(
-                    alignment: MainAxisAlignment.spaceBetween,
-                    overflowAlignment: OverflowBarAlignment.end,
-                    spacing: theme.space.xs,
-                    children: [
-                      SelectedSourcesLabel(
-                        '已加入 $broughtSourcesCount 条来源，发送后清除。',
-                        onReview: onReviewBroughtSources,
-                      ),
-                      forui.FButton(
-                        variant: forui.FButtonVariant.ghost,
-                        size: forui.FButtonSizeVariant.sm,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: onClearBroughtSources,
-                        child: const Text('不带入'),
-                      ),
+                      if (page != null)
+                        ComposerPageLabel(
+                          key: const ValueKey('discussion-composer-context'),
+                          source: page,
+                        ),
+                      if (hasSources)
+                        OverflowBar(
+                          alignment: MainAxisAlignment.spaceBetween,
+                          overflowAlignment: OverflowBarAlignment.end,
+                          spacing: theme.space.xs,
+                          children: [
+                            SelectedSourcesLabel(
+                              '已加入 $broughtSourcesCount 条来源',
+                              onReview: onReviewBroughtSources,
+                            ),
+                            forui.FButton(
+                              variant: forui.FButtonVariant.ghost,
+                              size: forui.FButtonSizeVariant.sm,
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: onClearBroughtSources,
+                              child: const Text('不带入'),
+                            ),
+                          ],
+                        ),
                     ],
                   ),
                 ),
@@ -134,9 +107,9 @@ class DiscussionComposer extends StatelessWidget {
                 visible: hasPhotos,
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
+                    theme.space.sm,
                     theme.space.xs,
-                    0,
-                    theme.space.xs,
+                    theme.space.sm,
                     theme.space.tight,
                   ),
                   child: CapturePhotoStrip(

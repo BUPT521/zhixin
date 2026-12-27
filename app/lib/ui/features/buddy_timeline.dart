@@ -195,6 +195,16 @@ class BuddyChangesEntry extends BuddyTimelineEntry {
       'changes:${changes.map((change) => change.receiptId).join(',')}';
 }
 
+/// 本机提问后只在讨论末尾留一个登录入口。
+class BuddySignInEntry extends BuddyTimelineEntry {
+  const BuddySignInEntry({required this.onSignIn});
+
+  final VoidCallback? onSignIn;
+
+  @override
+  Object get identity => 'sign-in';
+}
+
 /// 一段说明：这一轮没有完成什么、已经保留了什么，以及可以怎么继续。
 ///
 /// [failed] 为真表示失败，用错误样式并可以带重试；为假表示一次操作的说明，
@@ -689,6 +699,28 @@ class BuddyTimelineEntryView extends StatelessWidget {
       BuddyChangesEntry(:final changes) => ChangeReceiptCard(
         changes: changes,
         onUndo: adapter.undoChange,
+      ),
+      BuddySignInEntry(:final onSignIn) => Padding(
+        padding: EdgeInsets.symmetric(vertical: space.sm),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: ZhixinSpace.controlHeight,
+            ),
+            child: forui.FButton(
+              variant: forui.FButtonVariant.secondary,
+              style: .delta(
+                decoration: .delta([
+                  .all(.shapeDelta(shape: const StadiumBorder())),
+                ]),
+              ),
+              mainAxisSize: MainAxisSize.min,
+              onPress: onSignIn,
+              suffix: const Icon(FLucideIcons.chevronRight, size: 16),
+              child: const Text('登录后继续使用'),
+            ),
+          ),
+        ),
       ),
       BuddyNoticeEntry(:final message, :final actions, :final failed) =>
         Padding(

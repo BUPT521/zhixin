@@ -124,7 +124,7 @@ void main() {
     expect(tapped, 1);
   });
 
-  testWidgets('材料标题超过两行时页码优先，读屏仍有完整标题，拉宽后恢复原顺序', (tester) async {
+  testWidgets('同一行优先展示页码，长标题省略且读屏保留完整出处', (tester) async {
     const title = '高等数学上册第三章：微分中值定理与导数的应用（课后习题讲解）';
     const label = '关于《$title》第 127 页';
     Widget page(double width) => _host(
@@ -137,10 +137,18 @@ void main() {
       textScale: 1.6,
     );
     await tester.pumpWidget(page(168));
-    expect(find.text('第 127 页 · 《$title》'), findsOneWidget);
+    expect(find.text('第 127 页'), findsOneWidget);
+    final caption = tester.widget<Text>(find.text(title));
+    expect(caption.maxLines, 1);
+    expect(caption.overflow, TextOverflow.ellipsis);
+    expect(
+      tester.getTopRight(find.text('第 127 页')).dx,
+      lessThan(tester.getTopLeft(find.text(title)).dx),
+    );
     expect(find.bySemanticsLabel(label), findsOneWidget);
     await tester.pumpWidget(page(720));
-    expect(find.text(label), findsOneWidget);
+    expect(find.bySemanticsLabel(label), findsOneWidget);
+    expect(find.text(title), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -170,7 +178,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final description = find.text('已加入 2 条来源，发送后清除。');
+    final description = find.text('已加入 2 条来源');
     final clear = find.text('不带入');
     expect(
       tester.getTopLeft(clear).dy,

@@ -440,7 +440,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
   /// 停止要说明的事都放在回答下方同一条提示里，和学习页的帮助卡一样，说明与
   /// 入口都只有一处。重新打开讨论时按保存下来的状态写同一条说明，刷新前后
   /// 看到的是同一处。
-  BuddyNoticeEntry? _replyNotice() {
+  BuddyTimelineEntry? _replyNotice() {
     if (_controller.reply.streaming) return null;
     final messages = _controller.messages;
     final last = messages.isEmpty ? null : messages.last;
@@ -491,12 +491,18 @@ class _DiscussionChatState extends State<DiscussionChat> {
         !fromModel &&
         saved.loginRequired &&
         !_controller.configured;
-    final notice = localQuestion
-        ? '问题已保存在本机。登录后不会自动发送。'
-        : _controller.result ??
-              (recovery
-                  ? savedAnswerNoticeText(saved, keptPartial: fromModel)
-                  : null);
+    if (localQuestion) {
+      return BuddySignInEntry(
+        onSignIn: _controller.generating
+            ? null
+            : () => _controller.openModelAccount(context),
+      );
+    }
+    final notice =
+        _controller.result ??
+        (recovery
+            ? savedAnswerNoticeText(saved, keptPartial: fromModel)
+            : null);
     if (notice == null) return null;
     return BuddyNoticeEntry(
       message: notice,
@@ -1175,12 +1181,12 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
     return entries;
   }
 
-  /// 模型失败、这次没有正文的回答只保留收尾状态：正文为空，失败说明与重试由
-  /// 下方那条提示给出，时间线里不再画一条空白的回答。
+  /// 纯图片提问在未登录时没有进入模型调用，也没有回答正文，只保留登录入口。
   bool _blankAnswer(ChatMessage message) =>
       message.role == MessageRole.assistant &&
       message.content.trim().isEmpty &&
-      (message.payload?.modelFailed ?? false);
+      (message.payload?.modelFailed == true ||
+          savedAnswerStatus(message).loginRequired);
 
   @override
   bool get scrollable => true;

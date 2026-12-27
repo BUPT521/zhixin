@@ -104,7 +104,7 @@ void main() {
 
     // 还没有记录时材料与页码先记在页面上：胶囊换成材料名，输入条上方写页码。
     expect(find.text('概率论讲义'), findsWidgets);
-    expect(find.text('关于《概率论讲义》第 2 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('关于《概率论讲义》第 2 页'), findsOneWidget);
     final records = await tester.runAsync(
       () => scope!.chat.discussion.records(),
     );

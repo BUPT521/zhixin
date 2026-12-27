@@ -299,8 +299,7 @@ class MaterialPageScrubber extends StatelessWidget {
   }
 }
 
-/// 材料页本页下方的提问输入条：上方写清“关于《…》第 N 页”，输入行与首页、
-/// 讨论页共用 [ComposerFrame] 的圆角与胶囊形态。
+/// 收起只隐藏输入框，不影响材料、当前页或草稿。
 class MaterialAskComposer extends StatelessWidget {
   const MaterialAskComposer({
     super.key,
@@ -320,18 +319,9 @@ class MaterialAskComposer extends StatelessWidget {
   final VoidCallback onSend;
   final VoidCallback onCollapse;
 
-  static forui.FButtonStyleDelta _circleIconStyle(double size) => .delta(
-    decoration: .delta([.all(.shapeDelta(shape: const CircleBorder()))]),
-    iconContentStyle: .delta(
-      constraints: BoxConstraints.tightFor(width: size, height: size),
-      padding: const .value(EdgeInsets.zero),
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final colors = theme.colors;
     return Padding(
       key: const ValueKey('material-ask-panel'),
       padding: EdgeInsets.fromLTRB(
@@ -340,91 +330,50 @@ class MaterialAskComposer extends StatelessWidget {
         theme.space.lg,
         theme.space.sm,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              theme.space.xs,
-              0,
-              0,
-              theme.space.tight,
-            ),
-            child: Row(
-              children: [
-                Icon(FLucideIcons.bookOpen, size: 14, color: colors.primary),
-                SizedBox(width: theme.space.xs),
-                Expanded(
-                  child: ComposerPageLabel(
-                    key: const ValueKey('material-ask-context'),
-                    source: source,
-                  ),
-                ),
-                forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: onCollapse,
-                  child: Text(
-                    '收起',
-                    style: theme.text.labelMedium.copyWith(
-                      color: colors.onSurfaceVariant,
+      child: ComposerFrame(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ComposerContextBand(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ComposerPageLabel(
+                      key: const ValueKey('material-ask-context'),
+                      source: source,
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          ComposerFrame(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: forui.FTextField(
-                    control: .managed(controller: controller),
-                    focusNode: focusNode,
-                    minLines: 1,
-                    maxLines: 4,
-                    textAlignVertical: TextAlignVertical.center,
-                    textInputAction: TextInputAction.send,
-                    onSubmit: (_) => onSend(),
-                    hint: '输入你的问题',
-                    style: .delta(
-                      constraints: const BoxConstraints(minHeight: 44),
-                      border: .delta([.all(InputBorder.none)]),
-                      color: .delta([.all(Colors.transparent)]),
-                      // 单行高度 15 * 1.4 = 21，配合 minHeight 44 取上下各 11.5，
-                      // 避免多余高度全落在底部导致占位字与正文整体偏上。
-                      contentPadding: const .value(
-                        EdgeInsets.symmetric(horizontal: 4, vertical: 11.5),
-                      ),
+                  TextButton(
+                    onPressed: onCollapse,
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.symmetric(horizontal: theme.space.sm),
+                      minimumSize: const Size(44, 44),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: theme.colors.onSurfaceVariant,
+                      textStyle: theme.text.labelMedium,
                     ),
+                    child: const Text('收起'),
                   ),
-                ),
-                SizedBox(width: theme.space.xs),
-                Padding(
-                  padding: const EdgeInsets.only(top: 2, right: 2, bottom: 2),
-                  child: ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: controller,
-                    builder: (context, value, _) {
-                      final canSend = value.text.trim().isNotEmpty;
-                      return forui.FButton.icon(
-                        variant: forui.FButtonVariant.primary,
-                        size: forui.FButtonSizeVariant.sm,
-                        semanticsLabel: '发送',
-                        semanticsTooltip: '发送',
-                        onPress: canSend ? onSend : null,
-                        style: _circleIconStyle(40),
-                        child: const Icon(FLucideIcons.arrowUp, size: 18),
-                      );
-                    },
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+            Padding(
+              padding: EdgeInsetsDirectional.only(start: theme.space.sm),
+              child: ComposerBar(
+                controller: controller,
+                focusNode: focusNode,
+                maxLines: 4,
+                requireText: true,
+                textInputAction: TextInputAction.send,
+                onSubmit: (value) {
+                  if (value.trim().isNotEmpty) onSend();
+                },
+                onSend: onSend,
+                hint: '输入你的问题',
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -234,7 +234,7 @@ void main() {
         .widget<MaterialPageScrubber>(find.byType(MaterialPageScrubber))
         .onCommitPage(3);
     await settle(tester);
-    expect(find.textContaining('关于《高等数学讲义》第 3 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 3 页'), findsOneWidget);
     tester.view.physicalSize = const Size(480, 900);
     await settle(tester);
     expect(find.byType(MaterialPageScrubber), findsNothing);
@@ -690,7 +690,7 @@ void main() {
     // 没有跳去别的页，也没有用系统弹窗：输入条就在本页下方。
     expect(find.byType(MaterialDetailPage), findsOneWidget);
     expect(find.byKey(const ValueKey('material-ask-panel')), findsOneWidget);
-    expect(find.text('关于《高等数学讲义》第 1 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 1 页'), findsOneWidget);
     expect(find.text('1 / 3 页'), findsOneWidget);
     final askField = find.descendant(
       of: find.byKey(const ValueKey('material-ask-panel')),
@@ -709,7 +709,7 @@ void main() {
       const Offset(600, 0),
     );
     await settle(tester);
-    expect(find.text('关于《高等数学讲义》第 3 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 3 页'), findsOneWidget);
     expect(find.text('拉格朗日余项里的 ξ 怎么取？'), findsOneWidget);
     expect(find.text('3 / 3 页'), findsOneWidget);
 
@@ -747,7 +747,7 @@ void main() {
 
     // 首条消息与新讨论都带着当前材料页：回答取到第 1 页。
     expect(find.text('拉格朗日余项里的 ξ 到底在哪取？'), findsWidgets);
-    expect(find.text('关于《高等数学讲义》第 1 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 1 页'), findsOneWidget);
     for (var round = 0; round < 100 && ai.contexts.isEmpty; round++) {
       await tester.pump(const Duration(milliseconds: 50));
       await advanceAsync(
@@ -823,7 +823,7 @@ void main() {
     await tester.tap(find.text('就这一页提问'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
-    expect(find.text('关于《高等数学讲义》第 2 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 2 页'), findsOneWidget);
     await tester.enterText(
       find.descendant(
         of: find.byKey(const ValueKey('material-ask-panel')),
@@ -849,7 +849,7 @@ void main() {
     await settle(tester);
     expect(ai.contexts.first.material?.id, materialId);
     expect(ai.contexts.first.materialPage?.pageNo, 2);
-    expect(find.text('关于《高等数学讲义》第 2 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 2 页'), findsOneWidget);
 
     // 返回后只凭讨论编号重开，不再由材料阅读页提供页码。
     final id = (await tester.runAsync(
@@ -865,7 +865,7 @@ void main() {
           ),
         );
     await settle(tester);
-    expect(find.text('关于《高等数学讲义》第 2 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 2 页'), findsOneWidget);
     await tester.tap(discussionMoreMenu());
     await settle(tester);
     await tester.tap(find.text('查看原文'));
@@ -1086,7 +1086,7 @@ void main() {
     expect(visible, greaterThanOrEqualTo(2 * 17 * 1.75 * 1.3));
     expect(tester.getBottomLeft(panel).dy, lessThanOrEqualTo(420));
     expect(slider, findsNothing);
-    expect(find.text('关于《高等数学讲义》第 1 页'), findsOneWidget);
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 1 页'), findsOneWidget);
     tester.view.resetViewInsets();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -1119,7 +1119,10 @@ void main() {
     await tester.tap(find.text('就这一页提问'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
-    expect(find.text('关于《高等数学讲义：泰勒公式与拉格朗日余项》第 1 页'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('关于《高等数学讲义：泰勒公式与拉格朗日余项》第 1 页'),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('material-ask-panel')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -1150,6 +1153,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('高等数学讲义'), findsOneWidget);
+    expect(find.text('第 1 页'), findsOneWidget);
     final hintRect = tester.getRect(find.text('输入你的问题'));
     final fieldRect = tester.getRect(
       find.descendant(

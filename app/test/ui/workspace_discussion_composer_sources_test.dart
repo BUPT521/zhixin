@@ -142,7 +142,7 @@ void main() {
       );
       expect(scope!.broughtSources.add('material_page/selected-page'), isTrue);
       await pushDiscussion(tester, id: id, documentId: document);
-      expect(find.text('已加入 2 条来源，发送后清除。'), findsOneWidget);
+      expect(find.text('已加入 2 条来源'), findsOneWidget);
       await tester.enterText(editableFields(), '未发的问题');
       await tester.pump();
       await tester.binding.handlePopRoute();
@@ -174,12 +174,12 @@ void main() {
       () => scope!.testing.materials.create(title: '概率论讲义'),
     );
     await pushDiscussion(tester, documentId: materialId);
-    expect(find.text('已加入 1 条来源，发送后清除。'), findsOneWidget);
+    expect(find.text('已加入 1 条来源'), findsOneWidget);
 
     await tester.tap(find.text('不带入'));
     await settle(tester);
 
-    expect(find.text('已加入 1 条来源，发送后清除。'), findsNothing);
+    expect(find.text('已加入 1 条来源'), findsNothing);
     expect(find.text('不带入'), findsNothing);
     expect(scope!.broughtSources.isEmpty, isTrue);
     expect(tester.takeException(), isNull);
@@ -205,7 +205,7 @@ void main() {
     await settle(tester);
 
     // 来源只服务这一次作答：发出之后输入区不再挂着“已加入来源”。
-    expect(find.text('已加入 1 条来源，发送后清除。'), findsNothing);
+    expect(find.text('已加入 1 条来源'), findsNothing);
     expect(scope!.broughtSources.isEmpty, isTrue);
     expect(tester.takeException(), isNull);
   });

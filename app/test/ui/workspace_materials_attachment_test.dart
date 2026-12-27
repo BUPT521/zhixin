@@ -159,8 +159,8 @@ void main() {
       matching: editableFields(),
     );
     expect(tester.widget<EditableText>(input).controller.text, draft);
-    expect(find.text('已加入 1 条来源，发送后清除。'), findsOneWidget);
-    await tester.tap(find.text('已加入 1 条来源，发送后清除。'));
+    expect(find.text('已加入 1 条来源'), findsOneWidget);
+    await tester.tap(find.text('已加入 1 条来源'));
     await waitFor(tester, find.text('已附文件，回答时可从中查找相关页。'));
     expect(find.textContaining('课堂笔记'), findsWidgets);
     await tester.binding.handlePopRoute();
@@ -181,7 +181,7 @@ void main() {
       return scope!.testing.conversations.messages(record.id);
     });
     expect(messages!.first.content, question);
-    expect(find.text('已加入 1 条来源，发送后清除。'), findsNothing);
+    expect(find.text('已加入 1 条来源'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
