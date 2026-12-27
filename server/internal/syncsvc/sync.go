@@ -52,6 +52,7 @@ const (
 var (
 	ErrInvalid            = errors.New("sync: invalid request")
 	ErrBaselineChanged    = errors.New("sync: baseline changed")
+	ErrAttachmentNotReady = errors.New("sync: attachment not ready")
 	ErrGenerationMismatch = errors.New("sync: cloud generation mismatch")
 	ErrPushTooLarge       = errors.New("sync: push exceeds size limit")
 	ErrPullTooLarge       = errors.New("sync: next row exceeds pull page budget; confirm and rebuild from a complete local copy")

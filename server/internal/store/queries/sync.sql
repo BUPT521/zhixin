@@ -46,6 +46,25 @@ ON CONFLICT (user_id, table_name, row_id) DO UPDATE SET
   payload = EXCLUDED.payload
 RETURNING (payload_bytes::bigint + octet_length(table_name) + octet_length(row_id) + 128)::bigint AS row_bytes;
 
+-- 只核对本事务新写入的序号。触发器已按最终载荷刷新引用，旧版本和墓碑无需原件。
+-- 逐行查到首个缺件即停，避免通用计划在小批推送时扫描账号的全部附件引用。
+-- name: HasUnreadySyncAttachment :one
+SELECT EXISTS (
+  SELECT 1
+  FROM sync_row r
+  CROSS JOIN LATERAL (
+    SELECT 1 FROM sync_row_asset ref
+    WHERE ref.user_id = r.user_id AND ref.table_name = r.table_name AND ref.row_id = r.row_id
+      AND NOT EXISTS (
+        SELECT 1 FROM attachment a
+        WHERE a.user_id = ref.user_id AND a.sha256 = ref.sha256 AND a.ready
+      )
+    LIMIT 1
+  ) missing
+  WHERE r.user_id = sqlc.arg(user_id)
+    AND r.server_seq BETWEEN sqlc.arg(first_seq) AND sqlc.arg(last_seq)
+)::boolean;
+
 -- name: SetSyncAccountHead :exec
 UPDATE sync_account
 SET head = sqlc.arg(head), used_bytes = sqlc.arg(used_bytes), updated_at = now()

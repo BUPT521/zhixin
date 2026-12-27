@@ -541,12 +541,12 @@ class SyncService {
     );
   }
 
-  /// 自动同步是否值得在后台重试：断网、超时、限流与服务端 5xx 属于瞬时失败；
+  /// 查重后云端原件失效时，重新开始一轮同步才能核对并补传原件。
   /// 认证、参数与世代变化要等用户处理，不在后台反复重试。
   static bool isTransientFailure(Object error) =>
       error is ServerProblem &&
       error.extra['transfer_retry_exhausted'] != true &&
-      _transientResponse(error);
+      (error.isSyncAttachmentMissing || _transientResponse(error));
 
   // 单文件的重试次数即使用完，后续文件仍要遵守 Retry-After 和并发退避。
   static bool _transientResponse(ServerProblem error) =>

@@ -45,7 +45,7 @@ func syncMetricOutcome(err error) string {
 	switch {
 	case err == nil:
 		return "ok"
-	case errors.Is(err, ErrGenerationMismatch), errors.Is(err, ErrBaselineChanged):
+	case errors.Is(err, ErrGenerationMismatch), errors.Is(err, ErrBaselineChanged), errors.Is(err, ErrAttachmentNotReady):
 		return "conflict"
 	case errors.Is(err, ErrStorageFull):
 		return "storage_full"
@@ -473,6 +473,9 @@ func (h *Handler) writeSyncProblem(w http.ResponseWriter, r *http.Request, err e
 	case errors.Is(err, ErrBaselineChanged):
 		status, code, detail = http.StatusConflict, httpx.CodeConflict, "cloud state changed; confirm replacement again"
 		extra = map[string]any{"reason": "baseline_changed"}
+	case errors.Is(err, ErrAttachmentNotReady):
+		status, code, detail = http.StatusConflict, httpx.CodeConflict, "recheck and upload missing attachments before retrying"
+		extra = map[string]any{"reason": "attachment_not_ready"}
 	case errors.Is(err, ErrGenerationMismatch):
 		status, code, detail = http.StatusConflict, httpx.CodeConflict,
 			"cloud sync generation mismatch; pull latest state first"

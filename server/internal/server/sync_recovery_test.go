@@ -2,13 +2,90 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
+	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
+
+func TestSyncRechecksAttachmentsAfterReclaim(t *testing.T) {
+	h := newHarness(t, nil)
+	token := h.signUp("sync-reclaim@example.test")
+	now := time.Now().UTC()
+	const push = "/v2/sync/push"
+	const rebuild = "/v2/sync/rebaseline"
+	old := syncRowInput("old", "保留原记录", now)
+	if code := h.json("POST", push, token, map[string]any{"generation": 1, "rows": []any{old}}, nil); code != http.StatusOK {
+		t.Fatalf("首次推送：%d", code)
+	}
+
+	data := []byte("sample document")
+	sha := blobSHA(data)
+	upload := func() {
+		t.Helper()
+		if resp := h.do("PUT", "/v1/blobs/"+sha, token, bytes.NewReader(data), nil); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("上传原件：%d", resp.StatusCode)
+		}
+	}
+	upload()
+	var found api.BlobExistsResult
+	if code := h.json("POST", "/v1/blobs/exists", token, map[string]any{"hashes": []string{sha}}, &found); code != http.StatusOK ||
+		len(found.Existing) != 1 || found.Existing[0] != sha {
+		t.Fatalf("查重未命中：%d %+v", code, found)
+	}
+
+	rows := []any{
+		syncRowInput("new", "同批待办", now),
+		map[string]any{"table_name": "material", "row_id": "m", "updated_at": now,
+			"payload": map[string]any{"id": "m", "source_file_hash": sha}},
+	}
+	expected := map[string]any{"expected_generation": 1, "expected_head": 1}
+	var start api.SyncRebaselineStartResult
+	if code := h.json("POST", rebuild+"/start", token, expected, &start); code != http.StatusOK {
+		t.Fatalf("开始重建：%d", code)
+	}
+	base := rebuild + "/" + start.SessionId.String()
+	if code := h.json("POST", base+"/chunk", token, map[string]any{"rows": rows}, nil); code != http.StatusOK {
+		t.Fatalf("分块暂存：%d", code)
+	}
+
+	// 先前上传的原件尚未被活跃记录引用，在查重和提交之间超过宽限期。
+	svc := syncsvc.NewService(h.stores.Sync, SyncProtocolVersion, ClientSchemaVersion).
+		SetAttachmentGrace(h.cfg.AttachmentOrphanGrace).
+		SetClock(func() time.Time { return now.Add(h.cfg.AttachmentOrphanGrace + time.Hour) })
+	if n, err := svc.ReclaimExpiredOrphans(context.Background()); err != nil || n != 1 {
+		t.Fatalf("回收原件：%d %v", n, err)
+	}
+	for _, tc := range []struct {
+		path string
+		body any
+	}{
+		{push, map[string]any{"generation": 1, "rows": rows}},
+		{rebuild, map[string]any{"expected_generation": 1, "expected_head": 1, "rows": rows}},
+		{base + "/commit", nil},
+	} {
+		var p problem
+		if code := h.json("POST", tc.path, token, tc.body, &p); code != http.StatusConflict || p.Code != "conflict" ||
+			p.Extra["resource"] != "sync" || p.Extra["reason"] != "attachment_not_ready" {
+			t.Fatalf("%s 应拒绝缺件提交：%d %+v", tc.path, code, p)
+		}
+		var page api.SyncPullPage
+		if code := h.json("GET", "/v2/sync/pull?generation=1", token, nil, &page); code != http.StatusOK ||
+			page.Generation != 1 || page.Head != 1 || len(page.Rows) != 1 || page.Rows[0].RowId != "old" {
+			t.Fatalf("%s 未完整保留原基线：%d %+v", tc.path, code, page)
+		}
+	}
+	upload()
+	var result api.SyncRebaselineResult
+	if code := h.json("POST", base+"/commit", token, nil, &result); code != http.StatusOK || result.Head != 2 || result.Generation != 2 {
+		t.Fatalf("补传后应能继续提交原会话：%d %+v", code, result)
+	}
+}
 
 // 客户端对本轮写入按序号查找回执，再逐字匹配表名、主键及两个时间字符串。
 // 解析成 time.Time 后再比较会掩盖时区、整秒和毫秒末尾零的差异。
