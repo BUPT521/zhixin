@@ -366,9 +366,16 @@ void main() {
     await openAccountPage(tester);
 
     await tapRow(tester, '退出登录');
-    expect(find.textContaining('退出后打开本机空间。可以保留这个账号在此设备上的数据'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '退出并保留数据'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '退出并删除本机数据'), findsOneWidget);
+    expect(find.text('默认保留当前账号的本机记录。'), findsOneWidget);
+    final cancel = find.widgetWithText(forui.FButton, '取消');
+    final confirm = find.widgetWithText(forui.FButton, '确认退出');
+    expect(tester.getSize(cancel), tester.getSize(confirm));
+    expect(tester.getCenter(cancel).dy, tester.getCenter(confirm).dy);
+    await tester.tap(find.text('同时删除本机数据'));
+    await tester.pumpAndSettle();
+    expect(find.text('未同步的记录将永久丢失。'), findsOneWidget);
+    expect(find.text('退出并删除'), findsOneWidget);
+    expect(changes, isEmpty);
 
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await tester.pumpAndSettle();
@@ -380,9 +387,9 @@ void main() {
       reason: '取消之后仍是登录状态',
     );
 
-    // 选“退出并保留数据”：回到本机空间，但不删这份空间的数据。
+    // 取消后重新打开，默认保留本机数据。
     await tapRow(tester, '退出登录');
-    await tester.tap(find.widgetWithText(forui.FButton, '退出并保留数据'));
+    await tester.tap(confirm);
     final kept = await waitForSpaceChange(
       tester,
       id: AppSpaces.local,
@@ -399,7 +406,9 @@ void main() {
     // 再走另一项：换空间的入口在用例里只记录、不重建，页面还留着上一次读到的
     // 登录状态，所以直接在同一页上再点一次这项操作。
     await tapRow(tester, '退出登录');
-    await tester.tap(find.widgetWithText(forui.FButton, '退出并删除本机数据'));
+    await tester.tap(find.text('同时删除本机数据'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(forui.FButton, '退出并删除'));
     await waitForSpaceChange(tester, id: AppSpaces.local, deleteCurrent: true);
     expect(tester.takeException(), isNull);
   });

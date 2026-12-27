@@ -187,7 +187,7 @@ class AccountLoginFlow {
     if (problem != null) return AccountCodeRejected(problem);
     try {
       await account.requestLoginVerification(identifier);
-      return AccountCodeSent('若 ${identifier.trim()} 已注册，请查收登录验证码。新用户请先注册。');
+      return AccountCodeSent('若 ${identifier.trim()} 已注册，请查收登录验证码。');
     } on FormatException {
       return AccountCodeRejected('无法读取服务返回的内容，请稍后重试');
     } catch (error, stack) {

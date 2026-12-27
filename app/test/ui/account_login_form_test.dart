@@ -104,6 +104,17 @@ void main() {
     await _openRegister(tester);
 
     expect(find.text('确认密码'), findsOneWidget);
+    expect(find.textContaining('请先注册，再用验证码登录'), findsNothing);
+    final fields = find.byType(InputDecorator);
+    expect(fields, findsNWidgets(4));
+    for (final field in fields.evaluate()) {
+      expect(field.size!.height, 48);
+    }
+    for (final input in tester.widgetList<EditableText>(
+      find.byType(EditableText),
+    )) {
+      expect(input.style.fontSize, 15);
+    }
     expect(find.widgetWithText(forui.FButton, '注册'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '获取验证码'), findsOneWidget);
     expect(find.text('邮件里的六位验证码'), findsOneWidget);
@@ -239,6 +250,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('密码'), findsNothing, reason: '验证码登录不输入密码');
+    expect(find.textContaining('请先注册，再用验证码登录'), findsOneWidget);
+    expect(find.textContaining('10 分钟内有效，未收到请查垃圾邮件'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '获取验证码'), findsOneWidget);
@@ -427,6 +440,7 @@ void main() {
       await tester.enterText(find.byType(EditableText).at(0), email);
       await tester.tap(find.widgetWithText(forui.FButton, '获取验证码'));
       await waitFor(tester, find.textContaining('请查收'));
+      expect(find.textContaining('请先注册，再用验证码登录'), findsOneWidget);
       expect(
         find.textContaining('秒后重发'),
         findsOneWidget,

@@ -25,18 +25,16 @@ enum OnboardingEntry {
 /// 步骤写进 [OnboardingStore]：登录会在请求途中换空间，等登录返回再记已经来不及，
 /// 重建之后按记下的步骤与当前登录态继续。
 ///
-/// 登录成功之后自动进入外观；从外观返回登录这一步看到的是已登录的样子，可以在
-/// 那里重新登录。已经登录时退出应用，下次启动从外观继续。
+/// 只有一个有效账号时，登录后自动进入外观。有多个账号时停在账号页，等用户选定。
 class OnboardingController extends ChangeNotifier {
   OnboardingController({
     required this.store,
     required this.entry,
     required OnboardingRecord record,
-    required bool signedIn,
+    required this._signedIn,
     required bool reportingEnabled,
   }) : _record = record,
-       _signedIn = signedIn,
-       _stage = _initialStage(record, entry, signedIn) {
+       _stage = _initialStage(record, entry) {
     _reportingEnabled = reportingEnabled;
   }
 
@@ -52,22 +50,17 @@ class OnboardingController extends ChangeNotifier {
 
   /// 重建或重开之后从哪一步继续。
   ///
-  /// 记下的步骤优先，登录态与须知状态在它之上校正：换空间重建之后账号已经登录，
-  /// 就直接到外观；回答过当前版本并选了只在本机的设备没有登录这一步。
+  /// 已登录也可能在选择账号，先恢复记录的步骤，等页面读到账号列表再决定是否前进。
   static OnboardingStage _initialStage(
     OnboardingRecord record,
     OnboardingEntry entry,
-    bool signedIn,
   ) {
     if (entry != OnboardingEntry.full) return OnboardingStage.login;
     // 已经回答过当前版本且选了只在本机：上一轮跳过了登录，这次也不显示。
     if (record.termsVersion >= kTermsVersion && !record.agreed) {
       return OnboardingStage.appearance;
     }
-    if (signedIn) return OnboardingStage.appearance;
-    return record.stage == OnboardingStage.appearance
-        ? OnboardingStage.appearance
-        : OnboardingStage.login;
+    return record.stage;
   }
 
   final OnboardingStore store;
@@ -146,16 +139,24 @@ class OnboardingController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 登录成功：记下登录态并进入外观。
-  ///
-  /// 换空间时由应用根部在界面重建之后调用，不换空间时由登录表单的回调调用。
-  /// 步骤写盘失败时停在已登录的样子，用户可以点“继续”再试。
-  Future<void> loginSucceeded() async {
+  /// 添加或切换账号后保留选择机会，单账号仍自动进入外观。
+  Future<void> loginSucceeded({required bool hasOtherAccounts}) async {
     updateSignedIn(true);
+    await _rememberAccountStep(
+      hasOtherAccounts ? OnboardingStage.login : OnboardingStage.appearance,
+    );
+  }
+
+  Future<void> signedOut() async {
+    updateSignedIn(false);
+    await _rememberAccountStep(OnboardingStage.login);
+  }
+
+  Future<void> _rememberAccountStep(OnboardingStage stage) async {
     try {
-      await continueSignedIn();
+      await _enter(stage);
     } on Exception {
-      // 登录本身已经成功，不能因为步骤没写进去而当成登录失败。
+      // 会话已经变更，不能因为引导进度没写进去而回滚账号空间。
     }
   }
 
@@ -170,8 +171,7 @@ class OnboardingController extends ChangeNotifier {
 
   /// 返回上一步；第一页由页面负责退出应用。
   ///
-  /// 只改当前停留在哪一步，不把记下的步骤往回写：设备文件保存的是已经走到的
-  /// 最远一步，返回之后重开应用仍从那里继续。
+  /// 单纯返回不改已保存的步骤。退出或添加账号时再记下新的进度。
   void back() {
     final previous = previousStage;
     if (previous == null) return;
@@ -195,7 +195,7 @@ class OnboardingController extends ChangeNotifier {
 
   /// 进入某一步：先把步骤写进设备文件，再改内存里的步骤并通知界面。
   Future<void> _enter(OnboardingStage stage) async {
-    if (_stage == stage) return;
+    if (_stage == stage && _record.stage == stage) return;
     final next = _record.copyWith(stage: stage);
     await store.write(next);
     _record = next;

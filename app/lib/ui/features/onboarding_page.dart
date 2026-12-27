@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../application/account_service.dart';
+import 'account_dialogs.dart';
 import 'account_login_form.dart';
 import '../design/accent_picker.dart';
 import '../shared/failure_feedback.dart';
@@ -25,8 +26,8 @@ import '../design/zhixin_toast.dart';
 /// 可以登录，也可以点“先在本机用”不登录进入外观这一步。
 ///
 /// 当前步骤写在 [OnboardingController] 里，进入下一步之前先写进设备
-/// 文件。登录成功之后自动进入外观；从外观返回时登录这一步是已登录的样子：显示
-/// 当前账号，底部主操作换成“继续”，也可以点“重新登录”换一个账号。
+/// 文件。登录首个账号后自动进入外观，返回时可以退出当前账号或添加账号。
+/// 多个账号都已登录时，用户选好当前账号后再点“继续”。
 ///
 /// 两步常驻在一个页面栈里，左右划动与底栏四栏共用 [TabSlideStack]；划动只触发
 /// 这一步的主操作，写设备文件与写完成标记仍由主操作完成。登录页往前划与“先在
@@ -66,11 +67,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// 当前账号的显示名；还没读到时为空，已登录的样子先不写账号名。
   String _accountLabel = '';
 
-  /// 已经登录、正在用表单重新登录。
-  bool _relogin = false;
+  List<SavedAccount> _otherAccounts = const [];
+  bool _addingAccount = false;
 
   /// 登录这一步是否显示已登录的样子。
-  bool get _showsAccount => _controller.signedIn && !_relogin;
+  bool get _showsAccount => _controller.signedIn && !_addingAccount;
 
   /// 外观这一步点选之后的选中态：滑块与色块的对勾立刻跟着换，控制器等这两下
   /// 动效走完才换主题；为空时按控制器当前的值显示。
@@ -92,7 +93,12 @@ class _OnboardingPageState extends State<OnboardingPage> {
     super.didChangeDependencies();
     if (_loginStateChecked) return;
     _loginStateChecked = true;
-    unawaited(_loadAccount());
+    unawaited(
+      _loadAccount(
+        afterLogin:
+            _controller.signedIn && _controller.stage == OnboardingStage.login,
+      ),
+    );
   }
 
   @override
@@ -107,16 +113,28 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// 登录会在请求途中换本机空间，整棵界面子树重建，登录页在返回之前就已经卸载，
   /// 等不到“登录成功”的返回值；新的应用根装配好之后会话已经写进安全存储，读
   /// 一次就能拿到账号名。开库失败或读不到时保持当前的样子，用户可以再试。
-  Future<void> _loadAccount() async {
+  Future<void> _loadAccount({bool afterLogin = false}) async {
     if (!mounted) return;
     final scope = AppScope.of(context);
     try {
       await scope.ready;
-      final snapshot = await scope.accountServices.account.snapshot();
+      if (!mounted) return;
+      final account = scope.accountServices.account;
+      final snapshot = await account.snapshot();
       if (!mounted) return;
       _showAccount(snapshot);
+      final saved = await account.savedAccounts();
+      if (!mounted) return;
+      setState(() {
+        _otherAccounts = saved.where((entry) => !entry.expired).toList();
+      });
+      if (afterLogin && snapshot.signedIn && !_addingAccount && !_busy) {
+        await _controller.loginSucceeded(
+          hasOtherAccounts: _otherAccounts.isNotEmpty,
+        );
+      }
     } catch (_) {
-      // 读不到账号只影响显示的账号名，表单与继续按钮仍然可用。
+      // 无法确认账号数量时留在当前页，用户仍可手动继续。
     }
   }
 
@@ -127,28 +145,53 @@ class _OnboardingPageState extends State<OnboardingPage> {
     _controller.updateSignedIn(snapshot.signedIn);
   }
 
-  /// 已登录时重新打开登录表单：新的登录成功之前，原来的账号一直有效。
-  void _startRelogin() {
+  /// 添加账号时原账号保持登录，直到新账号验证成功才切换。
+  void _startAddingAccount() {
     if (_busy) return;
     _identifier.clear();
     setState(() {
-      _relogin = true;
+      _addingAccount = true;
       _registerMode = false;
       _error = null;
     });
   }
 
-  /// 放弃重新登录，回到已登录的样子。
-  void _cancelRelogin() {
+  void _cancelAddingAccount() {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
-      _relogin = false;
+      _addingAccount = false;
       _registerMode = false;
       _error = null;
     });
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _logout() async {
+    if (_busy) return;
+    final scope = AppScope.of(context);
+    final deleteSpace = scope.managesSpaces
+        ? await askLogout(context, hasOtherAccounts: _otherAccounts.isNotEmpty)
+        : false;
+    if (deleteSpace == null || !mounted) return;
+    await _run(() async {
+      await scope.ready;
+      if (!mounted) return;
+      await scope.accountServices.account.logout(deleteSpace: deleteSpace);
+      if (!mounted || scope.managesSpaces) return;
+      _identifier.clear();
+      await _controller.signedOut();
+    }, operation: '退出登录');
+  }
+
+  Future<void> _switchAccount(SavedAccount saved) => _run(() async {
+    if (!await _ensureConsent() || !mounted) return;
+    final account = AppScope.of(context).accountServices.account;
+    await account.switchAccount(saved.spaceId);
+  }, operation: '切换账号');
+
+  Future<void> _run(
+    Future<void> Function() action, {
+    String operation = '保存引导状态',
+  }) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -171,7 +214,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
           context,
           error,
           stack,
-          action: '保存引导状态',
+          action: operation,
           kind: 'onboarding',
           next: retryNext,
         );
@@ -343,10 +386,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   void _handleBack() {
+    if (_busy) return;
     if (_controller.stage == OnboardingStage.login &&
         _controller.signedIn &&
-        _relogin) {
-      _cancelRelogin();
+        _addingAccount) {
+      _cancelAddingAccount();
       return;
     }
     if (_controller.previousStage == null) {
@@ -362,7 +406,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   Future<void> _continueSignedIn() => _run(() async {
     await _controller.continueSignedIn();
-    if (mounted && _relogin) _cancelRelogin();
+    if (mounted && _addingAccount) _cancelAddingAccount();
   });
 
   /// 底部按钮与左划共用的前进一步：登录页按登录态继续或进入本机模式，外观页
@@ -571,7 +615,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final stage = _controller.stage;
     final canGoBack = _controller.previousStage != null;
     final forward = switch (stage) {
-      // 已经登录时这一步只剩继续；重新登录途中主操作在表单里，底部给出退路。
+      // 添加账号时主操作在表单里，底部可以返回当前账号。
       OnboardingStage.login when _showsAccount => _OnboardingPrimaryPill(
         label: _busyShown ? '正在保存…' : '继续',
         onPressed: _busyShown ? null : _continueSignedIn,
@@ -579,7 +623,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       OnboardingStage.login when _controller.signedIn => forui.FButton(
         variant: forui.FButtonVariant.ghost,
         mainAxisSize: MainAxisSize.min,
-        onPress: _busyShown ? null : _cancelRelogin,
+        onPress: _busyShown ? null : _cancelAddingAccount,
         child: const Text('继续用当前账号'),
       ),
       // 登录页的主操作是表单里的登录按钮，“先在本机用”只是底部的次要动作：
@@ -688,7 +732,19 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
-  /// 已登录的样子：居中的完成标记、账号名与“重新登录”，不再出现输入框。
+  List<Widget> _savedRows() => [
+    for (final saved in _otherAccounts)
+      GroupRow(
+        icon: FLucideIcons.userRound,
+        title: saved.label.isEmpty
+            ? '账号 ${saved.spaceId.substring(0, 8)}'
+            : saved.label,
+        trailingText: '切换',
+        onPress: _busy ? null : () => _switchAccount(saved),
+      ),
+  ];
+
+  /// 已登录时显示当前账号、其他可切换的账号和添加入口。
   Widget _signedInStep(BuildContext context) {
     final theme = context.zhixin;
     final colors = theme.colors;
@@ -737,48 +793,37 @@ class _OnboardingPageState extends State<OnboardingPage> {
         ),
         SizedBox(height: theme.space.sm),
         Text(
-          '在线讲解、云端备份与多设备同步已就绪。',
+          _otherAccounts.isEmpty
+              ? '在线讲解、云端备份与多设备同步已就绪。'
+              : '各账号的学习记录分开保存，只同步当前账号。',
           textAlign: TextAlign.center,
           style: theme.text.bodyMedium.copyWith(color: colors.onSurfaceVariant),
         ),
         SizedBox(height: theme.space.section),
-        forui.FCard(
-          child: Padding(
-            padding: EdgeInsets.all(theme.space.lg),
-            child: Row(
-              children: [
-                Icon(FLucideIcons.circleUser, size: 24, color: colors.primary),
-                SizedBox(width: theme.space.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '当前账号',
-                        style: theme.text.bodySmall.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                      Text(
-                        _accountLabel.isEmpty ? '知新账号' : _accountLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.text.bodyMedium,
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(width: theme.space.sm),
-                forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _startRelogin,
-                  child: const Text('重新登录'),
-                ),
-              ],
+        GroupCard(
+          children: [
+            GroupRow(
+              icon: FLucideIcons.circleUser,
+              iconColor: colors.primary,
+              title: _accountLabel.isEmpty ? '知新账号' : _accountLabel,
+              subtitle: '当前账号',
+              onPress: null,
+              mutedWhenDisabled: false,
+              suffix: forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: _busy ? null : _logout,
+                child: const Text('退出'),
+              ),
             ),
-          ),
+            ..._savedRows(),
+            GroupRow(
+              icon: FLucideIcons.userPlus,
+              title: '添加账号',
+              onPress: _busy ? null : _startAddingAccount,
+            ),
+          ],
         ),
         if (error != null) ...[
           SizedBox(height: theme.space.md),
@@ -789,7 +834,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   Widget _loginForm(BuildContext context) {
-    final relogin = _controller.signedIn;
     return _page(
       context,
       stage: OnboardingStage.login,
@@ -797,14 +841,20 @@ class _OnboardingPageState extends State<OnboardingPage> {
         alignment: Alignment.centerLeft,
         child: ZhixinMark(size: 44),
       ),
-      title: _registerMode ? '注册' : (relogin ? '重新登录' : '登录'),
+      title: _registerMode ? '注册' : (_addingAccount ? '添加账号' : '登录'),
       // 登录的好处只讲一次：标题下面这一句交代哪些功能要登录，页面上不再另起
       // 一张附注卡重复同一件事，表单与它之间因此只有一处留白。
-      description: relogin ? '登录成功后将切换为新账号。' : '登录后可使用在线讲解、云端备份与多设备同步。',
+      description: _addingAccount
+          ? '登录成功后切换到新账号，原账号仍保持登录。'
+          : '登录后可使用在线讲解、云端备份与多设备同步。',
       children: [
-        // 表单不套卡片：输入框自己就是一块卡片色的面，再包一层白卡只是把同一块
-        // 面画两遍；去掉之后这一页从上到下是标记、标题、一句说明与表单本身。
+        if (!_addingAccount && !_registerMode && _otherAccounts.isNotEmpty) ...[
+          GroupCard(children: _savedRows()),
+          SizedBox(height: context.zhixin.space.md),
+        ],
+        // 注册时收起可切换账号，列表位置变化后仍保留表单状态。
         AccountLoginForm(
+          key: const ValueKey('onboarding-login-form'),
           identifier: _identifier,
           onForgotPassword: _openForgotPassword,
           onModeChanged: (register) {
@@ -815,16 +865,22 @@ class _OnboardingPageState extends State<OnboardingPage> {
           // 服务端读取，应用不再自己保存一份。
           onOpenTerms: () => openUserTerms(context),
           onOpenPrivacy: () => openPrivacyPolicy(context),
-          // 第一次登录之前先取得用户须知的同意；登录之后换空间重建、页面
-          // 卸载，收尾交给应用根部，这里不再读已经卸载的界面。
+          // 换空间时由新页面读取会话。登录同一账号时页面保留，直接更新。
           ensureConsent: _ensureConsent,
           onSignedIn: (snapshot, {required register}) async {
             if (!mounted) return;
+            final scope = AppScope.of(context);
+            if (scope.managesSpaces &&
+                scope.spaceId != snapshot.session?.spaceId) {
+              return;
+            }
             FocusManager.instance.primaryFocus?.unfocus();
-            _relogin = false;
+            _addingAccount = false;
             _registerMode = false;
             _showAccount(snapshot);
-            await _controller.loginSucceeded();
+            await _controller.loginSucceeded(
+              hasOtherAccounts: _otherAccounts.isNotEmpty,
+            );
           },
         ),
       ],

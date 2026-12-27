@@ -365,14 +365,16 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       _spaceSwitchAdoptLocal = false;
       _spaceSwitchLabel = null;
       await _showSpace(id);
-      // 登录换空间之后页面随整棵树重建，原来的登录表单等不到返回值，由这里推进
-      // 到外观；退出或会话失效回到本机空间时把登录态清掉。
+      // 换空间时原表单随页面卸载。新页面读到其他账号之后再决定是否进入外观。
       final onboarding = _onboarding;
-      if (mounted && onboarding != null && !onboarding.finished) {
+      if (mounted &&
+          onboarding != null &&
+          !onboarding.finished &&
+          !onboarding.termsOnly) {
         if (id == AppSpaces.local) {
-          onboarding.updateSignedIn(false);
+          await onboarding.signedOut();
         } else {
-          await onboarding.loginSucceeded();
+          onboarding.updateSignedIn(true);
         }
       }
     } catch (error) {

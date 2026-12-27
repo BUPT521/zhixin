@@ -7,6 +7,87 @@ import '../shared/format.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
 import '../design/zhixin_form.dart';
+import '../design/zhixin_switch.dart';
+
+/// 返回是否同时删除当前账号的本机数据，取消时返回 null。
+Future<bool?> askLogout(
+  BuildContext context, {
+  required bool hasOtherAccounts,
+}) {
+  var deleteSpace = false;
+  return showZhixinDialog<bool>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        final theme = context.zhixin;
+        final space = theme.space;
+        final cancel = forui.FButton(
+          variant: forui.FButtonVariant.secondary,
+          onPress: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        );
+        final confirm = forui.FButton(
+          variant: deleteSpace
+              ? forui.FButtonVariant.destructive
+              : forui.FButtonVariant.primary,
+          onPress: () => Navigator.of(context).pop(deleteSpace),
+          child: Text(deleteSpace ? '退出并删除' : '确认退出'),
+        );
+        return ZhixinDialogLayout(
+          title: const Text('退出登录'),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                hasOtherAccounts
+                    ? '退出后将回到本机空间。其他账号仍可免密切换，交还设备前请一并移除。'
+                    : '退出后将回到本机空间。',
+              ),
+              SizedBox(height: space.lg),
+              ZhixinSwitch(
+                value: deleteSpace,
+                onChange: (value) => setState(() => deleteSpace = value),
+                label: const Text('同时删除本机数据'),
+                description: Text(
+                  deleteSpace ? '未同步的记录将永久丢失。' : '默认保留当前账号的本机记录。',
+                  style: deleteSpace
+                      ? TextStyle(color: theme.colors.error)
+                      : null,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                // 两种确认文案共用一档宽度，切换选项时按钮保持原位。
+                final font = MediaQuery.textScalerOf(context)
+                    .scale(theme.text.labelLarge.fontSize!);
+                if (constraints.maxWidth < 2 * (5 * font + 32) + space.md) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      cancel,
+                      SizedBox(height: space.sm),
+                      confirm,
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: cancel),
+                    SizedBox(width: space.md),
+                    Expanded(child: confirm),
+                  ],
+                );
+              },
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
 
 Future<bool?> editZhixinServerAddress(
   BuildContext context, {

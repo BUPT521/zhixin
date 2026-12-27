@@ -44,7 +44,7 @@ class AccountLoginForm extends StatefulWidget {
   /// 持有，切到重设表单时输入的内容不丢。
   final TextEditingController identifier;
 
-  /// 登录或注册成功之后调用；引导据此进入外观这一步，账号页据此刷新账号状态。
+  /// 登录或注册成功之后调用，引导页与账号页据此刷新账号状态。
   ///
   /// 登录会触发换空间时，整棵界面子树在调用登录的过程中重建，表单所在的页面
   /// 已经卸载，这时不再调用。
@@ -508,6 +508,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     final register = _register;
     final codeLogin = !register && _codeLogin;
     final needCode = register || codeLogin;
+    final codeHint = _notice ?? '10 分钟内有效，未收到请查垃圾邮件。';
     final busy = _busy || _codeBusy;
     // 表单直接排在页面底色上，不套一层卡片：输入框取与搜索框同一块面，形状与
     // 高度也由主题统一给出，页面上因此只有一种输入外观。
@@ -556,7 +557,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                     focusNode: _codeFocus,
                     label: '邮件里的六位验证码',
                     hint: '六位数字',
-                    description: _notice ?? '10 分钟内有效，未收到请查垃圾邮件。',
+                    description: codeLogin
+                        ? '$codeHint\n邮箱尚未注册？请先注册，再用验证码登录。'
+                        : codeHint,
                     errorText: _codeError,
                     enabled: !busy,
                     suffix: _codeAction(),

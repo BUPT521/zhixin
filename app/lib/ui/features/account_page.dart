@@ -518,28 +518,7 @@ class _AccountPageState extends State<AccountPage>
     final managesSpaces = scope.managesSpaces;
     final deleteSpace = !managesSpaces
         ? false
-        : await showZhixinDialog<bool>(
-            context: context,
-            builder: (context) => ZhixinDialogLayout(
-              title: const Text('退出登录'),
-              content: Text(
-                '退出后打开本机空间。可以保留这个账号在此设备上的数据，或在退出时一起删除。'
-                '${_savedAccounts.isEmpty ? '' : '其他账号仍可免密切换，如需交还设备，请一并移除其他登录。'}',
-              ),
-              actions: [
-                cancelZhixinButton(context),
-                forui.FButton(
-                  variant: forui.FButtonVariant.destructive,
-                  onPress: () => Navigator.of(context).pop(true),
-                  child: const Text('退出并删除本机数据'),
-                ),
-                forui.FButton(
-                  onPress: () => Navigator.of(context).pop(false),
-                  child: const Text('退出并保留数据'),
-                ),
-              ],
-            ),
-          );
+        : await askLogout(context, hasOtherAccounts: _savedAccounts.isNotEmpty);
     if (deleteSpace == null || !mounted) return;
     await _run(
       AccountAction.logout,

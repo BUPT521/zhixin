@@ -156,7 +156,7 @@ void main() {
     expect(reopened.stage, OnboardingStage.appearance);
   });
 
-  test('重建之后已经登录时从外观继续，没有登录时仍停在登录页', () async {
+  test('恢复账号选择后按有效登录数决定是否自动进入外观，退出时保存登录步骤', () async {
     final store = OnboardingStore(directory.path);
     final record = OnboardingRecord(
       termsVersion: kTermsVersion,
@@ -172,7 +172,20 @@ void main() {
       reportingEnabled: true,
     );
     addTearDown(signedIn.dispose);
+    expect(signedIn.stage, OnboardingStage.login);
+    await signedIn.loginSucceeded(hasOtherAccounts: true);
+    expect(signedIn.stage, OnboardingStage.login);
+    await signedIn.continueSignedIn();
+    expect((await store.read()).stage, OnboardingStage.appearance);
+    signedIn.back();
+    await signedIn.loginSucceeded(hasOtherAccounts: true);
+    expect((await store.read()).stage, OnboardingStage.login);
+    await signedIn.loginSucceeded(hasOtherAccounts: false);
     expect(signedIn.stage, OnboardingStage.appearance);
+    signedIn.back();
+    await signedIn.signedOut();
+    expect(signedIn.signedIn, isFalse);
+    expect((await store.read()).stage, OnboardingStage.login);
 
     final signedOut = OnboardingController(
       store: store,
