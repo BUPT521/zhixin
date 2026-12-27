@@ -366,7 +366,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(_toast('在系统设置 → 应用 → 知新 里允许相机使用，再回到这一页'), findsOneWidget);
+    expect(_toast('请在系统设置中允许知新使用相机'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
   });

@@ -154,7 +154,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('没有可打开网页的应用，请复制地址到浏览器打开。'), findsOneWidget);
+    expect(find.text('无法打开网页，请复制链接到浏览器'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));
   });

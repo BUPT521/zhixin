@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -22,11 +23,15 @@ void main() {
     TargetPlatform? platform,
     String message = '本周没有可顺延的搭子预约',
     bool action = false,
+    String? displayed,
+    VoidCallback? onAction,
+    double width = 390,
+    double textScale = 1,
     double bottomPadding = 0,
     double bottomViewInset = 0,
     Widget? bottomOverlay,
   }) async {
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = Size(width, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -44,6 +49,7 @@ void main() {
         ],
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
             padding: EdgeInsets.only(bottom: bottomPadding),
             viewInsets: EdgeInsets.only(bottom: bottomViewInset),
           ),
@@ -64,7 +70,7 @@ void main() {
                           context,
                           message,
                           label: '撤销',
-                          onPressed: () {},
+                          onPressed: onAction ?? () {},
                         );
                       } else {
                         showToast(context, message);
@@ -85,7 +91,57 @@ void main() {
     await tester.tap(find.text('顺延'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text(message), findsOneWidget);
+    expect(find.text(displayed ?? message), findsOneWidget);
+  }
+
+  int lineCount(WidgetTester tester, String text) {
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: find.text(text), matching: find.byType(RichText)),
+    );
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: 0, extentOffset: text.length),
+    );
+    return boxes.map((box) => box.top).toSet().length;
+  }
+
+  testWidgets('短提示合并多余换行，一行能读完时不折行', (tester) async {
+    const displayed = '已保存 可在材料中查看';
+    await pumpToast(
+      tester,
+      message: '  已保存\r\n  \n可在材料中查看  ',
+      displayed: displayed,
+    );
+    expect(lineCount(tester, displayed), 1);
+  });
+
+  for (final action in [false, true]) {
+    testWidgets('窄屏大字号${action ? "带操作" : "普通"}提示最多两行，读屏保留全文', (tester) async {
+      const message = '这是一段很长的材料名称，来自多份课堂笔记和随堂练习，当前页面无法完整显示全部内容。';
+      var tapped = false;
+      await pumpToast(
+        tester,
+        width: 320,
+        textScale: 1.6,
+        message: message,
+        action: action,
+        onAction: () => tapped = true,
+      );
+      final title = find.text(message);
+      expect(lineCount(tester, message), 2);
+      expect(tester.widget<Text>(title).overflow, TextOverflow.ellipsis);
+      expect(tester.getSemantics(title).label, contains(message));
+      if (action) {
+        final button = find.text('撤销');
+        expect(
+          tester.getRect(title).right,
+          lessThan(tester.getRect(button).left),
+        );
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(tapped, isTrue);
+      }
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets('无底栏详情页短提示贴近底部安全区，有悬浮底栏时自动抬升避让', (tester) async {

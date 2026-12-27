@@ -51,7 +51,7 @@ Future<void> captureQuestion(
   final imagesFailed = draft.photos.isNotEmpty && paths.isEmpty;
   if (imagesFailed && draft.stem.isEmpty) {
     if (!context.mounted) return;
-    showToast(context, '图片保存失败，题目尚未保存。可以重新选图或填写题目文字。');
+    showToast(context, '图片和题目未保存，请重选图片或输入题干');
     return;
   }
 
@@ -98,7 +98,7 @@ Future<void> captureQuestion(
   }
   // 题目写入已经提交，待办关联失败不能再清理图片或要求用户重复录入。
   if (sourceUnavailable && context.mounted) {
-    showToast(context, '题目已保存，所选材料页已失效。可以从题目菜单重新添加出处。');
+    showToast(context, '题目已保存，所选材料页已失效，可重选出处');
   }
   if (planItemId != null) {
     try {
@@ -122,9 +122,9 @@ Future<void> captureQuestion(
   }
   if (!context.mounted) return;
   if (imagesFailed) {
-    showToast(context, '图片没有存进去，题目文字已经保存');
+    showToast(context, '题干已保存，图片保存失败');
   } else if (paths.length < draft.photos.length) {
-    showToast(context, '题目已保存，有 ${draft.photos.length - paths.length} 张图片未能保存');
+    showToast(context, '题目已保存，${draft.photos.length - paths.length} 张图未保存');
   }
   await onOpenLearning(id);
 }

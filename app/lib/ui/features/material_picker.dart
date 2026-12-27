@@ -120,7 +120,7 @@ Future<Material?> showNotePicker(
   }
   if (!context.mounted) return null;
   if (notes.isEmpty) {
-    showToast(context, '还没有可以追加的笔记，可以先选“新建笔记”');
+    showToast(context, '暂无笔记，请先选“新建笔记”');
     return null;
   }
   final picked = await showTaskPage<Material>(
@@ -174,7 +174,7 @@ Future<MaterialSelection?> showMaterialPicker(
   }
   if (!context.mounted) return null;
   if (materials.isEmpty) {
-    showToast(context, '还没有材料，前往“学习库 → 材料”导入');
+    showToast(context, '还没有材料，请到学习库导入');
     return null;
   }
   final material = await showTaskPage<Material>(

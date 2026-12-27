@@ -1317,6 +1317,27 @@ class _RecordsPageState extends State<RecordsPage>
       ),
   ];
 
+  /// 取筛选条和底栏之间的实际高度，滚动视图内的卡片本身拿不到高度上限。
+  Widget _emptyList({
+    required ScrollController controller,
+    required EmptyCard Function(double? compactHeight) builder,
+  }) => LayoutBuilder(
+    builder: (context, constraints) {
+      final theme = context.zhixin;
+      final padding = theme.space.pageInsets(
+        top: theme.space.xs,
+        bottom: _listBottomInset(context, theme),
+      );
+      return SingleChildScrollView(
+        controller: controller,
+        padding: padding,
+        child: builder(
+          _compactViewport ? constraints.maxHeight - padding.vertical : null,
+        ),
+      );
+    },
+  );
+
   /// 题目页签：行内筛选、首读失败说明与题目列表。
   Widget _questionsTab(ZhixinTheme theme) {
     return Column(
@@ -1340,26 +1361,22 @@ class _RecordsPageState extends State<RecordsPage>
                     : loading
                     ? _skeleton(theme)
                     : questions.isEmpty
-                    ? SingleChildScrollView(
+                    ? _emptyList(
                         controller: _questionsScroll,
-                        padding: theme.space.pageInsets(
-                          top: theme.space.xs,
-                          bottom:
-                              theme.space.xl +
-                              MediaQuery.paddingOf(context).bottom,
-                        ),
-                        child: _questionFiltered
+                        builder: (height) => _questionFiltered
                             ? EmptyCard.filtered(
-                                compact: _compactViewport,
+                                compactHeight: height,
                                 title: '没有符合筛选的题目',
                                 description: '可调整或清除筛选条件。',
                                 onClear: _clearAllFilters,
                               )
                             : EmptyCard(
-                                compact: _compactViewport,
+                                compactHeight: height,
                                 icon: FLucideIcons.notebookPen,
                                 title: emptyQuestions,
-                                description: '提问、拍题或手动录入的题目会显示在这里。',
+                                description: height == null
+                                    ? '提问、拍题或手动录入的题目会显示在这里。'
+                                    : '可拍题或手动录入。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -1552,10 +1569,11 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 材料页签：类型筛选、导入进度与说明，下面按行列出材料与阅读进度。
   Widget _materialsTab(ZhixinTheme theme) {
+    final importing = _importingDocument || _importingPdf;
     return Column(
       children: [
         if (!_compactViewport) ZhixinChipBar(children: _materialFilters()),
-        BusyLine(visible: _importingDocument || _importingPdf),
+        if (!_compactViewport || importing) BusyLine(visible: importing),
         _noticeLine(theme, _materialsNotice, _reloadMaterials),
         Expanded(
           child: LiveView<List<Material>>(
@@ -1578,17 +1596,12 @@ class _RecordsPageState extends State<RecordsPage>
                     : loading
                     ? _skeleton(theme)
                     : list.isEmpty
-                    ? SingleChildScrollView(
+                    ? _emptyList(
                         controller: _materialsScroll,
-                        padding: theme.space.pageInsets(
-                          top: theme.space.xs,
-                          bottom:
-                              theme.space.xl +
-                              MediaQuery.paddingOf(context).bottom,
-                        ),
-                        child: _materialFilter != _MaterialTypeFilter.all
+                        builder: (height) =>
+                            _materialFilter != _MaterialTypeFilter.all
                             ? EmptyCard.filtered(
-                                compact: _compactViewport,
+                                compactHeight: height,
                                 title: '没有符合筛选的材料',
                                 description: _goalId != null
                                     ? '当前标签下没有这类材料，可清除类型筛选。'
@@ -1600,17 +1613,18 @@ class _RecordsPageState extends State<RecordsPage>
                               )
                             : _goalId != null
                             ? EmptyCard.filtered(
-                                compact: _compactViewport,
+                                compactHeight: height,
                                 title: '这个标签下还没有材料',
                                 description: '可导入材料、新建笔记，或查看全部标签。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
-                                compact: _compactViewport,
+                                compactHeight: height,
                                 icon: FLucideIcons.bookOpenText,
                                 title: emptyMaterials,
-                                description:
-                                    '支持导入 PDF、Word、PPT、文本或新建笔记，便于搜索和引用。',
+                                description: height == null
+                                    ? '支持导入 PDF、Word、PPT、文本或新建笔记，便于搜索和引用。'
+                                    : '可导入文档或新建笔记。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -2131,23 +2145,17 @@ class _RecordsPageState extends State<RecordsPage>
                     : loading
                     ? _skeleton(theme)
                     : records.isEmpty
-                    ? SingleChildScrollView(
+                    ? _emptyList(
                         controller: _discussionsScroll,
-                        padding: theme.space.pageInsets(
-                          top: theme.space.xs,
-                          bottom:
-                              theme.space.xl +
-                              MediaQuery.paddingOf(context).bottom,
-                        ),
-                        child: _goalId != null
+                        builder: (height) => _goalId != null
                             ? EmptyCard.filtered(
-                                compact: _compactViewport,
+                                compactHeight: height,
                                 title: '这个标签下还没有讨论',
                                 description: '可新建讨论，或查看全部标签。',
                                 onClear: () => _selectGoal(null),
                               )
                             : EmptyCard(
-                                compact: _compactViewport,
+                                compactHeight: height,
                                 icon: FLucideIcons.messageCircle,
                                 title: emptyDiscussions,
                                 description: widget.onStartQuestion != null

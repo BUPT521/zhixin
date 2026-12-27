@@ -62,7 +62,7 @@ class EmptyState extends StatelessWidget {
 class EmptyCard extends StatelessWidget {
   const EmptyCard({
     super.key,
-    this.compact = false,
+    this.compactHeight,
     required this.icon,
     required this.title,
     required this.description,
@@ -76,14 +76,14 @@ class EmptyCard extends StatelessWidget {
   /// [EmptyState]。
   EmptyCard.filtered({
     Key? key,
-    bool compact = false,
+    double? compactHeight,
     required String title,
     required String description,
     required VoidCallback onClear,
     IconData icon = FLucideIcons.filterX,
   }) : this(
          key: key,
-         compact: compact,
+         compactHeight: compactHeight,
          icon: icon,
          title: title,
          description: description,
@@ -96,7 +96,8 @@ class EmptyCard extends StatelessWidget {
          ),
        );
 
-  final bool compact;
+  /// 矮窗口中卡片首屏可用的高度。一般列表不传，沿用居中布局。
+  final double? compactHeight;
   final IconData icon;
   final String title;
   final String description;
@@ -106,29 +107,8 @@ class EmptyCard extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
     width: double.infinity,
     child: forui.FCard(
-      child: compact
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    Text(title, style: context.zhixin.text.titleMedium),
-                    ?action,
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  description,
-                  style: context.zhixin.text.bodyMedium.copyWith(
-                    color: context.zhixin.colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            )
+      child: compactHeight != null
+          ? _compactCard(context, compactHeight!)
           : EmptyState(
               icon: icon,
               title: title,
@@ -137,6 +117,48 @@ class EmptyCard extends StatelessWidget {
             ),
     ),
   );
+
+  Widget _compactCard(BuildContext context, double height) {
+    final theme = context.zhixin;
+    final scaler = MediaQuery.textScalerOf(context);
+    final heading = theme.text.titleMedium;
+    final body = theme.text.bodyMedium;
+    // 先保留标题和按钮的完整点击区域，剩余高度够一行时再显示说明。
+    final inset = ((height - ZhixinSpace.buttonHeight) / 2).clamp(
+      0.0,
+      theme.space.sm,
+    );
+    final showDescription =
+        height - 2 * inset >=
+        (scaler.scale(heading.fontSize!) * heading.height!).ceil() +
+            (scaler.scale(body.fontSize!) * body.height!).ceil() +
+            2;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: kCardInset, vertical: inset),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: heading),
+                if (showDescription) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    description,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: body.copyWith(color: theme.colors.onSurfaceVariant),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (action != null) ...[SizedBox(width: theme.space.sm), action!],
+        ],
+      ),
+    );
+  }
 }
 
 /// 一段局部的空列表说明：比 [EmptyState] 轻，不占一张卡片，只写一句这里会放

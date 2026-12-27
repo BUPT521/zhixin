@@ -192,7 +192,7 @@ class DiscussionCardActions {
       );
       if (!context.mounted) return;
       if (note.created) {
-        showUndoToast(context, '已转存为笔记，可在学习库 → 材料查看', note.receiptId);
+        showUndoToast(context, '已转存为笔记，见学习库“材料”', note.receiptId);
         return;
       }
       if (note.appended) {

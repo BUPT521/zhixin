@@ -288,6 +288,57 @@ void main() {
     expect(find.byKey(const ValueKey('quick-create-question')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('窄横屏放大字号后，三张空卡片都完整位于列表可视区内', (tester) async {
+    setSafeArea(tester, const FakeViewPadding(left: 36, top: 24, bottom: 24));
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(tester, size: phone);
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    for (final (size, scale) in [
+      (const Size(700, 300), 1.3),
+      (const Size(640, 320), 1.6),
+      (const Size(720, 360), 1.0),
+    ]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await resize(tester, size);
+      for (final (tab, label) in [
+        (recordsTabDiscussions, '去对话提问'),
+        (recordsTabMaterials, '导入材料'),
+        (recordsTabQuestions, '贴一道题'),
+      ]) {
+        await tester.tap(libraryTab(tab));
+        await settle(tester);
+        final card = find.byType(EmptyCard);
+        final viewport = find
+            .ancestor(of: card, matching: find.byType(SingleChildScrollView))
+            .first;
+        final bounds = tester.getRect(card);
+        final visible = tester.getRect(viewport);
+        expect(bounds.top, greaterThanOrEqualTo(visible.top));
+        expect(
+          bounds.bottom,
+          lessThanOrEqualTo(visible.bottom + 0.01),
+          reason: '$size $tab',
+        );
+        expect(
+          bounds.bottom,
+          lessThanOrEqualTo(tester.getRect(find.byType(ZhixinBottomBar)).top),
+        );
+        expect(
+          find.descendant(of: card, matching: find.text(label)).hitTestable(),
+          findsOneWidget,
+        );
+        if (scale == 1.0) {
+          expect(
+            find.text(tester.widget<EmptyCard>(card).description),
+            findsOneWidget,
+          );
+        }
+        expect(tester.takeException(), isNull);
+      }
+    }
+  });
+
   testWidgets('横屏学习库三种空卡片的操作首屏可点，避开底部手势区', (tester) async {
     setSafeArea(tester, const FakeViewPadding(left: 36, top: 24, bottom: 24));
     await openApp(tester, size: const Size(844, 360));

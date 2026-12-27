@@ -451,6 +451,8 @@ void _showGlassToast(
   Widget Function(BuildContext context, forui.FToasterEntry entry)?
   suffixBuilder,
 }) {
+  // 提示可能含有换行，先合成一段，再按按钮以外的可用宽度折行。
+  final text = message.trim().replaceAll(RegExp(r'\s+'), ' ');
   final reduceTransparency = context.reduceTransparency;
   final styleDelta = _toastStyle(
     context,
@@ -465,7 +467,12 @@ void _showGlassToast(
     builder: (toastContext, entry) => ZhixinLiquidGlass(
       subtleShadow: true,
       child: forui.FToast(
-        title: Text(message),
+        title: Text(
+          text,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          semanticsLabel: message,
+        ),
         style: styleDelta,
         suffix: suffixBuilder?.call(toastContext, entry),
       ),
@@ -551,7 +558,7 @@ void showActionToast(
         entry.dismiss();
         onPressed();
       },
-      child: Text(label),
+      child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
     ),
   );
 }

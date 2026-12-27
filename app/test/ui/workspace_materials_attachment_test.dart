@@ -283,7 +283,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(importedId, isNotNull);
-    expect(toastText('已存为材料《课堂笔记》，本次提问可查找相关页'), findsOneWidget);
+    expect(toastText('《课堂笔记》已存为材料，本次提问可用'), findsOneWidget);
     final textMaterial = await tester.runAsync(
       () => scope!.library.material.byId(importedId!),
     );
@@ -465,7 +465,7 @@ void main() {
       () => showNotePicker(pageContext),
       (v) => picked = v,
     );
-    expect(find.text('还没有可以追加的笔记，可以先选“新建笔记”'), findsOneWidget);
+    expect(find.text('暂无笔记，请先选“新建笔记”'), findsOneWidget);
     expect(picked, isNull);
     await collectResult(tester);
     await clearToasts(tester);
@@ -510,7 +510,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(selection, isNull);
-    expect(find.text('还没有材料，前往“学习库 → 材料”导入'), findsOneWidget);
+    expect(find.text('还没有材料，请到学习库导入'), findsOneWidget);
     expect(find.text('查找材料'), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
@@ -528,7 +528,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(note, isNull);
     expect(find.textContaining('读取笔记列表没有完成'), findsOneWidget);
-    expect(find.textContaining('还没有可以追加的笔记'), findsNothing);
+    expect(find.textContaining('暂无笔记'), findsNothing);
     expect(find.textContaining('请重新打开'), findsOneWidget);
     await clearToasts(tester);
 

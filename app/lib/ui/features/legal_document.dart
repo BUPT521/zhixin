@@ -164,7 +164,7 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
     try {
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened && mounted) {
-        showToast(context, '没有可打开网页的应用，请复制地址到浏览器打开。');
+        showToast(context, '无法打开网页，请复制链接到浏览器');
       }
     } catch (error, stack) {
       if (!mounted) return;
