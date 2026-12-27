@@ -376,10 +376,12 @@ func (s *Store) UnreferencedAttachmentsBefore(ctx context.Context, before time.T
 	return out, nil
 }
 
-// reclaimObjectRemoveTimeout 控制在持有 sync_account 与 attachment 行锁期间删除
-// 对象字节的最长等待时间：保持在默认 ZHIXIN_DB_LOCK_TIMEOUT（10s）以内，避免对象存储
-// 抖动时导致同账号并发推送或重传等锁超时；超时后保留索引行，等待下一轮回收重试。
-const reclaimObjectRemoveTimeout = 5 * time.Second
+// 回收期间持有账号和附件行锁。对象删除与数据库提交的总等待预算
+// 低于默认的数据库锁等待时间（10 秒），避免影响同账号的推送或重传。
+const (
+	reclaimObjectRemoveTimeout = 5 * time.Second
+	reclaimCommitTimeout       = 2 * time.Second
+)
 
 func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha string, before time.Time) error {
 	unlock, err := objectstore.LockKey(ctx, objectstore.AttachmentKey(userID, sha))
@@ -412,14 +414,7 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 	if err != nil {
 		return err
 	}
-	// 持 sync_account 行锁与 attachment FOR UPDATE 行锁期间限定对象删除超时，
-	// 避免对象存储卡顿长期阻塞同一账号的同步推送与同哈希重传。
-	removeCtx, cancel := context.WithTimeout(ctx, reclaimObjectRemoveTimeout)
-	err = s.objects.Remove(removeCtx, objectstore.AttachmentKey(userID, sha))
-	cancel()
-	if err != nil {
-		return err
-	}
+	// 在事务内先按代次删除索引。只有这一步成功后才删除原件，原件删除失败则回滚。
 	deleted, err := q.DeleteAttachmentByGeneration(ctx, db.DeleteAttachmentByGenerationParams{
 		UserID:     userID,
 		Sha256:     sha,
@@ -431,7 +426,19 @@ func (s *Store) ReclaimUnreferencedAttachment(ctx context.Context, userID, sha s
 	if deleted != 1 {
 		return fmt.Errorf("pg: 回收附件 %s 时预期删除 1 行，实际 %d 行", sha, deleted)
 	}
-	return tx.Commit(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	removeCtx, cancel := context.WithTimeout(ctx, reclaimObjectRemoveTimeout)
+	err = s.objects.Remove(removeCtx, objectstore.AttachmentKey(userID, sha))
+	cancel()
+	if err != nil {
+		return err
+	}
+	// 对象已删除，停服时仍须完成本次提交，否则查重和后续推送会误用已不存在的原件。
+	commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(ctx), reclaimCommitTimeout)
+	defer cancelCommit()
+	return tx.Commit(commitCtx)
 }
 
 func (s *Store) TouchDevice(ctx context.Context, userID, deviceID string, position, generation int64, schemaVersion int) error {
