@@ -1270,7 +1270,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       _state.context,
       question.id,
       planItemId: _state.widget.planItemId,
-      fromDiscussion: true,
+      fromConversationId: _c.conversationId,
     );
   }
 

@@ -960,14 +960,25 @@ class DiscussionController extends ChangeNotifier {
   Future<void> openThreadQuestion(BuildContext context) async {
     final question = threadQuestion;
     if (question == null) return;
-    await openLearning(context, question.id, fromDiscussion: true);
+    await openLearning(
+      context,
+      question.id,
+      fromConversationId: _conversationId,
+    );
   }
 
   /// 回到求助线程的题的来源讨论。
   Future<void> openThreadOrigin(BuildContext context) async {
     final origin = threadOrigin;
     if (origin == null) return;
-    await openDiscussion(context, origin.id);
+    final question = threadQuestion;
+    await openDiscussion(
+      context,
+      origin.id,
+      initialMessageId: question?.conversationId == origin.id
+          ? question?.originMessageId
+          : null,
+    );
   }
 
   Future<void> saveAsNote(BuildContext context, ChatMessage message) async {
@@ -1048,7 +1059,11 @@ class DiscussionController extends ChangeNotifier {
         context,
         summary,
         label: '查看题目',
-        onPressed: () => openLearning(context, lastQuestionId!),
+        onPressed: () => openLearning(
+          context,
+          lastQuestionId!,
+          fromConversationId: _conversationId,
+        ),
       );
     } else {
       showToast(context, summary);

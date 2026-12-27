@@ -72,7 +72,7 @@ class LearningPage extends StatefulWidget {
     this.sourcePageId,
     this.startFreshAttempt = false,
     this.planItemId,
-    this.fromDiscussion = false,
+    this.fromConversationId,
     this.answerImagePicker,
   });
 
@@ -85,8 +85,8 @@ class LearningPage extends StatefulWidget {
   /// 从“重做”进入时，已有草稿就继续作答，没有草稿才新建。
   final bool startFreshAttempt;
 
-  /// 从讨论页的题目卡整页进入；返回与“来自讨论”都直接退回原讨论，不另开一页。
-  final bool fromDiscussion;
+  /// 入页前的讨论可能是本次作答的求助记录，也可能是出题时的讨论。
+  final String? fromConversationId;
 
   /// 产出作答图片的取图动作；为空时走应用内相机与框选（`capture_entry.dart`）。
   ///
@@ -1324,10 +1324,10 @@ class _LearningPageState extends State<LearningPage>
     _finish();
   }
 
-  /// 回到来源讨论：退出学习页并把 planItemId 一并交给讨论页。
+  /// 提交后优先回到来处。从学习库进入时，打开来源讨论。
   Future<void> _returnToDiscussion(String conversationId) async {
     final navigator = Navigator.of(context);
-    if (widget.fromDiscussion && navigator.canPop()) {
+    if (widget.fromConversationId != null && navigator.canPop()) {
       navigator.pop();
       return;
     }
@@ -1714,17 +1714,21 @@ class _LearningPageState extends State<LearningPage>
     return question.originMessageId;
   }
 
-  /// 打开这道题的来源讨论：先落下草稿，再把 planItemId 一并转交。
-  Future<void> _openDiscussion() async {
-    final conversationId = _originConversationId;
-    if (conversationId == null || _busy) return;
+  Future<void> _openDiscussion() => _visitDiscussion(_originConversationId);
+
+  /// 只有目标就是来处时才直接返回。订正中打开出处仍保留待确认的选择。
+  Future<void> _visitDiscussion(String? conversationId) async {
+    if (conversationId == null || _busy || _confirming || _leaving) return;
     FocusScope.of(context).unfocus();
-    if (!_confirmed) {
+    if (!_submittedView) {
       final saved = await _saveDraft(notify: false);
       if (!saved || !mounted) return;
     }
+    if (ModalRoute.of(context)?.isCurrent == false) return;
     final navigator = Navigator.of(context);
-    if (widget.fromDiscussion && navigator.canPop()) {
+    if (widget.fromConversationId == conversationId &&
+        (!_submittedView || _confirmed) &&
+        navigator.canPop()) {
       navigator.pop();
       return;
     }
@@ -1783,7 +1787,7 @@ class _LearningPageState extends State<LearningPage>
       showToast(context, '这条求助记录已删除');
       return;
     }
-    await openDiscussion(context, threadId, planItemId: widget.planItemId);
+    await _visitDiscussion(threadId);
   }
 
   /// 删除这道题：题目移入回收站，历史作答保留；提示条可撤销。

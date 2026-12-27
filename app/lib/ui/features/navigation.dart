@@ -163,14 +163,14 @@ Future<void> openLearning(
   String questionId, {
   String? sourcePageId,
   String? planItemId,
-  bool fromDiscussion = false,
+  String? fromConversationId,
 }) => _push<void>(
   context,
   (_) => LearningPage(
     questionId: questionId,
     sourcePageId: sourcePageId,
     planItemId: planItemId,
-    fromDiscussion: fromDiscussion,
+    fromConversationId: fromConversationId,
   ),
 );
 

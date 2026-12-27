@@ -9,6 +9,7 @@ import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
 
 import '../support/app_settle.dart';
@@ -451,18 +452,21 @@ void main() {
   testWidgets('求助线程只显示本题并给出来源讨论入口', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     late String originId;
+    late String originMessageId;
     late String questionId;
     late String helpId;
     await tester.runAsync(() async {
       originId = await scope!.chat.discussion.createConversation(title: '概率讨论');
-      await scope!.testing.conversations.append(
+      final message = await scope!.testing.conversations.append(
         originId,
         role: MessageRole.user,
         content: '条件概率怎么算',
       );
-      questionId = await scope!.testing.questions.create(
+      originMessageId = message.id;
+      questionId = await scope!.chat.learning.capture(
         stem: '条件概率怎么算',
-        originLink: ZhixinLink.conversation(originId),
+        conversationId: originId,
+        originMessageId: originMessageId,
       );
       await scope!.testing.questions.create(stem: '无关的题目：求导');
       final attempt = await scope!.testing.attempts.ensureOpen(questionId);
@@ -501,11 +505,40 @@ void main() {
     );
     expect(linked!.map((question) => question.id), [questionId]);
 
+    // 从求助记录打开题目，点标明出处的讨论应去出题时的消息。
+    await tester.tap(find.textContaining('本题求助'));
+    await settle(tester);
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).fromConversationId,
+      helpId,
+    );
+    final source = find.textContaining('来自讨论：概率讨论');
+    await tester.ensureVisible(source);
+    await tester.pumpAndSettle();
+    await tester.tap(source);
+    await settle(tester);
+    final discussion = find.byType(DiscussionPage);
+    expect(tester.widget<DiscussionPage>(discussion).conversationId, originId);
+    expect(
+      tester.widget<DiscussionPage>(discussion).initialMessageId,
+      originMessageId,
+    );
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(LearningPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(tester.widget<DiscussionPage>(discussion).conversationId, helpId);
+
     // 来源讨论入口回到出题的那条讨论。
     await tester.tap(find.textContaining('来源讨论：概率讨论'));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsOneWidget);
     expect(find.text('概率讨论'), findsOneWidget);
+    expect(
+      tester.widget<DiscussionPage>(discussion).initialMessageId,
+      originMessageId,
+    );
     expect(tester.takeException(), isNull);
   });
 

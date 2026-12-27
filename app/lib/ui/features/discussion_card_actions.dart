@@ -99,7 +99,7 @@ class DiscussionCardActions {
               context,
               already.id,
               planItemId: planItemId,
-              fromDiscussion: true,
+              fromConversationId: conversationId,
             ),
           );
           return;
@@ -130,7 +130,7 @@ class DiscussionCardActions {
         context,
         questionId,
         planItemId: planItemId,
-        fromDiscussion: true,
+        fromConversationId: conversationId,
       );
     } on CaptureCancelled {
       return;
@@ -298,7 +298,11 @@ class DiscussionCardActions {
             context,
             '已追加到原题',
             label: '查看题目',
-            onPressed: () => openLearning(context, choice),
+            onPressed: () => openLearning(
+              context,
+              choice,
+              fromConversationId: conversationId,
+            ),
           );
         }
         return ProposalAcceptOutcome(
@@ -315,7 +319,11 @@ class DiscussionCardActions {
           context,
           '已收入题库',
           label: '查看题目',
-          onPressed: () => openLearning(context, questionId),
+          onPressed: () => openLearning(
+            context,
+            questionId,
+            fromConversationId: conversationId,
+          ),
         );
       }
       return ProposalAcceptOutcome(
@@ -394,7 +402,11 @@ class DiscussionCardActions {
         context,
         '已追加到原题',
         label: '查看题目',
-        onPressed: () => openLearning(context, questionId),
+        onPressed: () => openLearning(
+          context,
+          questionId,
+          fromConversationId: conversationId,
+        ),
       );
     } catch (error, stack) {
       if (!context.mounted) return;

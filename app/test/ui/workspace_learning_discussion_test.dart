@@ -117,7 +117,7 @@ void main() {
     await tester.tap(find.text('去作答'));
     await settle(tester);
     var page = tester.widget<LearningPage>(find.byType(LearningPage));
-    expect(page.fromDiscussion, isTrue);
+    expect(page.fromConversationId, conversationId);
     expect(page.planItemId, 'plan-discussion');
     await waitForFinder(tester, find.textContaining('来自讨论：讨论里的题目'));
 
@@ -139,7 +139,7 @@ void main() {
     await tester.tap(find.text('去作答'));
     await settle(tester);
     page = tester.widget<LearningPage>(find.byType(LearningPage));
-    expect(page.fromDiscussion, isTrue);
+    expect(page.fromConversationId, conversationId);
     await expandAnswer(tester);
     await tester.enterText(draftField(), '从讨论里写下的答案');
     await tester.pump();
@@ -153,9 +153,24 @@ void main() {
       tester,
       find.byKey(const ValueKey('learning-verdict-correct')),
     );
+    // 核对出处时尚未确认，回来后可直接提交刚才选的“做对”。
+    final correction = tester.element(find.byType(LearningPage));
+    await tapVisible(tester, find.textContaining('来自讨论：讨论里的题目'));
+    await settle(tester);
+    expect(
+      tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
+      conversationId,
+    );
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(tester.element(find.byType(LearningPage)), same(correction));
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitForFinder(tester, find.text('回到讨论'));
     await settle(tester);
+    final attempts = await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(questionId),
+    );
+    expect(attempts!.singleWhere((item) => item.submitted).isCorrect, isTrue);
     await tester.tap(find.byKey(const ValueKey('learning-primary-action')));
     await settle(tester);
 
@@ -202,7 +217,7 @@ void main() {
     await tester.tap(find.text('收入题库'));
     await settle(tester);
     final opened = tester.widget<LearningPage>(find.byType(LearningPage));
-    expect(opened.fromDiscussion, isTrue);
+    expect(opened.fromConversationId, conversationId);
     await tester.tap(find.text('要提示'));
     await waitForFinder(
       tester,
@@ -240,7 +255,7 @@ void main() {
 
     expect(find.byType(LearningPage), findsOneWidget);
     final reopened = tester.widget<LearningPage>(find.byType(LearningPage));
-    expect(reopened.fromDiscussion, isFalse);
+    expect(reopened.fromConversationId, isNull);
     await waitForFinder(tester, find.textContaining('来自讨论：带帮助消息的来源题'));
     expect(find.textContaining('来自讨论：带帮助消息的来源题'), findsOneWidget);
 
