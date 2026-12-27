@@ -61,7 +61,7 @@ class DialogueHeader extends StatelessWidget {
   }
 }
 
-/// 区块的小标题：左边标题，右边写一句数量说明或一个文字入口。
+/// 区块标题和入口在大字号下放不下时，入口换到下一行。
 class NowSectionHeader extends StatelessWidget {
   const NowSectionHeader({
     super.key,
@@ -77,10 +77,13 @@ class NowSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
+    final heading = Text(title, style: theme.text.sectionTitle);
+    if (action == null && meta == null) return heading;
+    return OverflowBar(
+      alignment: MainAxisAlignment.spaceBetween,
+      spacing: theme.space.xs,
       children: [
-        Expanded(child: Text(title, style: theme.text.sectionTitle)),
+        heading,
         if (action != null)
           action!
         else if (meta != null)
@@ -279,6 +282,7 @@ class NowTodoRow extends StatelessWidget {
     this.completeLabel,
     this.onComplete,
     this.onLongPress,
+    this.showMore = false,
     required this.onPressed,
   });
 
@@ -294,6 +298,7 @@ class NowTodoRow extends StatelessWidget {
   final String? completeLabel;
   final VoidCallback? onComplete;
   final VoidCallback? onLongPress;
+  final bool showMore;
   final VoidCallback onPressed;
 
   @override
@@ -380,14 +385,23 @@ class NowTodoRow extends StatelessWidget {
     );
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 56),
-      child: onComplete == null
-          ? open
-          : Row(
-              children: [
-                leading,
-                Expanded(child: open),
-              ],
+      child: Row(
+        children: [
+          if (onComplete != null) leading,
+          Expanded(child: open),
+          if (showMore)
+            SizedBox.square(
+              dimension: 44,
+              child: ZhixinIconButton(
+                icon: FLucideIcons.ellipsis,
+                tooltip: '更多待办操作「$title」',
+                iconSize: 20,
+                iconColor: colors.onSurfaceVariant,
+                onPressed: onLongPress,
+              ),
             ),
+        ],
+      ),
     );
   }
 }

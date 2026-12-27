@@ -196,6 +196,10 @@ class _ItemDialogState extends State<ItemDialog> {
             forui.FTextField(
               suffixBuilder: voiceSuffix(_title, enabled: !_saving),
               enabled: !_saving,
+              autofocus:
+                  !_editing && (widget.suggestedTitle?.trim().isEmpty ?? true),
+              textInputAction: TextInputAction.done,
+              onSubmit: _editing ? null : (_) => _save(),
               control: .managed(
                 controller: _title,
                 onChange: (_) => setState(() => _titleError = null),

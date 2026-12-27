@@ -7,6 +7,7 @@ import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/now_page.dart';
 import 'package:zhixin/ui/features/now_widgets.dart';
+import 'package:zhixin/ui/features/plan_dialogs.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
 import '../support/app_settle.dart';
@@ -288,7 +289,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('勾选完成人工待办后行消失，确认完成只改持久化行', (tester) async {
+  testWidgets('勾选完成后等提示消失，仍能从首页恢复，恢复也能撤销', (tester) async {
     await openApp(tester, clock: () => fixedNow, size: const Size(390, 1400));
     final itemId = (await tester.runAsync(
       () => scope!.testing.tasks.createItem(title: '核对线性代数讲义'),
@@ -296,6 +297,8 @@ void main() {
     await settle(tester);
     final row = find.byKey(ValueKey('now-todo-$itemId'));
     await pumpUntil(tester, row);
+    final completed = find.byKey(const ValueKey('now-todo-completed'));
+    expect(completed, findsNothing);
 
     await tester.tap(find.byKey(ValueKey('now-todo-complete-$itemId')));
     await settle(tester);
@@ -303,6 +306,27 @@ void main() {
     expect(item!.status, PlanItemStatus.done);
     expect(find.byKey(ValueKey('now-todo-$itemId')), findsNothing);
     expect(find.text('已完成待办'), findsWidgets);
+    await clearToasts(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('撤销'), findsNothing);
+    expect(find.text('核对线性代数讲义'), findsNothing);
+    await tester.tap(completed);
+    final restore = find.byKey(ValueKey('restore-todo-$itemId'));
+    await pumpUntil(tester, restore);
+    await tester.pumpAndSettle();
+    await tester.tap(restore);
+    await settle(tester);
+    await pumpUntil(tester, row);
+    expect(completed, findsNothing);
+    expect(find.text('已恢复为待办'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    await pumpUntil(tester, completed);
+    expect(row, findsNothing);
+    expect(
+      (await tester.runAsync(() => scope!.testing.tasks.byId(itemId)))!.done,
+      isTrue,
+    );
     await clearToasts(tester);
     expect(tester.takeException(), isNull);
   });
@@ -429,7 +453,7 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('新增待办就地保存，空标题不提交', (tester) async {
+  testWidgets('新建待办直接输入，空标题不提交，只填标题可用键盘完成并撤销', (tester) async {
     await openApp(tester, clock: () => fixedNow, size: const Size(390, 1400));
     await tester.runAsync(
       () => scope!.testing.materials.create(title: '高数讲义', totalPages: 10),
@@ -441,16 +465,27 @@ void main() {
     await tester.tap(add);
     await settle(tester);
     expect(find.text('新建待办'), findsOneWidget);
+    final field = find.descendant(
+      of: find.byType(ItemDialog),
+      matching: editableFields(),
+    );
+    expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
     await tester.tap(find.text('保存'));
     await settle(tester);
     expect(find.text('请填写待办名称。'), findsOneWidget);
 
-    await tester.enterText(editableFields().first, '周五前复习概率');
-    await settle(tester);
-    await tester.tap(find.text('保存'));
+    await tester.enterText(field, '周五前复习概率');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester);
     await pumpUntil(tester, find.text('周五前复习概率'));
     expect(find.text('周五前复习概率'), findsOneWidget);
+    expect(find.text('已添加待办'), findsOneWidget);
+    final saved = await tester.runAsync(() => scope!.testing.tasks.items());
+    expect(saved!.single.startAt, isNull);
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    expect(find.text('周五前复习概率'), findsNothing);
+    expect(await tester.runAsync(() => scope!.testing.tasks.items()), isEmpty);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });

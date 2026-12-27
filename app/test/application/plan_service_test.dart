@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/application/plan_service.dart';
 import 'package:zhixin/application/undo_service.dart';
 import 'package:zhixin/data/repository/action_receipt_repository.dart';
+import 'package:zhixin/data/repository/continue_queries.dart';
 import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/study.dart';
@@ -43,6 +44,45 @@ void main() {
       (await service.todoItems()).map((item) => item.id),
       containsAll([keep, done]),
     );
+  });
+
+  test('首页按需读取已完成待办，按最近更新排序并排除已删除和已恢复的记录', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    var now = DateTime.utc(2026, 12, 27, 10);
+    final tasks = TaskRepository(rig.db, clock: () => now);
+    final service = _service(rig, policy: TimePolicy(clock: () => now));
+    final queries = ContinueQueries(rig.db);
+    await tasks.createItem(title: '正在做的事');
+    expect(await queries.hasCompletedItems(), isFalse);
+    final old = await tasks.createItem(
+      title: '先前的安排',
+      status: PlanItemStatus.done,
+    );
+    now = now.add(const Duration(hours: 1));
+    final question = await QuestionRepository(rig.db).create(stem: '正交矩阵的逆');
+    final recent = await tasks.createItem(
+      title: '再读原题',
+      questionId: question,
+      status: PlanItemStatus.done,
+    );
+    final deleted = await tasks.createItem(
+      title: '误记的安排',
+      status: PlanItemStatus.done,
+    );
+    await tasks.deleteItem(deleted);
+    expect(await queries.hasCompletedItems(), isTrue);
+    final first = await service.watchCompleted(limit: 1).first;
+    expect(first.items.single.id, recent);
+    expect(first.items.single.questionId, question);
+    expect(first.hasMore, isTrue);
+    final both = await service.watchCompleted(limit: 2).first;
+    expect(both.items.map((item) => item.id), [recent, old]);
+    expect(both.hasMore, isFalse);
+    await service.setStatus(recent, PlanItemStatus.todo);
+    await service.deleteItem(old);
+    expect(await queries.hasCompletedItems(), isFalse);
+    expect((await service.watchCompleted(limit: 2).first).items, isEmpty);
   });
 
   test('新增事项可以带题目关联与开始日期，回执撤销后移除', () async {

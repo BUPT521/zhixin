@@ -27,6 +27,13 @@ ORDER BY l.created_at DESC, l.id;
 itemById:
 SELECT * FROM plan_item WHERE id = :id AND deleted_at IS NULL LIMIT 1;
 
+hasCompletedItems:
+SELECT EXISTS(SELECT 1 FROM plan_item WHERE status = 'done' AND deleted_at IS NULL) AS present;
+
+completedItems:
+SELECT * FROM plan_item WHERE status = 'done' AND deleted_at IS NULL
+ORDER BY updated_at DESC, id DESC LIMIT :rowLimit;
+
 openItemsForAnswer:
 SELECT * FROM plan_item WHERE deleted_at IS NULL AND status = 'todo'
   AND id IN (SELECT value FROM json_each(:ids));

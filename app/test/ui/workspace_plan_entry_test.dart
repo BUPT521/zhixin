@@ -9,6 +9,7 @@ import 'package:zhixin/application/plan_service.dart';
 import 'package:zhixin/data/repository/link_repository.dart' as links;
 import 'package:zhixin/domain/models/material.dart' show MaterialSourceKind;
 import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
 import 'package:zhixin/ui/features/plan_actions.dart';
 import 'package:zhixin/ui/features/plan_entry.dart';
@@ -68,6 +69,85 @@ void main() {
     of: find.widgetWithText(forui.FTextField, '待办名称'),
     matching: find.byType(EditableText),
   );
+
+  testWidgets('关联待办行尾可以编辑，点按已完成的原题再返回仍可恢复', (tester) async {
+    await openApp(tester, size: const Size(320, 1024));
+    final seed = (await tester.runAsync(() async {
+      final q = await scope!.testing.questions.create(stem: '求条件概率');
+      final id = await scope!.testing.tasks.createItem(
+        title: '核对题目中的条件',
+        questionId: q,
+        startAt: DateTime(2027, 1, 2),
+      );
+      await scope!.testing.tasks.createItem(title: '另一项安排');
+      return (q: q, id: id);
+    }))!;
+    final row = find.byKey(ValueKey('now-todo-${seed.id}'));
+    await waitFor(tester, row);
+    await settlePlan(tester);
+    final more = find.descendant(
+      of: row,
+      matching: find.byType(ZhixinIconButton),
+    );
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑待办'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(titleField()).controller.text,
+      '核对题目中的条件',
+    );
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey('now-todo-complete-${seed.id}')));
+    await settle(tester);
+
+    final completed = find.byKey(const ValueKey('now-todo-completed'));
+    await waitFor(tester, completed);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await settlePlan(tester);
+    final add = find.byKey(const ValueKey('now-todo-add'));
+    expect(tester.getRect(completed).overlaps(tester.getRect(add)), isFalse);
+    expect(
+      tester.getRect(completed).overlaps(tester.getRect(find.text('待办'))),
+      isFalse,
+    );
+    await preview(tester, 'todo-narrow');
+    expect(tester.takeException(), isNull);
+    await tester.tap(completed);
+    final saved = find.byKey(ValueKey('completed-todo-${seed.id}'));
+    await waitFor(tester, saved);
+    await tester.pumpAndSettle();
+    await preview(tester, 'completed-todo-narrow');
+    expect(tester.takeException(), isNull);
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    tester.platformDispatcher.clearPlatformBrightnessTestValue();
+    await settlePlan(tester);
+    await tester.tap(
+      find.descendant(of: saved, matching: find.text('核对题目中的条件')),
+    );
+    await settle(tester);
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).questionId,
+      seed.q,
+    );
+    Navigator.of(tester.element(find.byType(LearningPage))).pop();
+    await settle(tester);
+    expect(saved, findsOneWidget);
+    expect((await readItem(tester, seed.id))!.done, isTrue);
+    await tester.tap(find.byKey(ValueKey('restore-todo-${seed.id}')));
+    await settle(tester);
+    final restored = (await readItem(tester, seed.id))!;
+    expect(restored.open, isTrue);
+    expect(restored.questionId, seed.q);
+    expect(restored.startAt, DateTime(2027, 1, 2));
+    expect(row, findsOneWidget);
+    expect(completed, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('待办没有关联题目与再也找不到这两条都由提示说明', (tester) async {
     await openScope(tester);

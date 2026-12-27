@@ -22,6 +22,7 @@ import '../shared/tab_aware_state.dart';
 import '../shared/workspace_widgets.dart';
 import 'attachment_entry.dart';
 import 'capture_entry.dart';
+import 'completed_todos.dart';
 import 'discussion_draft.dart';
 import 'navigation.dart';
 import 'now_greeting.dart';
@@ -504,32 +505,49 @@ class _NowPageState extends State<NowPage>
     final suggestions = rows.where((row) => row.temporaryDue).toList();
     return NowColumns(
       hasTasks: tasks.isNotEmpty,
-      todo: _todoSection(tasks, now),
+      todo: _todoSection(tasks, now, hasCompleted: home.hasCompletedItems),
       recent: recent,
       reviews: suggestions.isEmpty ? null : _reviewSection(suggestions, now),
       shortLandscape: landscape && TabScaffold.hasShortBody(context),
     );
   }
 
-  Widget _todoSection(List<TodoRow> tasks, DateTime now) {
-    final add = NowTextLink(
-      key: const ValueKey('now-todo-add'),
-      label: tasks.isEmpty ? '添加待办' : '添加',
-      semanticsLabel: '添加待办',
-      onPressed: () => unawaited(TodoActions.add(context)),
+  Widget _todoSection(
+    List<TodoRow> tasks,
+    DateTime now, {
+    required bool hasCompleted,
+  }) {
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (hasCompleted)
+          NowTextLink(
+            key: const ValueKey('now-todo-completed'),
+            label: tasks.isEmpty ? '已完成的待办' : '已完成',
+            semanticsLabel: '查看已完成的待办',
+            onPressed: () => unawaited(showCompletedTodos(context)),
+          ),
+        NowTextLink(
+          key: const ValueKey('now-todo-add'),
+          label: tasks.isEmpty ? '添加待办' : '添加',
+          semanticsLabel: '添加待办',
+          onPressed: () => unawaited(TodoActions.add(context)),
+        ),
+      ],
     );
     return Column(
       key: const ValueKey('now-todo-section'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (tasks.isNotEmpty) ...[
-          NowSectionHeader(title: todoName, action: add),
+          NowSectionHeader(title: todoName, action: actions),
           for (final (index, task) in tasks.indexed) ...[
             if (index > 0) const HairlineDivider(),
             _todoRow(task, now),
           ],
         ] else
-          Align(alignment: AlignmentDirectional.centerEnd, child: add),
+          Align(alignment: AlignmentDirectional.centerEnd, child: actions),
       ],
     );
   }
@@ -575,19 +593,13 @@ class _NowPageState extends State<NowPage>
       title: row.title,
       meta: [
         if (startLabel.isNotEmpty) startLabel,
-        if (item?.hasUnavailableTargets == true)
-          item!.targets.isEmpty ? '关联内容暂时无法打开' : '部分关联内容暂时无法打开'
-        else if (item != null && item.targets.isNotEmpty)
-          item.targets.length > 1
-              ? '关联 ${item.targets.length} 项内容'
-              : item.questionId != null
-              ? '关联题目'
-              : '关联材料',
+        if (item != null) ?todoLinkLabel(item),
         if (row.temporaryDue && row.dueAt != null)
           dueReviewLabel(row.dueAt!, now),
       ],
       onComplete: checkable ? () => unawaited(_completeTodo(item)) : null,
       onLongPress: item == null ? null : () => unawaited(_openTodoSheet(item)),
+      showMore: item != null && item.targets.isNotEmpty,
       onPressed: () => unawaited(_openTodoRow(row)),
     );
   }

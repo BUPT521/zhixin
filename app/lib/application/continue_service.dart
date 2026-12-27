@@ -12,6 +12,7 @@ class NowHome {
     this.recentDiscussions = const [],
     required this.activity,
     this.libraryEmpty = false,
+    this.hasCompletedItems = false,
   });
 
   /// 最近讨论，最多三条；没有时首屏整节隐藏。
@@ -22,6 +23,9 @@ class NowHome {
 
   /// 题目、材料、讨论、待办与标签都还没有时，首屏显示三条起步动作。
   final bool libraryEmpty;
+
+  /// 首屏只判断是否需要显示入口，展开后才读取已完成的待办。
+  final bool hasCompletedItems;
 }
 
 /// 桌面小组件用的计数：只有数量与到期时刻，不含标题、正文与编号。
@@ -112,18 +116,17 @@ class ContinueService {
     final queries = this.queries;
     final recordsFuture = load(limit: limit);
     final activityFuture = activity();
-    final emptyFuture = queries == null
-        ? Future<bool>.value(false)
-        : queries.isLibraryEmpty();
-    final (records, current, empty) = await (
+    final (records, current, empty, hasCompleted) = await (
       recordsFuture,
       activityFuture,
-      emptyFuture,
+      queries?.isLibraryEmpty() ?? Future.value(false),
+      queries?.hasCompletedItems() ?? Future.value(false),
     ).wait;
     return NowHome(
       recentDiscussions: records,
       activity: current,
       libraryEmpty: empty,
+      hasCompletedItems: hasCompleted,
     );
   }
 
