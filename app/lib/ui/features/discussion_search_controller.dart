@@ -52,6 +52,10 @@ class DiscussionSearch {
   String? get highlightedId =>
       !open || index < 0 || index >= hits.length ? null : hits[index].id;
 
+  MessageHighlight? get highlightedPhrase => highlightedId == null
+      ? null
+      : (text: input.text.trim(), requireBoundary: _requireBoundary);
+
   /// 从学习库点开原话时，沿用查找词和被点中的消息，保留键盘收起的状态。
   /// 读取期间可能发生同步或删除，若只剩一处原话，直接定位即可。
   void openAt(List<ChatMessage> messages, String query, String messageId) {

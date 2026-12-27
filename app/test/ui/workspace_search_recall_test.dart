@@ -27,6 +27,70 @@ void main() {
     await settle(tester);
   }
 
+  /// 整条回答可能比视口还高，需要检查命中那一行的实际位置。
+  double matchTop(WidgetTester tester, String query) {
+    final ys = <double>[];
+    for (final paragraph in tester.renderObjectList<RenderParagraph>(
+      find.byType(RichText),
+    )) {
+      var offset = 0;
+      paragraph.text.visitChildren((span) {
+        final end = offset + (span is TextSpan ? span.text?.length ?? 0 : 1);
+        if (span is MaterialCurrentMatchSpan && span.text == query) {
+          final box = paragraph
+              .getBoxesForSelection(
+                TextSelection(baseOffset: offset, extentOffset: end),
+              )
+              .first;
+          ys.add(paragraph.localToGlobal(Offset(0, box.top)).dy);
+        }
+        offset = end;
+        return true;
+      });
+    }
+    return ys.single;
+  }
+
+  testWidgets('长回答从查找直接读到命中行，在同一消息里换词时滚到新的位置', (tester) async {
+    await openApp(tester, size: const Size(360, 740));
+    const query = '例 3-2';
+    final content =
+        '先看例 3-20。\n\n${'这一段先讨论取值范围。\n\n' * 40}'
+        '最后核对 **例 3-2** 的条件。\n\n'
+        '${'换一种方法来算。\n\n' * 26}';
+    await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final id = await repo.create();
+      await repo.append(id, role: MessageRole.user, content: '哪些条件容易遗漏？');
+      await repo.append(id, role: MessageRole.assistant, content: content);
+    });
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    await submit(tester, 'all', query);
+    final row = find.textContaining('最后核对');
+    await waitFor(tester, row);
+    await tester.tap(row);
+    await waitFor(tester, find.byType(DiscussionMessage));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('discussion-search-bar')), findsNothing);
+    expect(matchTop(tester, query), inInclusiveRange(64, 600));
+    await preview(tester, 'recall-long-answer');
+
+    await tester.tap(discussionMoreMenu());
+    await settle(tester);
+    await tester.tap(find.text('查找讨论'));
+    await settle(tester);
+    for (final term in ['先看', '最后核对']) {
+      await tester.enterText(field('discussion'), term);
+      await settle(tester);
+      expect(matchTop(tester, term), inInclusiveRange(165, 600));
+    }
+    await tester.tap(find.byKey(const ValueKey('discussion-search-close')));
+    await settle(tester);
+    expect(matchTop(tester, query), inInclusiveRange(64, 600));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('未整理的旧讨论按原句查找，定位当时的话并保留后来的补充和返回位置', (tester) async {
     await openApp(tester);
     const original = '我当时以为互斥的事件一定不独立。';
@@ -239,6 +303,11 @@ void main() {
     await settle(tester);
     expect(find.textContaining('只剩下红球', findRichText: true), findsNothing);
     expect(find.textContaining('取符合条件的总数', findRichText: true), findsOneWidget);
+    // 从学习库自动展开的查找不多拦一次返回。
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsNothing);
+    expect(tester.widget<EditableText>(field('all')).controller.text, '分母');
     expect(tester.takeException(), isNull);
   });
 
@@ -507,26 +576,7 @@ void main() {
         matching: find.byType(SingleChildScrollView),
       );
       expect(tester.getTopLeft(reader.first).dy, greaterThanOrEqualTo(56));
-      final ys = <double>[];
-      for (final paragraph in tester.renderObjectList<RenderParagraph>(
-        find.byType(RichText),
-      )) {
-        var offset = 0;
-        paragraph.text.visitChildren((span) {
-          final end = offset + (span is TextSpan ? span.text?.length ?? 0 : 1);
-          if (span is MaterialCurrentMatchSpan) {
-            final box = paragraph
-                .getBoxesForSelection(
-                  TextSelection(baseOffset: offset, extentOffset: end),
-                )
-                .first;
-            ys.add(paragraph.localToGlobal(Offset(0, box.top)).dy);
-          }
-          offset = end;
-          return true;
-        });
-      }
-      expect(ys.single, inInclusiveRange(60, 690));
+      expect(matchTop(tester, query), inInclusiveRange(60, 690));
       await preview(tester, 'recall-page-${kind.name}');
       expect(tester.takeException(), isNull);
     });

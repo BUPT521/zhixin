@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../domain/rules/discussion_search.dart' show DiscussionMatch;
 import 'discussion_chat.dart';
 import 'discussion_draft.dart';
 
@@ -13,7 +14,7 @@ class DiscussionPage extends StatelessWidget {
     super.key,
     this.conversationId,
     this.initialMessageId,
-    this.initialSearchQuery,
+    this.initialMatch,
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
@@ -28,7 +29,7 @@ class DiscussionPage extends StatelessWidget {
 
   final String? conversationId;
   final String? initialMessageId;
-  final String? initialSearchQuery;
+  final DiscussionMatch? initialMatch;
   final String? planItemId;
   final bool startNew;
 
@@ -52,7 +53,7 @@ class DiscussionPage extends StatelessWidget {
     return DiscussionChat(
       conversationId: conversationId,
       initialMessageId: initialMessageId,
-      initialSearchQuery: initialSearchQuery,
+      initialMatch: initialMatch,
       planItemId: planItemId,
       startNew: startNew,
       initialText: initialText,

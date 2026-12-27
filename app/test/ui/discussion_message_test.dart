@@ -359,79 +359,61 @@ final value = computeSomethingVeryLong(alpha, beta, gamma, delta);
     expect(region.value.systemNavigationBarIconBrightness, Brightness.light);
   });
 
-  testWidgets(
-    'DiscussionMessage 自带 RepaintBoundary 且非查找态跳过 AnimatedContainer',
-    (tester) async {
-      const message = ChatMessage(
-        id: 'msg-1',
-        conversationId: 'conv-1',
-        role: MessageRole.assistant,
-        content: '普通回答',
-        payload: ChatMessagePayload(fromModel: true),
-      );
-      await tester.pumpWidget(
-        app(DiscussionMessage(message: message, imagePath: (path) => path)),
-      );
-      expect(
-        find.descendant(
-          of: find.byType(DiscussionMessage),
-          matching: find.byType(RepaintBoundary),
-        ),
-        findsWidgets,
-      );
-      expect(
-        find.descendant(
-          of: find.byType(DiscussionMessage),
-          matching: find.byType(AnimatedContainer),
-        ),
-        findsNothing,
-      );
+  testWidgets('消息独立重绘，查找保留正文组件与宽度，只有无查找词的来源跳转绘制边框', (tester) async {
+    const message = ChatMessage(
+      id: 'msg-1',
+      conversationId: 'conv-1',
+      role: MessageRole.assistant,
+      content: '普通回答',
+      payload: ChatMessagePayload(fromModel: true),
+    );
+    await tester.pumpWidget(
+      app(DiscussionMessage(message: message, imagePath: (path) => path)),
+    );
+    expect(
+      find.descendant(
+        of: find.byType(DiscussionMessage),
+        matching: find.byType(RepaintBoundary),
+      ),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(DiscussionMessage),
+        matching: find.byType(AnimatedContainer),
+      ),
+      findsNothing,
+    );
 
+    final text = find.byType(MarkdownText);
+    final original = tester.element(text);
+    final rect = tester.getRect(text);
+    final outline = find.descendant(
+      of: find.byType(DiscussionMessage),
+      matching: find.byWidgetPredicate((widget) {
+        if (widget is! DecoratedBox) return false;
+        final decoration = widget.decoration;
+        if (decoration is! ShapeDecoration) return false;
+        final shape = decoration.shape;
+        return shape is RoundedSuperellipseBorder && shape.side.width == 1.5;
+      }),
+    );
+    for (final withPhrase in [true, false]) {
       await tester.pumpWidget(
         app(
           DiscussionMessage(
             message: message,
             imagePath: (path) => path,
             highlighted: true,
-            searchActive: true,
+            highlight: withPhrase ? (text: '普通', requireBoundary: false) : null,
           ),
         ),
       );
-      final highlightedBox = tester.widget<AnimatedContainer>(
-        find.descendant(
-          of: find.byType(DiscussionMessage),
-          matching: find.byType(AnimatedContainer),
-        ),
-      );
-      final highlightedShape =
-          (highlightedBox.decoration! as ShapeDecoration).shape
-              as RoundedSuperellipseBorder;
-      expect(highlightedShape.side.width, 1.5);
-
-      await tester.pumpWidget(
-        app(
-          DiscussionMessage(
-            message: message,
-            imagePath: (path) => path,
-            highlighted: false,
-            searchActive: true,
-          ),
-        ),
-      );
-      final inactiveBox = tester.widget<AnimatedContainer>(
-        find.descendant(
-          of: find.byType(DiscussionMessage),
-          matching: find.byType(AnimatedContainer),
-        ),
-      );
-      final inactiveShape =
-          (inactiveBox.decoration! as ShapeDecoration).shape
-              as RoundedSuperellipseBorder;
-      expect(inactiveBox.padding, highlightedBox.padding);
-      expect(inactiveShape.side.width, 1.5);
-      expect(inactiveShape.side.color, Colors.transparent);
-    },
-  );
+      expect(tester.getRect(text), rect);
+      if (withPhrase) expect(tester.element(text), same(original));
+      expect(outline, withPhrase ? findsNothing : findsOneWidget);
+    }
+  });
 
   testWidgets('流式回答从等待切到正文时淡入一次，直接显示正文时不嵌套淡入', (tester) async {
     final text = ValueNotifier('');

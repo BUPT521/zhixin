@@ -8,6 +8,9 @@ import '../../ai/llm_client.dart';
 import '../../application/discussion_service.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/material.dart' show Citation;
+import '../../domain/rules/discussion_search.dart' show MessageHighlight;
+import '../../domain/rules/search_terms.dart' show literalMatchIndex;
+import 'material_markdown_highlight.dart';
 import '../design/haptics.dart';
 import '../design/zhixin_menu.dart';
 import '../shared/image_preview.dart';
@@ -21,7 +24,7 @@ import '../design/zhixin_icon_button.dart';
 /// 现代 AI 对话风格的消息条目：
 /// - 用户消息：右对齐紧凑气泡；
 /// - 助手回答：无外框直排正文，直接铺在画布上，配折叠引用区与快捷复制动作；
-/// - 查找命中：整条消息外圈平滑亮起主色描边与浅底。
+/// - 原话查找只标出命中词。从其他记录跳转且没有查找词时标出整条消息。
 ///
 /// 回答不写角色名，也不画来源图标：同一条讨论里只有用户与搭子两种发声，气泡与
 /// 直排正文已经把两者分开。需要说明的只有停止、中断与截断这些状态，用标签写在
@@ -37,7 +40,7 @@ class DiscussionMessage extends StatelessWidget {
     this.noteSaved = false,
     this.questionSaved = false,
     this.highlighted = false,
-    this.searchActive = false,
+    this.highlight,
     this.justSettled = false,
     this.progressive = false,
   }) : live = null;
@@ -57,7 +60,7 @@ class DiscussionMessage extends StatelessWidget {
        noteSaved = false,
        questionSaved = false,
        highlighted = false,
-       searchActive = false,
+       highlight = null,
        justSettled = false,
        progressive = false;
 
@@ -87,11 +90,9 @@ class DiscussionMessage extends StatelessWidget {
   /// 生成中的正文与阶段；为空表示这是一条已经保存的消息。
   final LiveReply? live;
 
-  /// 讨论内查找的当前一处：整条消息带底色与描边，切到下一处后随之消失。
+  /// 定位到原话时标出命中词。没有查找词的来源跳转只标出整条消息。
   final bool highlighted;
-
-  /// 讨论内查找开启期间允许平滑过渡高亮框，平时跳过 AnimatedContainer 与圆角边框分配。
-  final bool searchActive;
+  final MessageHighlight? highlight;
 
   /// 刚从流式生成气泡接管而来：正文保持稳定不重播淡入，只让下方附带动作轻柔出现。
   final bool justSettled;
@@ -112,6 +113,7 @@ class DiscussionMessage extends StatelessWidget {
           _MessageText(
             text: message.content,
             live: live,
+            highlight: highlight,
             progressive: progressive,
           ),
           if (message.hasImages) SizedBox(height: theme.space.gap),
@@ -273,28 +275,20 @@ class DiscussionMessage extends StatelessWidget {
       );
     }
 
-    if (!highlighted && !searchActive) {
+    // 查找不改变消息可用宽度。整条标记只绘制底色和描边，避免正文重新换行。
+    if (!highlighted || highlight != null) {
       return RepaintBoundary(child: body);
     }
 
     return RepaintBoundary(
-      child: AnimatedContainer(
-        duration: context.motionOf(theme.motion.fast),
-        curve: theme.motion.move,
+      child: DecoratedBox(
         decoration: ShapeDecoration(
-          color: highlighted
-              ? theme.colors.primaryContainer.withValues(alpha: 0.35)
-              : Colors.transparent,
+          color: theme.colors.primaryContainer.withValues(alpha: 0.35),
           shape: RoundedSuperellipseBorder(
             borderRadius: theme.radius.card,
-            side: BorderSide(
-              color: highlighted ? theme.colors.primary : Colors.transparent,
-              width: 1.5,
-            ),
+            side: BorderSide(color: theme.colors.primary, width: 1.5),
           ),
         ),
-        // 查找开启期间保持内边距与描边宽度恒定，切换命中时只过渡颜色而不重排正文。
-        padding: EdgeInsets.all(theme.space.xs),
         child: body,
       ),
     );
@@ -765,6 +759,7 @@ class StreamingMessage extends StatelessWidget {
 class _MessageText extends StatefulWidget {
   const _MessageText({
     required this.text,
+    this.highlight,
     this.live,
     this.streaming = false,
     this.phase,
@@ -774,6 +769,7 @@ class _MessageText extends StatefulWidget {
   });
 
   final String text;
+  final MessageHighlight? highlight;
   final LiveReply? live;
   final bool streaming;
   final AnswerPhase? phase;
@@ -855,6 +851,8 @@ class _MessageTextState extends State<_MessageText> {
             : live.settling?.value ?? false,
         fadeBudget: live == null ? widget.fadeBudget : live.fadeBudget,
       );
+    } else if (widget.highlight case final match?) {
+      markdown = _matchedText(context, text, match);
     } else {
       markdown = MarkdownText(
         text,
@@ -863,6 +861,51 @@ class _MessageTextState extends State<_MessageText> {
       );
     }
     return _sawEmpty ? FadeIn(rise: false, child: markdown) : markdown;
+  }
+
+  Widget _matchedText(
+    BuildContext context,
+    String text,
+    MessageHighlight match,
+  ) {
+    final start = match.requireBoundary
+        ? literalMatchIndex(text, match.text)
+        : text.toLowerCase().indexOf(match.text.toLowerCase());
+    final end = start + match.text.length;
+    if (start < 0 || end > text.length) return MarkdownText(text, large: true);
+    final marked = annotateMaterialMarkdown(
+      text,
+      findQuery: match.text,
+      currentMatchOffset: start,
+      requireBoundary: match.requireBoundary,
+    );
+    if (marked.currentMatchHighlighted) {
+      return MarkdownText(
+        marked.markdown,
+        large: true,
+        inlinePatterns: zhixinMaterialHighlightPatterns,
+      );
+    }
+    // 公式和代码内部无法插入 Markdown 标记，查找时用原文定位。
+    final theme = context.zhixin;
+    return SelectionArea(
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: text.substring(0, start)),
+            MaterialCurrentMatchSpan(
+              text: text.substring(start, end),
+              style: TextStyle(
+                backgroundColor: theme.colors.attentionContainer,
+                color: theme.colors.onAttentionContainer,
+              ),
+            ),
+            TextSpan(text: text.substring(end)),
+          ],
+        ),
+        style: theme.text.bodyLarge,
+      ),
+    );
   }
 }
 

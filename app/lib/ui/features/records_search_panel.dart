@@ -20,6 +20,7 @@ import '../../domain/models/material.dart';
 import '../../domain/models/question.dart';
 import '../../domain/models/search.dart';
 import '../../domain/models/study.dart';
+import '../../domain/rules/discussion_search.dart';
 import '../../domain/rules/query_shape.dart';
 import '../../domain/rules/question_search.dart';
 import '../../domain/rules/search_terms.dart';
@@ -86,7 +87,7 @@ class RecordsSearchPanel extends StatefulWidget {
   final Future<void> Function(
     String conversationId,
     String messageId,
-    String? query,
+    DiscussionMatch? match,
   )?
   onOpenMessage;
 
@@ -121,7 +122,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
 
   late final _input = widget.input ?? SearchInput(text: widget.preview?.query);
   TextEditingController get _query => _input.controller;
-  FocusNode get _searchFocus => _input.focus;
   final ScrollController _scroll = ScrollController();
 
   /// 查找的共用状态：请求序号、结果、翻页与空态都由它保存。
@@ -142,9 +142,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   late final ValueNotifier<EvidenceScope> _scopeFilter =
       widget.scope ?? ValueNotifier(const EvidenceScope.userAll());
   EvidenceScope get _scope => _scopeFilter.value;
-
-  /// 筛选面板是否打开；页面推入的过渡里用户先点了筛选时，不再抢输入焦点。
-  bool _filterSheetOpen = false;
 
   /// 本次融合使用的语义命中；查询或范围变化时清空，需要重新按。
   List<EvidenceHit> _semanticHits = const [];
@@ -184,16 +181,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     super.initState();
     _searchState.addListener(_onSearchStateChanged);
     _scopeFilter.addListener(_onScopeChanged);
-    if (widget.preview != null) return;
-    // 输入框在页面推入的过渡结束后再取焦点。过渡期间用户先点了筛选胶囊，
-    // 面板已经打开，这时再弹键盘会盖住面板，所以跳过这一次聚焦。
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => focusSearchAfterTransition(
-        context,
-        _searchFocus,
-        skip: () => _filterSheetOpen,
-      ),
-    );
+    if (widget.preview == null && widget.input == null) {
+      _input.focusOnEntry(context);
+    }
   }
 
   /// 共用状态每次变化（开始读、读完、翻页、失败）都重画一次，并更新“全部”的组状态。
@@ -691,22 +681,13 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   }
 
   /// 打开筛选面板：范围按全部记录、标签与材料三组列，选中一项就生效。
-  Future<void> _openFilterSheet() async {
-    // 面板改的是整页的条件，打开之前先收起键盘，免得面板与输入法挤在一起。
-    _searchFocus.unfocus();
-    _filterSheetOpen = true;
-    try {
-      await showRecordsSearchFilterSheet(
-        context,
-        goals: _goals,
-        materials: _materials,
-        scope: _scope,
-        onSelected: _selectScope,
-      );
-    } finally {
-      _filterSheetOpen = false;
-    }
-  }
+  Future<void> _openFilterSheet() => showRecordsSearchFilterSheet(
+    context,
+    goals: _goals,
+    materials: _materials,
+    scope: _scope,
+    onSelected: _selectScope,
+  );
 
   /// 换一个查找范围并按新范围重查；同一个范围不重复查。
   void _selectScope(EvidenceScope scope) {
@@ -858,9 +839,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     return null;
   }
 
-  /// 一条材料命中：标题与页码、两行摘录，点按定位材料页。
-  ///
-  /// 摘录里命中的词用主色加粗，不加底色；页码只写在标题里。
+  /// 正文命中时先读摘录，再看材料名与页码。摘录已经按命中位置截短，
+  /// 再按行数截断会藏住末尾的原话，还会让读者少看到带入回答的一部分。
   Widget _materialTile(BuildContext context, SearchEntry entry) {
     final theme = context.zhixin;
     final hit = entry.hits
@@ -871,9 +851,13 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         ? hit.materialTitle!.trim()
         : hit.title;
     final pageNo = hit.location.pageNo;
-    final titleText = pageNo == null ? title : '$title · 第 $pageNo 页';
     final shape = shapeQuery(_appliedQuery);
     final query = hit.literal ? shape.text : shape.libraryKeywords;
+    String withPage(String name) =>
+        pageNo == null ? name : '$name · 第 $pageNo 页';
+    final titleText = withPage(
+      searchSnippet(title, [query], limit: 40, literal: hit.literal),
+    );
     final inBody = literalMatchIndex(hit.text, shape.text) >= 0;
     final file = hit.sourceRef;
     final hasExcerpt =
@@ -881,12 +865,15 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         (!hit.literal || inBody) &&
         hit.snippet.trim().isNotEmpty;
     final snippet = file != null
-        ? '按文件名找到 · $file'
+        ? '按文件名找到 · ${searchSnippet(file, [query], literal: true)}'
         : hit.literal && !inBody
         ? (literalMatchIndex(title, query) >= 0 ? '按标题找到' : '按页标签找到')
         : hit.snippet.trim().isNotEmpty
         ? hit.snippet
-        : hit.text;
+        : searchSnippet(hit.text, [query], literal: hit.literal);
+    final (headline, byline) = hasExcerpt
+        ? (snippet, titleText)
+        : (titleText, snippet);
     final materialId = hit.location.materialId;
     Future<void> open() async {
       if (materialId == null) return;
@@ -910,8 +897,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     void editTags() => _editTags(materialId: materialId);
     return ZhixinInteractiveRow(
       rowKey: ValueKey('records-search-row-${entry.key}'),
-      previewTitle: titleText,
-      previewSubtitle: snippet,
+      previewTitle: headline,
+      previewSubtitle: byline,
       clipRadius: BorderRadius.zero,
       trailingSwipe: materialId == null ? null : _tagSwipe(theme, editTags),
       contextActions: [
@@ -938,24 +925,24 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
                 child: _semanticTag(theme),
               ),
             SearchHighlightText(
-              titleText,
+              headline,
               query: query,
               literal: hit.literal,
-              maxLines: 2,
+              overflow: TextOverflow.clip,
             ),
           ],
         ),
         subtitle: SearchHighlightText(
-          snippet,
+          byline,
           query: query,
           literal: hit.literal,
-          maxLines: 2,
+          overflow: TextOverflow.clip,
           style: theme.text.bodySmall.copyWith(
             color: theme.colors.onSurfaceVariant,
             height: 1.5,
           ),
         ),
-        trailing: ZhixinRowMenuButton(label: '材料更多操作，$titleText'),
+        trailing: ZhixinRowMenuButton(label: '材料更多操作，${withPage(title)}'),
         onTap: open,
       ),
     );
@@ -980,15 +967,13 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     final shape = shapeQuery(_appliedQuery);
     final query = shape.text;
     late final keywords = shape.libraryKeywords;
-    final headline = entry.titleMatch != null
+    final headline = entry.titleMatch != null || excerpt.isEmpty
         ? searchSnippet(
-            entry.titleMatch!.title,
+            entry.titleMatch?.title ?? title,
             [query],
             limit: 40,
             literal: true,
           )
-        : excerpt.isEmpty
-        ? title
         : excerpt;
     final showTitle =
         message != null &&
@@ -1024,7 +1009,18 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
                   hit.kind == EvidenceKind.message &&
                   hit.location.messageId != messageId,
             );
-        await openMessage(conversationId, messageId, multiple ? query : null);
+        final phrase = target.literal
+            ? query
+            : materialSearchPhrase(
+                target.text,
+                target.snippet,
+                searchTerms(keywords, maxTerms: 16),
+              );
+        await openMessage(
+          conversationId,
+          messageId,
+          phrase == null ? null : (text: phrase, multiple: multiple),
+        );
       } else {
         await widget.onOpenDiscussion(conversationId);
       }
@@ -1060,7 +1056,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
             excerptText,
             query: (hit?.literal ?? entry.hasLiteral) ? query : keywords,
             literal: hit?.literal ?? entry.hasLiteral,
-            maxLines: 3,
+            overflow: TextOverflow.clip,
           ),
         ],
       ),
@@ -1178,7 +1174,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
               ? meta!.displayTitle.trim()
               : '未命名题目');
     final tags = meta == null ? '' : libraryTags(meta.tagNames);
-    final headline = primary?.excerpt ?? title;
+    final headline =
+        primary?.excerpt ??
+        searchSnippet(title, [query], limit: 64, literal: entry.hasLiteral);
     final showTitle =
         primary != null &&
         primary.field != QuestionField.title &&
@@ -1297,7 +1295,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
               headline,
               query: query,
               literal: primary?.literal ?? entry.hasLiteral,
-              maxLines: 3,
+              overflow: TextOverflow.clip,
             ),
             if (showTitle)
               Text(

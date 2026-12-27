@@ -6,13 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../domain/models/evidence.dart';
 import '../../domain/models/study.dart' show Tag;
+import '../../domain/rules/discussion_search.dart';
 import '../design/theme.dart';
 import '../design/zhixin_chip.dart';
 import '../shared/format.dart';
 import '../shared/goal_picker.dart' show goalTagLabel;
 import '../shared/search_page_frame.dart';
 import '../shared/search_result_widgets.dart';
-import '../shared/workspace_widgets.dart';
 import 'memory_filter_sheet.dart';
 import 'memory_search_panel.dart';
 import 'records_search_panel.dart';
@@ -38,7 +38,7 @@ class SearchPage extends StatefulWidget {
   final Tag? initialGoal;
   final Future<void> Function(String) onOpenLearning;
   final Future<void> Function(String) onOpenDiscussion;
-  final Future<void> Function(String, String, String?)? onOpenMessage;
+  final Future<void> Function(String, String, DiscussionMatch?)? onOpenMessage;
   final Future<void> Function(String) onOpenFreshAttempt;
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -79,11 +79,7 @@ class _SearchPageState extends State<SearchPage> {
     for (final status in _previewStatus.values) {
       status.addListener(_onPreviewChanged);
     }
-    if (_range == SearchRange.all) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) focusSearchAfterTransition(context, _input.focus);
-      });
-    }
+    _input.focusOnEntry(context);
   }
 
   @override
@@ -151,6 +147,17 @@ class _SearchPageState extends State<SearchPage> {
       _query = _input.controller.text.trim();
     });
     if (range == SearchRange.all) _resetPreviewStatus();
+  }
+
+  // 改词就撤下旧结果，避免等候期间点进上一条原文。只延后新查询。
+  void _onQueryChanged(String text) {
+    final query = text.trim();
+    if (query == _query) {
+      _debounce.cancel();
+      return;
+    }
+    if (_query.isNotEmpty) _submit('');
+    if (query.isNotEmpty) _debounce(() => _submit(query));
   }
 
   void _submit(String text) {
@@ -271,13 +278,7 @@ class _SearchPageState extends State<SearchPage> {
       searchFieldKey: const ValueKey('all-search-field'),
       input: _input,
       hint: '输入关键词或记得的原话',
-      onChanged: (text) {
-        if (text.trim().isEmpty) {
-          _submit('');
-        } else {
-          _debounce(() => _submit(text));
-        }
-      },
+      onChanged: _onQueryChanged,
       onSubmitted: _submit,
       onCleared: () => _submit(''),
       scroll: _scroll,

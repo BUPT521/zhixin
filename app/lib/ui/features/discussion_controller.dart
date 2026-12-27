@@ -16,6 +16,7 @@ import '../../domain/models/conversation.dart';
 import '../../domain/models/memory.dart' show Memory;
 import '../../domain/models/question.dart' show Question;
 import '../../domain/models/study.dart';
+import '../../domain/rules/discussion_search.dart';
 import '../../domain/rules/notices.dart';
 import '../shared/answer_notice.dart';
 import 'capture_entry.dart';
@@ -126,6 +127,7 @@ class DiscussionController extends ChangeNotifier {
   List<ChatMessage> _draftMessages = const [];
   String? _initialMessageId;
   String? _initialSearchQuery;
+  MessageHighlight? _initialHighlight;
 
   bool _readFailed = false;
   bool _loadingOlder = false;
@@ -212,6 +214,12 @@ class DiscussionController extends ChangeNotifier {
   String? get highlightedMessageId =>
       (_search?.open ?? false) ? _search?.highlightedId : _initialMessageId;
 
+  MessageHighlight? get highlightedPhrase =>
+      (_search?.open ?? false) ? _search?.highlightedPhrase : _initialHighlight;
+
+  /// 手动查找返回原来的聊天位置，从学习库直接打开的查找返回学习库。
+  bool get manualSearchOpen => search.open && _initialSearchQuery == null;
+
   /// 首读中：讨论已经打开，订阅还没有回填结果，页面也没有已经拿到的消息。
   bool get firstLoad =>
       _conversationId != null &&
@@ -257,6 +265,7 @@ class DiscussionController extends ChangeNotifier {
 
   bool _searchWasOpen = false;
   String? _previousHighlight;
+  MessageHighlight? _previousPhrase;
 
   void _notifySearch() {
     if (_disposed) return;
@@ -272,8 +281,11 @@ class DiscussionController extends ChangeNotifier {
     _searchWasOpen = search.open;
     if (changed) _headerSignal.fire();
     _searchSignal.fire();
-    if (changed || _previousHighlight != highlightedMessageId) {
+    if (changed ||
+        _previousHighlight != highlightedMessageId ||
+        _previousPhrase != highlightedPhrase) {
       _previousHighlight = highlightedMessageId;
+      _previousPhrase = highlightedPhrase;
       _timelineSignal.fire();
     }
     notifyListeners();
@@ -298,7 +310,7 @@ class DiscussionController extends ChangeNotifier {
     BuildContext context, {
     required String? conversationId,
     String? initialMessageId,
-    String? initialSearchQuery,
+    DiscussionMatch? initialMatch,
     required String initialText,
     String? initialDocumentId,
     required List<XFile> initialImages,
@@ -332,7 +344,10 @@ class DiscussionController extends ChangeNotifier {
     _context = context;
     _conversationId = conversationId;
     _initialMessageId = initialMessageId;
-    _initialSearchQuery = initialMessageId == null ? null : initialSearchQuery;
+    if (initialMessageId != null && initialMatch != null) {
+      _initialHighlight = (text: initialMatch.text, requireBoundary: true);
+      if (initialMatch.multiple) _initialSearchQuery = initialMatch.text;
+    }
     _searchHistory = _initialSearchQuery != null;
     _materialId = initialMaterialId ?? homeDraft?.materialId ?? _materialId;
     _pageNo = initialPageNo ?? homeDraft?.pageNo ?? _pageNo;
@@ -568,6 +583,7 @@ class DiscussionController extends ChangeNotifier {
     final fromLibrary = _initialSearchQuery != null;
     if (fromLibrary) {
       _initialMessageId = search.highlightedId ?? _initialMessageId;
+      _initialHighlight = search.highlightedPhrase ?? _initialHighlight;
       _initialSearchQuery = null;
     }
     final offset = search.close();

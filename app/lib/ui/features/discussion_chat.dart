@@ -18,6 +18,7 @@ import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/material.dart' show Citation;
 import '../../domain/models/memory.dart' show Memory;
 import '../../domain/models/question.dart' show Question;
+import '../../domain/rules/discussion_search.dart';
 import '../shared/answer_notice.dart';
 import '../shared/buddy_flows.dart';
 import 'buddy_timeline.dart';
@@ -25,6 +26,7 @@ import 'discussion_cards.dart' show AcceptedProposalAsset, tagProposalNames;
 import 'discussion_composer.dart';
 import 'discussion_controller.dart';
 import 'discussion_draft.dart';
+import 'material_markdown_highlight.dart' show currentMatchTop;
 import 'selected_sources.dart';
 import 'source_panes.dart';
 import 'discussion_header.dart';
@@ -47,7 +49,7 @@ class DiscussionChat extends StatefulWidget {
     super.key,
     this.conversationId,
     this.initialMessageId,
-    this.initialSearchQuery,
+    this.initialMatch,
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
@@ -62,7 +64,7 @@ class DiscussionChat extends StatefulWidget {
 
   final String? conversationId;
   final String? initialMessageId;
-  final String? initialSearchQuery;
+  final DiscussionMatch? initialMatch;
   final String? planItemId;
   final bool startNew;
 
@@ -88,6 +90,7 @@ class DiscussionChat extends StatefulWidget {
 
 class _DiscussionChatState extends State<DiscussionChat> {
   final ScrollController _scroll = ScrollController();
+  final _timeline = GlobalKey<BuddyTimelineState>();
   final Map<String, GlobalKey> _messageKeys = {};
   final ValueNotifier<bool> _showScrollToBottom = ValueNotifier<bool>(false);
   final _composerClearance = ClearanceNotifier(76.0);
@@ -131,7 +134,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       context,
       conversationId: widget.conversationId,
       initialMessageId: widget.initialMessageId,
-      initialSearchQuery: widget.initialSearchQuery,
+      initialMatch: widget.initialMatch,
       initialText: widget.initialText,
       initialDocumentId: widget.initialDocumentId,
       initialImages: widget.initialImages,
@@ -307,6 +310,36 @@ class _DiscussionChatState extends State<DiscussionChat> {
     _revealAttempt(id, duration: duration, curve: motion.move, attemptsLeft: 8);
   }
 
+  /// 在倒序列表里，偏移增加时命中行向下移动。原句已能读到时，继续输入不挪动正文。
+  bool _revealPhrase(BuildContext target, Duration duration, Curve curve) {
+    if (_controller.highlightedPhrase == null || !_scroll.hasClients) {
+      return false;
+    }
+    final position = _scroll.position;
+    final viewport = position.context.notificationContext?.findRenderObject();
+    final message = target.findRenderObject();
+    final visible = position.viewportDimension - _composerClearance.value;
+    if (viewport == null || message == null || visible <= 0) return false;
+    final y = currentMatchTop(message, viewport: viewport);
+    if (y == null) return false;
+    if (!position.isScrollingNotifier.value &&
+        y >= visible * .1 &&
+        y <= visible * .7) {
+      return true;
+    }
+    final offset = (position.pixels + visible * .4 - y)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    // 远处的命中直接定位，避免在一次短动画里滚过数屏正文。
+    if (duration == Duration.zero ||
+        (offset - position.pixels).abs() > visible) {
+      _scroll.jumpTo(offset);
+    } else {
+      _scroll.animateTo(offset, duration: duration, curve: curve);
+    }
+    return true;
+  }
+
   void _revealAttempt(
     String id, {
     required Duration duration,
@@ -316,6 +349,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
   }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
+          _userDragging ||
           (byPage
               ? _pageHit != id || _controller.search.open
               : _controller.highlightedMessageId != id)) {
@@ -323,6 +357,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       }
       final target = _messageKeys[id]?.currentContext;
       if (target != null && _onStage(target)) {
+        if (!byPage && _revealPhrase(target, duration, curve)) return;
         Scrollable.ensureVisible(
           target,
           alignment: 0.5,
@@ -332,31 +367,13 @@ class _DiscussionChatState extends State<DiscussionChat> {
         return;
       }
       if (attemptsLeft <= 0 || !_scroll.hasClients) return;
-      final messages = _controller.messages;
-      final index = messages.indexWhere((message) => message.id == id);
-      if (index < 0) return;
       final position = _scroll.position;
-      // ListView 为 reverse: true，最早消息位于 maxScrollExtent，最新位于 0。
-      final reverseIndex = messages.length - 1 - index;
-      final fraction = messages.length <= 1
-          ? 0.0
-          : reverseIndex / (messages.length - 1);
-      final targetOffset = (fraction * position.maxScrollExtent).clamp(
-        position.minScrollExtent,
-        position.maxScrollExtent,
+      final offset = _timeline.currentState?.estimateMessageOffset(
+        id,
+        position,
       );
-      if ((position.pixels - targetOffset).abs() > 1.0) {
-        _scroll.jumpTo(targetOffset);
-      } else {
-        final step = position.viewportDimension * 0.8;
-        final direction = fraction >= 0.5 ? 1.0 : -1.0;
-        final nextOffset = (position.pixels + step * direction).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
-        if ((nextOffset - position.pixels).abs() <= 1.0) return;
-        _scroll.jumpTo(nextOffset);
-      }
+      if (offset == null || (position.pixels - offset).abs() <= 1.0) return;
+      _scroll.jumpTo(offset);
       _revealAttempt(
         id,
         duration: duration,
@@ -536,26 +553,26 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
   @override
   Widget build(BuildContext context) {
-    final body = ListenableBuilder(
+    return ListenableBuilder(
       listenable: _controller,
-      builder: (context, child) => SourcePanes(
-        key: _panes,
-        materialId: _controller.sourceId,
-        page: _controller.sourcePage,
-        onPage: _followPage,
-        child: child!,
+      builder: (context, child) => PopScope<Object?>(
+        canPop: !_controller.manualSearchOpen,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _controller.manualSearchOpen) {
+            _controller.closeSearch();
+          } else if (didPop && _controller.conversationId == null) {
+            widget.homeDraft?.onReturn(_controller.draftForHome());
+          }
+        },
+        child: SourcePanes(
+          key: _panes,
+          materialId: _controller.sourceId,
+          page: _controller.sourcePage,
+          onPage: _followPage,
+          child: child!,
+        ),
       ),
       child: _conversation(),
-    );
-    final handoff = widget.homeDraft;
-    if (handoff == null) return body;
-    return PopScope<Object?>(
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop && _controller.conversationId == null) {
-          handoff.onReturn(_controller.draftForHome());
-        }
-      },
-      child: body,
     );
   }
 
@@ -708,6 +725,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                   onNotification:
                                                       _onScrollNotification,
                                                   child: BuddyTimeline(
+                                                    key: _timeline,
                                                     adapter: _timelineAdapter,
                                                   ),
                                                 ),
@@ -1206,6 +1224,9 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
 
   @override
   bool isHighlighted(String messageId) => _c.highlightedMessageId == messageId;
+
+  @override
+  MessageHighlight? get highlightedPhrase => _c.highlightedPhrase;
 
   @override
   Key? messageKey(String messageId) => _state._messageKey(messageId);

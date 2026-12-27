@@ -16,6 +16,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/study.dart' show Tag;
+import '../../domain/rules/discussion_search.dart' show DiscussionMatch;
 import '../design/zhixin_header.dart';
 import '../shared/workspace_widgets.dart' show DetailScaffold;
 import 'about_page.dart';
@@ -193,14 +194,14 @@ Future<void> openDiscussion(
   String conversationId, {
   String? planItemId,
   String? initialMessageId,
-  String? initialSearchQuery,
+  DiscussionMatch? initialMatch,
 }) => _pushConversation(
   context,
   (_) => DiscussionPage(
     conversationId: conversationId,
     planItemId: planItemId,
     initialMessageId: initialMessageId,
-    initialSearchQuery: initialSearchQuery,
+    initialMatch: initialMatch,
   ),
 );
 
@@ -387,11 +388,11 @@ Future<void> openSearchPage(
     initialGoal: initialGoal,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
-    onOpenMessage: (id, messageId, query) => openDiscussion(
+    onOpenMessage: (id, messageId, match) => openDiscussion(
       route,
       id,
       initialMessageId: messageId,
-      initialSearchQuery: query,
+      initialMatch: match,
     ),
     onOpenFreshAttempt:
         onOpenFreshAttempt ?? (id) => openFreshAttempt(route, id),
