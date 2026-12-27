@@ -388,7 +388,7 @@ void main() {
       expect(sent, 1);
     });
 
-    testWidgets('单行输入条高 52、图标与文字同一中线、发送按钮为正圆且深色用输入表面', (tester) async {
+    testWidgets('单行输入条与表单等高、图标与文字同一中线、发送按钮为正圆且深色用输入表面', (tester) async {
       final controller = TextEditingController(text: '示例问题');
       addTearDown(controller.dispose);
 
@@ -577,6 +577,14 @@ void main() {
 
       final context = tester.element(find.byType(ZhixinSearchField));
       final theme = context.zhixin;
+      expect(tester.getSize(find.byType(InputDecorator)).height, 48);
+      await tester.enterText(find.byType(EditableText), '查找');
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(InputDecorator)).height, 48);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).style.fontSize,
+        15,
+      );
       final field = tester.widget<forui.FTextField>(
         find.byType(forui.FTextField),
       );

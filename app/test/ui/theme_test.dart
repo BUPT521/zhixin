@@ -651,7 +651,8 @@ void main() {
     }
     expect(ZhixinSpace.controlHeight, 48);
     expect(ZhixinSpace.buttonHeight, 44);
-    expect(ZhixinSpace.fieldHeight, 52);
+    expect(ZhixinSpace.fieldHeight, 48);
+    expect(zhixin.text.control.fontSize, 15);
     expect(zhixin.radius.field.topLeft.x, ZhixinSpace.fieldHeight / 2);
     expect(
       (field.border.base as OutlineInputBorder).borderRadius,

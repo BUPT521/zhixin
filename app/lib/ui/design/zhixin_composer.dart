@@ -54,9 +54,10 @@ class ComposerPageLabel extends StatelessWidget {
 class ComposerFrame extends StatelessWidget {
   const ComposerFrame({super.key, required this.child, this.glass = false});
 
-  /// 单行输入行高 44 加上下各 4 的内边距共 52，圆角取一半 26（与 [kFieldRadius] 同档），
-  /// 两侧因此收成完整半圆，与左右圆形按钮同心。
+  /// 单行外框与表单等高，两端与圆形按钮同心，按钮的点按范围保持 44。
   static final BorderRadius _frameRadius = kFieldRadius;
+  static const _inset =
+      (ZhixinSpace.fieldHeight - ZhixinSpace.buttonHeight) / 2;
 
   /// 浅色实色胶囊的柔和外投影：固定实例，避免每次重建分配列表与颜色，
   /// 也让 [AnimatedContainer] 在装饰未变时按引用短路比较。
@@ -83,7 +84,6 @@ class ComposerFrame extends StatelessWidget {
     final theme = context.zhixin;
     final colors = theme.colors;
     final light = context.isLight;
-    final innerPadding = EdgeInsets.all(theme.space.xs);
     // 浅色用纯白卡片配合柔和投影浮起；深色用比内容卡片亮一档的输入表面，滚动卡片经过
     // 背后时仍能自然分层，不依赖描边。
     final surfaceColor = light ? colors.card : colors.field;
@@ -94,17 +94,16 @@ class ComposerFrame extends StatelessWidget {
     if (glass) {
       panel = ZhixinLiquidGlass(
         borderRadius: _frameRadius,
-        child: Padding(padding: innerPadding, child: content),
+        child: Padding(padding: const EdgeInsets.all(_inset), child: content),
       );
     } else {
       // 描边取底面同色，看不出边，与表单里的输入框同一条规则；聚焦不换描边。
-      // AnimatedContainer 会把 ShapeDecoration 的 1 宽描边计入内边距，这里减掉 1，
-      // 实际留白仍是 4，单行总高恰好落在 52。
+      // AnimatedContainer 已将宽度为 1 的描边计入内边距。
       panel = AnimatedContainer(
         duration: context.motionOf(theme.motion.fast),
         curve: theme.motion.move,
         // 内边距让行内按钮与外框同心。
-        padding: EdgeInsets.all(theme.space.xs - 1),
+        padding: const EdgeInsets.all(_inset - 1),
         decoration: ShapeDecoration(
           color: surfaceColor,
           shape: RoundedSuperellipseBorder(
@@ -395,7 +394,7 @@ class _ComposerTrailingButtonState extends State<_ComposerTrailingButton> {
   }
 }
 
-/// 输入条里的一枚圆形图标按钮：固定 44 见方，与 52 高外框的半圆端同心。
+/// 输入条里的一枚圆形图标按钮，固定 44 见方，与外框的半圆端同心。
 class _ComposerCircleButton extends StatelessWidget {
   const _ComposerCircleButton({
     super.key,

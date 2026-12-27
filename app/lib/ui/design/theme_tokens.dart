@@ -378,9 +378,8 @@ class ZhixinSpace {
   /// 输入框并排时才不会显得比输入框还厚；整页的按钮因此都比同一行的输入框窄一圈。
   static const double buttonHeight = 44;
 
-  /// 输入框与搜索框的高度：比按钮高出两档，整行输入因此比同一页的按钮更饱满，
-  /// 文字上下多出一点余地，两端收成半圆之后也不会显得窄。
-  static const double fieldHeight = 52;
+  /// 单行输入框、搜索框与选择框等高，放大字号或输入多行时按内容增高。
+  static const double fieldHeight = controlHeight;
 
   /// 页面左右边距的常量形式；主题之外的地方（底栏与标题栏的样式）也取这一档。
   /// [page] 与它是同一个取值。
