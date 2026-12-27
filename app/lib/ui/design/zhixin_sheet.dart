@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:forui/forui.dart' as forui;
@@ -13,9 +14,8 @@ import 'zhixin_glass.dart';
 /// [ZhixinGlass.modalBarrierBlur] 的档位模糊；面板与对话框的卡片都不再自行做
 /// 一次背景模糊。
 ///
-/// 高度交给 `isScrollControlled`：内容少时按内容高度停住，内容多时在面板里
-/// 滚动，不会被截到 9/16。顶部安全区由 `useSafeArea` 处理，底部安全区收在
-/// [ZhixinSheet] 里，调用方不再各自包一层。
+/// 面板按内容取高。上方留出关闭面板的空间，剩余高度放不下时才在面板内滚动。
+/// 顶部安全区由 `useSafeArea` 处理，底部安全区收在 [ZhixinSheet] 里。
 ///
 /// 搜索、多选和长篇阅读使用独立页面。
 ///
@@ -59,19 +59,26 @@ Future<T?> showZhixinSheet<T>({
       useSafeArea: true,
       sheetAnimationStyle: animationStyle,
       builder: (context) => LayoutBuilder(
-        builder: (context, constraints) => ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight:
-                constraints.maxHeight *
-                (constraints.maxHeight < 480 ? 0.90 : 0.72),
-          ),
-          child: ZhixinSheet(
-            title: title,
-            subtitle: subtitle,
-            trailing: trailing,
-            child: builder(context),
-          ),
-        ),
+        builder: (context, constraints) {
+          // 路由已避开状态栏。窗口未提供屏幕尺寸时，以实际布局高度为准。
+          final screenHeight = math.max(
+            constraints.maxHeight,
+            MediaQuery.sizeOf(context).height,
+          );
+          final maxHeight = math.min(
+            screenHeight - ZhixinSpace.controlHeight,
+            constraints.maxHeight - context.zhixin.space.lg,
+          );
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: math.max(0, maxHeight)),
+            child: ZhixinSheet(
+              title: title,
+              subtitle: subtitle,
+              trailing: trailing,
+              child: builder(context),
+            ),
+          );
+        },
       ),
     ),
   );
@@ -261,25 +268,26 @@ class ZhixinSheet extends StatelessWidget {
   }
 }
 
-/// 面板内容的列表：高度按内容走，滚动交给面板自己，底部留一档留白。
-///
-/// 筛选、选择标签与选择页码四处原先各写一份同样的 `ListView`；现在只留这一处，
-/// 调用方只给 [children]，不再各自重复配置滚动与内边距。
+/// 面板与独立选择页共用的列表，按内容取高，超出可用高度时滚动。
 class ZhixinSheetList extends StatelessWidget {
   const ZhixinSheetList({super.key, required this.children, this.padding});
 
   final List<Widget> children;
 
-  /// 整块列表的内边距；不传时只在底部留一档 `space.lg`。
+  /// 带标题的面板已在列表外留出底边距，独立页面由列表自己留出。
   final EdgeInsetsGeometry? padding;
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
+    final sheet = context.findAncestorWidgetOfExactType<ZhixinSheet>();
     return ListView(
       shrinkWrap: true,
       primary: false,
-      padding: padding ?? EdgeInsets.only(bottom: theme.space.lg),
+      padding:
+          padding ??
+          (sheet?.title == null
+              ? EdgeInsets.only(bottom: context.zhixin.space.lg)
+              : EdgeInsets.zero),
       children: children,
     );
   }
