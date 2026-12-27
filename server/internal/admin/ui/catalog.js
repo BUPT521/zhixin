@@ -1,5 +1,5 @@
 import {
-  $, state, api, el, svgIcon, toast, copyChip, kindName, moment, clock, routeShare,
+  $, state, api, el, svgIcon, toast, openTab, copyChip, kindName, moment, clock, routeShare,
   formatMicroYuanPerMillion, kpiCard, emptyCard, syncSegmented, markClean, askConfirm, showError, clearError, runSave,
   setBanner, clearBanner, syncSearchField,
 } from './shared.js';
@@ -492,6 +492,20 @@ let pendingProviderProbe;
 async function testProvider(p) {
   if (pendingProviderProbe?.id === p.id && !pendingProviderProbe.signal.aborted) return;
   const native = p.protocol === 'dashscope';
+  if (native) {
+    const route = state.models.find(m => m.kind === 'embedding' && m.routes.some(r => r.provider_id === p.id));
+    if (!route) {
+      showProbe('尚未配置嵌入路由',
+        el('p', { class: 'hint' }, '百炼原生来源需要通过嵌入模型测试连接。尚未发送请求。'),
+        el('button', { type: 'button', class: 'ghost', onclick: () => editModel(null, { source: p }) }, '新增嵌入模型'));
+      return;
+    }
+    if (!await askConfirm({
+      title: '向百炼发送嵌入请求？',
+      message: p.id + ' 将使用已配置的路由发送一段测试文字。上游可能计费，不扣用户积分。',
+      ok: '发送测试',
+    })) return;
+  }
   const title = `测试来源 ${p.id}`;
   const target = el('div', { class: 'sub mono' }, native
     ? `POST ${p.base_url}${dashEmbeddingPath}`
@@ -607,12 +621,13 @@ function renderModels() {
 
   $('#model-kpis').replaceChildren(
     kpiCard({ label: '对外模型', value: String(state.models.length), subs: [`${available} 个可调用`, `${state.models.filter((m) => !m.enabled).length} 个已停用`] }),
-    kpiCard({ label: '路由总览', value: `${readyRoutes} / ${routes.length}`, tone: readyRoutes > 0 ? 'ok' : '', subs: [cooling ? `${cooling} 条冷却或试探中` : '无冷却路由'] }),
+    kpiCard({ label: '就绪路由', value: `${readyRoutes} / ${routes.length}`, tone: readyRoutes && readyRoutes === routes.length ? 'ok' : '', subs: [cooling ? `${cooling} 条冷却或试探中` : '无冷却路由'] }),
     kpiCard({
       label: '需关注模型',
       value: String(attention),
-      tone: attention > 0 ? 'warn' : 'ok',
-      subs: [attention > 0 ? (modelFilter.attention ? '当前只看需关注（点击查看全部）' : '点击筛选需关注模型') : '全部模型状态健康'],
+      tone: attention > 0 ? 'warn' : available ? 'ok' : '',
+      subs: [attention > 0 ? (modelFilter.attention ? '显示全部模型' : '筛选需关注模型')
+        : available ? '启用中的模型暂无异常' : '没有启用的模型'],
       onClick: attention > 0 ? () => {
         modelFilter.attention = !modelFilter.attention;
         $('#model-attention').checked = modelFilter.attention;
@@ -622,17 +637,23 @@ function renderModels() {
   );
 
   const shown = state.models.filter(matchesModel);
+  const exact = shown.findIndex(m => m.name.toLowerCase() === modelFilter.query);
+  if (exact > 0) shown.unshift(...shown.splice(exact, 1));
   $('#model-filter-count').textContent = state.models.length && shown.length !== state.models.length
     ? `显示 ${shown.length} / ${state.models.length} 个模型`
     : '';
 
   const list = $('#models-list');
+  const expanded = new Map([...list.querySelectorAll('details[data-model]')].map(d => [d.dataset.model, d.open]));
   list.replaceChildren();
   if (!state.models.length) {
     list.append(emptyCard({
       icon: 'routes',
       title: '还没有对外模型',
-      desc: '请先配置“上游来源”，再点击“新增模型”创建路由。',
+      desc: state.providers.length ? '已有来源，可以配置模型和路由。' : '先配置上游来源，再为模型选择路由。',
+      action: state.providers.length ? null : el('button', {
+        class: 'ghost', type: 'button', onclick: () => openTab('providers'),
+      }, '前往上游来源'),
     }));
     return;
   }
@@ -640,15 +661,14 @@ function renderModels() {
     list.append(emptyCard({
       icon: 'search',
       title: '没有符合当前筛选条件的模型',
-      desc: '可以清空搜索关键词或调整筛选条件。',
+      action: el('button', { class: 'ghost', type: 'button', onclick: () => focusModel() }, '清空筛选'),
     }));
     return;
   }
 
   for (const m of shown) {
     const usable = m.routes.filter(routeEligible).length;
-    const tone = !m.enabled ? 'off' : m.available ? 'ok' : 'warn';
-    const label = !m.enabled ? '已停用' : m.available ? '可调用' : '当前无可用路由';
+    const { label, tone } = modelStatus(m);
     const updated = moment(m.updated_at);
     const attentionFlag = modelNeedsAttention(m);
 
@@ -657,32 +677,69 @@ function renderModels() {
         el('div', { class: 'model-card-id' },
           el('div', { class: 'model-title-row' },
             el('span', { class: 'leading-icon' + (attentionFlag ? ' warn' : ''), 'aria-hidden': 'true' }, svgIcon(m.kind === 'embedding' ? 'sparkles' : 'routes', 16)),
-            el('span', { class: 'mono model-name' }, m.name),
-            copyChip(m.name, '复制'),
+            copyChip(m.name),
             el('span', { class: 'tag' }, kindName[m.kind]),
             m.dimensions ? el('span', { class: 'tag outline' }, m.dimensions + ' 维') : null,
             el('span', { class: 'badge ' + tone }, label),
           ),
           el('div', { class: 'model-meta-line' },
             m.model_version ? el('span', {}, '版本 ' + m.model_version) : null,
-            el('span', {}, usable === m.routes.length ? `${m.routes.length} 条路由` : `${usable}/${m.routes.length} 条路由可用`),
+            el('span', {}, m.enabled ? `${usable} / ${m.routes.length} 条路由可用` : `${m.routes.length} 条路由`),
             updated ? el('span', {}, '更新于 ' + updated) : null,
             m.note ? el('span', {}, m.note) : null,
           ),
         ),
         el('div', { class: 'model-card-actions' },
           el('button', { type: 'button', class: 'ghost sm', 'aria-label': '预览 ' + m.name + ' 的调度', onclick: () => previewModel(m) }, '调度预览'),
-          el('button', { type: 'button', class: 'ghost sm', disabled: !m.available, 'aria-label': `测试模型 ${m.name}`, onclick: () => testModel(m) }, '测试模型'),
           el('button', { type: 'button', class: 'ghost sm', 'aria-label': `编辑模型 ${m.name}`, onclick: () => editModel(m) }, '编辑'),
-          el('button', { type: 'button', class: 'link', 'aria-label': `按 ${m.name} 的路由复制一个新模型`, onclick: () => editModel(m, { copy: true }) }, '复制'),
-          el('button', { type: 'button', class: 'link', 'aria-label': `${m.enabled ? '停用' : '启用'}模型 ${m.name}`, onclick: () => toggleModel(m) }, m.enabled ? '停用' : '启用'),
-          el('button', { type: 'button', class: 'danger', 'aria-label': `删除模型 ${m.name}`, onclick: () => deleteModel(m) }, '删除'),
+          modelActions(m),
         ),
       ),
-      el('div', { class: 'model-card-body' }, renderRouteList(m)),
+      el('details', {
+        class: 'model-routes', 'data-model': m.name,
+        open: m.name.toLowerCase() === modelFilter.query || (expanded.get(m.name) ?? attentionFlag),
+      }, el('summary', {}, '路由与采购价', attentionFlag && el('span', { class: 'sub' },
+        [...new Set(m.routes.filter(r => r.enabled && r.state !== 'ready').map(r => routeState[r.state] || r.state))].join('、'))),
+      el('div', { class: 'model-card-body' }, renderRouteList(m))),
     ));
   }
 }
+
+function modelStatus(m) {
+  if (!m.enabled) return { label: '已停用', tone: 'off' };
+  if (!m.available) return { label: '不可调用', tone: 'bad' };
+  if (modelNeedsAttention(m)) return { label: '部分可用', tone: 'warn' };
+  return { label: '可调用', tone: 'ok' };
+}
+
+function modelActions(m) {
+  const action = (label, run, attrs = {}) => el('button', {
+    type: 'button', class: 'link', 'aria-label': label + ' ' + m.name,
+    onclick: () => { menu.open = false; trigger.focus(); run(); }, ...attrs,
+  }, label);
+  const trigger = el('summary', { 'aria-label': m.name + ' 的更多操作' }, '更多');
+  const menu = el('details', { class: 'model-options', name: 'model-options' }, trigger,
+    el('div', {},
+      action('测试模型', () => testModel(m), { disabled: !m.available }),
+      action('复制配置', () => editModel(m, { copy: true })),
+      action(m.enabled ? '停用模型' : '启用模型', () => toggleModel(m)),
+      action('删除模型', () => deleteModel(m), { class: 'danger' })));
+  menu.addEventListener('toggle', () => {
+    if (menu.open) menu.querySelector('div').scrollIntoView({ block: 'nearest' });
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { menu.open = false; trigger.focus(); }
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+  });
+  return menu;
+}
+
+document.addEventListener('click', event => {
+  const menu = $('.model-options[open]');
+  if (menu && !menu.contains(event.target)) menu.open = false;
+});
 
 function routeGroupName(index) {
   return index === 0 ? '主用组' : `备用组 ${index}`;
@@ -730,8 +787,8 @@ function renderRouteList(m) {
     });
     out.push(el('div', { class: 'route-lane' },
       el('div', { class: 'route-lane-label' }, name),
-      el('div', { class: 'route-edit-members' },
-        el('div', { class: 'route-item-meta' }, '组采购价 ', routePriceBadge(m, routes[0])),
+      el('div', { class: 'route-lane-list' },
+        el('div', { class: 'route-item-meta' }, routePriceBadge(m, routes[0])),
         laneItems,
       ),
     ));
@@ -756,8 +813,8 @@ function routePriceBadge(m, r) {
 function routeRow(m, r, firstShare, configuredShare) {
   const meta = [];
   if (configuredShare !== null) meta.push(`组内权重 ${r.weight}（${routeShare(configuredShare)}）`);
-  if (firstShare !== null) meta.push(`健康权重占比 ${routeShare(firstShare)}`);
-  else if (routeEligible(r)) meta.push('前组不可用、拥堵或超时后接替');
+  if (firstShare !== null && firstShare !== configuredShare) meta.push(`健康权重占比 ${routeShare(firstShare)}`);
+  if (firstShare === null && routeEligible(r)) meta.push('前组不可用、拥堵或超时后接替');
   if (r.limit_group) meta.push('限额组 ' + r.limit_group);
   if (r.max_concurrent) meta.push('并发 ' + r.max_concurrent);
   if (r.rpm) meta.push('RPM ' + r.rpm);
@@ -844,12 +901,28 @@ async function quickUpdate(m, body, message) {
   }
 }
 
-function toggleModel(m) {
+async function allowDisable(m) {
+  return askConfirm({
+    title: '停用模型 ' + m.name + '？',
+    message: '新请求将无法使用这个模型。已保存的路由会保留，之后可以重新启用。',
+    ok: '停用模型', danger: true,
+  });
+}
+
+async function toggleModel(m) {
+  if (m.enabled && !await allowDisable(m)) return;
   const enabled = !m.enabled;
   quickUpdate(m, modelInput(m, { enabled }), enabled ? `已启用模型 ${m.name}` : `已停用模型 ${m.name}`);
 }
 
-function toggleRoute(m, r) {
+async function toggleRoute(m, r) {
+  if (r.enabled && routeEligible(r) && !m.routes.some(other => other !== r && routeEligible(other))) {
+    if (!await askConfirm({
+      title: '停用最后一条可用路由？',
+      message: '停用 ' + r.provider_id + ' / ' + r.upstream_model + ' 后，' + m.name + ' 暂时无法接收新请求。',
+      ok: '停用路由', danger: true,
+    })) return;
+  }
   const routes = m.routes.map((route) => routeInput(m, route));
   const target = routes.find((route) => route.provider_id === r.provider_id && route.upstream_model === r.upstream_model);
   if (!target) return;
@@ -1377,6 +1450,7 @@ $('#model-form').addEventListener('submit', async (event) => {
   const body = { kind, model_version: version, enabled: f.enabled.checked, note: f.note.value.trim(), routes };
   if (kind === 'embedding' && f.dimensions.value) body.dimensions = Number(f.dimensions.value);
   const editing = editingModel;
+  if (editing?.enabled && !body.enabled && !await allowDisable(editing)) return;
   if (!editing) body.name = name;
   await runSave($('#model-save'), async () => {
     try {
@@ -1483,6 +1557,12 @@ function previewModel(m) {
 async function testModel(m, route) {
   const title = route ? `探测 ${m.name} · ${route.provider_id} / ${route.upstream_model}` : `测试模型 ${m.name}`;
   const query = route ? '?' + new URLSearchParams({ provider_id: route.provider_id, upstream_model: route.upstream_model }) : '';
+  const target = route ? '仅向这条路由发送测试请求。' : '按调度顺序发送测试请求，失败时可能尝试其他来源。';
+  if (!await askConfirm({
+    title: title + '？',
+    message: target + '上游可能计费，测试会更新健康状态，不扣用户积分。只想核对顺序时可使用“调度预览”。',
+    ok: '发送测试',
+  })) return;
   const signal = beginProbe(title);
   try {
     const r = await api('POST', '/models/' + encodeURIComponent(m.name) + '/test' + query, null, signal);
@@ -1535,6 +1615,6 @@ function closeProbe() {
 $('#probe-close').addEventListener('click', closeProbe);
 
 export {
-  refresh as loadCatalog, resetCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters,
+  refresh as loadCatalog, resetCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, modelStatus, providerNeedsAttention, resetProviderFilters,
   routeGroups, candidateGroups, routeEligible, routeState, focusModel, modelInput, readRouteRow, updateAliasCheck,
 };

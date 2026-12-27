@@ -1,7 +1,7 @@
 import {
   $, api, state, el, svgIcon, setBanner, clearBanner, openTab, kindName, number, clock, renderBarChart, syncSegmented,
 } from './shared.js';
-import { loadCatalog, modelNeedsAttention, providerNeedsAttention, routeEligible, routeState } from './catalog.js';
+import { loadCatalog, modelNeedsAttention, modelStatus, providerNeedsAttention, routeEligible, routeState } from './catalog.js';
 
 const range = $('#overview-days');
 const refresh = $('#refresh-overview');
@@ -99,8 +99,7 @@ async function loadActivity() {
 }
 
 function modelRow(model) {
-  const warning = modelNeedsAttention(model);
-  const status = !model.enabled ? '已停用' : !model.available ? '不可调用' : warning ? '部分可用' : '可调用';
+  const { label, tone } = modelStatus(model);
   const usable = model.routes.filter(routeEligible).length;
   const reason = model.enabled
     ? [...new Set(model.routes.filter(r => r.enabled && r.state !== 'ready').map(r => routeState[r.state] || '状态未知'))].join('、')
@@ -112,7 +111,7 @@ function modelRow(model) {
     el('span', { class: 'hint summary-routes' },
       model.enabled ? (model.routes.length ? usable + ' / ' + model.routes.length + ' 条路由可用' : '未配置路由') : '已暂停调度',
       reason && el('span', { class: 'summary-reason' }, reason)),
-    el('span', { class: 'badge ' + (!model.enabled ? 'off' : !model.available ? 'bad' : warning ? 'warn' : 'ok') }, status),
+    el('span', { class: 'badge ' + tone }, label),
     svgIcon('arrowRight', 15));
 }
 

@@ -1485,15 +1485,18 @@ button:disabled {
 .skeleton-line.w-70 { width: 70%; }
 .skeleton-line.w-90 { width: 90%; }
 
-/* ---- 模型调度卡片与 NowBubble 风格路由泳道 ---- */
+/* ---- 模型调度与路由 ---- */
 .model-cards {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
 .model-card {
-  padding: 20px;
+  padding: 18px 20px;
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -1523,12 +1526,25 @@ button:disabled {
   flex-wrap: wrap;
 }
 
-.model-name {
+.model-title-row .copy-chip {
+  padding: 0 3px;
+  border-radius: 5px;
+  text-align: left;
+  background: none;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
   font-size: 16px;
   font-weight: 600;
 }
 
+.model-title-row .copy-chip:hover { background: var(--brand-soft); }
 .model-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  overflow-wrap: anywhere;
   font-size: 12.5px;
   color: var(--muted);
   line-height: 1.5;
@@ -1541,10 +1557,70 @@ button:disabled {
   flex-wrap: wrap;
 }
 
+.model-routes {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  min-width: 0;
+}
+.model-routes summary, .model-options summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 13px;
+}
+.model-routes summary .sub { margin-left: 10px; color: var(--on-att); }
+.model-options { position: relative; }
+.model-options summary {
+  padding: 8px 10px;
+  border-radius: 8px;
+  list-style: none;
+}
+.model-options summary::-webkit-details-marker { display: none; }
+.model-options summary::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 0 3px 8px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.model-options[open] summary, .model-options summary:hover { background: var(--brand-soft); }
+.model-options > div {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  right: 0;
+  width: 144px;
+  padding: 5px;
+  display: grid;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--glass-shadow);
+  scroll-margin-bottom: 100px;
+}
+.model-options button { justify-content: flex-start; text-align: left; font-size: 13px; min-height: 40px; }
+.model-options .link { color: var(--ink); }
+.model-options button:hover:not(:disabled) { background: var(--pressed); }
 .model-card-body {
   display: grid;
   gap: 12px;
+  margin-top: 14px;
+  grid-template-columns: minmax(0, 1fr);
 }
+.model-card-actions > .ghost { min-height: 36px; }
+.route-lane-list > .route-item-meta .tag {
+  white-space: normal;
+  height: auto;
+  line-height: 1.7;
+  border-radius: 8px;
+  font-size: 12px;
+  padding: 0;
+  background: none;
+}
+.route-lane-list, .route-target, .route-item-health { min-width: 0; overflow-wrap: anywhere; }
+.route-lane-list { grid-template-columns: minmax(0, 1fr); }
 
 .route-lane {
   display: grid;
@@ -1575,9 +1651,7 @@ button:disabled {
   background: var(--field);
 }
 
-.route-item.is-off {
-  opacity: 0.65;
-}
+.route-item.is-off .route-target { color: var(--muted); }
 
 .route-item-main {
   min-width: 0;
@@ -1616,6 +1690,22 @@ button:disabled {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+#model-kpis .kpi-card, #provider-kpis .kpi-card { padding: 14px 18px; align-content: start; }
+@media (max-width: 760px) {
+  #models-list .model-card { padding: 14px; }
+  .model-card-actions { width: 100%; }
+  .model-options { margin-left: auto; }
+  .model-card-actions > .ghost { flex: 1; }
+  #tab-models .search-field { flex-basis: 100%; }
+  .route-item { flex-direction: column; align-items: stretch; padding: 12px; gap: 4px; border-radius: 10px; }
+  .route-item-ops { justify-content: flex-end; }
+  .route-item-ops button { min-height: 38px; }
+  #model-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+  #model-kpis .kpi-card { padding: 10px; gap: 4px; }
+  #model-kpis .kpi-card dt { font-size: 12px; }
+  #model-kpis .kpi-value { font-size: 20px; }
+  #model-kpis .kpi-sub { display: none; }
 }
 
 /* ---- 通用卡片与数据表 ---- */

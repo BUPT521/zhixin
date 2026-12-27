@@ -10,7 +10,7 @@ globalThis.document = Object.assign(new EventTarget(), {
   querySelectorAll: () => [],
 });
 
-const { routeGroups, candidateGroups, modelInput, readRouteRow, updateAliasCheck, modelNeedsAttention, providerNeedsAttention } = await import('./ui/catalog.js');
+const { routeGroups, candidateGroups, modelInput, readRouteRow, updateAliasCheck, modelNeedsAttention, modelStatus, providerNeedsAttention } = await import('./ui/catalog.js');
 
 function controls(values) {
   const fields = {};
@@ -80,4 +80,17 @@ test('主动停用的模型和来源不报故障，启用但不可用的模型�
   assert.equal(providerNeedsAttention({ enabled: false, health }), false);
   assert.equal(providerNeedsAttention({ enabled: true, health }), true);
   assert.equal(modelNeedsAttention({ enabled: true, available: false, routes: [] }), true);
+});
+
+test('概览与调度共用可调用状态，主动关闭备用路由不视作异常', () => {
+  const model = { enabled: true, available: true, routes: [
+    { enabled: true, state: 'ready' }, { enabled: false, state: 'disabled' },
+  ] };
+  assert.deepEqual(modelStatus(model), { label: '可调用', tone: 'ok' });
+  model.routes[1] = { enabled: true, state: 'provider_disabled' };
+  assert.deepEqual(modelStatus(model), { label: '部分可用', tone: 'warn' });
+  model.available = false;
+  assert.deepEqual(modelStatus(model), { label: '不可调用', tone: 'bad' });
+  model.enabled = false;
+  assert.deepEqual(modelStatus(model), { label: '已停用', tone: 'off' });
 });

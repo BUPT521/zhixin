@@ -180,7 +180,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">模型调度</h1>
-          <p class="hint">请求按优先组选择健康且具备所需能力的路由。同组内按会话权重分流，主用组异常时自动切换备用组。</p>
+          <p class="hint">调度预览可核对候选顺序和排除原因，不向上游发送请求。</p>
         </div>
         <div class="panel-actions">
           <button id="refresh-models" type="button" class="ghost">刷新状态</button>
@@ -213,7 +213,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">上游来源</h1>
-          <p class="hint">配置接口与密钥，测试连接后为对外模型添加路由。百炼原生协议需先配置嵌入路由。</p>
+          <p class="hint">配置接口与密钥后即可添加模型。百炼原生来源须先配置嵌入路由才能测试。</p>
         </div>
         <div class="panel-actions">
           <button id="refresh-providers" type="button" class="ghost">刷新</button>
