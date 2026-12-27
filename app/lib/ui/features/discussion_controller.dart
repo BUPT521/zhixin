@@ -31,6 +31,7 @@ import 'tag_picker.dart';
 import '../design/haptics.dart';
 import 'material_picker.dart';
 import 'navigation.dart';
+import 'selected_sources.dart';
 import 'study_surface.dart';
 import '../design/zhixin_toast.dart';
 
@@ -430,9 +431,11 @@ class DiscussionController extends ChangeNotifier {
 
   /// 清空“已带入来源”并刷新输入区。
   void clearBroughtSources(BuildContext context) {
-    attachments.documents.clear();
-    AppScope.of(context).broughtSources.clear();
-    _notifyComposer();
+    clearSelectedSources(
+      context,
+      documents: attachments.documents,
+      onDocumentsChanged: attachments.onChanged,
+    );
   }
 
   /// 回答下方的恢复入口由登录状态决定；它不随这些表写入变化，只读一次。

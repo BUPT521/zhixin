@@ -2480,7 +2480,7 @@ class _LearningPageState extends State<LearningPage>
         forui.FButton(
           variant: forui.FButtonVariant.ghost,
           mainAxisSize: MainAxisSize.min,
-          onPress: AppScope.of(context).broughtSources.clear,
+          onPress: () => clearSelectedSources(context),
           child: const Text('不带入'),
         ),
       ],

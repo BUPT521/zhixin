@@ -177,11 +177,17 @@ void main() {
     expect(find.text('已加入 1 条来源'), findsOneWidget);
 
     await tester.tap(find.text('不带入'));
-    await settle(tester);
+    await tester.pumpAndSettle();
 
     expect(find.text('已加入 1 条来源'), findsNothing);
     expect(find.text('不带入'), findsNothing);
     expect(scope!.broughtSources.isEmpty, isTrue);
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    expect(find.text('已加入 1 条来源'), findsOneWidget);
+    await tester.tap(find.text('已加入 1 条来源'));
+    await waitFor(tester, find.text('概率论讲义'));
+    expect(find.textContaining('已附文件'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

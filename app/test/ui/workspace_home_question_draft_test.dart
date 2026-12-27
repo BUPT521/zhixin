@@ -225,6 +225,17 @@ void main() {
     expect(scope!.broughtSources.identities, {'message/${source.id}'});
     await preview(tester, 'search-ask');
 
+    final picked = scope!.broughtSources.selection.values.single;
+    expect(picked, isNotNull);
+    await tester.tap(find.text('清除'));
+    await tester.pumpAndSettle();
+    expect(find.text('去提问'), findsNothing);
+    expect(scope!.broughtSources.isEmpty, isTrue);
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    expect(scope!.broughtSources.selection.values.single, same(picked));
+    expect(tester.widget<EditableText>(input).controller.text, '样本空间');
+
     Future<void> returnToDraft() async {
       await tester.tap(find.text('去提问').hitTestable());
       await settle(tester);
