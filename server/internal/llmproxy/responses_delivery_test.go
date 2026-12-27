@@ -127,3 +127,72 @@ func TestStreamPacingAfterUpstreamEOF(t *testing.T) {
 		t.Fatalf("上游结束后应完整交付，实际正文 %q、结算 %d、回执 %+v", rec.Body.String(), q.settled, q.receipt)
 	}
 }
+
+type brokenFlushWriter struct{ *httptest.ResponseRecorder }
+
+func (brokenFlushWriter) FlushError() error { return io.ErrClosedPipe }
+
+// 供应商凭证只决定采购记录。缺报、字段损坏或最后写回失败各有独立结果。
+func TestWholeReplySettlement(t *testing.T) {
+	const answer = `{"object":"response","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"答"}]}]`
+	const reported = `,"usage":{"input_tokens":100,"output_tokens":7}`
+	for _, tc := range []struct {
+		name, usage, outcome, cost string
+		failure                    string
+		units                      int64
+	}{
+		{"reported", reported, "success", "reported", "", 34},
+		{"missing", "", "success", "estimated", "", 34},
+		{"malformed usage", `,"usage":{"input_tokens":"unknown"}`, "success", "estimated", "", 34},
+		{"downstream closed", reported, "canceled", "reported", "write", 0},
+		{"buffer flush failed", reported, "canceled", "reported", "flush", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &deliveryQuota{}
+			upstream := answer + tc.usage + "}"
+			p := newChatUnitProxy(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, upstream)
+			}, func(cfg *config.LLMConfig, _ *ModelRecord) {
+				cfg.MaxResponseBytes = 1024
+				cfg.MaxInstanceBytes = 2048
+			}, q)
+			ctx := auth.WithPrincipal(t.Context(), auth.Principal{UserID: "synthetic"})
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/llm/responses", strings.NewReader(`{"model":"chat","input":[]}`))
+			rec := httptest.NewRecorder()
+			var writer http.ResponseWriter = rec
+			switch tc.failure {
+			case "flush":
+				writer = brokenFlushWriter{rec}
+			case "write":
+				writer = brokenResponseWriter{rec}
+			}
+			p.Responses(writer, req, RequestOptions{})
+			if rec.Code != http.StatusOK || tc.failure != "write" && rec.Body.String() != upstream ||
+				q.settled != tc.units || q.receipt.Outcome != tc.outcome || q.receipt.CostStatus != tc.cost {
+				t.Fatalf("状态 %d，实际正文 %s、结算 %d、回执 %+v", rec.Code, rec.Body, q.settled, q.receipt)
+			}
+			if used := p.mem.inUse(); used != 0 {
+				t.Fatalf("响应结束后还有 %d 字节未释放", used)
+			}
+		})
+	}
+}
+
+func TestCanceledBeforeJSONWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	rec := httptest.NewRecorder()
+	var attempts int
+	plan := attemptPlan{pendingDelivery: func(delivered bool) {
+		attempts++
+		if delivered {
+			t.Fatal("写回前已取消的请求不能确认交付")
+		}
+	}}
+	plan.writeJSON(ctx, rec, http.StatusOK, []byte("{}"))
+	plan.finishDelivery(false)
+	if attempts != 1 || rec.Body.Len() != 0 || rec.Flushed {
+		t.Fatalf("预留应只释放一次且无响应，实际结算 %d 次、正文 %q、刷新 %t", attempts, rec.Body, rec.Flushed)
+	}
+}

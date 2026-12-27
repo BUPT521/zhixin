@@ -136,26 +136,27 @@ func (q *streamEventQueue) pump(ctx context.Context, body io.Reader, stats *stre
 				}
 				block = append(block, '\n')
 			}
-			completion, usage := parseStreamData(data, &progress)
-			lines, runes, adaptErr := adapter.event(block, data, &progress)
-			if adaptErr != nil {
-				return reported, adaptErr
+			info := parseStreamData(data, &progress)
+			// 来源用量不依赖后续适配、队列入队或客户端是否仍在线。
+			if info.usage.Total() > 0 {
+				reported = info.usage
+			}
+			lines := [][]byte{block}
+			if adapter != nil {
+				var adaptErr error
+				lines, info.textRunes, adaptErr = adapter.event(block, data, &progress)
+				if adaptErr != nil {
+					return reported, adaptErr
+				}
 			}
 			ev := streamQueuedEvent{
-				progress:       progress,
-				lines:          lines,
-				textRunes:      runes,
-				completion:     completion,
-				outputEstimate: streamOutputTokens(data),
+				progress: progress, lines: lines, textRunes: info.textRunes,
+				completion: info.completion, outputEstimate: info.outputEstimate,
 			}
 			for _, line := range lines {
 				ev.bytes += len(line)
 			}
 			stats.runes += ev.textRunes
-			// 采购记录按已收到的凭证核对，客户端断开时仍可能有事件未出队。
-			if len(lines) > 0 && usage.Total() > 0 {
-				reported = usage
-			}
 			if len(lines) > 0 && !q.push(ctx, ev) {
 				return reported, ctx.Err()
 			}
@@ -166,8 +167,9 @@ func (q *streamEventQueue) pump(ctx context.Context, body io.Reader, stats *stre
 	}
 }
 
-// start 之后，写回端在所有出口调用一次返回的函数。取消时分别唤醒等待
-// 队列空间的 push 和等待上游字节的 Read，读端退出后才核对来源用量和统计。
+// start 接管上游连接，写回端在退出时调用一次返回的函数。关闭队列可唤醒
+// 等待空间的 push，关闭响应体可唤醒阻塞的 Read。即使读端已因取消退出，
+// 上游也可能仍在等待写入，因此所有分支都要关闭响应体后再收取用量。
 func (q *streamEventQueue) start(ctx context.Context, body io.Reader, closer io.Closer, stats *streamStats, adapter *dsmlAdapter) func() Usage {
 	done := make(chan Usage, 1)
 	go func() {
@@ -177,15 +179,10 @@ func (q *streamEventQueue) start(ctx context.Context, body io.Reader, closer io.
 		done <- usage
 	}()
 	return func() Usage {
-		select {
-		case usage := <-done:
-			return usage
-		default:
-			q.abort()
-			if closer != nil {
-				_ = closer.Close()
-			}
-			return <-done
+		q.abort()
+		if closer != nil {
+			_ = closer.Close()
 		}
+		return <-done
 	}
 }

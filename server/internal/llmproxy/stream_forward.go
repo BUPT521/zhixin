@@ -46,19 +46,7 @@ func (p *Proxy) streamWriter(w http.ResponseWriter, now func() time.Time, deadli
 				_ = rc.SetWriteDeadline(time.Time{})
 			}()
 		}
-		for _, line := range lines {
-			n, err := w.Write(line)
-			if err != nil {
-				return err
-			}
-			if n != len(line) {
-				return io.ErrShortWrite
-			}
-		}
-		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return err
-		}
-		return nil
+		return writeAndFlush(w, lines...)
 	}
 }
 

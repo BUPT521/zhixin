@@ -163,13 +163,13 @@ func TestReservedOutput(t *testing.T) {
 
 // TestEstimateStreamOutput 核对流事件只累计增量，完整条目与结束事件不重复计。
 func TestEstimateStreamOutput(t *testing.T) {
-	if got := streamOutputTokens([]byte(`{"type":"response.output_text.delta","delta":"你好"}`)); got != 2 {
+	if got := parseStreamData([]byte(`{"type":"response.output_text.delta","delta":"你好"}`), nil).outputEstimate; got != 2 {
 		t.Fatalf("增量应计 2，得到 %d", got)
 	}
-	if got := streamOutputTokens([]byte(`{"type":"response.completed","response":{"output":[]}}`)); got != 0 {
+	if got := parseStreamData([]byte(`{"type":"response.completed","response":{"output":[]}}`), nil).outputEstimate; got != 0 {
 		t.Fatalf("结束事件不应再计正文，得到 %d", got)
 	}
-	if got := streamOutputTokens([]byte(`{"type":"response.function_call_arguments.delta","delta":"{}"}`)); got != 1 {
+	if got := parseStreamData([]byte(`{"type":"response.function_call_arguments.delta","delta":"{}"}`), nil).outputEstimate; got != 1 {
 		t.Fatalf("工具参数增量应计 1，得到 %d", got)
 	}
 }

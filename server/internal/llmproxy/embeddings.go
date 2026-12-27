@@ -142,9 +142,7 @@ func decodeEmbeddingBase64(t []byte) ([]byte, error) {
 // 并保留后台批次头，开放门按标准 OpenAI 形状处理。
 type embeddingOptions struct {
 	background bool
-	// requirePurpose 为真表示应用门：purpose 必填；开放门省略时按 document 处理。
-	requirePurpose bool
-	// standard 为真表示开放门：429 只按购买积分口径回答。
+	// 应用门要求提供用途。开放门接受标准输入，省略用途时按文档处理。
 	standard bool
 }
 
@@ -156,7 +154,7 @@ func (p *Proxy) Embeddings(w http.ResponseWriter, r *http.Request, params api.Po
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "X-Zhixin-Workload must be query or batch")
 		return
 	}
-	p.embeddings(w, r, embeddingOptions{background: params.XZhixinWorkload == "batch", requirePurpose: true})
+	p.embeddings(w, r, embeddingOptions{background: params.XZhixinWorkload == "batch"})
 }
 
 // OpenEmbeddings 是开放门的嵌入入口（ADR-0156 决定 3）：只接受模型代理密钥，
@@ -179,22 +177,21 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 	fields, ok := p.readBody(w, r)
 	// 开放门按标准 OpenAI 形状处理：第三方客户端多带的字段删掉，不让整次请求
 	// 因为一个用不上的参数失败（ADR-0082、ADR-0156 决定 3）。
-	if !ok || !allowFields(w, r, fields, !opts.requirePurpose, embeddingFields) {
+	if !ok || !allowFields(w, r, fields, opts.standard, embeddingFields) {
 		return
 	}
-	switch raw, present := fields["purpose"]; {
-	case present && len(bytes.TrimSpace(raw)) > 0:
-		if _, err := parseEmbeddingPurpose(raw); err != nil {
-			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
+
+	if len(bytes.TrimSpace(fields["purpose"])) == 0 {
+		if !opts.standard {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "purpose is required")
 			return
 		}
-	case opts.requirePurpose:
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "purpose is required")
-		return
-	default:
-		// 标准 OpenAI Embeddings 没有查询与文档之分；来源侧的用途只影响百炼
-		// 原生接口的 text_type，省略时按进入索引的文本处理。
 		fields["purpose"] = json.RawMessage(`"document"`)
+	}
+	purpose, err := parseEmbeddingPurpose(fields["purpose"])
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
+		return
 	}
 	inputs, err := parseInputs(fields["input"])
 	if err != nil {
@@ -228,7 +225,6 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 		return
 	}
 
-	purpose, _ := parseEmbeddingPurpose(fields["purpose"])
 	background = background || (!opts.standard && purpose == EmbeddingPurposeDocument)
 	r, day, ok := p.priceRequest(w, r, m.Name, string(purpose), fields, background)
 	if !ok {
@@ -256,18 +252,10 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 	defer release()
 	defer plan.finishDelivery(false)
 	res := p.embed(ctx, &plan, fields, inputs)
-	var budgetError quotaReservationError
+	if res.err != nil && p.writeAttemptProblem(w, r, day, KindEmbedding, res.err) {
+		return
+	}
 	switch {
-	case errors.Is(res.err, ErrTaskConflict):
-		writeTaskConflict(w, r)
-	case errors.Is(res.err, ErrQuotaExceeded):
-		p.writeQuotaExceeded(w, r, userID, day, KindEmbedding, p.quotaReason(res.err, opts.standard))
-	case errors.Is(res.err, errInstanceBusy):
-		httpx.TooMany(w, r, 1)
-	case errors.Is(res.err, errRouteMissingPrice):
-		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, errRouteMissingPrice.Error())
-	case errors.As(res.err, &budgetError):
-		httpx.WriteInternal(w, r, p.log, res.err)
 	case res.passthrough != nil:
 		writeUpstreamStatus(w, r, res.passthrough.status, res.passthrough.retryAfter)
 	case res.err != nil:
@@ -280,11 +268,7 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 		}
 		httpx.WriteProblem(w, r, http.StatusBadGateway, httpx.CodeUpstreamFailed, detail)
 	default:
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		n, writeErr := w.Write(res.body)
-		plan.finishDelivery(writeErr == nil && n == len(res.body))
-		// 服务端不再保存向量：嵌入改为无状态代理（ADR-0156 决定 1）。
+		plan.writeJSON(r.Context(), w, http.StatusOK, res.body)
 	}
 }
 
@@ -331,8 +315,6 @@ type embedResult struct {
 	err         error
 	status      int
 	reached     bool
-	// vectors 是按输入顺序合并好的向量，用来写入嵌入缓存；只有成功时才有值。
-	vectors []json.RawMessage
 }
 
 // embed 依次尝试候选路由，返回合并好的响应、需要原样转交的提供方错误，或者
@@ -391,11 +373,8 @@ func (p *Proxy) embed(ctx context.Context, plan *attemptPlan, fields map[string]
 		}
 		last = res
 	}
-	if plan.providerRefusal != nil {
-		return embedResult{err: plan.providerRefusal}
-	}
-	if plan.started == 0 && plan.capacityBusy {
-		return embedResult{err: errInstanceBusy}
+	if err := plan.unavailable(); err != nil {
+		return embedResult{err: err}
 	}
 	return last
 }
@@ -423,8 +402,7 @@ type chunkOut struct {
 	estimated int64
 }
 
-// embeddingEstimate 返回一批输入按 estimateEmbeddingTextTokens 估算的总 Token
-// 数，用于预留与失败尝试的统计估算；它是估算值，结算只认来源报告的 usage。
+// embeddingEstimate 对原始输入统一计量，拆批或换来源不改变同一份输入的积分。
 func embeddingEstimate(inputs []string) int64 {
 	var tokens int64
 	for _, s := range inputs {
@@ -590,7 +568,7 @@ func (p *Proxy) embedOnce(ctx context.Context, m *liveModel, rt liveRoute, field
 		return res, false
 	}
 	res.usage.success = true
-	res.body, res.dimensions, res.vectors = body, dims, merged
+	res.body, res.dimensions = body, dims
 	return res, false
 }
 

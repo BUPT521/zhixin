@@ -20,6 +20,11 @@ func newChatUnitProxy(t *testing.T, handler http.HandlerFunc, tweak func(*config
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
+	return newChatUnitProxyAt(t, srv.URL, tweak, quota)
+}
+
+func newChatUnitProxyAt(t *testing.T, endpoint string, tweak func(*config.LLMConfig, *ModelRecord), quota Quota) *Proxy {
+	t.Helper()
 	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	price := int64(100)
 	model := ModelRecord{
@@ -37,7 +42,7 @@ func newChatUnitProxy(t *testing.T, handler http.HandlerFunc, tweak func(*config
 		tweak(&cfg, &model)
 	}
 	cat := &failingReloadCatalog{
-		providers: []ProviderRecord{{ID: "p1", BaseURL: srv.URL, Enabled: true}},
+		providers: []ProviderRecord{{ID: "p1", BaseURL: endpoint, Enabled: true}},
 		models:    []ModelRecord{model},
 	}
 	r := NewRouter(cat, nil, log)

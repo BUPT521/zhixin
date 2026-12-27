@@ -169,7 +169,7 @@ func TestHTTPStreamCloseAfterTerminalAndResume(t *testing.T) {
 func TestHTTPStreamDrain(t *testing.T) {
 	for _, mode := range []string{"shutdown", "completed", "disconnect", "before-output"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			drain, interrupt := context.WithCancel(ctx)
 			defer interrupt()
@@ -197,6 +197,9 @@ func TestHTTPStreamDrain(t *testing.T) {
 				putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{{ProviderID: "p", UpstreamModel: "a"}}})
 			})
 			user := env.quota.seedAccount(t, "test")
+			// 仅限制本轮 HTTP 请求和停机等待，准备测试库不占这 5 秒。
+			timer := time.AfterFunc(5*time.Second, cancel)
+			defer timer.Stop()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reqCtx := auth.WithPrincipal(WithStreamDrain(r.Context(), drain), auth.Principal{UserID: user})
 				env.proxy.Responses(w, r.WithContext(reqCtx), RequestOptions{})

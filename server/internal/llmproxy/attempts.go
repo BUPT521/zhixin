@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
@@ -179,6 +180,50 @@ func (p *Proxy) finishAttempt(plan *attemptPlan, attempt routeAttempt, result at
 		return
 	}
 	attempt.settle(result)
+}
+
+// 两类请求都按候选顺序判断。某组采购预算不足时还可尝试下一组，
+// 全部尝试结束后再区分预算不足、无空闲容量和上游失败。
+func (plan *attemptPlan) unavailable() error {
+	if plan.providerRefusal != nil {
+		return plan.providerRefusal
+	}
+	if plan.started == 0 && plan.capacityBusy {
+		return errInstanceBusy
+	}
+	return nil
+}
+
+// 整段回答和合并后的向量都须完整写回才确认交付。处理器在异常退出时
+// 仍会调用 finishDelivery(false)，已完成的尝试不会重复结算。
+func (plan *attemptPlan) writeJSON(ctx context.Context, w http.ResponseWriter, status int, body []byte) {
+	if ctx.Err() != nil {
+		plan.finishDelivery(false)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	err := writeAndFlush(w, body)
+	plan.finishDelivery(err == nil)
+}
+
+// HTTP 和压缩中间件可能先接收全部字节，直到刷新时才发现连接已断开。
+// JSON 与流式事件均须写全，并在支持刷新的连接上确认缓冲区未报错。
+func writeAndFlush(w http.ResponseWriter, blocks ...[]byte) error {
+	for _, block := range blocks {
+		n, err := w.Write(block)
+		if err != nil {
+			return err
+		}
+		if n != len(block) {
+			return io.ErrShortWrite
+		}
+	}
+	err := http.NewResponseController(w).Flush()
+	if errors.Is(err, http.ErrNotSupported) {
+		return nil
+	}
+	return err
 }
 
 func (plan *attemptPlan) finishDelivery(ok bool) {

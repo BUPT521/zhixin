@@ -28,8 +28,8 @@ func dsmlEvent(obj dsmlObject) []byte {
 
 // 上游用量、估算和健康判定仍取原始事件。仅写回客户端的序号与正文随新增事件调整。
 func (a *dsmlAdapter) event(block, data []byte, progress *streamProgress) ([][]byte, int, error) {
-	if a == nil || len(data) == 0 {
-		return [][]byte{block}, streamTextDeltaRunes(data), nil
+	if len(data) == 0 {
+		return [][]byte{block}, 0, nil
 	}
 	if a.finished {
 		// 首个终止事件之后的文本不再交付；[DONE] 仍按原样保留为结束标记。

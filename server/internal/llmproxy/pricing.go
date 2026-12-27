@@ -37,6 +37,14 @@ type pricedTask struct {
 	attempts int
 }
 
+// 未接入持久化价目时沿用与新库一致的初始版本。
+func initialTariff() api.UserTariff {
+	return api.UserTariff{
+		Version: "v1", InputPoints: 500, OutputPoints: 1000,
+		EmbeddingPoints: 50, PdfPagePoints: 1, ImageTokens: estimatedImageTokens,
+	}
+}
+
 func customerUnits(pr api.UserTariff, k Kind, input, output int64) int64 {
 	rate := pr.InputPoints
 	if k == KindEmbedding {
@@ -95,8 +103,7 @@ func (p *Proxy) priceRequest(w http.ResponseWriter, r *http.Request, model, purp
 		}
 		a.MaxPoints = cap
 	}
-	// Fixed default is used by embedders with no persistent configuration.
-	prices := api.UserTariff{Version: "v1", InputPoints: 500, OutputPoints: 1000, EmbeddingPoints: 50, PdfPagePoints: 1, ImageTokens: estimatedImageTokens}
+	prices := initialTariff()
 	if store, ok := p.quota.(TariffStore); ok {
 		var err error
 		prices, day, err = store.TaskTariff(r.Context(), pr.UserID, pr.KeyID, taskID, model, purpose, day)

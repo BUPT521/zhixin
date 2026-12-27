@@ -2,9 +2,7 @@ package llmproxy
 
 import (
 	"context"
-	"encoding/json"
 	"time"
-	"unicode/utf8"
 )
 
 const (
@@ -122,20 +120,4 @@ func (s *streamPacer) waitContext(ctx context.Context, runes int) bool {
 	}
 	s.next = now.Add(time.Duration(float64(time.Second) * float64(runes) / s.rate))
 	return true
-}
-
-// streamTextDeltaRunes 返回一条流事件里的正文字符数，不是正文增量时返回零。
-// 只认 response.output_text.delta，思考增量与工具参数增量不参与下发节奏。
-func streamTextDeltaRunes(data []byte) int {
-	if len(data) == 0 {
-		return 0
-	}
-	var event struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
-	}
-	if json.Unmarshal(data, &event) != nil || event.Type != "response.output_text.delta" {
-		return 0
-	}
-	return utf8.RuneCountInString(event.Delta)
 }

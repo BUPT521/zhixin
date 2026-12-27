@@ -176,24 +176,6 @@ func estimateResponseOutput(output []map[string]json.RawMessage) int64 {
 	return total
 }
 
-// streamOutputTokens 估算一条流事件带来的输出 token。只数增量事件：完整条目与
-// 结束事件里的正文已经由增量累加过，再数一遍会重复。
-func streamOutputTokens(data []byte) int64 {
-	var event struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
-	}
-	if json.Unmarshal(data, &event) != nil {
-		return 0
-	}
-	switch event.Type {
-	case "response.output_text.delta", "response.refusal.delta",
-		"response.function_call_arguments.delta":
-		return estimateLlmTextTokens(event.Delta)
-	}
-	return 0
-}
-
 // decodeString 读一个 JSON 字符串字段；不是字符串或没有值时返回空串。
 func decodeString(raw json.RawMessage) string {
 	var text string

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -158,8 +159,8 @@ func TestStreamTextDeltaRunes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := streamTextDeltaRunes([]byte(tc.data)); got != tc.want {
-				t.Fatalf("streamTextDeltaRunes(%s) = %d，期望 %d", tc.data, got, tc.want)
+			if got := parseStreamData([]byte(tc.data), nil).textRunes; got != tc.want {
+				t.Fatalf("正文增量 %s 的字符数为 %d，期望 %d", tc.data, got, tc.want)
 			}
 		})
 	}
@@ -178,26 +179,28 @@ func (w *flushRecorder) Write(p []byte) (int, error) { return w.body.Write(p) }
 func (w *flushRecorder) Flush()                      { w.flushes = append(w.flushes, time.Now()) }
 
 func TestCopyStreamPacesTextDeltas(t *testing.T) {
-	input := "event: response.output_text.delta\n" +
-		`data: {"type":"response.output_text.delta","delta":"一二三四五六七八九十甲乙"}` + "\n\n" +
-		"event: response.output_text.delta\n" +
-		`data: {"type":"response.output_text.delta","delta":"丙丁"}` + "\n\n" +
-		"event: response.completed\n" +
-		`data: {"type":"response.completed","response":{}}` + "\n\n"
-	writer := &flushRecorder{header: make(http.Header)}
-	p := &Proxy{}
-	_, end, streamErr, failed := p.copyStream(writer, strings.NewReader(input))
+	synctest.Test(t, func(t *testing.T) {
+		input := "event: response.output_text.delta\n" +
+			`data: {"type":"response.output_text.delta","delta":"一二三四五六七八九十甲乙"}` + "\n\n" +
+			"event: response.output_text.delta\n" +
+			`data: {"type":"response.output_text.delta","delta":"丙丁"}` + "\n\n" +
+			"event: response.completed\n" +
+			`data: {"type":"response.completed","response":{}}` + "\n\n"
+		writer := &flushRecorder{header: make(http.Header)}
+		p := &Proxy{}
+		_, end, streamErr, failed := p.copyStream(writer, strings.NewReader(input))
 
-	if failed || !errors.Is(streamErr, io.EOF) || end != responseCompleted {
-		t.Fatalf("转发结果不正确：failed=%v err=%v end=%v", failed, streamErr, end)
-	}
-	if writer.body.String() != input {
-		t.Fatalf("事件内容或顺序被改动：\n%s", writer.body.String())
-	}
-	if len(writer.flushes) != 4 {
-		t.Fatalf("三个事件与结尾应各刷新一次，实际 %d 次", len(writer.flushes))
-	}
-	if gap := writer.flushes[1].Sub(writer.flushes[0]); gap < 35*time.Millisecond {
-		t.Fatalf("两条正文增量之间只隔了 %v，应被摊开", gap)
-	}
+		if failed || !errors.Is(streamErr, io.EOF) || end != responseCompleted {
+			t.Fatalf("转发结果不正确：failed=%v err=%v end=%v", failed, streamErr, end)
+		}
+		if writer.body.String() != input {
+			t.Fatalf("事件内容或顺序被改动：\n%s", writer.body.String())
+		}
+		if len(writer.flushes) != 4 {
+			t.Fatalf("三个事件与结尾应各刷新一次，实际 %d 次", len(writer.flushes))
+		}
+		if gap := writer.flushes[1].Sub(writer.flushes[0]); gap < 35*time.Millisecond {
+			t.Fatalf("两条正文增量之间只隔了 %v，应被摊开", gap)
+		}
+	})
 }

@@ -44,8 +44,10 @@ func TestProviderBudgetSharedByAppAndKey(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
 		r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{UserID: "u1", KeyID: key}))
 		rec := httptest.NewRecorder()
-		reason := p.quotaReason(&QuotaExceededError{Reason: QuotaReasonProvider}, key != "")
-		p.writeQuotaExceeded(rec, r, "u1", "2026-12-23", KindChat, reason)
+		err := &QuotaExceededError{Reason: QuotaReasonProvider}
+		if !p.writeAttemptProblem(rec, r, "2026-12-23", KindChat, err) {
+			t.Fatal("应识别采购预算不足")
+		}
 		if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), `"reason":"provider"`) || strings.Contains(rec.Body.String(), "points") {
 			t.Fatalf("key=%q, status=%d, response=%s", key, rec.Code, rec.Body)
 		}
@@ -194,29 +196,22 @@ func TestProxyHelpersAndErrorFormatting(t *testing.T) {
 }
 
 func TestProxyUsageResponseAndStreamHelpers(t *testing.T) {
-	// usageEnvelope 各边界。
-	var empty usageEnvelope
-	if in, ca, rep := empty.input(); in != 0 || ca != 0 || rep {
-		t.Fatal("nil Usage 应返回零值")
+	for _, tc := range []struct {
+		data string
+		want Usage
+	}{
+		{`{}`, Usage{}},
+		{`{"usage":{"input_tokens":5,"output_tokens":7,"input_tokens_details":{"cached_tokens":99}}}`, Usage{Input: 5, Output: 7, Cached: 5, CachedReported: true}},
+		{`{"usage":{"input_tokens":5,"input_tokens_details":{"cached_tokens":-2}}}`, Usage{Input: 5, CachedReported: true}},
+		{`{"usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":2}}}`, Usage{}},
+	} {
+		if got := parseUsage([]byte(tc.data), KindChat); got != tc.want {
+			t.Fatalf("解析 %s 得到 %+v，期望 %+v", tc.data, got, tc.want)
+		}
 	}
-	if empty.tokens(KindChat) != 0 || empty.usage(KindChat) != (Usage{}) {
-		t.Fatal("nil Usage tokens/usage 应返回零值")
-	}
-	var env usageEnvelope
-	_ = json.Unmarshal([]byte(`{"usage":{"input_tokens":5,"output_tokens":7,"input_tokens_details":{"cached_tokens":99}}}`), &env)
-	if in, ca, rep := env.input(); in != 5 || ca != 5 || !rep {
-		t.Fatalf("cached 超出 input 应截断: %d %d %v", in, ca, rep)
-	}
-	if tok := env.tokens(KindChat); tok != 12 {
-		t.Fatalf("无 total_tokens 时应相加，得到 %d", tok)
-	}
-	_ = json.Unmarshal([]byte(`{"usage":{"input_tokens":5,"input_tokens_details":{"cached_tokens":-2}}}`), &env)
-	if _, ca, _ := env.input(); ca != 0 {
-		t.Fatalf("负 cached 应归零，得到 %d", ca)
-	}
-	_ = json.Unmarshal([]byte(`{"usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":2}}}`), &env)
-	if _, _, rep := env.input(); rep {
-		t.Fatal("input<=0 时不应标记 cached reported")
+	data := []byte(`{"type":"response.completed","response":{"usage":{"input_tokens":"unknown"}}}`)
+	if end, usage := streamData(data); end != responseCompleted || usage != (Usage{}) {
+		t.Fatalf("用量字段损坏时仍应保留终止事件，实际 %v %+v", end, usage)
 	}
 
 	// parseResponseObject / responseEnd / firstOutputTimeoutError / streamWriteTimeout。

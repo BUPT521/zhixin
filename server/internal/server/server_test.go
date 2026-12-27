@@ -301,8 +301,14 @@ func (h *harness) json(method, path, token string, in any, out any) int {
 		body = bytes.NewReader(b)
 	}
 	resp := h.do(method, path, token, body, map[string]string{"Content-Type": "application/json"})
-	if out != nil {
-		if err := json.NewDecoder(resp.Body).Decode(out); err != nil && err != io.EOF {
+	// 收到一个 JSON 值时，服务端可能仍在核对写回结果。读到 HTTP 响应结束后，
+	// 下一次请求才能核对本次结算。只检查状态码的调用也要读完响应。
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		h.t.Fatalf("%s %s: read body: %v", method, path, err)
+	}
+	if out != nil && len(bytes.TrimSpace(data)) != 0 {
+		if err := json.Unmarshal(data, out); err != nil {
 			h.t.Fatalf("%s %s: decode: %v", method, path, err)
 		}
 	}

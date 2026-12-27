@@ -114,10 +114,10 @@ func TestResponsesReportsRoundExpiredBeforeGuardTimer(t *testing.T) {
 	var calls atomic.Int32
 	p.now = func() time.Time {
 		if calls.Add(1) <= 4 {
-			// roundDeadline, day, Responses initial check, and newStreamGuard all see 5s remaining (< StreamTotalTimeout).
+			// 计算截止时间、记账日期、首次校验和建立响应上下文时，本轮还剩 5 秒。
 			return base
 		}
-		// dispatch sees the round deadline already elapsed before guard's 5s timer fires.
+		// 转发前本轮已经超时，此时上下文的 5 秒计时器尚未触发。
 		return base.Add(6 * time.Second)
 	}
 

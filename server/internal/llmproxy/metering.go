@@ -3,7 +3,6 @@ package llmproxy
 import (
 	"context"
 	"errors"
-	"github.com/BUPT521/zhixin/server/internal/api"
 	"log/slog"
 	"net/http"
 	"time"
@@ -18,20 +17,13 @@ type attemptResult struct {
 	firstMS                     int64
 	userStopped                 bool
 
-	// usage 是来源报告的原始用量，额度结算、账号统计与路由统计都从这里取数。
-	// 没有来源用量时它为零值，结算改按估算；是否按 0 结算由 unbilled 决定。
-	usage Usage
-	// estimated 是没有拿到上游用量时的估算 token 数，由 settledUsage 补齐。
-	// 嵌入按批次估算，只进统计。聊天失败且交付前没有取得用量时同样只进统计。
+	// 供应商报告的用量和缺报时的估算只用于核对采购支出。
+	// 用户积分由 billDelivery 按交付单独决定，失败换路不重复收费。
+	usage     Usage
 	estimated int64
-	// unbilled 表示这次尝试不向账号结算：请求没有发出、连接都没有建立，来源
-	// 明确拒绝（非 2xx），或者首个有效输出交付前中断且没有可核对的上游用量。
-	// 来源回了带 usage 或能解析成响应对象的整段响应时
-	// 按用量的口径结算，不记 0（ADR-0070）；嵌入只要没有一批带回 usage 就按这条
-	// 记 0，估算的输入只进统计（ADR-0084）。
+	// unbilled 标记没有可结算用量的尝试，采购支出仍优先保留供应商凭证。
 	unbilled bool
-	// outputEstimate 是已经转给客户端的输出 token 估算；没有 usage 时按它加
-	// 输入估算结算，不沿用预留量。
+	// outputEstimate 是已处理输出的估算，预留用的输出上限不能替代它。
 	outputEstimate int64
 
 	success        bool
@@ -67,7 +59,7 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 	keyID := auth.MustPrincipal(r.Context()).KeyID
 	task, _ := r.Context().Value(priceKey{}).(*pricedTask)
 	if task == nil {
-		task = &pricedTask{prices: api.UserTariff{InputPoints: 500, OutputPoints: 1000, EmbeddingPoints: 50}}
+		task = &pricedTask{prices: initialTariff()}
 	}
 	return func(route liveRoute, estimate Usage, first bool) (finishAttempt, error) {
 		supplier, priced := reserveCostMicroYuan(model.Kind, route.Route, estimate)
@@ -109,35 +101,7 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 			a.FailureReason = result.failureReason
 			a.LatencyMS = time.Since(start).Milliseconds()
 			a.FirstTokenMS = result.firstMS
-			a.CachedReported = result.usage.CachedReported
-			su, hasUsage := settledUsage(model.Kind, estimate, &result)
-			switch {
-			case result.notSent:
-				a.CostStatus = "zero"
-			case result.usage.Total() > 0:
-				a.CostStatus = "reported"
-				a.ProviderActual, _ = CostMicroYuan(model.Kind, route.Route, result.usage)
-				if result.usage.CachedReported && result.usage.Cached > 0 {
-					uncached := result.usage
-					uncached.Cached = 0
-					gross, _ := CostMicroYuan(model.Kind, route.Route, uncached)
-					a.CacheSavedMicroYuan = max(0, gross-a.ProviderActual)
-				}
-				if model.Kind == KindEmbedding && result.estimated > 0 {
-					// Only some chunks reported their tokens. Keep that cost and estimate the rest.
-					all := result.usage
-					all.Input += result.estimated
-					a.ProviderActual, _ = CostMicroYuan(model.Kind, route.Route, all)
-					a.CostStatus = "estimated"
-				}
-			case hasUsage:
-				a.ProviderActual, _ = CostMicroYuan(model.Kind, route.Route, su)
-				a.CostStatus = "estimated"
-			case result.unbilled && result.failureScope != "route":
-				a.CostStatus = "zero"
-			default:
-				a.CostStatus = "unknown"
-			}
+			a.recordSupplierCost(model.Kind, route.Route, estimate, &result)
 			var actual int64
 			a.Outcome, actual = billDelivery(model.Kind, a, keyID != "", estimate, result, task)
 			attemptRequest = attemptRequest.WithContext(WithAccounting(ctx, a))
@@ -157,9 +121,39 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 	}
 }
 
-// routeUsageEvent 是一次路由尝试的用量与结果，只写成一条结构化日志，不落库
-// （ADR-0156 决定 2）。字段与原来的 llm_route_usage 列一一对应：来源、模型、
-// 用途、token 量、成本与这次尝试的结果。
+// 采购按每次尝试核对。向量拆批时部分批次可能缺报，保留其余凭证并只估算缺少的部分。
+func (a *Accounting) recordSupplierCost(kind Kind, route Route, estimate Usage, result *attemptResult) {
+	a.CachedReported = result.usage.CachedReported
+	su, hasUsage := settledUsage(kind, estimate, result)
+	switch {
+	case result.notSent:
+		a.CostStatus = "zero"
+	case result.usage.Total() > 0:
+		a.CostStatus = "reported"
+		a.ProviderActual, _ = CostMicroYuan(kind, route, result.usage)
+		if result.usage.CachedReported && result.usage.Cached > 0 {
+			uncached := result.usage
+			uncached.Cached = 0
+			gross, _ := CostMicroYuan(kind, route, uncached)
+			a.CacheSavedMicroYuan = max(0, gross-a.ProviderActual)
+		}
+		if kind == KindEmbedding && result.estimated > 0 {
+			all := result.usage
+			all.Input += result.estimated
+			a.ProviderActual, _ = CostMicroYuan(kind, route, all)
+			a.CostStatus = "estimated"
+		}
+	case hasUsage:
+		a.ProviderActual, _ = CostMicroYuan(kind, route, su)
+		a.CostStatus = "estimated"
+	case result.unbilled && result.failureScope != "route":
+		a.CostStatus = "zero"
+	default:
+		a.CostStatus = "unknown"
+	}
+}
+
+// routeUsageEvent 只包含运行统计和路由标识。对账用的尝试明细另由结算流程保存。
 type routeUsageEvent struct {
 	day           string
 	kind          Kind
@@ -221,12 +215,8 @@ func routeAttemptTokens(result attemptResult) (tokens, estimated int64) {
 	}
 }
 
-// settledUsage 返回一次尝试应当结算的原始用量，并把估算列要记的原始 token
-// 写回 result.estimated。有 usage 就按 usage；没有 usage 时按输入估算与已经转出
-// 的输出估算结算，确定没有产生上游费用的失败记 0，不再沿用预留量。
-//
-// 估算列与结算在同一处得出：来源没有报告用量时两边是同一份数字，嵌入按批次算过
-// 一部分的沿用那一部分。后台因此分得清哪一笔按估算记账、哪一笔有来源用量。
+// settledUsage 同时确定采购用量和统计用的估算值。供应商没有给出凭证时，
+// 只采用已处理的输入和输出，不按预留上限估算。
 func settledUsage(kind Kind, estimate Usage, result *attemptResult) (Usage, bool) {
 	if result.estimated <= 0 {
 		result.estimated = estimatedTokens(estimate, *result)
