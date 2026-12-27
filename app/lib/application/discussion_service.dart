@@ -375,8 +375,10 @@ class DiscussionService {
   }) async {
     final recent = <ChatMessage>[];
     var used = 0;
+    var hasUser = false;
     String? before = beforeMessageId;
-    while (used < buddyHistoryCharBudget) {
+    // 连续重答可能占满一页，仍要找到对应的用户原话，避免把重答接在首问之后。
+    while (used < buddyHistoryCharBudget || !hasUser) {
       final page = await conversations.historyPage(
         conversationId,
         beforeMessageId: before,
@@ -385,6 +387,7 @@ class DiscussionService {
       if (page.messages.isEmpty) break;
       recent.insertAll(0, page.messages);
       for (final message in page.messages) {
+        hasUser |= message.isUser;
         used += message.content.trim().isEmpty ? 7 : message.content.length + 1;
       }
       if (!page.hasOlder) break;

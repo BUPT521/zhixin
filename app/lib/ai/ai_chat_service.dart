@@ -35,18 +35,15 @@ abstract class BuddyAi {
   });
 }
 
-/// 一次回答最多带上多少字的讨论历史。
+/// 一次回答的讨论历史预算，按 UTF-16 长度计。
 ///
-/// 不再按固定条数截断：短消息可以多带，长消息少带；超出预算时保留最近的
-/// 消息，并始终保留第一条用户消息，避免模型丢掉这次讨论的原问题。
+/// 首问和最近一次用户原话可以超过这一预算，整包仍受模型上下文窗口限制。
 const int buddyHistoryCharBudget = 12000;
 
-/// 从最近一条向前选取讨论历史，累计字数不超过 [buddyHistoryCharBudget]。
+/// 从最近一条向前选取讨论历史，保留原消息以便每次发送前核对。
 ///
-/// 第一条用户消息是这次讨论的原问题，即使已不在预算内也保留在最前面。
-/// 不是模型给出的回答不进入模型历史：失败的那一轮没有正文，停止与中断只留下
-/// 已经生成的部分，带进下一轮会让模型接着残句往下说。讨论页与系统学习共用
-/// 这一份规则，避免两处各写一个固定条数。
+/// 始终保留首问和最近一次用户原话。最近一答过长时只在发包时摘录，
+/// 避免挤掉用户对题设的纠正。停止、中断或来源不明的回答不参与选择。
 List<ChatMessage> selectBuddyHistory(
   List<ChatMessage> history, {
   int charBudget = buddyHistoryCharBudget,
@@ -59,6 +56,7 @@ List<ChatMessage> selectBuddyHistory(
     }
     if (message.role == MessageRole.assistant &&
         (message.payload?.fromModel != true ||
+            message.payload?.modelFailed == true ||
             message.stopped ||
             message.interrupted ||
             message.truncated)) {
@@ -73,26 +71,35 @@ List<ChatMessage> selectBuddyHistory(
   ], (message) => message.identity).toList(growable: false);
   if (usable.isEmpty) return const [];
   var used = 0;
-  final selected = <ChatMessage>[];
+  var start = usable.length;
   for (final message in usable.reversed) {
     // 只有图片的消息按占位文字的长度计算，仍然要进入历史。
     final length = message.content.trim().isEmpty
         ? 7
         : message.content.length + 1;
-    if (selected.isNotEmpty && used + length > charBudget) {
+    if (used > 0 && used + length > charBudget) {
       break;
     }
-    selected.add(message);
+    start--;
     used += length;
   }
-  final firstUser = usable.where((message) => message.role == MessageRole.user);
-  if (firstUser.isNotEmpty &&
-      !selected.any(
-        (message) => message.identity == firstUser.first.identity,
-      )) {
-    selected.add(firstUser.first);
+  final firstUser = usable.indexWhere((m) => m.isUser);
+  if (firstUser < 0 || start == 0) return usable.sublist(start);
+  final lastUser = usable.lastIndexWhere((m) => m.isUser);
+  if (lastUser < start) {
+    // 只有最近的回答放得下。同题有多次重答时只保留最后一次。
+    return [
+      if (firstUser != lastUser) usable[firstUser],
+      usable[lastUser],
+      usable.last,
+    ];
   }
-  return selected.reversed.toList(growable: false);
+  // 边界处的旧回答缺了对应问题时，不能直接接在首问之后。
+  if (start == firstUser + 1) return usable.sublist(firstUser);
+  while (start < lastUser && !usable[start].isUser) {
+    start++;
+  }
+  return [if (firstUser < start) usable[firstUser], ...usable.skip(start)];
 }
 
 /// 为一轮回答装配配置、模型客户端、提示与本轮可用的学习工具。
@@ -291,15 +298,21 @@ class AiChatService implements BuddyAi {
     List<LlmImage> images,
     String? inputMessageId,
     String turn,
-  ) => [
-    for (final message in history) _historyMessage(message),
-    LlmMessage(
-      id: inputMessageId ?? 'turn:user',
-      role: 'user',
-      content: _turnContent(turn, text),
-      images: images,
-    ),
-  ];
+  ) {
+    final lastQuestion = history.reversed.where((m) => m.isUser).firstOrNull;
+    final replyBudget =
+        buddyHistoryCharBudget - (lastQuestion?.content.length ?? 0) - 2;
+    return [
+      for (final message in history)
+        _historyMessage(message, message == history.last ? replyBudget : null),
+      LlmMessage(
+        id: inputMessageId ?? 'turn:user',
+        role: 'user',
+        content: _turnContent(turn, text),
+        images: images,
+      ),
+    ];
+  }
 
   /// 本轮上下文与用户原话合成这一轮的用户消息。上下文放在前面，问题留在最后，
   /// 模型读到的顺序与之前把整段放进 instructions 时相同，只是它不再属于稳定前缀。
@@ -310,12 +323,26 @@ class AiChatService implements BuddyAi {
         : '$turn\n\n${PromptText.instance['system.request']}\n$body';
   }
 
-  /// 讨论历史里的消息只有用户与回答两种正文：工具交换属于当轮进程内的
-  /// 上下文，保存下来的历史里没有工具结果行，重发时按原文当普通消息即可。
-  LlmMessage _historyMessage(ChatMessage message) {
-    final content = message.content.trim().isEmpty
-        ? '[发了一张图片]'
-        : message.content;
+  /// 讨论历史只发用户原话与回答正文。最近一答过长时标明省略，
+  /// 不改变用于核对来源的原消息。
+  LlmMessage _historyMessage(ChatMessage message, int? replyBudget) {
+    var content = message.content.trim().isEmpty ? '[发了一张图片]' : message.content;
+    if (!message.isUser &&
+        replyBudget != null &&
+        content.length > replyBudget) {
+      final gap = '\n${PromptText.instance['system.reply_gap']}\n';
+      final half = (replyBudget - gap.length) ~/ 2;
+      if (half <= 0) {
+        content = gap.trim();
+      } else {
+        // 按 UTF-16 长度控制预算，截取两端时跳过分界处的半个代理对。
+        bool splitsPair(int i) => (content.codeUnitAt(i) & 0xfc00) == 0xdc00;
+        final end = splitsPair(half) ? half - 1 : half;
+        final tail = content.length - half;
+        final start = splitsPair(tail) ? tail + 1 : tail;
+        content = '${content.substring(0, end)}$gap${content.substring(start)}';
+      }
+    }
     return LlmMessage(
       id: message.identity,
       role: message.role.value,
