@@ -2102,6 +2102,22 @@ class _LearningPageState extends State<LearningPage>
           onPickImage: _addDraftImage,
         ),
       );
+      // 没有模型时底栏已有手动订正。能在线批改时，仍可在作答后自行核对，
+      // 不必先发送答案或给出对错。
+      if (_configured == true && _draft.hasContent) {
+        work.add(
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: quizButton(
+              label: '手动订正',
+              variant: forui.FButtonVariant.ghost,
+              onPress: _busy || _addingDraftImage
+                  ? null
+                  : () => unawaited(_beginCorrection()),
+            ),
+          ),
+        );
+      }
       if (_failure != null && !_failureIsHelp) {
         work.add(
           Padding(
