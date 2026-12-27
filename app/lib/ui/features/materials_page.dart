@@ -2,8 +2,7 @@ import 'dart:async';
 
 import 'dart:io';
 
-import 'package:flutter/rendering.dart'
-    show RenderObject, RenderParagraph, RenderProxyBox;
+import 'package:flutter/rendering.dart' show RenderObject, RenderProxyBox;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
@@ -54,6 +53,7 @@ class MaterialDetailPage extends StatefulWidget {
   const MaterialDetailPage({
     super.key,
     required this.materialId,
+    this.fromMessageId,
     this.pageFrom,
     this.pageTo,
     this.stepTitle,
@@ -66,6 +66,9 @@ class MaterialDetailPage extends StatefulWidget {
   });
 
   final String materialId;
+
+  /// 从讨论的“查看笔记”进入时，点同一条来源即可回到原来的阅读位置。
+  final String? fromMessageId;
 
   /// 本次覆盖的页码；为空时从上次读到的页开始。
   final int? pageFrom;
@@ -129,6 +132,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 
   bool _findOpen = false;
   bool _askOpen = false;
+  bool _openingDiscussion = false;
   bool _refiningPage = false;
 
   /// 本机 PDF 原件可用状态；按内容哈希异步检查，不阻塞首帧构建。
@@ -233,36 +237,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       final position = _scroll.position;
       final viewport = position.context.notificationContext?.findRenderObject();
       if (viewport == null || !viewport.attached) return;
-      double? top;
-      void visit(RenderObject node) {
-        if (top != null) return;
-        if (node is RenderParagraph && node.hasSize) {
-          var cursor = 0;
-          node.text.visitChildren((span) {
-            final end =
-                cursor + (span is TextSpan ? span.text?.length ?? 0 : 1);
-            if (span is MaterialCurrentMatchSpan) {
-              final box = node
-                  .getBoxesForSelection(
-                    TextSelection(baseOffset: cursor, extentOffset: end),
-                  )
-                  .firstOrNull;
-              if (box != null) {
-                top = node
-                    .localToGlobal(Offset(0, box.top), ancestor: viewport)
-                    .dy;
-                return false;
-              }
-            }
-            cursor = end;
-            return true;
-          });
-        }
-        node.visitChildren(visit);
-      }
-
-      visit(viewport);
-      final y = top;
+      final y = currentMatchTop(viewport, viewport: viewport);
       final height = position.viewportDimension;
       if (y == null || (y >= 0 && y <= height * .7)) return;
       _scroll.jumpTo(
@@ -470,27 +445,40 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   Future<void> _sendAsk(Material material, int pageNo) async {
     final draft = _askField.text;
     final text = draft.trim();
-    if (text.isEmpty || !mounted) return;
+    if (text.isEmpty || _openingDiscussion || !mounted) return;
+    _openingDiscussion = true;
     _askFocus.unfocus();
-    await openNewDiscussion(
-      Navigator.of(context, rootNavigator: true).context,
-      initialText: text,
-      autoSend: true,
-      materialId: material.id,
-      pageNo: pageNo,
-      planItemId: widget.planItemId,
-      onSubmitted: () {
-        if (!mounted || _askField.text != draft) return;
-        _askField.clear();
-        _collapseAsk();
-      },
-    );
+    try {
+      await openNewDiscussion(
+        Navigator.of(context, rootNavigator: true).context,
+        initialText: text,
+        autoSend: true,
+        materialId: material.id,
+        pageNo: pageNo,
+        planItemId: widget.planItemId,
+        onSubmitted: () {
+          if (!mounted || _askField.text != draft) return;
+          _askField.clear();
+          _collapseAsk();
+        },
+      );
+    } finally {
+      _openingDiscussion = false;
+    }
   }
 
   Future<void> _editContent(Material material, MaterialPage page) async {
     final result = await showZhixinDialog<WriteResult>(
       context: context,
-      builder: (_) => _EditContentDialog(material: material, page: page),
+      // Forui 的遮罩会直接 pop。点到编辑框外时也走返回检查，选字工具栏仍算框内。
+      barrierDismissible: false,
+      builder: (context) => TapRegion(
+        groupId: EditableText,
+        behavior: HitTestBehavior.opaque,
+        consumeOutsideTaps: true,
+        onTapUpOutside: (_) => Navigator.of(context).maybePop(),
+        child: _EditContentDialog(material: material, page: page),
+      ),
     );
     if (result == null || !mounted) return;
     final isNote = material.sourceKind == MaterialSourceKind.manual;
@@ -1500,10 +1488,15 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 
   /// 点按来源跳回原处：消息进它所在的讨论，题目进题目页，材料页进材料详情。
   void _openOrigin(BuildContext context, NoteOrigin origin) {
+    if (ModalRoute.isCurrentOf(context) == false) return;
     switch (origin.table) {
       case 'message':
         final conversationId = origin.conversationId;
         if (conversationId == null) return;
+        if (origin.id == widget.fromMessageId && Navigator.canPop(context)) {
+          Navigator.pop(context);
+          return;
+        }
         unawaited(
           openDiscussion(context, conversationId, initialMessageId: origin.id),
         );
@@ -1813,6 +1806,23 @@ class _EditContentDialogState extends State<_EditContentDialog> {
     super.dispose();
   }
 
+  Future<void> _cancel() async {
+    if (_saving || ModalRoute.of(context)?.isCurrent != true) return;
+    if (_content.text.trim() != widget.page.content.trim()) {
+      final discard = await showZhixinAlert<bool>(
+        context: context,
+        title: '放弃这次修改？',
+        content: const Text('关闭后，尚未保存的文字将无法找回。'),
+        cancelLabel: '继续编辑',
+        actions: [
+          confirmZhixinButton(context, label: '放弃修改', destructive: true),
+        ],
+      );
+      if (!mounted || discard != true) return;
+    }
+    Navigator.of(context).pop();
+  }
+
   Future<void> _save() async {
     if (_saving) return;
     final content = _content.text.trim();
@@ -1856,7 +1866,10 @@ class _EditContentDialogState extends State<_EditContentDialog> {
     final theme = context.zhixin;
     final saveLabel = _isNote ? '保存' : '保存更正';
     return PopScope<WriteResult>(
-      canPop: !_saving,
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_cancel());
+      },
       child: ZhixinDialogLayout(
         title: Text(
           _isNote
@@ -1908,7 +1921,12 @@ class _EditContentDialogState extends State<_EditContentDialog> {
           ],
         ),
         actions: [
-          cancelZhixinButton(context, enabled: !_saving),
+          forui.FButton(
+            variant: forui.FButtonVariant.ghost,
+            mainAxisSize: MainAxisSize.min,
+            onPress: _saving ? null : _cancel,
+            child: const Text('取消'),
+          ),
           forui.FButton(
             mainAxisSize: MainAxisSize.min,
             onPress: _saving ? null : _save,

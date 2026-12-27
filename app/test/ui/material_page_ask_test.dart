@@ -764,7 +764,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('发送页内问题后进入新建讨论，消息与回答都带当前材料页', (tester) async {
+  testWidgets('连点页内发送只开一条讨论，首问和追问都带当前材料页，返回仍在原页', (tester) async {
     final ai = CapturingAi();
     await openApp(tester, size: const Size(390, 1400), ai: ai);
     final materialId = await seedMaterial(tester);
@@ -780,9 +780,12 @@ void main() {
     );
     await tester.enterText(askField, '拉格朗日余项里的 ξ 到底在哪取？');
     await tester.pump();
-    await tester.tap(find.byIcon(FLucideIcons.arrowUp));
+    final send = tester.getCenter(find.byIcon(FLucideIcons.arrowUp));
+    await tester.tapAt(send);
+    await tester.tapAt(send);
     await pumpUntil(tester, find.byType(DiscussionPage));
     await settle(tester);
+    expect(find.byType(DiscussionPage, skipOffstage: false), findsOneWidget);
 
     // 首条消息与新讨论都带着当前材料页：回答取到第 1 页。
     expect(find.text('拉格朗日余项里的 ξ 到底在哪取？'), findsWidgets);
@@ -795,14 +798,14 @@ void main() {
         const Duration(milliseconds: 20),
       );
     }
-    expect(ai.contexts, isNotEmpty);
+    expect(ai.contexts, hasLength(1));
     expect(ai.contexts.first.material?.id, materialId);
     expect(ai.contexts.first.materialPage?.pageNo, 1);
 
     final records = await tester.runAsync(
       () => scope!.chat.discussion.records(),
     );
-    expect(records, isNotEmpty);
+    expect(records, hasLength(1));
     final record = records!.first;
     expect(record.materialId, materialId);
     expect(

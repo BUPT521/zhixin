@@ -601,6 +601,60 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('更正原文时误点遮罩可以继续，放弃修改或改回原样都保留已保存的正文', (tester) async {
+    final navigator = await pumpShell(tester);
+    final service = scope!.library.material;
+    const original = '讲义原文。';
+    final id = await tester.runAsync(() async {
+      final id = await service.create(title: '更正讲义');
+      await service.addPage(materialId: id, pageNo: 1, content: original);
+      return id;
+    });
+    await pushDetail(tester, navigator, id!);
+    await pumpUntil(tester, find.text(original));
+    final field = find.descendant(
+      of: find.byType(forui.FDialog),
+      matching: find.byType(EditableText),
+    );
+    Future<void> edit() async {
+      await openMoreMenu(tester);
+      await tester.tap(find.text('更正这一页'));
+      await pumpUntil(tester, field);
+      await finishTransition(tester);
+    }
+
+    await edit();
+    await tester.enterText(field, '补充一个条件。');
+    await tester.tap(find.text('保存后，后续引用将使用新内容。'));
+    await finishTransition(tester);
+    expect(find.text('放弃修改'), findsNothing);
+    await tester.tapAt(const Offset(8, 8));
+    await finishTransition(tester);
+    expect(find.text('放弃修改'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await finishTransition(tester);
+    expect(tester.widget<EditableText>(field).controller.text, '补充一个条件。');
+    await tester.tap(find.text('取消'));
+    await finishTransition(tester);
+    await tester.tap(find.text('放弃修改'));
+    await finishTransition(tester);
+    expect(field, findsNothing);
+    expect(find.text(original), findsOneWidget);
+    expect(
+      (await tester.runAsync(() => service.page(id, 1)))!.content,
+      original,
+    );
+
+    await edit();
+    await tester.enterText(field, '临时修改。');
+    await tester.enterText(field, original);
+    await tester.binding.handlePopRoute();
+    await finishTransition(tester);
+    expect(find.text('放弃修改'), findsNothing);
+    expect(field, findsNothing);
+    expect(find.text(original), findsOneWidget);
+  });
+
   testWidgets('编辑时另一端追加内容，保留输入并在每次确认前核对最新正文', (tester) async {
     final navigator = await pumpShell(tester);
     final service = scope!.library.material;
@@ -631,6 +685,12 @@ void main() {
       expect(page!.content, contains(extra));
       expect(find.text(page.content), findsWidgets);
     }
+    await tester.binding.handlePopRoute();
+    await finishTransition(tester);
+    await tester.tap(find.text('继续编辑'));
+    await finishTransition(tester);
+    expect(tester.widget<EditableText>(field).controller.text, '我补充的条件。');
+    expect(find.textContaining('正文已在别处修改'), findsOneWidget);
     await tester.enterText(field, '我补充的条件与第二次更正。');
     await tester.tap(find.text('确认修改'));
     await pumpUntil(tester, find.text('已保存笔记'));
@@ -662,12 +722,18 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pump();
     await navigator.currentState!.maybePop();
+    await tester.tapAt(const Offset(8, 8));
     await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('放弃修改'), findsNothing);
     expect(find.text('保存中…'), findsOneWidget);
     expect(material.attempts, 1);
 
     material.release.complete();
     await pumpUntil(tester, find.text('重试保存'));
+    await tester.tap(find.text('取消'));
+    await finishTransition(tester);
+    await tester.tap(find.text('继续编辑'));
+    await finishTransition(tester);
     expect(tester.widget<EditableText>(field).controller.text, '保留这段修改。');
     await tester.tap(find.text('重试保存'));
     await pumpUntil(tester, find.text('已保存笔记'));

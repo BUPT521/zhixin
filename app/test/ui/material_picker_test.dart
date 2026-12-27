@@ -188,6 +188,136 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('页码面板优先展示命中原句，返回保留查找，原文改动后可另选一页', (tester) async {
+    await openApp(tester, size: const Size(390, 844));
+    final material = scope!.library.material;
+    final id = (await tester.runAsync(() async {
+      final id = await material.create(title: '积分讲义');
+      await material.addPage(materialId: id, pageNo: 1, content: '第一章。');
+      await material.addPage(materialId: id, pageNo: 2, content: '第二章。');
+      await material.addPage(
+        materialId: id,
+        pageNo: 86,
+        content: '${'先介绍基本性质。' * 12}最后给出换元公式。',
+      );
+      return id;
+    }))!;
+    final result = showMaterialPicker(
+      tester.element(find.byType(HomeShell)),
+      initialMaterialId: id,
+      initialPageNo: 1,
+      selectionHint: '选中的页面会添加到题目出处。',
+    );
+    final field = find.descendant(
+      of: find.byType(MaterialPicker),
+      matching: find.byType(EditableText),
+    );
+    await pumpUntil(tester, field);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '换元公式');
+    await pumpUntil(tester, find.text('第 86 页的正文命中'));
+
+    Future<void> openPages() async {
+      await tester.tap(pickerTitle('积分讲义'));
+      await pumpUntil(tester, find.text('《积分讲义》的哪一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('选中的页面会添加到题目出处。'), findsOneWidget);
+    }
+
+    await openPages();
+    final rows = find.byType(ZhixinSheetOption);
+    expect(tester.widgetList<ZhixinSheetOption>(rows).map((row) => row.title), [
+      '第 86 页',
+      '第 1 页',
+      '第 2 页',
+    ]);
+    expect(
+      tester.widget<ZhixinSheetOption>(rows.first).subtitle,
+      contains('换元公式'),
+    );
+    expect(tester.widget<ZhixinSheetOption>(rows.first).selected, isFalse);
+    expect(tester.widget<ZhixinSheetOption>(rows.at(1)).selected, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field).controller.text, '换元公式');
+    expect(find.text('第 86 页的正文命中'), findsOneWidget);
+
+    // 正文已修改时，重新打开只展示当前页文，不再把旧摘录当作命中。
+    await tester.runAsync(() async {
+      final page = await material.page(id, 86);
+      await material.correctPage(page: page!, corrected: '这一页只保留定义。');
+    });
+    await openPages();
+    expect(tester.widget<ZhixinSheetOption>(rows.first).title, '第 1 页');
+    expect(find.text('这一页只保留定义。'), findsOneWidget);
+    expect(find.textContaining('换元公式'), findsNothing);
+    await tester.tap(find.text('第 2 页'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MaterialPicker), findsNothing);
+    final selected = await result;
+    expect(selected!.materialId, id);
+    expect(selected.pageNo, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('按标题或标签筛选笔记，同名可先查看正文，返回后仍能选择目标', (tester) async {
+    await openApp(tester, size: const Size(390, 844));
+    final service = scope!.library.material;
+    final id = (await tester.runAsync(() async {
+      final tag = await scope!.testing.tasks.createGoal(title: '线性代数');
+      final note = await service.writeNote(
+        title: '期末小结',
+        content: '矩阵的秩和基。',
+        goalId: tag,
+      );
+      await service.addPage(
+        materialId: note.materialId,
+        pageNo: 2,
+        content: '复习例题。',
+      );
+      await service.writeNote(title: '期末小结', content: '概率的定义。');
+      await service.writeNote(title: 'SQL 语法', content: '查询语句。');
+      await service.create(title: '普通材料');
+      return note.materialId;
+    }))!;
+    final result = showNotePicker(tester.element(find.byType(HomeShell)));
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('note-picker-search')),
+      matching: find.byType(EditableText),
+    );
+    await pumpUntil(tester, field);
+    await tester.pumpAndSettle();
+    expect(find.text('期末小结'), findsNWidgets(2));
+    expect(find.text('查看'), findsNWidgets(2));
+    expect(find.text('普通材料'), findsNothing);
+    await tester.enterText(field, 'sql');
+    await tester.pumpAndSettle();
+    expect(find.text('SQL 语法'), findsOneWidget);
+    expect(find.text('期末小结'), findsNothing);
+    await tester.enterText(field, '不存在的笔记');
+    await tester.pumpAndSettle();
+    expect(find.text('没有找到匹配的笔记'), findsOneWidget);
+    await tester.tap(find.text('清除查询'));
+    await tester.pumpAndSettle();
+    expect(find.text('期末小结'), findsNWidgets(2));
+
+    await tester.enterText(field, '线性代数');
+    await tester.pumpAndSettle();
+    expect(find.text('期末小结'), findsOneWidget);
+    expect(find.textContaining('追加到第 1 页'), findsOneWidget);
+    await tester.tap(find.text('查看'));
+    await pumpUntil(tester, find.text('矩阵的秩和基。'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field).controller.text, '线性代数');
+    await tester.tap(find.text('期末小结'));
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect((await result)!.id, id);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('材料查找失败之后只留说明，不再挂着“正在查找…”', (tester) async {
     tester.view.physicalSize = const Size(390, 1400);
     tester.view.devicePixelRatio = 1;
@@ -282,7 +412,7 @@ void main() {
     );
   });
 
-  testWidgets('选好材料之后读取页码失败会给出提示，选择结果为 null', (tester) async {
+  testWidgets('读取页码失败后可从原列表重新选择同一份材料', (tester) async {
     tester.view.physicalSize = const Size(390, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -314,13 +444,22 @@ void main() {
     expect(pickerTitle('概率论讲义'), findsOneWidget);
 
     // 选好材料之后再读页码：注入一次失败，提示要出现，异常不留给框架。
-    _replaceLibrary(material: _FailingMaterialService(scope!.library.material));
+    final original = scope!.library.material;
+    _replaceLibrary(material: _FailingMaterialService(original));
     await tester.tap(pickerTitle('概率论讲义'));
     await pumpUntil(tester, find.textContaining('读取这份材料的页码没有完成'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 200)),
     );
     expect(selection, isNull);
+    expect(pickerTitle('概率论讲义'), findsOneWidget);
+    _replaceLibrary(material: original);
+    await tester.tap(pickerTitle('概率论讲义'));
+    await pumpUntil(tester, find.text('《概率论讲义》的哪一页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第 1 页'));
+    await settle(tester);
+    expect(selection?.pageNo, 1);
     expect(tester.takeException(), isNull);
   });
 }
