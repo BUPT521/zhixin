@@ -642,7 +642,7 @@ class _LearningPageState extends State<LearningPage>
   Future<void> _addDraftImage(ImageSource source) async {
     if (_busy || _submittedView || _addingDraftImage) return;
     if (_draftImageHashes.length >= kAnswerImageLimit) {
-      showToast(context, '一次作答最多添加 $kAnswerImageLimit 张图片，请先移除一张');
+      showToast(context, '最多 $kAnswerImageLimit 张图，请先移除一张');
       return;
     }
     final scope = AppScope.of(context);
@@ -667,10 +667,7 @@ class _LearningPageState extends State<LearningPage>
           if (!_draftImageHashes.contains(hash)) hash,
       ];
       if (added.isEmpty) {
-        showToast(
-          context,
-          hashes.isEmpty ? '这张作答图片没有读进来，可以换一张再试。' : '这张照片已在作答中。',
-        );
+        showToast(context, hashes.isEmpty ? '图片读取失败，请换一张' : '这张照片已在作答中。');
         return;
       }
       setState(() {

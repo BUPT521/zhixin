@@ -105,10 +105,7 @@ Future<bool> handleIncomingShare(
     }
     await cleanupSharePayloadFiles(payload);
     if (context.mounted) {
-      showToast(
-        context,
-        '暂不支持此格式，支持 .pdf、.docx、.pptx、.txt、.md、.markdown 和常见图片',
-      );
+      showToast(context, '暂不支持此格式，可用图片或 .pdf、.docx、.pptx、.txt、.md、.markdown');
     }
     return false;
   }

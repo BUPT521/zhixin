@@ -589,7 +589,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     }
     final replacing = sources.identities.contains(hit.identity);
     if (!sources.add(hit.identity, excerpt: anchor)) {
-      showToast(context, '一次最多带入 $maxContextEvidenceHits 条来源，已保留之前的选择。');
+      showToast(context, '最多 $maxContextEvidenceHits 条来源，已保留原选择');
     } else if (replacing) {
       showToast(context, '同一条来源只带入这次选中的原文。');
     }

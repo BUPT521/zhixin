@@ -161,7 +161,7 @@ Future<String?> importDocumentAttachment(BuildContext context) async {
         epoch != material.dataEpoch) {
       return null;
     }
-    showToast(context, '已存为材料《${truncateCodePoints(title, 16)}》，本次提问可查找相关页');
+    showToast(context, '《${truncateCodePoints(title, 7)}》已存为材料，本次提问可用');
     return id;
   } catch (error, stack) {
     if (!context.mounted) return null;

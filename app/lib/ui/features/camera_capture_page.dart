@@ -276,7 +276,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       // 设备无法打开应用详情时仍提供手动路径。
     }
     if (!mounted) return;
-    showToast(context, '在系统设置 → 应用 → 知新 里允许相机使用，再回到这一页');
+    showToast(context, '请在系统设置中允许知新使用相机');
   }
 
   Future<void> _toggleTorch() async {

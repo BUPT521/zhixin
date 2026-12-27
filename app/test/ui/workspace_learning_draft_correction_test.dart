@@ -832,7 +832,7 @@ void main() {
 
     // 四张已经是上限：再点拍照只说明上限，不再调用取图。
     await tester.tap(find.byKey(const ValueKey('learning-draft-camera')));
-    await waitFor(tester, find.text('一次作答最多添加 4 张图片，请先移除一张'));
+    await waitFor(tester, find.text('最多 4 张图，请先移除一张'));
     expect(picks, 0);
 
     // 移除一张之后可以继续取图；取图本身失败时说明可以换一张。
@@ -846,7 +846,7 @@ void main() {
 
     // 取到的文件读不进来时只说明，不往草稿里加一张空图。
     await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
-    await waitFor(tester, find.text('这张作答图片没有读进来，可以换一张再试。'));
+    await waitFor(tester, find.text('图片读取失败，请换一张'));
     expect(picks, 2);
     // 移除图片之后草稿在停顿 600 毫秒后自动保存，等它落完再读库。
     await tester.pump(const Duration(milliseconds: 700));
