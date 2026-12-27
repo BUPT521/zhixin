@@ -336,41 +336,49 @@
           <button type="button" class="search-clear" aria-label="清空输入" hidden></button>
         </div>
         <button type="submit" class="ghost">筛选</button>
-        <button id="clear-key-usage-user" type="button" class="link" hidden>清除筛选</button>
       </form>
       <p id="key-usage-status" class="status-banner inline-notice" role="status" hidden></p>
       <div id="key-usage-report" class="report-stack" hidden>
-        <dl class="kpi-grid kpi-3">
-          <div class="kpi-card"><dt>聊天积分</dt><dd id="key-usage-chat" class="kpi-value"></dd><dd id="key-usage-ratio" class="kpi-sub"></dd></div>
-          <div class="kpi-card"><dt>嵌入积分</dt><dd id="key-usage-embedding" class="kpi-value"></dd><dd id="key-usage-reserved" class="kpi-sub"></dd></div>
-          <div class="kpi-card"><dt>尝试次数</dt><dd id="key-usage-attempts" class="kpi-value"></dd><dd id="key-usage-failures" class="kpi-sub"></dd></div>
-        </dl>
-        <section class="surface-card" aria-labelledby="key-usage-title">
+        <div class="card-head key-controls">
+          <label class="inline-field">日期<select id="key-usage-day"></select></label>
+          <div class="key-order">
+            <label class="inline-field">排序
+              <select id="key-usage-sort">
+                <option value="total">合计积分</option>
+                <option value="chat">聊天积分</option>
+                <option value="embedding">嵌入积分</option>
+                <option value="reserved">在途积分</option>
+                <option value="attempts">尝试次数</option>
+                <option value="failures">未成功次数</option>
+              </select>
+            </label>
+            <button id="key-usage-direction" type="button" class="ghost">从高到低</button>
+          </div>
+        </div>
+        <p id="key-usage-summary" role="status" class="summary"></p>
+        <dl id="key-usage-kpis" class="kpi-grid kpi-4"></dl>
+        <section id="key-usage-detail" class="surface-card" aria-labelledby="key-usage-title">
           <div class="card-head">
             <h2 id="key-usage-title">结算明细</h2>
-            <label class="inline-field">日期<select id="key-usage-day"></select></label>
+            <span class="hint">选择编号可在账号管理中查找该账号</span>
           </div>
           <div class="scroll table-frame" role="region" aria-labelledby="key-usage-title" tabindex="0">
             <table class="grid usage-table key-usage-table">
               <thead>
                 <tr>
-                  <th scope="col">密钥</th>
-                  <th scope="col">账号</th>
-                  <th scope="col"><button type="button" class="sort-btn" data-key-sort="chat">聊天积分</button></th>
+                  <th scope="col">密钥与账号</th>
                   <th scope="col">合计积分</th>
-                  <th scope="col"><button type="button" class="sort-btn" data-key-sort="embedding">嵌入积分</button></th>
-                  <th scope="col"><button type="button" class="sort-btn" data-key-sort="attempts">尝试</button></th>
-                  <th scope="col"><button type="button" class="sort-btn" data-key-sort="failures">未成功</button></th>
+                  <th scope="col">聊天积分</th>
+                  <th scope="col">嵌入积分</th>
                   <th scope="col">在途积分</th>
-                  <th scope="col">每日趋势</th>
-                  <th scope="col">最近使用</th>
-                  <th scope="col">状态</th>
+                  <th scope="col">未成功 / 尝试</th>
+                  <th scope="col">区间趋势</th>
                 </tr>
               </thead>
               <tbody id="key-usage-rows"></tbody>
             </table>
           </div>
-          <p class="hint card-footnote">合计积分按聊天与嵌入用量累加，未扣除每日免费额度。实际核销请查看账号详情。发起上游尝试前取消的请求不计入尝试。</p>
+          <p class="hint card-footnote">合计为聊天与嵌入的已结算积分，未扣除免费额度。核销和 PDF 解析用量请查看账号详情。发起上游尝试前取消的请求不计入尝试。</p>
         </section>
       </div>
     </section>
@@ -378,7 +386,7 @@
     <section id="tab-retention" class="panel" role="tabpanel" aria-labelledby="nav-retention" hidden>
       <div class="panel-head">
         <div class="panel-intro">
-          <h1 class="panel-title">留存</h1>
+          <h1 class="panel-title">留存统计</h1>
           <p id="retention-period" class="hint">全设备日活、版本平台分布与功能使用率，匿名安装与登录账号分别计数。</p>
         </div>
         <div class="panel-actions">
@@ -390,6 +398,10 @@
         </div>
       </div>
       <p id="retention-status" class="status-banner inline-notice" role="status" hidden></p>
+      <div id="retention-empty" class="surface-card" role="status" hidden>
+        <h2>所选区间还没有活跃记录</h2>
+        <p class="hint">设备上报和登录账号的活跃记录分别统计。可以扩大日期范围，或稍后刷新。</p>
+      </div>
       <div id="retention-report" class="report-stack" hidden>
         <dl id="retention-kpis" class="kpi-grid kpi-4"></dl>
         <dl id="retention-window-kpis" class="kpi-grid kpi-4" aria-label="周活与月活"></dl>
@@ -405,29 +417,24 @@
           </div>
           <div id="retention-chart-wrap" class="svg-chart-wrap"></div>
         </section>
-        <section class="surface-card" aria-labelledby="retention-cohort-title">
-          <div class="card-head">
-            <div class="card-title-row">
-              <h2 id="retention-cohort-title">按首次出现日的留存</h2>
-              <span class="tag">首次当天不算回访，观察期截至昨日</span>
-            </div>
-            <p id="retention-summary" class="hint small-hint"></p>
-          </div>
-          <p id="retention-cohort-empty" class="empty" hidden>所选范围内还没有匿名安装的记录。</p>
+        <details class="surface-card retention-fold" id="retention-cohorts">
+          <summary>
+            <span id="retention-cohort-title">按首次出现日的留存</span>
+            <span id="retention-summary" class="hint small-hint"></span>
+          </summary>
+          <p class="hint">首次出现当天不算回访，观察期截至昨日。汇总留存率只使用已完成对应观察期的批次。</p>
           <div class="scroll table-frame" role="region" aria-labelledby="retention-cohort-title" tabindex="0">
             <table class="grid usage-table retention-table">
               <thead><tr><th scope="col">首次出现</th><th scope="col">首次上报的匿名安装</th><th scope="col">7 日回访</th><th scope="col">7 日留存</th><th scope="col">28 日回访</th><th scope="col">28 日留存</th></tr></thead>
               <tbody id="retention-cohort-rows"></tbody>
             </table>
           </div>
-        </section>
-        <section class="surface-card" aria-labelledby="retention-daily-title">
-          <div class="card-head">
-            <div class="card-title-row">
-              <h2 id="retention-daily-title">每日活跃明细</h2>
-              <span class="tag">全设备、匿名安装与登录账号分开计</span>
-            </div>
-          </div>
+        </details>
+        <details class="surface-card retention-fold" id="retention-daily">
+          <summary>
+            <span id="retention-daily-title">每日活跃明细</span>
+            <span class="hint small-hint">全设备、匿名安装与登录账号分开计数</span>
+          </summary>
           <div class="scroll table-frame" role="region" aria-labelledby="retention-daily-title" tabindex="0">
             <table class="grid usage-table retention-table">
               <thead><tr><th scope="col">日期</th><th scope="col">全设备日活</th><th scope="col">匿名安装</th><th scope="col">登录账号</th></tr></thead>
@@ -435,7 +442,7 @@
             </table>
           </div>
           <p class="hint card-footnote">全设备日活、匿名安装与登录账号的口径不同，不能相加或互相替代；安装标识只保存哈希，保留 180 天，队列留存仅统计匿名安装，不含学习内容。</p>
-        </section>
+        </details>
         <section class="surface-card" aria-labelledby="retention-share-title">
           <div class="card-head">
             <div>

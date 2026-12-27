@@ -3086,3 +3086,62 @@ dialog.sheet[open] {
   #settings-toolbar { position: static; }
   #tab-settings :is(input, select, summary, textarea) { scroll-margin-top: 80px; }
 }
+
+/* 运营报表 */
+.tariff-fields input { width: 100%; min-width: 0; }
+#tab-key-usage, #tab-retention { grid-template-columns: minmax(0, 1fr); }
+#key-usage-summary { overflow-wrap: anywhere; }
+.key-controls, .key-order { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.key-order button { white-space: nowrap; }
+#key-usage-kpis .kpi-card, #retention-kpis .kpi-card { align-content: start; }
+#key-usage-kpis .kpi-value { overflow-wrap: anywhere; }
+#key-usage-detail .card-head { flex-wrap: wrap; }
+table.key-usage-table :is(td, th) { padding-inline: 10px; }
+table.key-usage-table .numeric, table.key-usage-table th:not(:first-child) { text-align: right; }
+.key-identity .inline-copy { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.key-identity strong { overflow-wrap: anywhere; }
+table.key-usage-table .key-trend { text-align: right; }
+.key-spark-svg { max-width: 134px; height: auto; }
+.spark-selected { fill: var(--att); }
+#retention-window-kpis {
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--card);
+}
+#retention-window-kpis .kpi-card { padding: 0; border: none; box-shadow: none; }
+#retention-window-kpis .kpi-value { font-size: 20px; }
+.retention-fold { display: block; }
+.retention-fold summary { font-weight: 600; cursor: pointer; }
+.retention-fold summary .hint { font-weight: 400; margin-inline-start: 10px; }
+.retention-fold[open] > :not(summary) { margin-top: 16px; }
+#retention-report .surface-card { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+#retention-report .card-footnote { min-width: 0; }
+#retention-report .table-frame { min-width: 0; max-height: 66dvh; }
+#retention-report table thead th { position: sticky; top: 0; background: var(--card); z-index: 1; }
+@media (max-width: 1100px) {
+  .key-usage-table { display: block; }
+  .key-usage-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .key-usage-table tbody { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); gap: 14px; }
+  .key-usage-table tr { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; padding: 14px; background: var(--field); border-radius: 12px; }
+  table.grid.key-usage-table td { border: 0; text-align: left; padding: 0; min-width: 0; overflow-wrap: anywhere; }
+  .key-usage-table .key-identity { grid-column: 1 / -1; }
+  .key-usage-table td[data-label]::before { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; content: attr(data-label); }
+  .key-spark-svg { max-width: 100%; }
+  #retention-report .retention-table th, #retention-report .retention-table td { padding-inline: 10px; }
+}
+@media (max-width: 760px) {
+  #tab-key-usage .kpi-grid, #tab-retention .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  #key-usage-kpis .kpi-card, #retention-kpis .kpi-card { padding: 12px; }
+  #tab-key-usage .kpi-value, #tab-retention .kpi-value { font-size: 20px; }
+  #key-usage-report, #retention-report { gap: 12px; }
+  #key-usage-detail { padding: 12px; }
+  .retention-fold summary .hint { display: block; margin: 4px 0 0 14px; }
+  #retention-report .retention-table :is(th, td):first-child {
+    position: sticky; left: 0;
+    background: var(--card);
+    box-shadow: 1px 0 0 var(--border);
+  }
+  #retention-report .retention-table th:first-child { z-index: 2; }
+  #retention-window-kpis { padding: 14px; }
+}

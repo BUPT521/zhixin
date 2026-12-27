@@ -140,6 +140,7 @@ func TestAdminKeyUsageAggregatesByKeyAndDay(t *testing.T) {
 	settle(created.ID, day, KindEmbedding, 3, Usage{Input: 4}, false)
 	settle(revoked.ID, day, KindChat, 1, Usage{Input: 1}, false)
 	settle("", day, KindChat, 5, Usage{Input: 6}, false)
+	settle("", yesterday, KindPDF, 10, Usage{}, false)
 
 	out := adminResponse[api.AdminKeyUsageReport](t,
 		adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) {
@@ -175,6 +176,9 @@ func TestAdminKeyUsageAggregatesByKeyAndDay(t *testing.T) {
 	}
 
 	tokenRow := byKey[""]
+	if len(tokenRow.Daily) != 1 || tokenRow.Daily[day].Chat.CostMicroYuan != 5 {
+		t.Fatal("仅有 PDF 解析的日期不应出现在密钥用量中")
+	}
 	if tokenRow.KeyPresent || tokenRow.Name != "" || tokenRow.LastUsedAt != nil || tokenRow.UserId != tokens.UserID {
 		t.Fatalf("访问令牌的用量没有密钥行，名字与最近使用都应为空：%+v", tokenRow)
 	}
@@ -188,6 +192,13 @@ func TestAdminKeyUsageAggregatesByKeyAndDay(t *testing.T) {
 }
 
 // TestKeyUsageViewAndAdd 核对汇总结构自身的加减与视图转换，与存储无关。
+func TestKeyUsageWithoutModelCalls(t *testing.T) {
+	rows := []KeyUsage{{UserID: "reader", Kind: KindPDF, Day: "2026-12-01", KeyUsageCounts: KeyUsageCounts{CostMicroYuan: 2000}}}
+	if keys := keyUsageViews(rows); keys == nil || len(keys) != 0 {
+		t.Fatalf("仅有 PDF 解析时应返回空列表，得到 %+v", keys)
+	}
+}
+
 func TestKeyUsageViewAndAdd(t *testing.T) {
 	counts := KeyUsageCounts{CostMicroYuan: 1, ReservedMicroYuan: 2, InputTokens: 3, CachedTokens: 4, Attempts: 5, Failures: 6}
 	total := KeyUsageCounts{}

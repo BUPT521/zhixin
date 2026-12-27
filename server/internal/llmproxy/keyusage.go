@@ -15,16 +15,9 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
-// 管理后台按密钥的对账视图（ADR-0076）。这里只读 llm_usage 与 api_key 两张表，
-// 不参与额度判定与核销：按账号额度、积分比例与失败结算的口径不因为这次展示而
-// 改变。后台要看的是“哪把密钥用了多少成本微元、大约折成多少积分、还有多少
-// 在途预留”，对账之后再去看 account 或即刻收的流水。
-
-// KeyUsageCounts 是一把密钥在一天里的用量。CostMicroYuan 是已结算成本微元，
-// ReservedMicroYuan 是还没有结算的在途预留成本微元；InputTokens 与 CachedTokens
-// 是上游报告的原始输入量与其中命中缓存的部分，只用于核对缓存命中比例。Attempts 是
-// 这一天的尝试次数，Failures 是其中失败、按 0 结算的次数：失败不产生费用，后台
-// 要看见“一直在失败”只能看这两项（ADR-0083）。
+// KeyUsageCounts 是一把密钥在一天里的用量。CostMicroYuan 和 ReservedMicroYuan
+// 分别是已结算和在途的积分子单位。缓存命中按上游返回的输入量核对。
+// 这里只读用量，不参与额度判定与核销（ADR-0076、ADR-0182）。
 type KeyUsageCounts struct {
 	CostMicroYuan     int64
 	ReservedMicroYuan int64
@@ -73,8 +66,7 @@ type KeyUsageStore interface {
 }
 
 // KeyUsage 汇总区间内按密钥分开记的用量。days 含今天，按服务端时区计算。
-// 响应里的 micro_yuan_per_point 与核销同一配置，后台据此把聊天和嵌入的成本微元
-// 合计折成参考积分，各用途的用量仍单独列出。
+// 响应里的 micro_yuan_per_point 用于将聊天和嵌入的记账单位换算为积分。
 func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetAdminV1KeyUsageParams) {
 	days := httpx.Deref(params.Days, 7)
 	if days < 1 || days > 30 {
@@ -100,6 +92,16 @@ func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetA
 		return
 	}
 
+	httpx.WriteJSON(w, http.StatusOK, api.AdminKeyUsageReport{
+		Timezone:          today.Location().String(),
+		FromDay:           openapi_types.Date{Time: first},
+		ToDay:             openapi_types.Date{Time: today},
+		MicroYuanPerPoint: a.proxy.cfg.MicroYuanPerPoint,
+		Keys:              keyUsageViews(rows),
+	})
+}
+
+func keyUsageViews(rows []KeyUsage) []api.AdminKeyUsage {
 	// 一个账号的访问令牌调用没有 api_key 行，按 (账号, 空密钥编号) 单独成一行；
 	// 同一把密钥在各天的行在这里合并，日表留给页面做趋势。
 	type keyID struct{ userID, keyID string }
@@ -113,6 +115,10 @@ func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetA
 	}
 	byKey := make(map[keyID]*aggregate)
 	for _, row := range rows {
+		// PDF 解析只在账号明细核对，不能为这类记录创建空的密钥或日期。
+		if row.Kind != KindChat && row.Kind != KindEmbedding {
+			continue
+		}
 		id := keyID{userID: row.UserID, keyID: row.KeyID}
 		agg := byKey[id]
 		if agg == nil {
@@ -142,13 +148,7 @@ func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetA
 		agg.daily[row.Day] = day
 	}
 
-	out := api.AdminKeyUsageReport{
-		Timezone:          today.Location().String(),
-		FromDay:           openapi_types.Date{Time: first},
-		ToDay:             openapi_types.Date{Time: today},
-		MicroYuanPerPoint: a.proxy.cfg.MicroYuanPerPoint,
-		Keys:              make([]api.AdminKeyUsage, 0, len(byKey)),
-	}
+	keys := make([]api.AdminKeyUsage, 0, len(byKey))
 	for id, agg := range byKey {
 		view := api.AdminKeyUsage{
 			KeyId: id.keyID, UserId: id.userID, Name: agg.name, Prefix: agg.prefix,
@@ -162,9 +162,9 @@ func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetA
 		for day, counts := range agg.daily {
 			view.Daily[day] = api.AdminKeyUsageDay{Chat: counts.chat.view(), Embedding: counts.embedding.view()}
 		}
-		out.Keys = append(out.Keys, view)
+		keys = append(keys, view)
 	}
-	slices.SortFunc(out.Keys, func(a, b api.AdminKeyUsage) int {
+	slices.SortFunc(keys, func(a, b api.AdminKeyUsage) int {
 		return cmp.Or(
 			cmp.Compare(b.Chat.CostMicroYuan, a.Chat.CostMicroYuan),
 			cmp.Compare(b.Embedding.CostMicroYuan, a.Embedding.CostMicroYuan),
@@ -172,5 +172,5 @@ func (a *Admin) KeyUsage(w http.ResponseWriter, r *http.Request, params api.GetA
 			cmp.Compare(a.KeyId, b.KeyId),
 		)
 	})
-	httpx.WriteJSON(w, http.StatusOK, out)
+	return keys
 }

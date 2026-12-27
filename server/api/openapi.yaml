@@ -2018,7 +2018,7 @@ paths:
       tags: [admin]
       security: [{ admin: [] }]
       summary: 按接入密钥汇总的托管用量与积分
-      description: 只读对账视图。返回区间内每把密钥的已结算积分子单位、在途预留、缓存命中与最近使用时间，对话与嵌入分开；访问令牌发起的调用记在 key_id 为空字符串的一行。约合积分按 micro_yuan_per_point 折算，不参与额度与核销。
+      description: 只读对账视图。返回区间内每把密钥的已结算积分子单位、在途预留、缓存命中与最近使用时间，对话与嵌入分开；访问令牌发起的调用记在 key_id 为空字符串的一行。合计积分按两项记账单位之和除以 micro_yuan_per_point 得出，不参与额度与核销。PDF 解析在账号详情核对。
       parameters:
         - name: days
           in: query
