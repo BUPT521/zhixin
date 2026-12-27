@@ -1,9 +1,9 @@
 import {
-  $, state, api, el, svgIcon, toast,
+  $, state, el, svgIcon, toast,
   openTab, copyChip, kindName, moment, clock, routeShare, formatMicroYuanPerMillion,
   kpiCard, emptyCard, syncSegmented, askConfirm, syncSearchField,
 } from './shared.js';
-import { catalogPath, loadCatalog } from './catalog.js';
+import { catalogPath, loadCatalog, writeCatalog } from './catalog.js';
 import {
   routeState, routeBadge, providerLabel, modelNeedsAttention, modelStatus,
   routeGroupName, routeGroups, routeEligible, candidateGroups, routeWeight, routeInput,
@@ -275,8 +275,7 @@ async function quickUpdate(m, body, message) {
   if (quickBusy.has(m.name)) return;
   quickBusy.add(m.name);
   try {
-    await api('PUT', catalogPath('models', m.name, m), body);
-    toast(message);
+    await writeCatalog('PUT', catalogPath('models', m.name, m), body, message);
     await loadCatalog();
   } catch (err) {
     if (!state.token || err.name === 'AbortError') return;
@@ -320,8 +319,7 @@ async function deleteModel(m) {
   });
   if (!ok) return;
   try {
-    await api('DELETE', catalogPath('models', m.name, m));
-    toast('已删除模型 ' + m.name);
+    await writeCatalog('DELETE', catalogPath('models', m.name, m), null, '已删除模型 ' + m.name);
     loadCatalog();
   } catch (err) {
     if (!state.token || err.name === 'AbortError') return;

@@ -1,4 +1,4 @@
-import { $, state, api, clock, setBanner, clearBanner } from './shared.js';
+import { $, state, api, clock, toast, setBanner, clearBanner } from './shared.js';
 
 function sameProviderConfig(before, after) {
   return before && after && before.updated_at === after.updated_at &&
@@ -22,6 +22,18 @@ function providerProbePath(provider, embedding) {
     query.expected_route_version = embedding.route_version;
   }
   return catalogPath('providers', provider.id, provider, '/test', query);
+}
+
+// 只有服务端明确确认了数据库提交，才关闭编辑器并让调用方重新读取目录。
+async function writeCatalog(method, path, body, success) {
+  try {
+    await api(method, path, body);
+  } catch (err) {
+    if (err.status !== 500 || err.data?.extra?.catalog_committed !== true) throw err;
+    toast(err.message, { error: true });
+    return;
+  }
+  toast(success);
 }
 
 let catalogRequest;
@@ -91,4 +103,4 @@ function resetCatalog() {
   syncCatalogStatus();
 }
 
-export { loadCatalog, resetCatalog, catalogPath, providerProbePath, sameProviderConfig };
+export { loadCatalog, resetCatalog, catalogPath, providerProbePath, sameProviderConfig, writeCatalog };

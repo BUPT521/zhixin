@@ -41,6 +41,10 @@ test('代理错误页和中断的写入不能报告成功，后台错误保留�
   globalThis.fetch = async () => Response.json({ request_id: 'trace-example' }, { status: 500 });
   await assert.rejects(api('GET', '/catalog'), /trace-example/);
   globalThis.fetch = async () => Response.json({
+    extra: { catalog_committed: true }, detail: '变更已写入数据库。', request_id: 'route-example',
+  }, { status: 500 });
+  await assert.rejects(api('PUT', '/models/chat', {}), /变更已写入数据库。请求编号 route-example/);
+  globalThis.fetch = async () => Response.json({
     code: 'upstream_failed', detail: '请核对 event:write 权限', request_id: 'trace-issue',
   }, { status: 502 });
   await assert.rejects(api('PUT', '/errors/issues/1', {}), /event:write.*trace-issue/);

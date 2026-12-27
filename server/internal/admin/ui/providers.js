@@ -1,9 +1,9 @@
 import {
-  $, state, api, el, toast, copyChip,
+  $, state, el, toast, copyChip,
   kindName, moment, clock, kpiCard, emptyCard, markClean,
   askConfirm, showError, clearError, runSave,
 } from './shared.js';
-import { catalogPath, loadCatalog } from './catalog.js';
+import { catalogPath, loadCatalog, writeCatalog } from './catalog.js';
 import { routeState, providerNeedsAttention } from './routing.js';
 import { editModel } from './model-editor.js';
 import { dashEmbeddingPath, testProvider, closeProbe } from './probes.js';
@@ -173,6 +173,10 @@ function providerAddress(value) {
     const url = new URL(raw);
     if (!/^https?:\/\/[^/]/i.test(raw) || /[\s\\?#]/.test(raw) || !url.hostname ||
         /@|:$/.test(raw.split('/')[2]) || url.port === '0') throw new Error();
+    if (url.protocol !== 'https:' || ['localhost', 'localhost.', '[::1]'].includes(url.hostname) ||
+        /^127(?:\.\d+){3}$/.test(url.hostname)) {
+      return { error: '请填写可从公网访问的 HTTPS 地址。' };
+    }
     const base = url.href.replace(/\/+$/, '');
     const path = decodeURIComponent(url.pathname).replace(/\/+$/, '');
     if (/\/v1\/(models|chat\/completions|responses|embeddings)$/.test(path) || path.endsWith(dashEmbeddingPath)) {
@@ -181,7 +185,7 @@ function providerAddress(value) {
     if (base.length > 512) return { error: '地址编码后不能超过 512 个字符。' };
     return { base };
   } catch {
-    return { error: '请填写完整的 HTTP 或 HTTPS 地址，检查端口并去掉账号、空格、查询参数和片段。' };
+    return { error: '请填写完整的 HTTPS 地址，检查端口并去掉账号、空格、查询参数和片段。' };
   }
 }
 
@@ -196,16 +200,15 @@ function updateProviderForm() {
   f.base_url.placeholder = providerExamples[f.protocol.value];
   f.base_url.setCustomValidity(error || '');
   $('#provider-example').hidden = Boolean(f.base_url.value.trim());
-  preview.classList.toggle('warn', Boolean(error || base?.startsWith('http:')));
+  preview.classList.toggle('warn', Boolean(error));
   if (!base) {
-    preview.textContent = error || (dash ? '填写百炼原生地址，通常以 /api/v1 结尾。' : '一般以 /v1 结尾。聊天需要支持 Responses 接口。');
+    preview.textContent = error || (dash ? '请填写百炼的公网 HTTPS 地址，通常以 /api/v1 结尾。' : '请填写公网 HTTPS 地址，通常以 /v1 结尾。聊天需要支持 Responses 接口。');
   } else {
     const paths = dash ? [dashEmbeddingPath] : ['/models', '/responses', '/embeddings'];
     preview.replaceChildren(
       el('strong', {}, '请求地址预览'),
       ...paths.map((path) => el('span', { class: 'mono' }, base + path)),
     );
-    if (base.startsWith('http:')) preview.append(el('span', {}, 'HTTP 明文传输，生产环境请使用 HTTPS。'));
   }
 
   const hint = $('#provider-key-hint');
@@ -290,8 +293,8 @@ providerForm.addEventListener('submit', async (event) => {
   }
   await runSave($('#provider-save'), async () => {
     try {
-      if (editing) await api('PUT', catalogPath('providers', id, p), body);
-      else await api('POST', '/providers', { ...body, id });
+      if (editing) await writeCatalog('PUT', catalogPath('providers', id, p), body, '已保存，路由立即生效');
+      else await writeCatalog('POST', '/providers', { ...body, id }, `已新增来源 ${id}`);
     } catch (err) {
       if (err.data?.code === 'conflict') {
         await loadCatalog();
@@ -304,7 +307,6 @@ providerForm.addEventListener('submit', async (event) => {
     if (!editing) resetProviderFilters();
     closeProbe();
     $('#provider-dialog').close();
-    toast(editing ? '已保存，路由立即生效' : `已新增来源 ${id}`);
     loadCatalog();
   }, 'provider-error');
 });
@@ -324,9 +326,8 @@ async function deleteProvider(p, models) {
   });
   if (!ok) return;
   try {
-    await api('DELETE', catalogPath('providers', p.id, p));
+    await writeCatalog('DELETE', catalogPath('providers', p.id, p), null, '已删除来源 ' + p.id);
     state.upstreamNames.delete(p.id);
-    toast('已删除来源 ' + p.id);
     loadCatalog();
   } catch (err) {
     if (!state.token || err.name === 'AbortError') return;
@@ -343,4 +344,4 @@ function resetProviders() {
   $('#provider-count').textContent = '';
 }
 
-export { resetProviderFilters, renderProviders, resetProviders };
+export { providerAddress, resetProviderFilters, renderProviders, resetProviders };

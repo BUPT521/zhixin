@@ -3,7 +3,7 @@ import {
   formatMicroYuanPerMillion, syncSegmented, markClean, askConfirm, showError, clearError,
   runSave,
 } from './shared.js';
-import { catalogPath, loadCatalog, providerProbePath, sameProviderConfig } from './catalog.js';
+import { catalogPath, loadCatalog, providerProbePath, sameProviderConfig, writeCatalog } from './catalog.js';
 import {
   routeState, providerLabel, providerOption, routeGroupName, routeGroups, routeEligible,
   candidateGroups, routeWeight,
@@ -553,7 +553,8 @@ $('#model-form').addEventListener('submit', async (event) => {
   if (!editing) body.name = name;
   await runSave($('#model-save'), async () => {
     try {
-      await api(editing ? 'PUT' : 'POST', editing ? catalogPath('models', name, editing) : '/models', body);
+      await writeCatalog(editing ? 'PUT' : 'POST', editing ? catalogPath('models', name, editing) : '/models',
+        body, editing ? '已保存，路由立即生效' : `已新增模型 ${name}`);
     } catch (err) {
       if (err.data?.code === 'conflict') {
         await loadCatalog();
@@ -568,7 +569,6 @@ $('#model-form').addEventListener('submit', async (event) => {
       throw err;
     }
     $('#model-dialog').close();
-    toast(editing ? '已保存，路由立即生效' : `已新增模型 ${name}`);
     loadCatalog();
   }, 'model-error');
 });

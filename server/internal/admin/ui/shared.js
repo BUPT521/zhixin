@@ -143,7 +143,7 @@ async function apiResult(method, path, body, cancel, etag) {
 function problemText(p, status) {
   const fallback = {
     429: '请求过于频繁，请稍后重试',
-    500: '服务处理请求时出错，请稍后重试',
+    500: (p.extra?.catalog_committed === true && p.detail) || '服务处理请求时出错，请稍后重试',
     502: (p.code === 'upstream_failed' && p.detail) || '上游服务暂时没有响应',
     503: '服务暂时不可用',
     504: '等待服务响应超时',
@@ -153,6 +153,7 @@ function problemText(p, status) {
     parts.push('相关模型：' + p.extra.models.join('、'));
   }
   if (p.request_id) parts.push('请求编号 ' + p.request_id);
+  if (parts.length > 1) parts[0] = String(parts[0]).replace(/。$/, '');
   return parts.join('。');
 }
 

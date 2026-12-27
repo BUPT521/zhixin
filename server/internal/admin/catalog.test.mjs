@@ -120,3 +120,13 @@ test('模型实测与预览都核对版本，读取来源列表会注明当前�
   const edit = new URL(catalogPath('models', 'chat', { updated_at, route_version: 'latest' }), 'https://admin.test');
   assert.equal(edit.searchParams.get('expected_at'), updated_at);
 });
+
+test('来源地址在填写时提示公网 HTTPS 要求，并保留自定义网关前缀', async () => {
+  const { providerAddress } = await import('./ui/providers.js');
+  for (const address of ['http://provider.example.test/v1', 'https://localhost', 'https://127.0.0.1', 'https://[::1]']) {
+    assert.match(providerAddress(address).error, /公网.*HTTPS/);
+  }
+  assert.match(providerAddress('https://provider.example.test/v1/responses').error, /具体接口/);
+  assert.match(providerAddress('https://user@provider.example.test/v1').error, /账号/);
+  assert.deepEqual(providerAddress(' https://provider.example.test/gw/v1/ '), { base: 'https://provider.example.test/gw/v1' });
+});
