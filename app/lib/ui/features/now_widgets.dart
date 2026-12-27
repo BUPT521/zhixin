@@ -671,21 +671,20 @@ class NowComposerBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pending = selected;
+    final review = pending != null || sourceReview != null;
     final input = ComposerBar(
       voiceInput: VoiceQuestionButton(
         controller: controller,
         onSend: onSend,
         enabled: !busy,
-        review: pending != null || sourceReview != null,
-        contextLabel: pending != null || sourceReview != null
-            ? '已有待发内容，转写后请核对再发送。'
-            : null,
+        review: review,
+        contextLabel: review ? '已有待发内容，转写后请核对再发送。' : null,
       ),
       controller: controller,
       focusNode: focusNode,
       enabled: !busy,
       maxLines: maxLines,
-      textInputAction: TextInputAction.send,
+      textInputAction: review ? TextInputAction.go : TextInputAction.send,
       onSubmit: busy ? null : (_) => onSend(),
       leadingKey: const ValueKey('now-composer-add'),
       fieldKey: const ValueKey('now-composer-input'),
@@ -695,7 +694,8 @@ class NowComposerBar extends StatelessWidget {
           : const ValueKey('now-composer-resume'),
       onPickImage: onAdd,
       onSend: onSend,
-      sendTooltip: pending == null && sourceReview == null ? '发送' : '查看并继续编辑',
+      sendIcon: review ? FLucideIcons.arrowRight : FLucideIcons.arrowUp,
+      sendTooltip: review ? '查看并继续编辑' : '发送',
       emptyIcon: pending == null ? null : FLucideIcons.arrowRight,
       emptyTooltip: pending == null ? null : '查看并继续编辑',
       onEmptyAction: pending == null ? onCamera : onSend,

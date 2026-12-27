@@ -136,6 +136,10 @@ void main() {
     final entry = find.byKey(const ValueKey('now-review-sources'));
     expect(entry, findsOneWidget);
     expect(find.bySemanticsLabel('查看并继续编辑'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(homeField()).textInputAction,
+      TextInputAction.go,
+    );
     expect(find.text('提问仅存本机'), findsOneWidget);
     expect(find.bySemanticsLabel('登录后使用在线讲解'), findsOneWidget);
     await preview(tester, 'home-sources');
@@ -149,6 +153,10 @@ void main() {
     expect(scope!.broughtSources.isEmpty, isTrue);
     expect(entry, findsNothing);
     expect(tester.widget<EditableText>(homeField()).controller.text, '再解释一下条件');
+    expect(
+      tester.widget<EditableText>(homeField()).textInputAction,
+      TextInputAction.send,
+    );
     expect(
       (await tester.runAsync(() => scope!.chat.discussion.records()))!
           .single
@@ -263,6 +271,24 @@ void main() {
     await preview(tester, 'search-ask-narrow');
     await returnToDraft();
     expect(scope!.broughtSources.identities, {'message/${source.id}'});
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await waitFor(tester, find.textContaining('没有抽到红球'));
+    await settle(tester);
+    expect(tester.widget<EditableText>(chatField()).controller.text, draft);
+    expect(
+      tester.widget<EditableText>(chatField()).controller.selection.baseOffset,
+      3,
+    );
+    expect(find.textContaining('没有抽到红球').hitTestable(), findsOneWidget);
+    expect(find.text('用户原话'), findsOneWidget);
+    await preview(tester, 'discussion-sources-narrow');
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(tester.widget<EditableText>(homeField()).controller.text, draft);
+    expect(
+      tester.widget<EditableText>(homeField()).controller.selection.baseOffset,
+      3,
+    );
     final records = await tester.runAsync(
       () => scope!.chat.discussion.records(),
     );
@@ -283,6 +309,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('now-composer-send')));
     await settle(tester);
     expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
+    await waitFor(tester, find.text('上次的问题'));
+    expect(find.text('上次的问题').hitTestable(), findsOneWidget);
     expect(tester.widget<EditableText>(chatField()).controller.text, '最初的问题');
     await tester.enterText(chatField(), '补充过条件的问题');
     await tester.pump();
@@ -301,6 +329,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('不带入'));
     await settle(tester);
+    expect(find.text('上次的问题'), findsNothing);
     await tester.binding.handlePopRoute();
     await settle(tester);
     expect(scope!.broughtSources.isEmpty, isTrue);

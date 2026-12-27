@@ -66,7 +66,7 @@ class ContextService {
   final EvidenceService? evidence;
   final Future<BuddyPersona?> Function()? personaSource;
 
-  /// 只在用户点开已选来源时读取。原文改动或删除后不显示旧摘录。
+  /// 新讨论核对来源和手动查看共用，本机原文改动或删除后不显示旧摘录。
   Stream<List<SourcePreview>> watchSelectedSources(
     SelectedSources selected,
     Set<String> documents,
@@ -85,11 +85,15 @@ class ContextService {
               : anchor.resolve(hit);
           final label = current == null
               ? '原文已变化或无法查看，请移除后重新选择'
-              : [
+              : <String>{
                   ?current.materialTitle,
+                  if (current.title == current.conversationTitle &&
+                      current.messageRole != null)
+                    current.messageRole!.label
+                  else
+                    current.snippetField?.label ?? current.title,
                   ?current.conversationTitle,
-                  current.snippetField?.label ?? current.title,
-                ].join(' · ');
+                }.where((part) => part.trim().isNotEmpty).join(' · ');
           rows.add((
             id: entry.key,
             label: label,

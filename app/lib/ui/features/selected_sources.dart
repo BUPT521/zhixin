@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import '../../domain/models/source_excerpt.dart';
 import '../design/theme.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
+import '../shared/workspace_widgets.dart' show GroupCard;
 
 /// “全部”和单个范围共用一处选择反馈，切换范围后仍能查看或移除。
 class SearchSourcesBanner extends StatelessWidget {
@@ -168,6 +170,147 @@ class SelectedSourcesLabel extends StatelessWidget {
   }
 }
 
+/// 在新讨论里直接核对摘录和文件。选择不变时，键盘伸缩、修改文字和
+/// 图片预览都沿用同一条订阅。换选后先撤下旧原文，再等新记录读完。
+class DraftSourcesPreview extends StatefulWidget {
+  const DraftSourcesPreview({
+    super.key,
+    required this.selected,
+    required this.documents,
+    required this.removeDocument,
+  });
+
+  final SelectedSources selected;
+  final Set<String> documents;
+  final ValueChanged<String> removeDocument;
+
+  @override
+  State<DraftSourcesPreview> createState() => _DraftSourcesPreviewState();
+}
+
+class _DraftSourcesPreviewState extends State<DraftSourcesPreview> {
+  Stream<List<SourcePreview>>? _watch;
+
+  @override
+  void didUpdateWidget(DraftSourcesPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!mapEquals(oldWidget.selected, widget.selected) ||
+        !setEquals(oldWidget.documents, widget.documents)) {
+      _watch = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = AppScope.of(context);
+    final theme = context.zhixin;
+    final watch = _watch ??= scope.chat.context.watchSelectedSources(
+      widget.selected,
+      widget.documents,
+    );
+    return StreamBuilder<List<SourcePreview>>(
+      key: ObjectKey(watch),
+      stream: watch,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('暂时无法读取来源，请点输入框上方的来源重新查看。'));
+        }
+        final rows = snapshot.data;
+        if (rows == null || rows.isEmpty) return const SizedBox.shrink();
+        return LayoutBuilder(
+          builder: (context, size) {
+            final compact =
+                size.maxHeight < MediaQuery.textScalerOf(context).scale(160);
+            return ListView(
+              primary: false,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.symmetric(
+                horizontal: theme.space.page,
+                vertical: compact ? theme.space.xs : theme.space.page,
+              ),
+              children: [
+                if (!compact) ...[
+                  Text('本次提问的来源', style: theme.text.rowTitle),
+                  SizedBox(height: theme.space.sm),
+                ],
+                GroupCard(
+                  dividerIndent: theme.space.md,
+                  children: [
+                    for (final row in rows)
+                      Padding(
+                        padding: EdgeInsets.all(theme.space.md),
+                        child: _SourceRow(
+                          row: row,
+                          // 只剩一项时，输入区的“不带入”已经可以移除并撤销。
+                          onRemove: rows.length == 1
+                              ? null
+                              : () {
+                                  if (row.document) {
+                                    widget.removeDocument(row.id);
+                                  } else {
+                                    scope.broughtSources.remove(row.id);
+                                  }
+                                },
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _SourceRow extends StatelessWidget {
+  const _SourceRow({required this.row, required this.onRemove});
+
+  final SourcePreview row;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    final quote = !row.document && row.excerpt != null;
+    final detail = quote ? row.label : row.excerpt;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                quote ? row.excerpt! : row.label,
+                style: theme.text.rowTitle,
+              ),
+              if (detail != null) ...[
+                SizedBox(height: theme.space.xs),
+                Text(
+                  detail,
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (onRemove != null)
+          forui.FButton(
+            key: ValueKey('selected-remove-${row.id}'),
+            variant: forui.FButtonVariant.ghost,
+            mainAxisSize: MainAxisSize.min,
+            onPress: onRemove,
+            child: const Text('移除'),
+          ),
+      ],
+    );
+  }
+}
+
 Future<void> reviewSelectedSources(
   BuildContext context, {
   Set<String> documents = const {},
@@ -202,31 +345,9 @@ Future<void> reviewSelectedSources(
               for (final row in rows)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              row.label,
-                              style: context.zhixin.text.labelLarge,
-                            ),
-                            if (row.excerpt case final excerpt?) ...[
-                              const SizedBox(height: 4),
-                              Text(excerpt),
-                            ],
-                          ],
-                        ),
-                      ),
-                      forui.FButton(
-                        key: ValueKey('selected-remove-${row.id}'),
-                        variant: forui.FButtonVariant.ghost,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: () => Navigator.of(context).pop(row),
-                        child: const Text('移除'),
-                      ),
-                    ],
+                  child: _SourceRow(
+                    row: row,
+                    onRemove: () => Navigator.of(context).pop(row),
                   ),
                 ),
             ],

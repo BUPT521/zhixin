@@ -331,7 +331,7 @@ class DiscussionController extends ChangeNotifier {
         autoSend &&
         !composerBusy &&
         !_draft.hasContent &&
-        homeDraft == null &&
+        homeDraft?.hasSelections != true &&
         AppScope.of(context).broughtSources.isEmpty &&
         initialDocumentId == null;
     if (!composerBusy) {
@@ -340,7 +340,9 @@ class DiscussionController extends ChangeNotifier {
         attachments.documents.addAll(homeDraft.documents);
       }
       if (initialDocumentId != null) attachments.addSource(initialDocumentId);
-      if (input.text.isEmpty) input.text = initialText;
+      if (input.text.isEmpty) {
+        input.value = homeDraft?.input ?? TextEditingValue(text: initialText);
+      }
     }
     _context = context;
     _conversationId = conversationId;
@@ -377,7 +379,7 @@ class DiscussionController extends ChangeNotifier {
       if (!composerBusy && attachments.picked.isEmpty) {
         attachments.adopt(images);
       }
-    } else if (canAutoSend && initialText.trim().isNotEmpty) {
+    } else if (canAutoSend && input.text.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_disposed && context.mounted) send(context);
       });

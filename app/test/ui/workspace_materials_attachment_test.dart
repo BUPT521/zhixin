@@ -160,9 +160,12 @@ void main() {
     );
     expect(tester.widget<EditableText>(input).controller.text, draft);
     expect(find.text('已加入 1 条来源'), findsOneWidget);
-    await tester.tap(find.text('已加入 1 条来源'));
     await waitFor(tester, find.text('已附文件，回答时可从中查找相关页。'));
-    expect(find.textContaining('课堂笔记'), findsWidgets);
+    expect(find.textContaining('课堂笔记').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('已加入 1 条来源'));
+    await waitFor(tester, find.text('移除'));
+    await settle(tester);
+    expect(find.textContaining('课堂笔记').hitTestable(), findsOneWidget);
     await tester.binding.handlePopRoute();
     await settle(tester);
     expect(tester.widget<EditableText>(input).controller.text, draft);

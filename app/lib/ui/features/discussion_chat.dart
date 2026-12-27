@@ -771,14 +771,9 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                                     documents: _controller
                                                         .attachments
                                                         .documents,
-                                                    removeDocument: (id) {
-                                                      final files = _controller
-                                                          .attachments;
-                                                      if (files.documents
-                                                          .remove(id)) {
-                                                        files.onChanged();
-                                                      }
-                                                    },
+                                                    removeDocument: _controller
+                                                        .attachments
+                                                        .removeSource,
                                                   ),
                                               onClearBroughtSources: () =>
                                                   _controller
@@ -1019,6 +1014,26 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   final _DiscussionChatState _state;
 
   DiscussionController get _c => _state._controller;
+
+  /// 首条消息发出前，原文放在输入区上方。已有讨论保留原来的消息位置。
+  @override
+  Widget? get emptyState => _c.conversationId != null
+      ? null
+      : ListenableBuilder(
+          listenable: _c.composerListenable,
+          builder: (context, _) {
+            final scope = AppScope.of(context);
+            if (_c.sourceCount(scope) == 0 || _c.generating) {
+              return const SizedBox.shrink();
+            }
+            return DraftSourcesPreview(
+              key: ValueKey((scope, scope.dataVersion.value)),
+              selected: scope.broughtSources.selection,
+              documents: Set.unmodifiable(_c.attachments.documents),
+              removeDocument: _c.attachments.removeSource,
+            );
+          },
+        );
 
   @override
   List<BuddyTimelineEntry> get entries {

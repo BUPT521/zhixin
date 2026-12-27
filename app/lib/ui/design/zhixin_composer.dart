@@ -254,6 +254,7 @@ class ComposerBar extends StatelessWidget {
     this.pickingImage = false,
     this.onEmptyAction,
     this.emptyIcon,
+    this.sendIcon = FLucideIcons.arrowUp,
     this.emptyTooltip,
     this.emptyActionKey,
     this.sendTooltip = '发送',
@@ -304,6 +305,7 @@ class ComposerBar extends StatelessWidget {
   /// 输入为空且未在发送时的右侧动作；传入后会在空态与发送态之间自动切换。
   final VoidCallback? onEmptyAction;
   final IconData? emptyIcon;
+  final IconData sendIcon;
   final String? emptyTooltip;
   final String sendTooltip;
   final String stopTooltip;
@@ -334,6 +336,7 @@ class ComposerBar extends StatelessWidget {
       sendKey: sendKey,
       emptyActionKey: emptyActionKey,
       emptyIcon: emptyIcon,
+      sendIcon: sendIcon,
       emptyTooltip: emptyTooltip,
       sendTooltip: sendTooltip,
       stopTooltip: stopTooltip,
@@ -408,6 +411,7 @@ class _ComposerTrailingButton extends StatefulWidget {
     required this.sendKey,
     required this.emptyActionKey,
     required this.emptyIcon,
+    required this.sendIcon,
     required this.emptyTooltip,
     required this.sendTooltip,
     required this.stopTooltip,
@@ -423,6 +427,7 @@ class _ComposerTrailingButton extends StatefulWidget {
   final Key? sendKey;
   final Key? emptyActionKey;
   final IconData? emptyIcon;
+  final IconData sendIcon;
   final String? emptyTooltip;
   final String sendTooltip;
   final String stopTooltip;
@@ -515,7 +520,7 @@ class _ComposerTrailingButtonState extends State<_ComposerTrailingButton> {
         ? FLucideIcons.square
         : (isEmpty
               ? (widget.emptyIcon ?? FLucideIcons.camera)
-              : FLucideIcons.arrowUp);
+              : widget.sendIcon);
     final iconSize = isStop ? 16.0 : 20.0;
     final onPressed =
         !widget.enabled || (!isStop && widget.requireText && _isEmpty)
