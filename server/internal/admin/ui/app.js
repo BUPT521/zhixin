@@ -2,7 +2,8 @@ import {
   $, state, api, endSession, el, svgIcon, zhixinMark, clearError, showError, settleConfirm,
   initSegmented, initSearchFields, positionSegmentedThumb,
 } from './shared.js';
-import { loadCatalog, resetCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters } from './catalog.js';
+import { loadCatalog, resetCatalog, focusModel, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters } from './catalog.js';
+import { loadOverview, resetOverview } from './overview.js';
 import { loadStatistics, resetStatistics } from './statistics.js';
 import { loadKeyUsage, resetKeyUsage, openKeyUsage } from './key-usage.js';
 import { loadAccounts, resetAccounts, openAccountSearch } from './accounts.js';
@@ -28,13 +29,12 @@ document.querySelectorAll('dialog .icon-button[data-close]').forEach((btn) => {
 initSegmented();
 initSearchFields();
 
-// ---- 滚动羽化顶部（ZhixinHeader） ----
-function updateHeaderFeather() {
-  const progress = Math.min(1, Math.max(0, window.scrollY / 16));
-  document.documentElement.style.setProperty('--header-feather', progress.toFixed(3));
-}
-window.addEventListener('scroll', updateHeaderFeather, { passive: true });
-updateHeaderFeather();
+document.querySelectorAll('.instance-host').forEach(node => { node.textContent = location.host; });
+$('.skip-link').hidden = true;
+$('.skip-link').addEventListener('click', event => {
+  event.preventDefault();
+  $('#workspace-main').focus();
+});
 
 // ---- 外观模式与 6 套 APP 强调色 ----
 const THEME_KEY = 'zhixin-admin-theme';
@@ -192,7 +192,6 @@ async function signIn(token) {
     tokenInput.type = 'password';
     syncTokenToggle(false);
     showApp(true);
-    loadCatalog();
     const initial = tabFromHash() || tabs[0];
     selectTab(initial, undefined, { updateHash: false });
     initial.focus({ preventScroll: true });
@@ -208,6 +207,7 @@ function logout(msg) {
   const wasSignedIn = !$('#app').hidden;
   endSession();
   sessionStorage.removeItem('zhixin-admin-token');
+  resetOverview();
   resetStatistics();
   resetKeyUsage();
   resetRetention();
@@ -228,6 +228,8 @@ function logout(msg) {
 function showApp(on) {
   $('#app').hidden = !on;
   $('#session').hidden = !on;
+  $('#instance').hidden = !on;
+  $('.skip-link').hidden = !on;
   $('#header-health').hidden = !on;
   $('#sign-in').hidden = on;
   if (on) requestAnimationFrame(positionMobilePill);
@@ -260,7 +262,7 @@ function updateGlobalHealth() {
     return;
   }
 
-  const totalModels = state.models.length;
+  const totalModels = state.models.filter(m => m.enabled).length;
   const availableModels = state.models.filter((m) => m.available).length;
   const attentionModels = state.models.filter(modelNeedsAttention).length;
   const badProviders = state.providers.filter(providerNeedsAttention).length;
@@ -275,10 +277,10 @@ function updateGlobalHealth() {
   const issues = attentionModels + badProviders;
   pill.hidden = false;
   pill.classList.toggle('is-warn', issues > 0);
-  pill.classList.toggle('is-ok', issues === 0);
+  pill.classList.toggle('is-ok', issues === 0 && totalModels > 0);
   const label = issues > 0
     ? `${issues} 项需关注`
-    : (totalModels ? `模型 ${availableModels}/${totalModels} 可用` : '尚未配置模型');
+    : (totalModels ? `模型 ${availableModels}/${totalModels} 可调用` : state.models.length ? '模型均已停用' : '尚未配置模型');
   pill.replaceChildren(
     el('span', { class: 'health-dot', 'aria-hidden': 'true' }),
     document.createTextNode(label),
@@ -311,7 +313,17 @@ document.addEventListener('admin:catalog-updated', updateGlobalHealth);
 // ---- 标签页与 Hash 路由（桌面侧栏 + 移动端胶囊底栏 + Sheet） ----
 const tabs = [...document.querySelectorAll('.tabs [role=tab]')];
 const loaders = {
-  statistics: loadStatistics,
+  overview: loadOverview,
+  models: params => params?.name && focusModel(params.name),
+  providers: params => params?.attention && resetProviderFilters('attention'),
+  statistics: params => {
+    if (params?.days) {
+      const form = $('#stats-filter');
+      form.reset();
+      form.elements.days.value = params.days;
+    }
+    return loadStatistics();
+  },
   'key-usage': (userID) => (userID ? openKeyUsage(userID) : loadKeyUsage()),
   accounts: (userID) => (userID ? openAccountSearch(userID) : loadAccounts()),
   retention: loadRetention,
@@ -326,29 +338,21 @@ const mobilePill = mobileBar.querySelector('.bottom-bar-pill');
 const mobileMoreBtn = $('#mobile-more-btn');
 const mobileSheet = $('#mobile-nav-sheet');
 const mobileSheetList = $('#mobile-sheet-list');
-const mobileDirectTabs = new Set(['models', 'accounts']);
+const mobileDirectTabs = new Set(mobileButtons.map(button => button.dataset.mobileTab).filter(Boolean));
 
-const SHEET_GROUPS = [
-  {
-    title: '模型服务',
-    items: [
-      { id: 'models', label: '模型调度', icon: 'routes' },
-      { id: 'providers', label: '上游来源', icon: 'sources' },
-    ],
-  },
-  {
-    title: '运营管理',
-    items: [
-      { id: 'accounts', label: '账号管理', icon: 'accounts' },
-      { id: 'statistics', label: '模型统计', icon: 'retention' },
-      { id: 'key-usage', label: '密钥用量', icon: 'keys' },
-      { id: 'retention', label: '留存', icon: 'retention' },
-      { id: 'errors', label: '错误上报', icon: 'alertCircle' },
-      { id: 'feedback', label: '应用反馈', icon: 'feedback' },
-      { id: 'settings', label: '服务设置', icon: 'shieldCheck' },
-    ],
-  },
-];
+// 手机与桌面共用同一份栏目和排序。
+const sheetGroups = [];
+for (const item of $('.tabs').children) {
+  if (item.classList.contains('tab-group')) sheetGroups.push({ title: item.textContent, items: [] });
+  else {
+    if (!sheetGroups.length) sheetGroups.push({ title: '', items: [] });
+    sheetGroups.at(-1).items.push({
+      id: item.dataset.tab,
+      label: item.querySelector('.tab-label').textContent,
+      icon: item.querySelector('.tab-icon').dataset.icon,
+    });
+  }
+}
 
 function positionMobilePill() {
   const active = mobileBar.querySelector('.bottom-bar-btn.is-active');
@@ -374,14 +378,14 @@ function syncMobileBar(tabName) {
 }
 
 function renderMobileSheet() {
-  const currentTab = tabs.find((item) => item.getAttribute('aria-selected') === 'true')?.dataset.tab || 'models';
+  const currentTab = tabs.find((item) => item.getAttribute('aria-selected') === 'true')?.dataset.tab || 'overview';
   const attentionModels = state.models.filter(modelNeedsAttention).length;
   const badProviders = state.providers.filter(providerNeedsAttention).length;
   const counts = { models: attentionModels, providers: badProviders };
 
-  mobileSheetList.replaceChildren(...SHEET_GROUPS.map((group) =>
+  mobileSheetList.replaceChildren(...sheetGroups.map((group) =>
     el('div', {},
-      el('div', { class: 'sheet-group-label' }, group.title),
+      group.title && el('div', { class: 'sheet-group-label' }, group.title),
       el('div', { class: 'sheet-group-card' },
         group.items.map((item) => {
           const active = currentTab === item.id;
@@ -423,21 +427,41 @@ function tabFromHash() {
   return tabs.find((item) => item.dataset.tab === name) || null;
 }
 
+const positions = new Map();
+
 function selectTab(tab, params, { updateHash = true } = {}) {
-  const changed = tab.getAttribute('aria-selected') !== 'true';
-  closeProbe();
+  const name = tab.dataset.tab;
+  const previous = tabs.find(item => item.getAttribute('aria-selected') === 'true');
+  const changed = previous !== tab;
+  if (changed) {
+    if (previous) positions.set(previous.dataset.tab, window.scrollY);
+    closeProbe();
+  }
   for (const item of tabs) {
     const selected = item === tab;
     item.setAttribute('aria-selected', String(selected));
     item.tabIndex = selected ? 0 : -1;
     document.getElementById(item.getAttribute('aria-controls')).hidden = !selected;
   }
-  syncMobileBar(tab.dataset.tab);
-  if (updateHash && state.token && location.hash !== '#' + tab.dataset.tab) {
-    history.replaceState(null, '', '#' + tab.dataset.tab);
+  syncMobileBar(name);
+  if (!state.token) {
+    positions.clear();
+    document.title = '知新 · 管理后台';
+    return;
   }
-  if (changed) window.scrollTo(0, 0);
-  if (state.token) loaders[tab.dataset.tab]?.(params);
+  document.title = tab.querySelector('.tab-label').textContent + ' · 知新管理后台';
+  if (updateHash && tabFromHash() !== tab) history.pushState(null, '', '#' + name);
+  if (changed || params) window.scrollTo(0, 0);
+  if (['overview', 'models', 'providers'].includes(name) && !state.catalogAt && !state.catalogBusy && !state.catalogError) {
+    loadCatalog();
+  }
+  const loading = loaders[name]?.(params);
+  // 只在本标签页记住位置，查询词和账号编号不进入地址、历史记录或本地存储。
+  if (changed && !params && positions.has(name)) {
+    Promise.resolve(loading).then(() => {
+      if (tab.getAttribute('aria-selected') === 'true' && window.scrollY === 0) window.scrollTo(0, positions.get(name));
+    });
+  }
 }
 
 tabs.forEach((tab, index) => {
@@ -462,8 +486,7 @@ tabs.forEach((tab, index) => {
 
 window.addEventListener('hashchange', () => {
   if (!state.token) return;
-  const tab = tabFromHash();
-  if (tab) selectTab(tab, undefined, { updateHash: false });
+  selectTab(tabFromHash() || tabs[0], undefined, { updateHash: false });
 });
 
 document.addEventListener('admin:navigate', ({ detail }) => {
@@ -471,7 +494,7 @@ document.addEventListener('admin:navigate', ({ detail }) => {
   const tab = $('#nav-' + detail.name);
   if (!tab) return;
   selectTab(tab, detail.params);
-  tab.focus({ preventScroll: true });
+  $('#workspace-main').focus({ preventScroll: true });
 });
 document.addEventListener('admin:unauthorized', (event) => logout(event.detail));
 

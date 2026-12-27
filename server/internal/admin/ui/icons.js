@@ -1,6 +1,20 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const ICON_PATHS = {
+  overview: [
+    ['rect', { x: 3, y: 3, width: 7, height: 10, rx: 1.5 }],
+    ['rect', { x: 14, y: 3, width: 7, height: 6, rx: 1.5 }],
+    ['rect', { x: 3, y: 17, width: 7, height: 4, rx: 1.5 }],
+    ['rect', { x: 14, y: 13, width: 7, height: 8, rx: 1.5 }],
+  ],
+  server: [
+    ['path', { d: 'M4 4h16l2 8v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5zm-2 8h20M6 15.5h.01M10 15.5h.01' }],
+  ],
+  coins: [
+    ['ellipse', { cx: 9, cy: 6, rx: 6, ry: 3 }],
+    ['path', { d: 'M3 6v5c0 1.3 2.6 2.6 5 2.9M3 11v5c0 1.3 2.5 2.6 5 2.9M15 6v2' }],
+    ['circle', { cx: 16, cy: 16, r: 5 }],
+  ],
   routes: [
     ['circle', { cx: '6', cy: '6', r: '2.5' }],
     ['circle', { cx: '18', cy: '8', r: '2.5' }],

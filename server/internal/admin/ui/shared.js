@@ -9,6 +9,7 @@ const state = {
   upstreamNames: new Map(),
   catalogAt: null,
   catalogError: '',
+  catalogBusy: false,
 };
 
 // 退出后，即使在同一标签页重新使用相同令牌，旧请求也不能写回新会话。
@@ -190,21 +191,44 @@ function emptyCard({ icon = 'info', title, desc = '', action = null } = {}) {
 
 // 共用 SVG 柱状图：支持堆叠（如聊天+嵌入）与并排分组（如匿名安装+登录账号），带网格线、
 // 悬停提示与点击选中日期。
-function renderBarChart(container, {
+const charts = new WeakMap();
+const chartObserver = new ResizeObserver(entries => {
+  for (const { target, contentRect } of entries) {
+    if (!target.isConnected) {
+      chartObserver.unobserve(target);
+      continue;
+    }
+    const chart = charts.get(target);
+    const width = Math.round(contentRect.width);
+    if (chart && width > 0 && width !== chart.width) {
+      chart.width = width;
+      drawBars(target, width, chart.options);
+    }
+  }
+});
+
+function renderBarChart(container, options) {
+  const width = container.clientWidth;
+  charts.set(container, { width, options });
+  chartObserver.observe(container);
+  drawBars(container, width || 560, options);
+}
+
+function drawBars(container, width, {
   days,
   series,
   stacked = true,
   selectedDay = null,
   onSelect = null,
   formatValue = (v) => compactNumber.format(v),
+  label = '每日趋势图',
   tooltipText = (day) => day.label,
 }) {
   container.replaceChildren();
   if (!days.length) return;
 
-  const width = Math.max(560, days.length * 32 + 64);
-  const height = 216;
-  const pad = { top: 14, right: 14, bottom: 28, left: 52 };
+  const height = width < 480 ? 176 : 212;
+  const pad = { top: 14, right: 18, bottom: 28, left: 38 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
@@ -219,8 +243,8 @@ function renderBarChart(container, {
   const svg = svgEl('svg', {
     class: 'svg-chart',
     viewBox: `0 0 ${width} ${height}`,
-    role: 'img',
-    'aria-label': '每日趋势图',
+    role: 'group',
+    'aria-label': label,
   });
 
   // 水平网格线与 Y 轴刻度
@@ -238,7 +262,11 @@ function renderBarChart(container, {
   }
 
   const colW = plotW / days.length;
-  const labelStep = days.length <= 10 ? 1 : Math.ceil(days.length / 8);
+  const labelStep = Math.ceil(46 / colW);
+  const intervals = Math.max(1, Math.floor((days.length - 1) / labelStep));
+  const labels = new Set([0]);
+  for (let i = 1; i <= intervals; i++) labels.add(Math.round(i * (days.length - 1) / intervals));
+  const tabIndex = Math.max(0, days.findIndex(day => day.day === selectedDay));
 
   days.forEach((d, idx) => {
     const x0 = pad.left + idx * colW;
@@ -246,26 +274,28 @@ function renderBarChart(container, {
     const g = svgEl('g', {
       class: 'chart-day-col' + (isPressed ? ' is-selected' : ''),
       'data-day': d.day,
-      ...(onSelect ? { tabindex: '0', role: 'button', 'aria-pressed': String(isPressed), 'aria-label': tooltipText(d) } : {}),
+      tabindex: idx === tabIndex ? '0' : '-1',
+      'aria-label': tooltipText(d),
+      ...(onSelect ? { role: 'button', 'aria-pressed': String(isPressed) } : { role: 'img' }),
     });
 
     g.append(svgEl('rect', {
       class: 'chart-bar-bg',
       x: x0 + 1,
       y: pad.top,
-      width: Math.max(4, colW - 2),
+      width: Math.max(1, colW - 2),
       height: plotH,
       rx: 6,
     }));
 
     if (stacked) {
-      const barW = Math.min(28, Math.max(6, colW * 0.56));
+      const barW = Math.min(34, colW * 0.58);
       const bx = x0 + (colW - barW) / 2;
       let cursorY = pad.top + plotH;
       for (const s of series) {
         const val = d[s.key] || 0;
         if (val <= 0) continue;
-        const barH = Math.max(2, (val / ceiling) * plotH);
+        const barH = (val / ceiling) * plotH;
         cursorY -= barH;
         g.append(svgEl('rect', {
           class: s.className,
@@ -277,8 +307,8 @@ function renderBarChart(container, {
         }));
       }
     } else {
-      const barW = Math.min(16, Math.max(4, (colW * 0.68) / series.length));
-      const gap = 2;
+      const gap = Math.min(2, colW * 0.08);
+      const barW = Math.min(16, colW * 0.72 / series.length);
       const totalBarW = series.length * barW + (series.length - 1) * gap;
       let bx = x0 + (colW - totalBarW) / 2;
       for (const s of series) {
@@ -298,7 +328,7 @@ function renderBarChart(container, {
       }
     }
 
-    if (idx % labelStep === 0 || idx === days.length - 1) {
+    if (labels.has(idx)) {
       const xt = svgEl('text', {
         class: 'chart-axis-text',
         x: x0 + colW / 2,
@@ -323,6 +353,16 @@ function renderBarChart(container, {
       tooltip.hidden = false;
     };
     const hideTip = () => { tooltip.hidden = true; };
+    g.addEventListener('keydown', event => {
+      const target = { ArrowLeft: idx - 1, ArrowRight: idx + 1, Home: 0, End: days.length - 1 }[event.key];
+      if (target == null) return;
+      event.preventDefault();
+      const next = svg.querySelectorAll('.chart-day-col')[target];
+      if (!next) return;
+      g.setAttribute('tabindex', '-1');
+      next.setAttribute('tabindex', '0');
+      next.focus();
+    });
     g.addEventListener('mouseenter', showTip);
     g.addEventListener('mouseleave', hideTip);
     g.addEventListener('focus', showTip);
@@ -390,6 +430,7 @@ function initSegmented() {
     }, thumb);
     const labelledBy = select.getAttribute('aria-labelledby');
     if (labelledBy) group.setAttribute('aria-labelledby', labelledBy);
+    else group.setAttribute('aria-label', select.getAttribute('aria-label') || '选项');
 
     const options = [...select.options];
     options.forEach((opt, idx) => {
@@ -421,7 +462,7 @@ function initSegmented() {
       group.append(btn);
     });
 
-    select.classList.add('segmented-native');
+    select.hidden = true;
     select.tabIndex = -1;
     select.insertAdjacentElement('afterend', group);
     segmentedMap.set(select, group);

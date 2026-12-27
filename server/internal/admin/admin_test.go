@@ -82,8 +82,10 @@ func TestRegisterUIServesAllAssets(t *testing.T) {
 	assets := map[string]string{
 		"/admin/":              "text/html; charset=utf-8",
 		"/admin/app.css":       "text/css; charset=utf-8",
+		"/admin/workspace.css": "text/css; charset=utf-8",
 		"/admin/mark.png":      "image/png",
 		"/admin/app.js":        "text/javascript; charset=utf-8",
+		"/admin/overview.js":   "text/javascript; charset=utf-8",
 		"/admin/icons.js":      "text/javascript; charset=utf-8",
 		"/admin/shared.js":     "text/javascript; charset=utf-8",
 		"/admin/catalog.js":    "text/javascript; charset=utf-8",

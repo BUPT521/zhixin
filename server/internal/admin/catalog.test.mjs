@@ -10,7 +10,7 @@ globalThis.document = Object.assign(new EventTarget(), {
   querySelectorAll: () => [],
 });
 
-const { routeGroups, candidateGroups, modelInput, readRouteRow, updateAliasCheck } = await import('./ui/catalog.js');
+const { routeGroups, candidateGroups, modelInput, readRouteRow, updateAliasCheck, modelNeedsAttention, providerNeedsAttention } = await import('./ui/catalog.js');
 
 function controls(values) {
   const fields = {};
@@ -62,4 +62,22 @@ test('候选组按优先级排序，主组全部冷却时保留备用组的待�
   const groups = routeGroups(routes).map(([name, routes]) => ({ name, routes }));
   assert.deepEqual(groups.map((g) => g.routes.length), [2, 1, 1]);
   assert.deepEqual(candidateGroups(groups).map((g) => g.name), [2, 3]);
+});
+
+const { calendar } = await import('./ui/overview.js');
+
+test('概览按服务端计费日补齐空白日期，跨月和闰日不受浏览器时区影响', () => {
+  const record = { day: '2024-03-01', total: 2, complete: 1, failed: 1, pending: 0, canceled: 0 };
+  const days = calendar({ from_day: '2024-02-28', to_day: '2024-03-01', daily: [record] });
+  assert.deepEqual(days.map(day => day.day), ['2024-02-28', '2024-02-29', '2024-03-01']);
+  assert.deepEqual(days[1], { ...record, day: '2024-02-29', total: 0, complete: 0, failed: 0 });
+  assert.deepEqual(days[2], record);
+});
+
+test('主动停用的模型和来源不报故障，启用但不可用的模型需要关注', () => {
+  assert.equal(modelNeedsAttention({ enabled: false, available: false, routes: [] }), false);
+  const health = { state: 'key_error' };
+  assert.equal(providerNeedsAttention({ enabled: false, health }), false);
+  assert.equal(providerNeedsAttention({ enabled: true, health }), true);
+  assert.equal(modelNeedsAttention({ enabled: true, available: false, routes: [] }), true);
 });

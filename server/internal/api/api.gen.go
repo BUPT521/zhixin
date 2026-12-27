@@ -2109,6 +2109,8 @@ type GetAdminV1RetentionParams struct {
 
 // GetAdminV1StatisticsParams defines parameters for GetAdminV1Statistics.
 type GetAdminV1StatisticsParams struct {
+	// Summary 概览只读汇总与每日任务数，省略路由、逐笔对账和价目
+	Summary  *bool   `form:"summary,omitempty" json:"summary,omitempty"`
 	Days     *int    `form:"days,omitempty" json:"days,omitempty"`
 	Purpose  *string `form:"purpose,omitempty" json:"purpose,omitempty"`
 	Gate     *string `form:"gate,omitempty" json:"gate,omitempty"`
@@ -4321,6 +4323,19 @@ func (siw *ServerInterfaceWrapper) GetAdminV1Statistics(w http.ResponseWriter, r
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params GetAdminV1StatisticsParams
+
+	// ------------- Optional query parameter "summary" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "summary", r.URL.Query(), &params.Summary, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "summary"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "summary", Err: err})
+		}
+		return
+	}
 
 	// ------------- Optional query parameter "days" -------------
 

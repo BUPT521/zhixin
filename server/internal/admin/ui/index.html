@@ -7,24 +7,26 @@
 <title>知新 · 管理后台</title>
 <link rel="icon" href="/admin/mark.png" type="image/png">
 <link rel="stylesheet" href="/admin/app.css">
+<link rel="stylesheet" href="/admin/workspace.css">
 </head>
 <body>
-<div class="dot-paper-bg" aria-hidden="true"></div>
-
+<a class="skip-link" href="#workspace-main">跳至当前页面</a>
 <header class="topbar">
-  <div class="header-feather" aria-hidden="true"></div>
   <div class="topbar-inner">
     <div class="brand">
-      <span class="brand-mark" data-mark="28" aria-hidden="true"></span>
+      <span class="brand-mark" data-mark="32" aria-hidden="true"></span>
       <div class="brand-text">
         <strong>知新</strong>
         <span class="brand-sub">管理后台</span>
       </div>
     </div>
+    <div class="instance" id="instance" hidden>
+      <span data-icon="server" aria-hidden="true"></span><span class="instance-host"></span>
+    </div>
     <div class="topbar-right">
-      <button id="header-health" class="health-pill glass-pill" type="button" hidden></button>
+      <button id="header-health" class="health-pill" type="button" hidden></button>
       <div class="appearance-wrap">
-        <button id="appearance-trigger" class="icon-pill glass-pill" type="button" aria-expanded="false" aria-controls="appearance-popover" aria-haspopup="dialog" aria-label="外观设置" title="外观主题与强调色"></button>
+        <button id="appearance-trigger" class="icon-pill" type="button" aria-expanded="false" aria-controls="appearance-popover" aria-haspopup="dialog" aria-label="外观设置" title="外观主题与强调色"></button>
         <div id="appearance-popover" class="appearance-popover glass-surface" role="dialog" aria-label="外观设置" hidden>
           <div class="popover-section">
             <span class="popover-title">外观模式</span>
@@ -51,10 +53,8 @@
           </div>
         </div>
       </div>
-      <div id="session" class="session glass-pill" hidden>
-        <span class="session-dot" aria-hidden="true"></span>
-        <span class="session-label">已连接</span>
-        <button id="logout" class="ghost xs" type="button">退出</button>
+      <div id="session" class="session" hidden>
+        <button id="logout" type="button" aria-label="退出后台" title="退出后台"><span data-icon="logout" aria-hidden="true"></span><span>退出</span></button>
       </div>
     </div>
   </div>
@@ -64,32 +64,36 @@
   <form id="login" class="login-card surface-card" autocomplete="off">
     <div class="login-brand">
       <div class="login-emblem" aria-hidden="true">
-        <span class="brand-mark" data-mark="40"></span>
+        <span class="brand-mark" data-mark="48"></span>
       </div>
       <div class="login-brand-copy">
         <h1 id="login-title">管理员登录</h1>
-        <p class="hint">输入当前服务实例配置的 <span class="mono">ZHIXIN_ADMIN_TOKEN</span>。</p>
+        <p class="hint instance-host"></p>
       </div>
     </div>
     <div class="login-field">
       <label class="field-caption-label" for="token">管理令牌</label>
       <div class="pill-input-wrap">
         <span class="input-leading" data-icon="keyRound" aria-hidden="true"></span>
-        <input id="token" type="password" placeholder="输入管理令牌" aria-describedby="login-error" autocomplete="off" required>
+        <input id="token" type="password" placeholder="输入管理令牌" aria-describedby="token-note login-error" autocomplete="off" required>
         <button id="token-toggle" type="button" class="input-trailing-btn" aria-label="显示或隐藏令牌" title="显示令牌"></button>
       </div>
     </div>
     <p class="form-error inline-notice is-error" id="login-error" role="alert" hidden></p>
     <button id="login-submit" type="submit" class="primary lg pill-btn">进入后台</button>
-    <p class="login-footnote">令牌仅保留在当前浏览器标签页会话中，关闭标签页后自动失效。</p>
+    <p class="login-footnote" id="token-note">使用当前实例的 <code>ZHIXIN_ADMIN_TOKEN</code> 登录。<br>令牌只保存在此标签页，退出后台时清除。</p>
   </form>
 </main>
 
 <div id="app" class="workspace" hidden>
   <aside class="sidebar-wrap">
-    <nav class="tabs" role="tablist" aria-label="后台功能">
+    <nav class="tabs" role="tablist" aria-label="后台功能" aria-orientation="vertical">
+      <button type="button" role="tab" id="nav-overview" data-tab="overview" aria-selected="true" aria-controls="tab-overview">
+        <span class="tab-icon" data-icon="overview" aria-hidden="true"></span>
+        <span class="tab-label">服务概览</span>
+      </button>
       <div class="tab-group" role="presentation">模型服务</div>
-      <button type="button" role="tab" id="nav-models" data-tab="models" aria-selected="true" aria-controls="tab-models">
+      <button type="button" role="tab" id="nav-models" data-tab="models" aria-selected="false" aria-controls="tab-models" tabindex="-1">
         <span class="tab-icon" data-icon="routes" aria-hidden="true"></span>
         <span class="tab-label">模型调度</span>
         <span id="nav-models-badge" class="nav-count" hidden></span>
@@ -99,14 +103,9 @@
         <span class="tab-label">上游来源</span>
         <span id="nav-providers-badge" class="nav-count" hidden></span>
       </button>
-
-      <div class="tab-group" role="presentation">运营管理</div>
-      <button type="button" role="tab" id="nav-accounts" data-tab="accounts" aria-selected="false" aria-controls="tab-accounts" tabindex="-1">
-        <span class="tab-icon" data-icon="accounts" aria-hidden="true"></span>
-        <span class="tab-label">账号管理</span>
-      </button>
+      <div class="tab-group" role="presentation">用量与分析</div>
       <button type="button" role="tab" id="nav-statistics" data-tab="statistics" aria-selected="false" aria-controls="tab-statistics" tabindex="-1">
-        <span class="tab-icon" data-icon="retention" aria-hidden="true"></span>
+        <span class="tab-icon" data-icon="usage" aria-hidden="true"></span>
         <span class="tab-label">模型统计</span>
       </button>
       <button type="button" role="tab" id="nav-key-usage" data-tab="key-usage" aria-selected="false" aria-controls="tab-key-usage" tabindex="-1">
@@ -115,24 +114,30 @@
       </button>
       <button type="button" role="tab" id="nav-retention" data-tab="retention" aria-selected="false" aria-controls="tab-retention" tabindex="-1">
         <span class="tab-icon" data-icon="retention" aria-hidden="true"></span>
-        <span class="tab-label">留存</span>
+        <span class="tab-label">留存统计</span>
       </button>
-      <button type="button" role="tab" id="nav-errors" data-tab="errors" aria-selected="false" aria-controls="tab-errors" tabindex="-1">
-        <span class="tab-icon" data-icon="alertCircle" aria-hidden="true"></span>
-        <span class="tab-label">错误上报</span>
+      <div class="tab-group" role="presentation">用户支持</div>
+      <button type="button" role="tab" id="nav-accounts" data-tab="accounts" aria-selected="false" aria-controls="tab-accounts" tabindex="-1">
+        <span class="tab-icon" data-icon="accounts" aria-hidden="true"></span>
+        <span class="tab-label">账号管理</span>
       </button>
       <button type="button" role="tab" id="nav-feedback" data-tab="feedback" aria-selected="false" aria-controls="tab-feedback" tabindex="-1">
         <span class="tab-icon" data-icon="feedback" aria-hidden="true"></span>
         <span class="tab-label">应用反馈</span>
       </button>
+      <button type="button" role="tab" id="nav-errors" data-tab="errors" aria-selected="false" aria-controls="tab-errors" tabindex="-1">
+        <span class="tab-icon" data-icon="alertCircle" aria-hidden="true"></span>
+        <span class="tab-label">错误上报</span>
+      </button>
+      <div class="tab-group" role="presentation">实例</div>
       <button type="button" role="tab" id="nav-settings" data-tab="settings" aria-selected="false" aria-controls="tab-settings" tabindex="-1">
-        <span class="tab-icon" data-icon="shieldCheck" aria-hidden="true"></span>
+        <span class="tab-icon" data-icon="sliders" aria-hidden="true"></span>
         <span class="tab-label">服务设置</span>
       </button>
     </nav>
   </aside>
 
-  <main class="main-stage">
+  <main class="main-stage" id="workspace-main" tabindex="-1">
     <section id="probe" class="probe-card surface-card" hidden aria-live="polite">
       <div class="probe-head">
         <div class="probe-title-wrap">
@@ -144,7 +149,34 @@
       <div id="probe-body" class="probe-body"></div>
     </section>
 
-    <section id="tab-models" class="panel" role="tabpanel" aria-labelledby="nav-models">
+    <section id="tab-overview" class="panel" role="tabpanel" aria-labelledby="nav-overview">
+      <div class="panel-head">
+        <div class="panel-intro">
+          <h1 class="panel-title">服务概览</h1>
+          <p class="hint" id="overview-period"></p>
+        </div>
+        <div class="panel-actions">
+          <select id="overview-days" aria-label="统计范围" data-segmented>
+            <option value="7">近 7 天</option>
+            <option value="30">近 30 天</option>
+          </select>
+          <button type="button" class="ghost" id="refresh-overview"><span data-icon="refresh" aria-hidden="true"></span>刷新</button>
+        </div>
+      </div>
+      <p class="status-banner inline-notice" id="overview-status" role="status" hidden></p>
+      <section id="overview-activity" class="surface-card" aria-label="任务交付概况" hidden></section>
+      <section class="surface-card" id="overview-catalog" aria-labelledby="overview-catalog-title">
+        <div class="overview-head">
+          <h2 id="overview-catalog-title">模型状态</h2>
+          <span id="overview-catalog-time" class="hint"></span>
+          <button type="button" class="link" id="overview-models">模型调度<span data-icon="arrowRight" aria-hidden="true"></span></button>
+        </div>
+        <p id="overview-catalog-status" role="status" class="status-banner inline-notice" hidden></p>
+        <div id="overview-catalog-body"></div>
+      </section>
+    </section>
+
+    <section id="tab-models" class="panel" hidden role="tabpanel" aria-labelledby="nav-models">
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">模型调度</h1>
@@ -574,7 +606,11 @@
   <div class="mobile-bar-wrap" id="mobile-bar-wrap">
     <nav id="mobile-bottom-bar" class="mobile-bottom-bar glass-pill" aria-label="快捷导航">
       <span class="bottom-bar-pill" aria-hidden="true"></span>
-      <button type="button" class="bottom-bar-btn is-active" data-mobile-tab="models">
+      <button type="button" class="bottom-bar-btn is-active" data-mobile-tab="overview">
+        <span class="bottom-bar-icon" data-icon="overview" aria-hidden="true"></span>
+        <span class="bottom-bar-label">概览</span>
+      </button>
+      <button type="button" class="bottom-bar-btn" data-mobile-tab="models">
         <span class="bottom-bar-icon" data-icon="routes" aria-hidden="true"></span>
         <span class="bottom-bar-label">调度</span>
         <span id="mobile-models-dot" class="nav-dot" hidden aria-hidden="true"></span>

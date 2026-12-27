@@ -130,11 +130,13 @@ func RegisterUI(mux *http.ServeMux, guard func(http.Handler) http.Handler) {
 	})))
 	mux.Handle("GET /admin/{$}", guard(serve("index.html", "text/html; charset=utf-8")))
 	for _, name := range []string{
-		"app.js", "icons.js", "shared.js", "catalog.js", "key-usage.js", "statistics.js",
+		"app.js", "icons.js", "shared.js", "overview.js", "catalog.js", "key-usage.js", "statistics.js",
 		"accounts.js", "retention.js", "feedback.js", "settings.js", "errors.js",
 	} {
 		mux.Handle("GET /admin/"+name, guard(serve(name, "text/javascript; charset=utf-8")))
 	}
-	mux.Handle("GET /admin/app.css", guard(serve("app.css", "text/css; charset=utf-8")))
+	for _, name := range []string{"app.css", "workspace.css"} {
+		mux.Handle("GET /admin/"+name, guard(serve(name, "text/css; charset=utf-8")))
+	}
 	mux.Handle("GET /admin/mark.png", guard(serve("mark.png", "image/png")))
 }

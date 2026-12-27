@@ -73,9 +73,33 @@ func TestModelAccountsAndStatistics(t *testing.T) {
 		Routes                     []map[string]any
 		Anomalies                  []any
 	}
-	call("GET", stats+"?days=1&gate=app&purpose=chat&workload=foreground", testAdminToken, nil, &report, 200)
+	call("GET", stats+"?days=7&gate=app&purpose=chat&workload=foreground", testAdminToken, nil, &report, 200)
 	if report.Tasks["complete"] != 2 || report.Points["total"] != .035 || report.Points["paid"] != 0 || report.Procurement["attempts"] != 2 || report.Procurement["total"] <= 0 || len(report.Routes) != 1 || len(report.Anomalies) != 0 {
 		t.Fatalf("report=%+v", report)
+	}
+	var summary map[string]any
+	call("GET", stats+"?days=7&summary=true", testAdminToken, nil, &summary, 200)
+	for _, key := range []string{"prices", "anomalies", "routes", "payments", "failures"} {
+		if _, exists := summary[key]; exists {
+			t.Fatalf("overview must omit %s", key)
+		}
+	}
+	daily := summary["daily"].([]any)
+	var delivered float64
+	for _, value := range daily {
+		day := value.(map[string]any)
+		if date := day["day"].(string); date < summary["from_day"].(string) || date > summary["to_day"].(string) {
+			t.Fatalf("day outside report: %s", date)
+		}
+		delivered += day["complete"].(float64)
+	}
+	if delivered != report.Tasks["complete"] || summary["tasks"].(map[string]any)["total"] != report.Tasks["total"] ||
+		summary["points"].(map[string]any)["total"] != report.Points["total"] {
+		t.Fatalf("inconsistent overview: %+v", summary)
+	}
+	call("GET", stats+"?gate=key&summary=true", testAdminToken, nil, &summary, 200)
+	if len(summary["daily"].([]any)) != 0 {
+		t.Fatal("filter should yield an empty series")
 	}
 	call("GET", stats+"?gate=key", testAdminToken, nil, &report, 200)
 	if report.Tasks["total"] != 0 || len(report.Routes) != 0 || report.Procurement["total"] != 0 {

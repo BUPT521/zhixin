@@ -1950,6 +1950,10 @@ paths:
       security: [{ admin: [] }]
       summary: 任务、路由、积分、采购和异常对账
       parameters:
+        - name: summary
+          in: query
+          description: 概览只读汇总与每日任务数，省略路由、逐笔对账和价目
+          schema: { type: boolean, default: false }
         - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90}}
         - {name: purpose, in: query, schema: {type: string}}
         - {name: gate, in: query, schema: {type: string}}
@@ -1961,8 +1965,25 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [tasks, routes, points, procurement, anomalies, prices]
+                required: [from_day, to_day, tasks, points, procurement]
                 properties:
+                  from_day: {type: string, format: date}
+                  to_day: {type: string, format: date}
+                  daily:
+                    type: array
+                    description: 概览按受理日升序返回有记录的日期
+                    items:
+                      type: object
+                      required: [day, total, complete, failed, canceled, pending]
+                      properties:
+                        day: {type: string, format: date}
+                        total: {type: integer}
+                        complete: {type: integer}
+                        failed: {type: integer}
+                        canceled: {type: integer}
+                        pending: {type: integer}
+                  payments: {type: object, additionalProperties: true}
+                  failures: {type: array, items: {type: object, additionalProperties: true}}
                   tasks: {type: object, additionalProperties: true}
                   routes: {type: array, items: {type: object, additionalProperties: true}}
                   points: {type: object, additionalProperties: true}

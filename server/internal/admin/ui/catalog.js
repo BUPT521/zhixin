@@ -30,6 +30,7 @@ function applyCatalog({ providers, models }) {
 }
 
 function syncCatalogStatus() {
+  state.catalogBusy = Boolean(catalogRequest);
   for (const tab of ['models', 'providers']) {
     const status = tab + '-status';
     const panel = $('#tab-' + tab);
@@ -531,10 +532,18 @@ const MAX_ROUTE_PRIORITY = 100;
 const modelFilter = { query: '', kind: 'all', attention: false };
 const quickBusy = new Set();
 
-function focusAttentionModels() {
-  modelFilter.attention = true;
-  $('#model-attention').checked = true;
+function focusModel(name = '', attention = false) {
+  modelFilter.query = name.toLowerCase();
+  $('#model-search').value = name;
+  syncSearchField($('#model-search'));
+  modelFilter.kind = $('#model-kind').value = 'all';
+  syncSegmented($('#model-kind'));
+  modelFilter.attention = $('#model-attention').checked = attention;
   renderModels();
+}
+
+function focusAttentionModels() {
+  focusModel('', true);
 }
 
 $('#model-search').addEventListener('input', (event) => {
@@ -566,9 +575,7 @@ function routeHealthText(route) {
 }
 
 function modelNeedsAttention(m) {
-  return !m.enabled || !m.available ||
-    m.routes.some((r) => r.state !== 'ready' && r.state !== 'disabled') ||
-    m.routes.every((r) => !r.enabled);
+  return m.enabled && (!m.available || m.routes.some(r => r.enabled && r.state !== 'ready'));
 }
 
 function matchesModel(m) {
@@ -1516,5 +1523,5 @@ $('#probe-close').addEventListener('click', closeProbe);
 
 export {
   refresh as loadCatalog, resetCatalog, closeProbe, focusAttentionModels, modelNeedsAttention, providerNeedsAttention, resetProviderFilters,
-  routeGroups, candidateGroups, modelInput, readRouteRow, updateAliasCheck,
+  routeGroups, candidateGroups, routeEligible, routeState, focusModel, modelInput, readRouteRow, updateAliasCheck,
 };
