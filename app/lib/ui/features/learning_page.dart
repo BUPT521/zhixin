@@ -1335,6 +1335,7 @@ class _LearningPageState extends State<LearningPage>
     await openDiscussion(
       navigator.context,
       conversationId,
+      initialMessageId: _originMessageFor(conversationId),
       planItemId: widget.planItemId,
     );
   }
@@ -1704,6 +1705,15 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
+  /// 来源只记到讨论时不推断是哪一条消息。求助线程与来源讨论分开。
+  String? _originMessageFor(String conversationId) {
+    final question = _view?.question;
+    if (question == null || question.conversationId != conversationId) {
+      return null;
+    }
+    return question.originMessageId;
+  }
+
   /// 打开这道题的来源讨论：先落下草稿，再把 planItemId 一并转交。
   Future<void> _openDiscussion() async {
     final conversationId = _originConversationId;
@@ -1721,6 +1731,7 @@ class _LearningPageState extends State<LearningPage>
     await openDiscussion(
       context,
       conversationId,
+      initialMessageId: _originMessageFor(conversationId),
       planItemId: widget.planItemId,
     );
   }
