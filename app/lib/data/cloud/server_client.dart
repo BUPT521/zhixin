@@ -1391,7 +1391,7 @@ class ServerClient {
       accessToken: accessToken,
       headers: taskHeaders,
       body: {'image': base64Encode(bytes)},
-      timeout: const Duration(seconds: 30),
+      timeout: const Duration(minutes: 1),
       cancelToken: cancelToken,
     );
     return ServerPdfParseResult.fromJson(json);

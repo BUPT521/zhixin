@@ -37,6 +37,29 @@ void main() {
     ]);
   });
 
+  test('分享图片按字节识别格式，文件名和重复图片不影响发送', () async {
+    final samples = {
+      'image/jpeg': [255, 216, 255, 224],
+      'image/png': [137, 80, 78, 71, 13, 10, 26, 10],
+      'image/gif': 'GIF89a'.codeUnits,
+      'image/webp': 'RIFF....WEBP'.codeUnits,
+    };
+    final names = <String>[];
+    for (final data in samples.values) {
+      final name = 'photo-${names.length}.jpg';
+      await File('${images.path}/$name').writeAsBytes(data);
+      names.add(name);
+    }
+    final result = await service.prepare(
+      [...names, names.last],
+      enabled: true,
+      maxImages: 4,
+    );
+    expect(result.images.map((it) => it.mimeType), samples.keys);
+    expect(result.images.map((it) => it.bytes), samples.values);
+    expect(result.omitted, isEmpty);
+  });
+
   test('同内容图片只占一个发送名额，并记下其他图片的遗漏原因', () async {
     await File('${images.path}/ok.jpg').writeAsBytes([1, 2, 3]);
     await File('${images.path}/copy.jpg').writeAsBytes([1, 2, 3]);

@@ -5,8 +5,11 @@ import 'dart:typed_data';
 import '../ai/llm_protocol.dart' show LlmImage;
 import '../data/cloud/server_client.dart' show RequestCancelToken;
 import '../domain/models/model_usage.dart';
+import '../domain/models/server_models.dart' show ServerProblem;
+import '../domain/rules/attachments.dart';
 import '../domain/rules/content_identity.dart';
 import 'account_service.dart';
+import 'attachment_service.dart' show readUploadImage;
 import 'service_runtime.dart';
 
 /// 图片和 PDF 使用同一个解析器、页价和服务端缓存。只缓存当前空间最近识别的原文，
@@ -23,12 +26,15 @@ class ImageOcrService {
   final Future<bool> Function() allowImages;
   final _recent = <(int, int, String), String>{};
 
-  Future<String> file(String path, {required Future<void> cancelled}) =>
-      _recognize(() async {
-        final file = File(path);
-        if (await file.length() > 4 * 1024 * 1024) return null;
-        return file.readAsBytes();
-      }, cancelled: cancelled);
+  Future<String> file(
+    String path, {
+    required Future<void> cancelled,
+    void Function()? onRetryableFailure,
+  }) => _recognize(
+    () => readUploadImage(File(path)),
+    cancelled: cancelled,
+    onRetryableFailure: onRetryableFailure,
+  );
 
   Future<String> attachment(
     LlmImage image,
@@ -44,6 +50,7 @@ class ImageOcrService {
     Future<Uint8List?> Function() load, {
     required Future<void> cancelled,
     Future<void> Function()? validate,
+    void Function()? onRetryableFailure,
   }) async {
     final epoch = runtime.dataEpoch;
     final identity = account.identityEpoch;
@@ -61,7 +68,7 @@ class ImageOcrService {
       if (!current() ||
           bytes == null ||
           bytes.isEmpty ||
-          bytes.length > 4 * 1024 * 1024) {
+          bytes.length > maxUploadImageBytes) {
         return '';
       }
       final key = (epoch, identity, contentHash(bytes));
@@ -88,6 +95,11 @@ class ImageOcrService {
         if (_recent.length > 32) _recent.remove(_recent.keys.first);
       }
       return text;
+    } on ServerProblem catch (error) {
+      if (current() && (error.code == 'offline' || error.status >= 500)) {
+        onRetryableFailure?.call();
+      }
+      return '';
     } catch (_) {
       // 断网、额度不足或没有识别出文字时，原图仍然可以保存或按原授权提问。
       return '';

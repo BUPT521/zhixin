@@ -153,6 +153,21 @@ class _CaptureSheetState extends State<_CaptureSheet> {
     }
   }
 
+  Future<void> _retryImage(String path) async {
+    if (_picking ||
+        _submitted ||
+        !_photos.any((photo) => photo.path == path) ||
+        _version != AppScope.of(context).dataVersion.value) {
+      return;
+    }
+    setState(() => _picking = true);
+    try {
+      await _ocr.fill(context, _stem, path, path);
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
   bool get _hasText => _stem.text.trim().isNotEmpty;
 
   /// 保存按钮保持可点，点按之后统一校验；问题写在字段标题旁，对话框不关闭。
@@ -243,6 +258,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
                 style: theme.text.bodySmall,
               ),
               if (_ocr.reading) ReadingImage(onSkip: _ocr.stop),
+              ?_ocr.retryButton(busy || changed ? null : _retryImage),
             ],
             SizedBox(height: theme.space.sm),
             forui.FTextField(

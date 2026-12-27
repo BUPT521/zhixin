@@ -315,6 +315,17 @@ class RecognizedText {
   final _inserted = <String, String>{};
   final _pending = <String, Completer<void>>{};
   bool get reading => _pending.isNotEmpty;
+  final _failed = <String>{};
+
+  Widget? retryButton(ValueChanged<String>? retry) {
+    if (reading || _failed.isEmpty) return null;
+    final key = _failed.first;
+    return forui.FButton(
+      variant: forui.FButtonVariant.ghost,
+      onPress: retry == null ? null : () => retry(key),
+      child: const Text('识别未完成，重新识别'),
+    );
+  }
 
   Future<void> fill(
     BuildContext context,
@@ -328,6 +339,7 @@ class RecognizedText {
     final ocr = library.imageOcr;
     if (ocr == null) return;
     final cancel = Completer<void>();
+    _failed.remove(key);
     _pending[key] = cancel;
     Future<String> read() async {
       final upload = shared ? await sharedUploadPath(path) : path;
@@ -337,7 +349,17 @@ class RecognizedText {
             library.material.dataEpoch != epoch) {
           return '';
         }
-        return await ocr.file(upload, cancelled: cancel.future);
+        return await ocr.file(
+          upload,
+          cancelled: cancel.future,
+          onRetryableFailure: () {
+            if (!cancel.isCompleted &&
+                context.mounted &&
+                library.material.dataEpoch == epoch) {
+              _failed.add(key);
+            }
+          },
+        );
       } finally {
         if (upload != path) await deleteTemporaryCapture(upload);
       }
@@ -376,6 +398,7 @@ class RecognizedText {
   }
 
   void remove(TextEditingController input, String key) {
+    _failed.remove(key);
     _pending.remove(key)?.complete();
     final block = _inserted.remove(key);
     if (block == null || _inserted.containsValue(block)) return;
@@ -408,6 +431,7 @@ class RecognizedText {
   void clear() {
     stop();
     _inserted.clear();
+    _failed.clear();
   }
 }
 

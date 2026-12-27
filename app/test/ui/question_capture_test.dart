@@ -462,6 +462,22 @@ void main() {
     expect((await storedQuestions(tester)).single.stem, '我的说明\n修正题干');
   });
 
+  testWidgets('识别临时失败时重试原图，保留已经输入的内容', (tester) async {
+    mockGallery();
+    await openCapture(tester);
+    useImageReader(Future.value(''));
+    await addPhotoFromGallery(tester);
+    await fill(tester, stem: '补充说明');
+    useImageReader(Future.value('重试识别的原文'));
+    await tester.tap(find.text('识别未完成，重新识别'));
+    await tester.pumpAndSettle();
+    expect(find.text('补充说明\n重试识别的原文'), findsOneWidget);
+    expect(find.text('识别未完成，重新识别'), findsNothing);
+    await submit(tester);
+    await pumpUntil(tester, () => opened.isNotEmpty);
+    expect((await storedQuestions(tester)).single.stem, '补充说明\n重试识别的原文');
+  });
+
   testWidgets('识别完成前删图，迟到的结果不再写入题干', (tester) async {
     mockGallery();
     await openCapture(tester);

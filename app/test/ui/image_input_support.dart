@@ -29,7 +29,15 @@ class _ImageReader implements ImageOcrService {
   final Future<String> text;
 
   @override
-  Future<String> file(String path, {required Future<void> cancelled}) => text;
+  Future<String> file(
+    String path, {
+    required Future<void> cancelled,
+    void Function()? onRetryableFailure,
+  }) async {
+    final value = await text;
+    if (value.isEmpty) onRetryableFailure?.call();
+    return value;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

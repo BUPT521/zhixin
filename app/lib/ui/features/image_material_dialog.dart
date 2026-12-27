@@ -157,6 +157,12 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
     }
   }
 
+  void _retry(MaterialPhotoDraft page) {
+    if (_busy || !_current || !_pages.contains(page)) return;
+    setState(() => _reading = true);
+    unawaited(_read([page]));
+  }
+
   void _skip() {
     _reading = false;
     for (final page in _pages) {
@@ -287,6 +293,10 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
                         preview: true,
                         size: 90,
                         onRemove: (_) => _remove(page),
+                      ),
+                    if (!_reading)
+                      ?page.inputOcr.retryButton(
+                        _busy || !enabled ? null : (_) => _retry(page),
                       ),
                     gap,
                     forui.FTextField(

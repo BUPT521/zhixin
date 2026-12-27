@@ -130,13 +130,14 @@ void main() {
   }
 
   testWidgets('作答照片自动补入草稿，删掉原图时只移除未修改的识别段', (tester) async {
-    await openApp(tester);
+    await openApp(tester, size: const Size(390, 780));
     final questionId = (await tester.runAsync(
       () => scope!.chat.learning.capture(stem: '核对草稿的识别结果'),
     ))!;
     final photo = File('${directory.path}/written-answer.jpg')
       ..writeAsBytesSync(img.encodeJpg(img.Image(width: 20, height: 12)));
-    useImageReader(Future.value('纸上算式'));
+    final ocr = Completer<String>();
+    useImageReader(ocr.future);
     await pushLearning(
       tester,
       LearningPage(
@@ -148,8 +149,17 @@ void main() {
     await settle(tester);
     await tester.enterText(draftField(), '我的答案');
     await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
-    await waitFor(tester, find.text('我的答案\n纸上算式'));
+    await waitFor(tester, find.text('正在识别文字…'));
     await settle(tester);
+    expect(find.text('跳过').hitTestable(), findsOneWidget);
+    ocr.complete('纸上算式\n第一步\n第二步\n第三步');
+    await waitFor(tester, find.text('我的答案\n纸上算式\n第一步\n第二步\n第三步'));
+    await settle(tester);
+    final list = find.byKey(const ValueKey('learning-scroll'));
+    expect(
+      tester.getBottomLeft(draftField()).dy,
+      lessThanOrEqualTo(tester.getBottomLeft(list).dy + 1),
+    );
     expect(find.text('已自动保存'), findsOneWidget);
     await tester.tap(
       find.byKey(const ValueKey('learning-draft-image-remove-0')),
