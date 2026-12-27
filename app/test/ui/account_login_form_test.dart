@@ -100,6 +100,10 @@ void main() {
     expect(find.widgetWithText(forui.FButton, '忘记密码'), findsOneWidget);
     expect(find.text('还没有账号？注册'), findsOneWidget);
     expect(find.text('已经有账号？返回登录'), findsNothing);
+    expect(
+      tester.getSize(find.widgetWithText(forui.FButton, '还没有账号？注册')).height,
+      greaterThanOrEqualTo(44),
+    );
 
     await _openRegister(tester);
 
@@ -125,6 +129,10 @@ void main() {
     );
     expect(find.text('已经有账号？返回登录'), findsOneWidget);
     expect(find.text('还没有账号？注册'), findsNothing);
+    expect(
+      tester.getSize(find.widgetWithText(forui.FButton, '已经有账号？返回登录')).height,
+      greaterThanOrEqualTo(44),
+    );
 
     await _backToLogin(tester);
 
@@ -152,7 +160,13 @@ void main() {
 
     // 明文切换是字段右侧自带的眼睛图标，两颗密码框各一个。
     expect(find.byIcon(FLucideIcons.eye), findsNWidgets(2));
-    await tester.tap(find.byIcon(FLucideIcons.eye).first);
+    final toggle = find.ancestor(
+      of: find.byIcon(FLucideIcons.eye).first,
+      matching: find.byType(forui.FButton),
+    );
+    final hit = tester.getRect(toggle);
+    expect(hit.shortestSide, greaterThanOrEqualTo(44));
+    await tester.tapAt(hit.centerLeft + const Offset(1, 0));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(FLucideIcons.eye));
     await tester.pumpAndSettle();

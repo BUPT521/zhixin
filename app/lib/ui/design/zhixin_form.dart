@@ -232,6 +232,28 @@ class ZhixinPasswordField extends StatelessWidget {
             variants,
             Icon(prefixIcon),
           ),
+      // 保留 Forui 的显隐状态和读屏文案，图标中心仍对齐输入框的右侧半圆。
+      suffixBuilder: (context, style, obscure, variants) =>
+          forui.FTextField.defaultObscureIconBuilder(
+            context,
+            style.copyWith(
+              obscureButtonPadding: const .value(
+                EdgeInsetsDirectional.only(
+                  end: (ZhixinSpace.fieldHeight - ZhixinSpace.buttonHeight) / 2,
+                ),
+              ),
+              obscureButtonStyle: const .delta(
+                iconContentStyle: .delta(
+                  constraints: BoxConstraints(
+                    minWidth: ZhixinSpace.buttonHeight,
+                    minHeight: ZhixinSpace.buttonHeight,
+                  ),
+                ),
+              ),
+            ),
+            obscure,
+            variants,
+          ),
       onSubmit: onSubmitted,
     );
   }

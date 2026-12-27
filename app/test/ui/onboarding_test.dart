@@ -14,6 +14,7 @@ import 'package:zhixin/data/cloud/telemetry_store.dart';
 import 'package:zhixin/platform/app_paths.dart';
 import 'package:zhixin/platform/onboarding_store.dart';
 import 'package:zhixin/ui/features/home_shell.dart';
+import 'package:zhixin/ui/features/legal_links.dart';
 import 'package:zhixin/ui/features/onboarding_page.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/zhixin_glass.dart';
@@ -477,8 +478,13 @@ void main() {
     await agreeInConsent(tester);
 
     // “先在本机用”在底栏右侧，底栏有没有跟着键盘动看它的位置。
-    final button = find.widgetWithText(forui.FButton, '先在本机用');
+    final button = find.widgetWithText(
+      forui.FButton,
+      '先在本机用',
+      skipOffstage: false,
+    );
     final before = tester.getRect(button);
+    expect(find.semantics.byLabel('先在本机用'), findsOne);
     // 键盘收起时滚动区在底栏上方结束；键盘弹出之后它到键盘上沿为止。
     final pageBefore = tester.getRect(find.byType(ListView));
 
@@ -496,6 +502,10 @@ void main() {
     await settle(tester);
 
     expect(tester.getRect(button), before, reason: '底栏贴着屏幕底边，键盘弹出时不上移，由键盘把它盖住');
+    expect(find.semantics.byLabel('先在本机用'), findsNothing);
+    await tester.tapAt(before.center);
+    await settle(tester);
+    expect(find.text('选择外观'), findsNothing, reason: '遮住的按钮不接收点击');
     expect(
       tester.getRect(find.byType(ListView)).bottom,
       closeTo(1400 - 400, 0.5),
@@ -520,6 +530,7 @@ void main() {
   testWidgets('键盘消失时内容区跟着回到原高度', (tester) async {
     await openApp(tester);
     await agreeInConsent(tester);
+    final before = tester.getRect(find.byType(ListView));
 
     tester.view.viewInsets = const FakeViewPadding(bottom: 400);
     addTearDown(tester.view.resetViewInsets);
@@ -528,12 +539,56 @@ void main() {
 
     tester.view.viewInsets = FakeViewPadding.zero;
     await tester.pump();
+    expect(find.semantics.byLabel('先在本机用'), findsOne);
     expect(
       tester.getRect(find.byType(ListView)).bottom,
-      closeTo(1400, 0.5),
-      reason: '键盘收起时内容区同一帧回到原来的高度',
+      closeTo(before.bottom, 0.5),
+      reason: '键盘收起时内容区同一帧回到底栏上沿',
     );
   });
+
+  for (final (size, scale) in const [
+    (Size(360, 800), 1.0),
+    (Size(320, 620), 1.5),
+    (Size(800, 360), 1.5),
+  ]) {
+    testWidgets('注册表单的协议链接与底部操作区分开显示，$size 字号 $scale', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+      tester.view.padding = const FakeViewPadding(bottom: 24);
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
+      await openApp(
+        tester,
+        record: const OnboardingRecord(
+          agreed: true,
+          termsVersion: kTermsVersion,
+        ),
+        size: size,
+      );
+      final register = find.text('还没有账号？注册');
+      await tester.ensureVisible(register);
+      await tester.pump();
+      await tester.tap(register);
+      await settle(tester);
+      final bar = tester.getRect(find.widgetWithText(forui.FButton, '先在本机用'));
+      final list = tester.getRect(find.byType(ListView));
+      expect(
+        list.bottom,
+        lessThanOrEqualTo(bar.top),
+        reason: '表单在任何滚动位置都不能从按钮背后经过',
+      );
+      final links = find.byType(LegalInlineLinks);
+      final scroll = Scrollable.of(tester.element(links)).position;
+      scroll.jumpTo(scroll.maxScrollExtent);
+      await tester.pump();
+      expect(tester.getRect(links).bottom, lessThanOrEqualTo(bar.top));
+      expect(find.text('《隐私政策》').hitTestable(), findsOneWidget);
+      expect(find.text('已经有账号？返回登录'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('同意对话框里打开隐私开关，同意的值写进首次说明状态', (tester) async {
     await openApp(tester);
@@ -904,10 +959,9 @@ void main() {
     await agreeInConsent(tester);
 
     final handle = tester.ensureSemantics();
-    expect(
-      tester.getSemantics(find.byKey(const ValueKey('onboarding-step-1'))),
-      isSemantics(hasTapAction: true),
-    );
+    final step = find.byKey(const ValueKey('onboarding-step-1'));
+    expect(tester.getSize(step).shortestSide, greaterThanOrEqualTo(44));
+    expect(tester.getSemantics(step), isSemantics(hasTapAction: true));
     handle.dispose();
   });
 

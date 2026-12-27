@@ -46,6 +46,12 @@ void main() {
 
     await show(2, 150);
     expect(find.text('待复习题目').hitTestable(), findsOneWidget);
+    final last = find.bySemanticsLabel('待复习题目');
+    expect(tester.getSemantics(last).rect.height, greaterThanOrEqualTo(44));
+    expect(
+      tester.getSize(last).height,
+      tester.getSize(find.byType(SingleChildScrollView)).height,
+    );
     await show(0, 150);
     expect(find.text('最近讨论').hitTestable(), findsOneWidget);
     await tester.drag(
@@ -244,6 +250,10 @@ void main() {
     expect(thumb, findsOneWidget);
     final before = tester.getRect(track.first);
     final thumbBefore = tester.getRect(thumb.first);
+    final bounds = tester.getRect(find.byType(ZhixinSegmented<String>));
+    expect(thumbBefore.top - bounds.top, 3);
+    expect(bounds.bottom - thumbBefore.bottom, 3);
+    expect(thumbBefore.center.dy, tester.getCenter(find.text('日程')).dy);
 
     // 按在未选中的一项上：只有这一项的内容收缩，选中滑块不跟着放大——放大留给
     // 按住选中的那一项，按别的项时它先长大一下像是按错了按钮。
@@ -359,14 +369,26 @@ void main() {
       closeTo(tester.getCenter(find.bySemanticsLabel('日程')).dx, 0.5),
     );
 
-    await tester.tap(find.bySemanticsLabel('目标'));
+    // 轨道上下各 3 dp 的间隙也在可点范围内。
+    final bounds = tester.getRect(find.byType(ZhixinSegmented<int>));
+    for (final label in labels) {
+      final segment = find.bySemanticsLabel(label);
+      expect(tester.getSemantics(segment).rect.height, bounds.height);
+    }
+    await tester.tapAt(
+      Offset(tester.getCenter(find.text('目标')).dx, bounds.top + 1),
+    );
     await tester.pumpAndSettle();
+    expect(selected, 2);
     expect(
       tester.getCenter(thumb).dx,
       closeTo(tester.getCenter(find.bySemanticsLabel('目标')).dx, 0.5),
     );
-    await tester.tap(find.bySemanticsLabel('AI'));
+    await tester.tapAt(
+      Offset(tester.getCenter(find.text('AI')).dx, bounds.bottom - 1),
+    );
     await tester.pumpAndSettle();
+    expect(selected, 3);
     expect(
       tester.getCenter(thumb).dx,
       closeTo(tester.getCenter(find.bySemanticsLabel('AI')).dx, 0.5),

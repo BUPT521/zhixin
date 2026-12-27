@@ -7,7 +7,7 @@ import 'zhixin_segmented.dart';
 
 /// 六个主题色的色块：设置页“外观”与首次启动引导的外观这一步共用。
 ///
-/// 一行六个圆形色块，选中的带对勾与描边，点一下立即换色；主题色只换按钮、
+/// 六个圆形色块默认排成一行，选中的带对勾与描边，点一下立即换色；主题色只换按钮、
 /// 链接、选中态与强调卡片的颜色，页面与卡片底色不变。
 class AccentPicker extends StatelessWidget {
   const AccentPicker({
@@ -41,17 +41,30 @@ class AccentPicker extends StatelessWidget {
           ),
           SizedBox(height: theme.space.sm),
         ],
-        Row(
-          children: [
-            for (final accent in ZhixinAccent.values)
-              Expanded(
-                child: _AccentSwatch(
-                  accent: accent,
-                  selected: accent == selected,
-                  onPressed: () => onSelected(accent),
-                ),
-              ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            // 每个色块至少留出 44 dp。六枚放不下时按整行均分，避免最后一枚单独换行。
+            final columns = const [6, 3, 2].firstWhere(
+              (n) => constraints.maxWidth >= n * ZhixinSpace.buttonHeight,
+              orElse: () => 1,
+            );
+            final width = constraints.hasBoundedWidth
+                ? constraints.maxWidth / columns
+                : ZhixinSpace.buttonHeight;
+            return Wrap(
+              children: [
+                for (final accent in ZhixinAccent.values)
+                  SizedBox(
+                    width: width,
+                    child: _AccentSwatch(
+                      accent: accent,
+                      selected: accent == selected,
+                      onPressed: () => onSelected(accent),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ],
     );
@@ -173,12 +186,15 @@ class _AccentSwatch extends StatelessWidget {
       excludeSemantics: true,
       onTap: onPressed,
       // 色块只有 32 见方，按下时的收缩比按钮再深一档，点一下才看得出反应。
-      child: PressFeedback.scale(
-        small: true,
-        child: GestureDetector(
-          onTap: onPressed,
-          behavior: HitTestBehavior.opaque,
-          child: SizedBox(height: 44, child: Center(child: swatch)),
+      child: GestureDetector(
+        onTap: onPressed,
+        behavior: HitTestBehavior.opaque,
+        child: PressFeedback.scale(
+          small: true,
+          child: SizedBox(
+            height: ZhixinSpace.buttonHeight,
+            child: Center(child: swatch),
+          ),
         ),
       ),
     );

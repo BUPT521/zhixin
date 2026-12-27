@@ -481,9 +481,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         if (!didPop) _handleBack();
       },
       child: forui.FScaffold(
-        // 键盘弹出时整页不重排：底栏留在屏幕底边，由键盘把它连同页面的下半部分
-        // 一起盖住；滚动区跟着键盘一帧一帧让到键盘上方，输入框与这一步的主按钮
-        // 都能滚到键盘上面，页面顶部不跟着键盘上移。
+        // 底栏固定在屏幕下沿，由内部布局按底栏与键盘较高的一项为表单留位。
         resizeToAvoidBottomInset: false,
         child: BackdropGroup(
           backdropKey: _backdropKey,
@@ -509,10 +507,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
       child: PageWidth(
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: _progress(context),
-            ),
+            _progress(context),
             Expanded(
               // 与底栏四栏同一套整页滑动：拖动途中相邻两页跟着手指走，松手按划过
               // 的比例或速度决定翻过去还是退回原处，不满足条件的一步不跟手。两步
@@ -555,7 +550,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final theme = context.zhixin;
     final selected = index == current;
     final reachable = _canGoTo(index);
-    // 点本身只有 8 高，外面留 36 的方框当可点区域，读屏与手指都够得到。
+    // 进度点仍高 8，整块按钮区域都能点按。
     return Semantics(
       key: ValueKey('onboarding-step-$index'),
       button: !selected && reachable,
@@ -571,9 +566,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
           enabled: reachable,
           shape: BoxShape.circle,
           color: theme.colors.pressed,
-          child: SizedBox(
-            width: 36,
-            height: 36,
+          child: SizedBox.square(
+            dimension: ZhixinSpace.buttonHeight,
             child: Center(
               child: AnimatedContainer(
                 duration: context.motionOf(theme.motion.fast),
@@ -596,10 +590,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   /// 底部悬浮液态玻璃胶囊操作区：左边上一步，右边这一步的主操作。
   ///
-  /// 与顶栏和首页悬浮底栏保持同一套液态玻璃与超椭圆胶囊轮廓：内容滚动区延伸到
-  /// 底部安全区后方，滚动时可从玻璃胶囊背后自然透出；键盘弹出时底栏留在屏幕底边
-  /// 由键盘盖住，收起后重新露出。系统开启“减少透明度”或“高对比度”时自动退回
-  /// 实色表面。
+  /// 与顶栏和首页底栏共用液态玻璃与超椭圆胶囊轮廓。操作区独占一行，避免
+  /// 注册页的协议链接滑到按钮背后。键盘弹出时底栏仍留在屏幕底边。
   ///
   /// 两枚胶囊各贴一侧，两侧留白都取 [_barMargin]：按钮宽度跟着文字走，多出来的
   /// 余量全部留在中间，左边距与右边距因此相等，登录页只有主操作时同样靠右。
@@ -691,12 +683,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final theme = context.zhixin;
     final error = stage == _controller.stage ? _error : null;
     return ListView(
-      padding: theme.space.scrollInsets(
-        context,
-        top: theme.space.section,
-        bottom: theme.space.section + 72,
-        includeTop: false,
-        includeBottom: true,
+      padding: theme.space.pageInsets(
+        top: stage == OnboardingStage.login
+            ? theme.space.lg
+            : theme.space.section,
+        bottom: theme.space.md,
       ),
       children: [
         if (leading != null) ...[leading, SizedBox(height: theme.space.md)],
@@ -752,12 +743,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
     final colors = theme.colors;
     final error = _controller.stage == OnboardingStage.login ? _error : null;
     return ListView(
-      padding: theme.space.scrollInsets(
-        context,
+      padding: theme.space.pageInsets(
         top: theme.space.section * 2,
-        bottom: theme.space.section + 72,
-        includeTop: false,
-        includeBottom: true,
+        bottom: theme.space.md,
       ),
       children: [
         Center(
@@ -962,39 +950,40 @@ class _OnboardingKeyboardShell extends StatefulWidget {
 }
 
 class _OnboardingKeyboardShellState extends State<_OnboardingKeyboardShell> {
+  double _navigationHeight = 0;
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    return Stack(
-      children: [
-        Positioned.fill(
-          // 跟手：用当帧的键盘高度，不取上一次的落点。
-          bottom: media.viewInsets.bottom,
-          child: MediaQuery(
-            data: media.copyWith(
-              viewInsets: media.viewInsets.copyWith(bottom: 0),
+    final keyboard = media.viewInsets.bottom;
+    return MediaQuery(
+      // 保留 viewPadding，底栏离屏幕下沿的距离不随键盘起落改变。
+      data: media.copyWith(viewInsets: media.viewInsets.copyWith(bottom: 0)),
+      child: Column(
+        children: [
+          Expanded(child: widget.content),
+          // 底栏按实际字号和安全区自然排版。键盘更高时只增加两者的高度差，
+          // 滚动区始终在可见的边界处结束。
+          ConstrainedBox(
+            constraints: BoxConstraints(minHeight: keyboard),
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              heightFactor: 1,
+              child: Visibility(
+                visible: keyboard == 0 || keyboard < _navigationHeight,
+                maintainState: true,
+                maintainAnimation: true,
+                maintainSize: true,
+                child: ZhixinToastClearance(
+                  onHeightChanged: (height) =>
+                      setState(() => _navigationHeight = height),
+                  child: widget.navigation,
+                ),
+              ),
             ),
-            child: widget.content,
           ),
-        ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          // 底栏贴着屏幕底边，键盘弹出时不上移，由键盘把它盖住。
-          //
-          // 这里只把 insets 归零、不动 viewPadding：`MediaQuery.removeViewInsets`
-          // 会连 viewPadding 一起扣掉键盘高度，底栏按 viewPadding 定位，用它会跟着
-          // 键盘往下沉一截。归零之后这一份数据在键盘动画期间每帧相等，底栏因此
-          // 不重建。
-          child: MediaQuery(
-            data: media.copyWith(
-              viewInsets: media.viewInsets.copyWith(bottom: 0),
-            ),
-            child: ZhixinToastClearance(child: widget.navigation),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

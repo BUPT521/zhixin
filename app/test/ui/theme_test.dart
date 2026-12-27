@@ -415,6 +415,66 @@ void main() {
     );
   });
 
+  testWidgets('主题色按可用宽度均分换行，色块边缘可点且图形大小不变', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final (width, columns) in [
+      (280.0, 6),
+      (264.0, 6),
+      (240.0, 3),
+      (120.0, 2),
+    ]) {
+      ZhixinAccent? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: forui.FTheme(
+            data: zhixinForuiTheme,
+            child: Center(
+              child: SizedBox(
+                width: width,
+                child: AccentPicker(
+                  selected: ZhixinAccent.blue,
+                  onSelected: (accent) => picked = accent,
+                  showLabel: false,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final targets = [
+        for (final accent in ZhixinAccent.values)
+          find.bySemanticsLabel('${accent.label}主题色'),
+      ];
+      for (final (index, target) in targets.indexed) {
+        final rect = tester.getRect(target);
+        final hit = tester.getSemantics(target).rect;
+        expect(hit.width, greaterThanOrEqualTo(44));
+        expect(hit.height, greaterThanOrEqualTo(44));
+        expect(rect.width, closeTo(width / columns, 0.01));
+        expect(
+          rect.top,
+          tester.getTopLeft(targets[index ~/ columns * columns]).dy,
+        );
+        final circle = find.descendant(
+          of: target,
+          matching: find.byType(AnimatedContainer),
+        );
+        expect(tester.getSize(circle), const Size.square(32));
+      }
+      expect(
+        tester.getBottomLeft(targets.last).dy -
+            tester.getTopLeft(targets.first).dy,
+        44 * (targets.length ~/ columns),
+      );
+      await tester.tapAt(tester.getTopLeft(targets.last) + const Offset(1, 1));
+      await tester.pumpAndSettle();
+      expect(picked, ZhixinAccent.graphite);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('主题色预览随深浅外观变化，石墨色块与对勾保持对比', (tester) async {
     const selected = ZhixinAccent.graphite;
     for (final brightness in Brightness.values) {

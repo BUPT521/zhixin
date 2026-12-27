@@ -36,6 +36,7 @@ Future<T?> showZhixinDialog<T>({
 }) {
   return forui.showFDialog<T>(
     context: context,
+    useSafeArea: true,
     barrierDismissible: barrierDismissible,
     routeStyle: forui.FDialogRouteStyleDelta.delta(
       barrierFilter: () => ZhixinGlass.dialogBarrierFilter,
@@ -228,26 +229,32 @@ class ZhixinDialogLayout extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: DefaultTextStyle(
-                      style: style.titleTextStyle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      child: title,
+              // 按钮换行后只占实际宽度，余下空间留给标题。
+              LayoutBuilder(
+                builder: (context, bounds) => Row(
+                  children: [
+                    Expanded(
+                      child: DefaultTextStyle(
+                        style: style.titleTextStyle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        child: title,
+                      ),
                     ),
-                  ),
-                  SizedBox(width: space.md),
-                  Flexible(
-                    child: Wrap(
-                      alignment: WrapAlignment.end,
-                      spacing: space.sm,
-                      runSpacing: space.sm,
-                      children: actions,
+                    SizedBox(width: space.md),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: bounds.maxWidth / 2,
+                      ),
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: space.sm,
+                        runSpacing: space.sm,
+                        children: actions,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               SizedBox(height: space.sm),
               Flexible(
@@ -261,8 +268,9 @@ class ZhixinDialogLayout extends StatelessWidget {
         ),
       );
     }
+    final inset = size.width <= 340 ? space.md : space.xl;
     return Padding(
-      padding: EdgeInsets.fromLTRB(space.xl, space.page, space.xl, space.lg),
+      padding: EdgeInsets.fromLTRB(inset, space.page, inset, space.lg),
       child: SizedBox(
         width: double.maxFinite,
         child: Column(

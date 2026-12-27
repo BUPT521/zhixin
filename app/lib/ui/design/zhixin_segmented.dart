@@ -99,8 +99,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
         final count = widget.segments.length;
         final slotWidth =
             (constraints.maxWidth - 2 * ZhixinSegmented._trackPadding) / count;
-        // 窄屏或放大文字时放不下：整条不设最小高度、按内容宽度横向滚动，
-        // 每一项仍留够可点宽度，超出整条的部分用户横向划过去。
+        // 窄屏或放大文字时按内容宽度横向滚动，每一项仍留够可点宽度。
         final tight =
             !constraints.hasBoundedWidth ||
             slotWidth < ZhixinSegmented._slotMinWidth;
@@ -171,6 +170,8 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                             // 平底画在文字下面，透镜画在文字上面：按住与拖动时
                             // 透过透镜看得见下面的页签。
                             Positioned.fill(
+                              top: ZhixinSegmented._trackPadding,
+                              bottom: ZhixinSegmented._trackPadding,
                               child: IgnorePointer(
                                 child: ZhixinSlotCapsule(
                                   slider: _slider,
@@ -188,6 +189,8 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
                             row,
                             if (!reduceTransparency)
                               Positioned.fill(
+                                top: ZhixinSegmented._trackPadding,
+                                bottom: ZhixinSegmented._trackPadding,
                                 child: IgnorePointer(
                                   child: RepaintBoundary(
                                     child: ZhixinSlotCapsule(
@@ -225,9 +228,11 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
               )
             : row;
 
-        // 容器内边距 3 是滑块与轨道之间的光学间隙，属于微调，不占令牌档位。
+        // 上下间隙在各项的可点区域内，滑块与透镜单独留出相同的间隙。
         final Widget track = Container(
-          padding: const EdgeInsets.all(ZhixinSegmented._trackPadding),
+          padding: const EdgeInsets.symmetric(
+            horizontal: ZhixinSegmented._trackPadding,
+          ),
           decoration: ShapeDecoration(
             color: theme.colors.surfaceContainerHigh,
             shape: RoundedSuperellipseBorder(borderRadius: kCapsuleRadius),
@@ -237,13 +242,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
         return Semantics(
           container: true,
           child: fits
-              // 整条与按钮、输入框同高：每一项的可点区域跟着撑满这一档。
-              ? ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: ZhixinSpace.controlHeight,
-                  ),
-                  child: track,
-                )
+              ? track
               : SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: track,
@@ -369,11 +368,15 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
           ),
         ],
       );
-      const constraints = BoxConstraints(
+      final hitHeight = expand
+          ? ZhixinSpace.controlHeight
+          : ZhixinSpace.buttonHeight;
+      const margin = EdgeInsets.symmetric(
+        vertical: ZhixinSegmented._trackPadding,
+      );
+      final constraints = BoxConstraints(
         minWidth: ZhixinSegmented._slotMinWidth,
-        // 等分整行时与滚动排布都取 38：轨道高 44，减去 3 的上下内边距之后
-        // 内容刚好填满，选中底色与文字上下居中，不留一条空白。
-        minHeight: 38,
+        minHeight: hitHeight - margin.vertical,
       );
       final padding = EdgeInsets.symmetric(
         horizontal: 10,
@@ -382,6 +385,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
       // 等分整行时选中底色由连续滑块画，不必再套一层 AnimatedContainer。
       if (expand) {
         return Container(
+          margin: margin,
           constraints: constraints,
           padding: padding,
           child: content,
@@ -394,6 +398,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
       );
       if (containerDuration == Duration.zero) {
         return Container(
+          margin: margin,
           constraints: constraints,
           padding: padding,
           decoration: decoration,
@@ -403,6 +408,7 @@ class _ZhixinSegmentedState<T> extends State<ZhixinSegmented<T>>
       return AnimatedContainer(
         duration: containerDuration,
         curve: theme.motion.move,
+        margin: margin,
         constraints: constraints,
         padding: padding,
         decoration: decoration,

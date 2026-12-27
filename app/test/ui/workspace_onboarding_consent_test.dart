@@ -31,11 +31,12 @@ void main() {
     WidgetTester tester, {
     bool update = false,
     bool reportingEnabled = false,
+    Size size = const Size(390, 1600),
   }) async {
     scope = await pumpAppScope(
       tester,
       navigator: navigator,
-      size: const Size(390, 1600),
+      size: size,
       home: Builder(
         builder: (context) => Center(
           child: TextButton(
@@ -86,17 +87,21 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('查看统计范围不代表开启统计或同意隐私政策', (tester) async {
+  testWidgets('统计范围直接显示在开关下方，点说明不会开启统计或同意隐私政策', (tester) async {
     await pumpDialog(tester);
-    expect(find.textContaining('不含学习内容，不关联账号'), findsOneWidget);
-    expect(find.textContaining('错误类型与代码位置'), findsNothing);
-    await tester.tap(find.text('收集哪些信息？'));
-    await tester.pumpAndSettle();
+    final explanation = find.textContaining('不含学习内容，不关联账号');
+    expect(explanation, findsOneWidget);
+    expect(find.textContaining('每天最多发送一次'), findsOneWidget);
     expect(find.textContaining('错误类型与代码位置'), findsOneWidget);
-    expect(agreeButton(tester).onPress, isNull);
-    await tester.ensureVisible(find.text('收起详情'));
-    await tester.tap(find.text('收起详情'));
+    expect(find.textContaining('设置 → 隐私与更新'), findsOneWidget);
+    expect(find.text('收集哪些信息？'), findsNothing);
+    expect(
+      tester.getTopLeft(explanation).dy,
+      greaterThan(tester.getBottomLeft(find.text('匿名使用统计与崩溃报告')).dy),
+    );
+    await tester.tapAt(tester.getCenter(explanation));
     await tester.pumpAndSettle();
+    expect(agreeButton(tester).onPress, isNull);
     await tapSwitch(tester, '本人已阅读并同意《用户须知》与《隐私政策》');
     await tester.tap(find.widgetWithText(forui.FButton, '同意并继续'));
     await tester.pumpAndSettle();
@@ -116,6 +121,46 @@ void main() {
     expect(agreeButton(tester).onPress, isNull);
     expect(tester.takeException(), isNull);
   });
+
+  for (final size in [const Size(320, 568), const Size(568, 320)]) {
+    testWidgets('大字号同意弹窗避开系统栏，按钮靠右，正文能滚动到底 $size', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final landscape = size.width > size.height;
+      final padding = landscape
+          ? const FakeViewPadding(left: 40, bottom: 20)
+          : const FakeViewPadding(top: 44, bottom: 24);
+      tester.view.padding = padding;
+      tester.view.viewPadding = padding;
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+      await pumpDialog(tester, size: size);
+
+      final title = tester.getRect(find.text('用户须知与隐私政策'));
+      final confirm = tester.getRect(
+        find.widgetWithText(forui.FButton, '同意并继续'),
+      );
+      expect(title.top, greaterThanOrEqualTo(padding.top));
+      expect(title.left, greaterThanOrEqualTo(padding.left));
+      expect(confirm.bottom, lessThanOrEqualTo(size.height - padding.bottom));
+      final body = find.textContaining('错误类型与代码位置');
+      await tester.ensureVisible(body);
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(body);
+      expect(confirm.right, closeTo(rect.right, 1));
+      expect(
+        rect.bottom,
+        lessThanOrEqualTo(
+          landscape
+              ? size.height - padding.bottom
+              : tester
+                    .getTopLeft(find.widgetWithText(forui.FButton, '暂时退出'))
+                    .dy,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('对话框里打开用户须知，回来之后勾选状态不丢', (tester) async {
     await pumpDialog(tester);

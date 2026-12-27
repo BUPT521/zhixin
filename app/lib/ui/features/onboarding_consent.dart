@@ -91,7 +91,6 @@ class _ConsentDialog extends StatefulWidget {
 
 class _ConsentDialogState extends State<_ConsentDialog> {
   bool _checked = false;
-  bool _showReportingDetails = false;
   late bool _reporting = widget.reportingEnabled;
 
   @override
@@ -131,32 +130,17 @@ class _ConsentDialogState extends State<_ConsentDialog> {
             const CardDivider(),
             ZhixinSwitch(
               label: const Text('匿名使用统计与崩溃报告'),
-              description: const Text('可选，不含学习内容，不关联账号。'),
               value: _reporting,
               onChange: (value) => setState(() => _reporting = value),
             ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Semantics(
-                expanded: _showReportingDetails,
-                child: forui.FButton(
-                  variant: forui.FButtonVariant.ghost,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(
-                    () => _showReportingDetails = !_showReportingDetails,
-                  ),
-                  child: Text(_showReportingDetails ? '收起详情' : '收集哪些信息？'),
-                ),
+            // 说明占满正文宽度，阅读或滚动这段文字不会拨动开关。
+            Text(
+              '可选。开启后每天最多发送一次$telemetryCollected。'
+              '崩溃报告只含错误类型与代码位置。可在“设置 → 隐私与更新”中关闭。',
+              style: theme.text.bodySmall.copyWith(
+                color: theme.colors.onSurfaceVariant,
               ),
             ),
-            if (_showReportingDetails)
-              Text(
-                '开启后每天最多发送一次$telemetryCollected。崩溃报告只含错误类型与代码位置。'
-                '可在“设置 → 隐私与更新”中随时关闭。',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
-                ),
-              ),
           ],
         ),
         actions: [

@@ -678,7 +678,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
               ],
             ),
           ],
-          SizedBox(height: theme.space.md),
+          SizedBox(height: theme.space.xs),
           // 注册与登录互为另一种选择，但不是一个平级的页签：只在底部留一条文字链，
           // 老用户不会每次都在两个同等权重的选项之间选一次。两份文件的入口与它
           // 同属页脚，紧挨着排在下面，中间不再空出一段。
@@ -688,14 +688,12 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                 ? null
                 : () => _switchMode(register ? _Mode.login : _Mode.register),
           ),
-          if (widget.onOpenTerms != null && widget.onOpenPrivacy != null) ...[
-            SizedBox(height: theme.space.sm),
+          if (widget.onOpenTerms != null && widget.onOpenPrivacy != null)
             LegalInlineLinks(
               prefix: '${register ? '注册' : '登录'}即表示同意',
               onOpenTerms: widget.onOpenTerms!,
               onOpenPrivacy: widget.onOpenPrivacy!,
             ),
-          ],
         ],
       ),
     );
@@ -713,30 +711,24 @@ class _InlineLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final enabled = onPressed != null;
+    final color = onPressed == null
+        ? theme.colors.onSurfaceVariant
+        : theme.colors.primary;
     return Center(
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        child: GestureDetector(
-          onTap: onPressed,
-          child: PressFeedback.dim(
-            enabled: enabled,
-            child: Padding(
-              padding: EdgeInsets.symmetric(vertical: theme.space.xs),
-              child: Text(
-                label,
-                style: theme.text.bodyMedium.copyWith(
-                  color: enabled
-                      ? theme.colors.primary
-                      : theme.colors.onSurfaceVariant,
-                  decoration: TextDecoration.underline,
-                  decorationColor: enabled
-                      ? theme.colors.primary
-                      : theme.colors.onSurfaceVariant,
-                ),
-              ),
-            ),
+      child: forui.FButton(
+        variant: forui.FButtonVariant.ghost,
+        mainAxisSize: MainAxisSize.min,
+        onPress: onPressed,
+        style: const .delta(
+          contentStyle: .delta(padding: .value(EdgeInsets.zero)),
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: theme.text.bodyMedium.copyWith(
+            color: color,
+            decoration: TextDecoration.underline,
+            decorationColor: color,
           ),
         ),
       ),
