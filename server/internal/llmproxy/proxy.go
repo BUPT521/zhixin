@@ -14,7 +14,6 @@
 package llmproxy
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -533,29 +532,20 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	}
 	reserve := p.budget(r, userID, day, model)
 
-	// 流式响应套一层守卫：总时限从发起上游请求时开始，空闲时限从收到响应体之后
-	// 开始；超时取消上游请求，阻塞中的读取随即返回。非流式沿用请求自身的 context
-	// 加一份整段时限。两种时限都不超过本轮剩余预算。
+	// 转发前先核对本轮剩余时间，流式与整段回答遵守同一份预算。
 	if !deadline.IsZero() && !p.now().Before(deadline) {
 		writeRoundExpired(w, r)
 		return
 	}
+
 	reqCtx := r.Context()
-	var guard *streamGuard
-	// totalFromBudget 表示非流式的整段时限取自客户端本轮预算；为假时到点的是服务端
-	// 自己的上限，不能对客户端说“你的预算用完了”。
-	var totalFromBudget bool
 	if stream {
 		streamCtx, release := streamContext(reqCtx)
 		defer release()
-		reqCtx, guard = p.newStreamGuard(streamCtx, deadline)
-		defer guard.stop()
-	} else if total, fromBudget := p.responseTimeout(deadline); total > 0 {
-		totalFromBudget = fromBudget
-		var cancel context.CancelFunc
-		reqCtx, cancel = context.WithTimeout(reqCtx, total)
-		defer cancel()
+		reqCtx = streamCtx
 	}
+	reqCtx, cancel := p.responseContext(reqCtx, deadline)
+	defer cancel()
 	// 请求要用的能力先核对：带图片或 tools 时只走管理员核对过对应能力的路由，
 	// 一条都没有时直接说明缺哪一种，不让请求发到读不了它的来源上。
 	need := requiredCapabilities(fields)
@@ -578,21 +568,15 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 		if r.Context().Err() != nil {
 			return // client went away
 		}
-		if errors.Is(context.Cause(reqCtx), errStreamShutdown) {
+		cause := context.Cause(reqCtx)
+		switch {
+		case errors.Is(cause, errStreamShutdown):
 			httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, "server shutting down")
 			return
-		}
-		budgetExpired := guard != nil && guard.fromBudget && (guard.expired.Load() ||
-			errors.Is(err, errRoundExpired) ||
-			(errors.Is(err, context.DeadlineExceeded) && !deadline.IsZero() && !p.now().Before(deadline)))
-		if guard == nil && totalFromBudget {
-			budgetExpired = errors.Is(err, context.DeadlineExceeded)
-		}
-		switch {
-		case budgetExpired:
+		case errors.Is(cause, errRoundExpired), errors.Is(err, errRoundExpired):
 			writeRoundExpired(w, r)
 			return
-		case errors.Is(err, context.DeadlineExceeded):
+		case errors.Is(cause, context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 			writeUpstreamTimeout(w, r, p.cfg.StreamTotalTimeout)
 			return
 		}
@@ -645,10 +629,15 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	}
 
 	defer reply.stream.Close()
-	guard.watch(reply.stream, p.cfg.StreamIdleTimeout)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(reply.status)
-	var body io.Reader = guard
+	var body io.Reader = reply.stream
+	if idle := p.cfg.StreamIdleTimeout; idle > 0 {
+		streamCtx, stop := context.WithCancelCause(reqCtx)
+		defer stop(nil)
+		reqCtx = streamCtx
+		body = &idleReader{body: body, timeout: idle, cancel: stop}
+	}
 	if p.cfg.MaxResponseBytes > 0 {
 		body = &streamLimit{body: body, left: p.cfg.MaxResponseBytes}
 	}
@@ -667,7 +656,7 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	case errors.Is(context.Cause(reqCtx), errStreamShutdown) && end == responseInterrupted:
 		outcome = healthOutcome{reason: "服务停机中断回答"}
 		result.clientCanceled = true
-	case guard.fromBudget && guard.expired.Load():
+	case errors.Is(context.Cause(reqCtx), errRoundExpired):
 		// 本轮预算在服务端这一侧用完：不是来源的故障，按取消计，不增加失败数。
 		outcome = healthOutcome{reason: healthReasonRoundBudget}
 		result.clientCanceled = true
@@ -682,9 +671,11 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 			slog.Int64("limit_bytes", p.cfg.MaxResponseBytes))
 	}
 	p.logStream(plan.model.Name, reply.route, &reply.stats, streamResult(reqCtx, end, streamErr, clientWriteFailed))
-	result.firstMS = reply.firstMS
-	if result.firstMS == 0 && !reply.started.IsZero() && !reply.stats.first.IsZero() && (result.delivered.text || result.delivered.tool) {
-		result.firstMS = max(1, reply.stats.first.Sub(reply.started).Milliseconds())
+	if result.delivered.text || result.delivered.tool {
+		result.firstMS = reply.firstMS
+		if result.firstMS == 0 && !reply.started.IsZero() && !reply.stats.first.IsZero() {
+			result.firstMS = max(1, reply.stats.first.Sub(reply.started).Milliseconds())
+		}
 	}
 	result.outputLimited = end == responseOutputLimit
 	p.finishAttempt(&plan, reply.attempt, result, reply.status, outcome)
@@ -816,38 +807,6 @@ func routingSessionKey(userID string, explicit *string, headers http.Header, cac
 		return "input:" + hex.EncodeToString(hash.Sum(nil)[:16])
 	}
 	return ""
-}
-
-// roundDeadline 把客户端带来的本轮剩余预算换成截止时间：客户端不给值时返回零
-// 时间，只按本机时限执行；超过 RoundBudgetMax 的值按上限截断；值为 0 时截止
-// 时间就是现在。传递的是一段时长而不是绝对时间，两端时钟不一致也不受影响。
-func (p *Proxy) roundDeadline(raw *int64) time.Time {
-	if raw == nil {
-		return time.Time{}
-	}
-	left := time.Duration(*raw) * time.Millisecond
-	if limit := p.cfg.RoundBudgetMax; limit > 0 && left > limit {
-		left = limit
-	}
-	if left < 0 {
-		left = 0
-	}
-	return p.now().Add(left)
-}
-
-// responseTimeout 是整段回答在服务端这一侧的时限：取 StreamTotalTimeout 与本轮
-// 剩余预算中较小的一个，没有客户端预算时只按 StreamTotalTimeout。第二个返回值表示
-// 这个时限是不是取自客户端预算，超时后的说明据此区分“这一轮预算用完”与“服务端
-// 上限到点”。调用前已经核对过预算没有用完，所以有截止时间时返回值总是正的。
-func (p *Proxy) responseTimeout(deadline time.Time) (time.Duration, bool) {
-	limit := p.cfg.StreamTotalTimeout
-	if deadline.IsZero() {
-		return limit, false
-	}
-	if left := deadline.Sub(p.now()); limit <= 0 || left < limit {
-		return left, true
-	}
-	return limit, false
 }
 
 // responsesOutputLimit 确定用于预留和转发的输出上限。访问令牌省略时使用 4096，
@@ -1319,41 +1278,6 @@ func (p *Proxy) finishAttemptStopped(plan *attemptPlan, attempt routeAttempt, st
 	p.finishAttempt(plan, attempt, attemptResult{usage: usage, unbilled: usage.Total() <= 0, clientCanceled: clientCanceled}, status, outcome)
 }
 
-// firstOutputBudget 给这一次流式尝试分到等待首个有效输出的时间：不超过
-// FirstOutputTimeout（没有配置时退回 HeaderTimeout），也不超过本轮剩余预算按
-// 还能尝试的候选数平分的份额，首发与备用因此都落在同一轮预算内。返回的第二个值
-// 表示这个时限取自本轮剩余预算、而且这是最后一次允许的尝试，它到点就等于预算
-// 用完，调用方据此回 504 而不是把来源的首字超时当成来源故障。没有配置任何时限、
-// 也没有客户端预算时返回 0，表示不设这个期限；本轮预算是否已经用完由 dispatch
-// 在发起尝试之前核对。
-func (p *Proxy) firstOutputBudget(plan *attemptPlan, index int, deadline time.Time) (time.Duration, bool) {
-	limit := p.cfg.FirstOutputTimeout
-	if limit <= 0 {
-		limit = p.cfg.HeaderTimeout
-	}
-	if deadline.IsZero() {
-		return limit, false
-	}
-	left := deadline.Sub(p.now())
-	if left <= 0 {
-		return 0, false
-	}
-	remaining := len(plan.candidates) - index
-	if p.cfg.MaxAttempts > 0 {
-		if room := p.cfg.MaxAttempts - plan.started; room < remaining {
-			remaining = room
-		}
-	}
-	if remaining < 1 {
-		remaining = 1
-	}
-	share := left / time.Duration(remaining)
-	if limit <= 0 || share < limit {
-		return share, remaining <= 1
-	}
-	return limit, false
-}
-
 // upstreamResponsesPath 是来源侧接收对话请求的路径。来源都是 OpenAI 兼容地址，
 // 以 /v1 结尾；管理员在后台配置来源时写的就是这个结尾。
 const upstreamResponsesPath = "/responses"
@@ -1627,15 +1551,6 @@ func (end responseCompletion) outcome() healthOutcome {
 	}
 }
 
-// roundExpiredError 表示本轮时间预算先于服务端总时限用完；它 unwrap 为
-// context.DeadlineExceeded，让 Responses 在守卫计时器尚未触发时也能区分两种超时。
-type roundExpiredError struct{}
-
-func (roundExpiredError) Error() string { return context.DeadlineExceeded.Error() }
-func (roundExpiredError) Unwrap() error { return context.DeadlineExceeded }
-
-var errRoundExpired error = roundExpiredError{}
-
 // errFirstOutputTimeout 表示等待来源首个有效输出（响应头）的时限到了。这个时限
 // 可能取自本轮剩余预算，调用方据此区分来源慢与这一轮没有时间了。
 var errFirstOutputTimeout = errors.New("llmproxy: 首个有效输出超时")
@@ -1720,451 +1635,6 @@ func parseUsage(b []byte, kind Kind) Usage {
 		return Usage{}
 	}
 	return env.usage(kind)
-}
-
-// streamGuard 在流式转发期间守住空闲与总时限。总时限从发起上游请求时开始，空闲
-// 时限在两次读到数据之间计时；任一超时都取消上游请求，阻塞中的 Read 返回错误，
-// 响应到此结束。不用 http.Client.Timeout，因为它只能给整次请求一个硬时限，分不
-// 出空闲与总量，也无法在响应头已经写出之后换成 problem 响应。
-type streamGuard struct {
-	body        io.Reader
-	cancel      context.CancelFunc
-	idleTimeout time.Duration
-	idle        *time.Timer
-	total       *time.Timer
-	// fromBudget 表示总时限取自本轮预算而不是 StreamTotalTimeout；到点后调用方
-	// 把这次结束记成预算用完，不算来源故障。
-	fromBudget bool
-	expired    atomic.Bool
-}
-
-// newStreamGuard 创建可取消的上游 context 与守卫；总时限是 StreamTotalTimeout
-// 与本轮剩余预算中较小的一个，创建时立即开始计时。
-func (p *Proxy) newStreamGuard(ctx context.Context, deadline time.Time) (context.Context, *streamGuard) {
-	ctx, cancel := context.WithCancel(ctx)
-	guard := &streamGuard{cancel: cancel}
-	total := p.cfg.StreamTotalTimeout
-	if !deadline.IsZero() {
-		if left := deadline.Sub(p.now()); total <= 0 || left < total {
-			total, guard.fromBudget = left, true
-		}
-	}
-	if total > 0 {
-		guard.total = time.AfterFunc(total, guard.expire)
-	}
-	return ctx, guard
-}
-
-// expire 取消上游请求并记下时限到点，调用方据此区分来源故障与预算用完。
-func (g *streamGuard) expire() {
-	g.expired.Store(true)
-	g.cancel()
-}
-
-// watch 绑定上游响应体并开始空闲计时；之后每次读到数据由 Read 重置计时器。
-func (g *streamGuard) watch(body io.Reader, idleTimeout time.Duration) {
-	g.body = body
-	g.idleTimeout = idleTimeout
-	if idleTimeout > 0 {
-		g.idle = time.AfterFunc(idleTimeout, g.cancel)
-	}
-}
-
-func (g *streamGuard) Read(b []byte) (int, error) {
-	n, err := g.body.Read(b)
-	if n > 0 && g.idle != nil {
-		g.idle.Reset(g.idleTimeout)
-	}
-	return n, err
-}
-
-// stop 在转发结束时停掉计时器并取消 context；响应已经结束，取消不再影响客户端。
-func (g *streamGuard) stop() {
-	if g.idle != nil {
-		g.idle.Stop()
-	}
-	if g.total != nil {
-		g.total.Stop()
-	}
-	g.cancel()
-}
-
-// streamLimit 把一次流式转发限制在 left 字节以内。读满之后它只再从来源读一个
-// 字节：读到了说明来源还有内容，以 errResponseTooLarge 结束，调用方据此分清代理
-// 自己的上限与来源提前结束；要不到时按正常的 EOF 结束。io.LimitReader 截断之后
-// 只回一个普通 EOF，转发代码看不出区别，来源因此会被误记成提前结束、进冷却。
-type streamLimit struct {
-	body io.Reader
-	left int64
-}
-
-func (l *streamLimit) Read(p []byte) (int, error) {
-	if l.left <= 0 {
-		var probe [1]byte
-		n, err := l.body.Read(probe[:])
-		if n > 0 {
-			return 0, errResponseTooLarge
-		}
-		return 0, err
-	}
-	if int64(len(p)) > l.left {
-		p = p[:l.left]
-	}
-	n, err := l.body.Read(p)
-	l.left -= int64(n)
-	return n, err
-}
-
-const maxStreamQueueBytes = 256 << 10
-
-type streamQueuedEvent struct {
-	progress       streamProgress
-	lines          [][]byte
-	bytes          int
-	textRunes      int
-	completion     responseCompletion
-	outputEstimate int64
-	usage          Usage
-}
-
-// streamEventQueue 用有界字节队列分开读取上游与写回客户端：读取侧只在队列
-// 装满时用背压暂停读取，单条大事件在队列为空时允许直接入队以免卡死。
-type streamEventQueue struct {
-	mu       sync.Mutex
-	items    []streamQueuedEvent
-	bytes    int
-	maxBytes int
-	closed   bool
-	err      error
-	wakeR    chan struct{}
-	wakeW    chan struct{}
-}
-
-func newStreamEventQueue(maxBytes int) *streamEventQueue {
-	return &streamEventQueue{
-		maxBytes: maxBytes,
-		wakeR:    make(chan struct{}, 1),
-		wakeW:    make(chan struct{}, 1),
-	}
-}
-
-func signalQueue(ch chan struct{}) {
-	select {
-	case ch <- struct{}{}:
-	default:
-	}
-}
-
-func (q *streamEventQueue) push(ctx context.Context, ev streamQueuedEvent) bool {
-	for {
-		q.mu.Lock()
-		if q.closed || ctx.Err() != nil {
-			q.mu.Unlock()
-			return false
-		}
-		if len(q.items) == 0 || q.bytes+ev.bytes <= q.maxBytes {
-			q.items = append(q.items, ev)
-			q.bytes += ev.bytes
-			q.mu.Unlock()
-			signalQueue(q.wakeW)
-			return true
-		}
-		q.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return false
-		case <-q.wakeR:
-		}
-	}
-}
-
-func (q *streamEventQueue) pop() (ev streamQueuedEvent, ok, done bool, err error) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.items) > 0 {
-		ev = q.items[0]
-		q.items[0] = streamQueuedEvent{}
-		q.items = q.items[1:]
-		if len(q.items) == 0 {
-			q.items = nil
-		}
-		q.bytes -= ev.bytes
-		signalQueue(q.wakeR)
-		return ev, true, false, nil
-	}
-	if q.closed {
-		return streamQueuedEvent{}, false, true, q.err
-	}
-	return streamQueuedEvent{}, false, false, nil
-}
-
-func (q *streamEventQueue) finish(err error) {
-	q.mu.Lock()
-	q.closed = true
-	q.err = err
-	q.mu.Unlock()
-	signalQueue(q.wakeW)
-}
-
-func (q *streamEventQueue) abort() {
-	q.mu.Lock()
-	q.closed = true
-	q.mu.Unlock()
-	signalQueue(q.wakeR)
-}
-
-func (p *Proxy) streamWriteTimeout(now func() time.Time, deadline time.Time) time.Duration {
-	d := p.cfg.StreamWriteTimeout
-	if d <= 0 {
-		return 0
-	}
-	if !deadline.IsZero() {
-		left := deadline.Sub(now())
-		if left <= 0 {
-			return time.Millisecond
-		}
-		if left < d {
-			return left
-		}
-	}
-	return d
-}
-
-// copyStream forwards SSE event by event, flushing at each blank line, and picks
-// the last usage object it sees. Text deltas are paced (ADR-0116) so a source
-// that returns several increments at once still reaches the client at a steady
-// rate; the event content and order stay unchanged. Failed or incomplete
-// terminal events take precedence over a trailing [DONE] marker. The returned
-// error is the one that ended the read, so the caller can tell a source that
-// stopped early from the proxy's own byte limit; a client write failure is
-// reported separately and comes with a nil error.
-func (p *Proxy) copyStream(w http.ResponseWriter, body io.Reader) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
-	closer, _ := body.(io.Closer)
-	return p.copyStreamContext(context.Background(), w, body, closer, time.Time{})
-}
-
-func (p *Proxy) copyStreamContext(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
-	return p.forwardStream(ctx, w, body, closer, deadline, &streamStats{}, nil, true)
-}
-
-// paced 为真时正文增量按 stream_pacer 摊开（应用门，ADR-0116）；开放门传 false，
-// 原速转发（ADR-0156 决定 3）。
-func (p *Proxy) forwardStream(ctx context.Context, w http.ResponseWriter, body io.Reader, closer io.Closer, deadline time.Time, stats *streamStats, adapter *dsmlAdapter, paced bool) (result attemptResult, end responseCompletion, streamErr error, clientWriteFailed bool) {
-	result.delivered = newDelivery(ctx)
-	now := p.now
-	if now == nil {
-		now = time.Now
-	}
-	rc := http.NewResponseController(w)
-	pacer := newStreamPacer(now, nil)
-	pacer.stats = stats
-	readCtx, readCancel := context.WithCancel(ctx)
-	defer readCancel()
-	q := newStreamEventQueue(maxStreamQueueBytes)
-	readerDone := make(chan struct{})
-	go func() {
-		defer close(readerDone)
-		defer func() { stats.readEnd = time.Now() }()
-		rd := bufio.NewReaderSize(body, 64*1024)
-		// 一次只暂存一个事件：先读完这个事件的各行，确认完整后再放入队列，
-		// 写出协程因此不会把一个事件拆成半截写给客户端。
-		var progress streamProgress
-		for {
-			block, err := readStreamEvent(rd)
-			if len(block) > 0 {
-				data := streamEventData(block)
-				// 首字前已统计的事件只重放，预读到的后续字节仍按新事件处理。
-				if stats.replay > 0 {
-					stats.replay -= len(block)
-				} else if len(data) > 0 {
-					stats.event(time.Now())
-				}
-				if err != nil {
-					if !json.Valid(data) && !bytes.Equal(data, []byte("[DONE]")) {
-						q.finish(err)
-						return
-					}
-					if block[len(block)-1] != '\n' {
-						if len(block) == maxStreamEventBytes {
-							q.finish(errStreamEventTooLarge)
-							return
-						}
-						block = append(block, '\n')
-					}
-					block = append(block, '\n')
-				}
-				completion, usage := parseStreamData(data, &progress)
-				lines, runes, adaptErr := adapter.event(block, data, &progress)
-				if adaptErr != nil {
-					q.finish(adaptErr)
-					return
-				}
-				ev := streamQueuedEvent{
-					progress:       progress,
-					lines:          lines,
-					textRunes:      runes,
-					completion:     completion,
-					outputEstimate: streamOutputTokens(data),
-					usage:          usage,
-				}
-				for _, line := range lines {
-					ev.bytes += len(line)
-				}
-				stats.runes += ev.textRunes
-				if !q.push(readCtx, ev) {
-					return
-				}
-			}
-			if err != nil {
-				q.finish(err)
-				return
-			}
-		}
-	}()
-	stopReader := func() {
-		q.abort()
-		readCancel()
-		if closer != nil {
-			_ = closer.Close()
-		}
-		<-readerDone
-	}
-	writeLines := func(lines [][]byte) error {
-		if timeout := p.streamWriteTimeout(now, deadline); timeout > 0 {
-			if err := rc.SetWriteDeadline(now().Add(timeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-				return err
-			}
-			defer func() {
-				_ = rc.SetWriteDeadline(time.Time{})
-			}()
-		}
-		for _, line := range lines {
-			if _, err := w.Write(line); err != nil {
-				return err
-			}
-		}
-		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return err
-		}
-		return nil
-	}
-	var delivered streamProgress
-	var deliveredBytes int64
-	var deliveredOutput bool
-	defer func() {
-		// 读端可能已经收到正文，写端却只交付了开场事件或部分工具参数。
-		// 没有实际用量时，只有首个有效输出写回成功后才按估算结算。
-		result.unbilled = !deliveredOutput && result.usage.Total() <= 0
-		if end != responseInterrupted {
-			result.terminalDelivered = deliveredOutput
-			result.success = deliveredOutput && end == responseCompleted
-			return
-		}
-		if clientWriteFailed || errors.Is(streamErr, errResponseTooLarge) {
-			return
-		}
-		switch {
-		case errors.Is(context.Cause(ctx), errStreamShutdown):
-			_ = writeLines(delivered.failure("server_shutdown", "Server shutting down before response completed"))
-		case ctx.Err() == nil && streamErr != nil:
-			_ = writeLines(delivered.failure("upstream_disconnected", "Upstream disconnected before response completed"))
-		}
-	}()
-	writeEvent := func(ev streamQueuedEvent) (writeErr error, canceled bool) {
-		if paced && ev.textRunes > 0 {
-			if !pacer.waitContext(ctx, ev.textRunes) {
-				return ctx.Err(), true
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return err, true
-		}
-		return writeLines(ev.lines), false
-	}
-	heartbeatInterval := p.cfg.StreamHeartbeatInterval
-	var hbTimer *time.Timer
-	var hbCh <-chan time.Time
-	if heartbeatInterval > 0 {
-		hbTimer = time.NewTimer(heartbeatInterval)
-		defer hbTimer.Stop()
-		hbCh = hbTimer.C
-	}
-	resetHeartbeat := func() {
-		if hbTimer == nil {
-			return
-		}
-		if !hbTimer.Stop() {
-			select {
-			case <-hbTimer.C:
-			default:
-			}
-		}
-		hbTimer.Reset(heartbeatInterval)
-	}
-	heartbeatLine := [][]byte{[]byte(": keepalive\n\n")}
-	for {
-		if err := ctx.Err(); err != nil {
-			stopReader()
-			return result, end, err, false
-		}
-		ev, ok, done, readErr := q.pop()
-		if ok {
-			if p.cfg.MaxResponseBytes > 0 && deliveredBytes+int64(ev.bytes) > p.cfg.MaxResponseBytes {
-				stopReader()
-				return result, end, errResponseTooLarge, false
-			}
-			writeErr, canceled := writeEvent(ev)
-			if canceled {
-				stopReader()
-				return result, end, writeErr, false
-			}
-			if writeErr != nil {
-				stopReader()
-				return result, end, nil, true
-			}
-			resetHeartbeat()
-			delivered = ev.progress
-			deliveredBytes += int64(ev.bytes)
-			if !deliveredOutput {
-				for _, block := range ev.lines {
-					if ready, _ := firstOutputStreamEvent(streamEventData(block)); ready {
-						deliveredOutput = true
-						break
-					}
-				}
-			}
-			end = max(end, ev.completion)
-			result.outputEstimate += ev.outputEstimate
-			for _, line := range ev.lines {
-				result.delivered.forwarded(line)
-			}
-			if ev.usage.Total() > 0 {
-				result.usage = ev.usage
-			}
-			continue
-		}
-		if done {
-			<-readerDone
-			// 收尾刷新也可能阻塞，沿用每次事件写入的超时与剩余预算。
-			if err := writeLines(nil); err != nil {
-				return result, end, nil, true
-			}
-			return result, end, readErr, false
-		}
-		select {
-		case <-ctx.Done():
-		case <-q.wakeW:
-		case <-hbCh:
-			if ctx.Err() != nil {
-				continue
-			}
-			if writeErr := writeLines(heartbeatLine); writeErr != nil {
-				stopReader()
-				return result, end, nil, true
-			}
-			resetHeartbeat()
-		}
-	}
 }
 
 // streamData 解析一条流事件的完成状态与用量：用量先取 response 包装里的一份，
