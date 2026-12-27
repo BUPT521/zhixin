@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -204,7 +205,7 @@ func TestServiceIssueCheckCodeAndDeleteBranches(t *testing.T) {
 	}
 }
 
-func TestServicePasswordBudgetCanceledAndPruneLoop(t *testing.T) {
+func TestServicePasswordBudgetCanceled(t *testing.T) {
 	s := NewService(&stubStore{}, time.Hour, 24*time.Hour)
 	s.SetPasswordBudget(64)
 	if err := s.passwords.Acquire(t.Context()); err != nil {
@@ -219,32 +220,33 @@ func TestServicePasswordBudgetCanceledAndPruneLoop(t *testing.T) {
 	if _, err := s.verifyPassword(cctx, dummyHash, "password1"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("verifyPassword err = %v", err)
 	}
+}
 
-	var logBuf bytes.Buffer
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	done := make(chan struct{})
-	st := &stubStore{
-		pruneExpired:     func(context.Context, time.Time, time.Time) error { return errors.New("expired boom") },
-		pruneRevokedKeys: func(context.Context, time.Time) (int64, error) { close(done); return 2, nil },
-	}
-	exited := make(chan struct{})
-	go func() {
-		defer close(exited)
+// 清理任务在启动时执行，之后每天执行一次。用虚拟时间区分调度延迟和任务未执行。
+func TestServicePruneLoop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logBuf bytes.Buffer
+		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Hour)
+		defer cancel()
+		start := time.Now()
+		var runs []time.Duration
+		st := &stubStore{
+			pruneExpired: func(context.Context, time.Time, time.Time) error { return errors.New("expired boom") },
+			pruneRevokedKeys: func(context.Context, time.Time) (int64, error) {
+				runs = append(runs, time.Since(start))
+				if ctx.Err() != nil {
+					t.Fatal("上下文结束后仍在清理")
+				}
+				return 2, nil
+			},
+		}
+		s := NewService(st, time.Hour, 24*time.Hour)
 		s.PruneLoop(ctx, st, slog.New(slog.NewTextHandler(&logBuf, nil)))
-	}()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("PruneLoop timeout")
-	}
-	cancel()
-	select {
-	case <-exited:
-	case <-time.After(3 * time.Second):
-		t.Fatal("PruneLoop did not exit")
-	}
-	if !strings.Contains(logBuf.String(), "pruned revoked api keys") || !strings.Contains(logBuf.String(), "expired boom") {
-		t.Fatalf("unexpected logs: %q", logBuf.String())
-	}
+		if ctx.Err() == nil || len(runs) != 2 || runs[0] != 0 || runs[1] != 24*time.Hour {
+			t.Fatalf("清理时刻 %v，退出时上下文错误 %v", runs, ctx.Err())
+		}
+		if !strings.Contains(logBuf.String(), "pruned revoked api keys") || !strings.Contains(logBuf.String(), "expired boom") {
+			t.Fatalf("unexpected logs: %q", logBuf.String())
+		}
+	})
 }
