@@ -1,10 +1,10 @@
--- ADR-0182。先停所有 API 实例，保全原库并完成旧账核对，再在原库执行一次。
--- 以每积分 2000 个旧计量单位为前提。曾自定义换算比例的环境须先处理旧账，不能直接套用。
--- 此脚本只处理积分与采购的分离，路由配置另按 model_routing.sql 执行。
-BEGIN;
-LOCK TABLE llm_usage, llm_instance_usage, llm_settlement_failure, llm_charge_pending, nowpay_charge IN ACCESS EXCLUSIVE MODE;
+-- 由 model_upgrade.sql 在同一个事务中调用。
+\set ON_ERROR_STOP on
 DO $$
 BEGIN
+  IF current_setting('zhixin.model_upgrade', true) IS DISTINCT FROM 'running' THEN
+    RAISE EXCEPTION '请通过 model_upgrade.sql 同时升级模型路由与计量';
+  END IF;
   IF EXISTS (SELECT FROM llm_usage WHERE reserved_micro_yuan <> 0)
      OR EXISTS (SELECT FROM llm_settlement_failure)
      OR EXISTS (SELECT FROM llm_charge_pending)
@@ -99,5 +99,3 @@ CREATE TABLE llm_task (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY(user_id,api_key_id,task_id)
 );
-
-COMMIT;

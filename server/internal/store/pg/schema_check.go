@@ -7,6 +7,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/BUPT521/zhixin/server/internal/store/db"
 )
 
 type schemaSpec struct {
@@ -252,19 +257,41 @@ type liveConstraint struct {
 // CheckSchema 在启动时把当前库的表、列类型、可空性、默认值、索引与
 // 约束（主键、唯一、外键、CHECK）同 schema.sql 核对一遍。
 func (s *Store) CheckSchema(ctx context.Context) error {
+	return checkSchema(ctx, s.pool)
+}
+
+// CheckSchemaReadOnly 用与服务相同的连接参数和核对规则。单独建连使 ctx
+// 同时限制建连与核对时长，所有查询都在同一个只读事务中执行。
+func CheckSchemaReadOnly(ctx context.Context, dsn string, opts Options) error {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return err
+	}
+	applyPoolOptions(cfg, opts)
+	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	return pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return checkSchema(ctx, tx)
+	})
+}
+
+func checkSchema(ctx context.Context, queries db.DBTX) error {
 	spec, err := parseSchema(Schema)
 	if err != nil {
 		return fmt.Errorf("pg: 读 schema.sql 失败: %w", err)
 	}
-	liveCols, err := s.loadLiveColumns(ctx)
+	liveCols, err := loadLiveColumns(ctx, queries)
 	if err != nil {
 		return err
 	}
-	liveIndexes, err := s.loadLiveIndexes(ctx)
+	liveIndexes, err := loadLiveIndexes(ctx, queries)
 	if err != nil {
 		return err
 	}
-	liveCons, err := s.loadLiveConstraints(ctx)
+	liveCons, err := loadLiveConstraints(ctx, queries)
 	if err != nil {
 		return err
 	}
@@ -294,7 +321,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 			return fmt.Errorf("pg: 数据库存在 schema.sql 以外的表 %s", table)
 		}
 	}
-	installed, err := s.HasInstallMarker(ctx)
+	installed, err := db.New(queries).HasServerInstall(ctx)
 	if err != nil {
 		return fmt.Errorf("pg: 核对建库标记失败: %w", err)
 	}
@@ -319,7 +346,7 @@ func (s *Store) CheckSchema(ctx context.Context) error {
 	}
 	// 缺少触发器时，后续推送不会登记附件，回收任务可能误删文件。
 	var ready bool
-	err = s.pool.QueryRow(ctx, `
+	err = queries.QueryRow(ctx, `
  SELECT EXISTS (
    SELECT FROM pg_trigger WHERE tgrelid = 'sync_row'::regclass
      AND tgname = 'sync_row_assets_after_write' AND tgenabled IN ('O','A')
@@ -632,8 +659,8 @@ func isCheckTypeWord(tok string) bool {
 	return false
 }
 
-func (s *Store) loadLiveColumns(ctx context.Context) (map[string]map[string]liveColumn, error) {
-	rows, err := s.pool.Query(ctx, `SELECT table_name, column_name, data_type, is_nullable, coalesce(column_default, '')
+func loadLiveColumns(ctx context.Context, queries db.DBTX) (map[string]map[string]liveColumn, error) {
+	rows, err := queries.Query(ctx, `SELECT table_name, column_name, data_type, is_nullable, coalesce(column_default, '')
 		FROM information_schema.columns
 		WHERE table_schema = current_schema()`)
 	if err != nil {
@@ -661,10 +688,10 @@ func (s *Store) loadLiveColumns(ctx context.Context) (map[string]map[string]live
 	return live, nil
 }
 
-func (s *Store) loadLiveIndexes(ctx context.Context) (map[string]liveIndex, error) {
+func loadLiveIndexes(ctx context.Context, queries db.DBTX) (map[string]liveIndex, error) {
 	// pg_get_indexdef 一次给出列、排序方向与谓词，表达式索引也能拿到定义；
 	// 只查名字、表与唯一性会漏掉“同名索引建在别的列上”这类漂移。
-	rows, err := s.pool.Query(ctx, `SELECT t.relname, i.relname, ix.indisunique,
+	rows, err := queries.Query(ctx, `SELECT t.relname, i.relname, ix.indisunique,
 			pg_get_indexdef(ix.indexrelid) AS def
 		FROM pg_index ix
 		JOIN pg_class i ON i.oid = ix.indexrelid
@@ -779,8 +806,8 @@ func findOutsideQuotes(s, needle string) int {
 	return -1
 }
 
-func (s *Store) loadLiveConstraints(ctx context.Context) (map[string][]liveConstraint, error) {
-	rows, err := s.pool.Query(ctx, `SELECT
+func loadLiveConstraints(ctx context.Context, queries db.DBTX) (map[string][]liveConstraint, error) {
+	rows, err := queries.Query(ctx, `SELECT
 		cls.relname AS table_name,
 		con.contype::text AS contype,
 		con.confdeltype::text AS confdeltype,

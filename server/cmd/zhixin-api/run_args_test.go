@@ -24,6 +24,7 @@ func setProductionEnv(t *testing.T, databaseURL string) {
 func TestRunRejectsExtraArguments(t *testing.T) {
 	t.Setenv("ZHIXIN_DATABASE_URL", "")
 	for _, args := range [][]string{
+		{"check-schema", "--apply"},
 		{"configure-models", "--all"},
 		{"reencrypt-provider-keys", "x"},
 	} {

@@ -1,0 +1,26 @@
+[Unit]
+Description=Validate Zhixin API candidate without restarting the running service
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=zhixin
+Group=zhixin
+WorkingDirectory=/opt/zhixin
+EnvironmentFile=/etc/zhixin/api.env
+Environment=PGOPTIONS=-cdefault_transaction_read_only=on
+ExecStartPre=/bin/sh /etc/zhixin/check-production-oss.sh
+ExecStartPre=/usr/bin/python3 -I /usr/local/lib/zhixin/preflight-env.py
+ExecStart=/opt/zhixin/bin/zhixin-api.candidate check-schema
+TimeoutStartSec=40s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

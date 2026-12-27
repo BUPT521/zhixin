@@ -44,11 +44,42 @@ func main() {
 	}
 }
 
+const schemaCheckTimeout = 8 * time.Second
+
+func checkSchema(ctx context.Context, log *slog.Logger) error {
+	// Preview 校验服务环境，但不会加载发布清单或更新本机清单状态。
+	// 部署日志不能带出配置值、连接串或数据库返回的原文。
+	cfg, err := config.Preview(os.Getenv, make(map[string]string))
+	if err != nil {
+		return errors.New("check-schema: invalid service configuration")
+	}
+	if cfg.DatabaseURL == "" {
+		return errors.New("ZHIXIN_DATABASE_URL is required")
+	}
+	err = pg.CheckSchemaReadOnly(ctx, cfg.DatabaseURL, pg.Options{
+		StatementTimeout:       cfg.DBStatementTimeout,
+		LockTimeout:            cfg.DBLockTimeout,
+		IdleInTxSessionTimeout: cfg.DBIdleInTxSessionTimeout,
+	})
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errors.New("check-schema: timed out")
+	}
+	if err != nil {
+		return errors.New("check-schema: database connection or schema verification failed")
+	}
+	log.Info("database schema verified")
+	return nil
+}
+
 func run(log *slog.Logger, args []string) error {
-	const usage = "usage: zhixin-api [configure-models|reencrypt-provider-keys]"
+	const usage = "usage: zhixin-api [check-schema|configure-models|reencrypt-provider-keys]"
 	var command string
 	if len(args) == 1 {
 		switch args[0] {
+		case "check-schema":
+			ctx, cancel := context.WithTimeout(context.Background(), schemaCheckTimeout)
+			defer cancel()
+			return checkSchema(ctx, log)
 		case "configure-models", "reencrypt-provider-keys":
 			command = args[0]
 		default:
@@ -148,7 +179,7 @@ func run(log *slog.Logger, args []string) error {
 			return err
 		}
 	}
-	checkCtx, checkCancel := context.WithTimeout(ctx, 8*time.Second)
+	checkCtx, checkCancel := context.WithTimeout(ctx, schemaCheckTimeout)
 	err = pgStore.CheckSchema(checkCtx)
 	checkCancel()
 	if err != nil {

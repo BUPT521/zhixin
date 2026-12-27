@@ -1,9 +1,7 @@
 name: 部署服务端
 
-# main 上 server/ 的改动通过与 CI 相同的检查之后，交叉编译 linux/amd64 可执行
-# 文件，用专用部署账号上传、重启并核对 /readyz；核对失败时由管理员确认数据库状态后恢复。
-# 取舍与代价见 ADR-0032，服务器上的账号、secrets 与手工步骤见 server/README.md
-# 的「部署与凭据」一节，详细操作见 server/运维手册.md。表结构与 api.env 的变化不在这条流水线里执行。
+# 服务端验证包含旧库升级和失败保全演练。生产库由管理员在维护窗口执行迁移；
+# 每次正式切换前都由主机上的服务用户核对候选程序与实际数据库是否匹配。
 on:
   push:
     branches: [main]
@@ -75,27 +73,24 @@ jobs:
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      # 远端只做四件事：备份当前文件、换上新文件、重启、轮询 /readyz。轮询不
-      # 通过时不自动回退，工作流标红并保留 zhixin-api.prev 备份，由管理员确认
-      # 数据库结构与服务配置后再决定是否手工回退；成功后 Runner 再核对一次公网入口。
-      #
-      # 上传与切换都带上连接超时和保活参数：链路卡住时在十几秒内报错结束，失败
-      # 时线上仍是切换前的那一份文件。上传的是 gzip 之后的文件，2026-11-26 的
-      # 一次部署因为 Runner 到服务器的上行只有约 15 KB/s，20 MB 的原始文件没能在
-      # 二十分钟内传完，压缩之后是 7 MB 左右；文件名带上运行编号，同一提交重跑
-      # 不会复用上一次写了一半的文件。这一步另设十二分钟上限，慢链路不会一直拖到
-      # 整个任务的上限。
-      - name: 上传并切换
+      # 主机按摘要保留健康旧版，恢复旧版和首次切换一样需要只读预检。
+      - name: 上传、预检和切换
         timeout-minutes: 12
         env:
           DEPLOY_HOST: ${{ secrets.PROD_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.PROD_DEPLOY_USER }}
           GIT_SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
           SHA=${GIT_SHA:0:12}
-          NAME=zhixin-api.new-$SHA-$RUN_ID
+          NAME=zhixin-api.new-$SHA-$RUN_ID-$ATTEMPT
+          EXPECTED=$(sha256sum server/zhixin-api | cut -d ' ' -f1)
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$GIT_SHA" || {
+            echo "::error::main 已更新，请发布最新提交"
+            exit 1
+          }
           # 服务器支持这两类混合交换，Runner 必须至少支持其中一种。
           KEX=$(ssh -Q kex | grep -Ex 'mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh.com)?' | sort | paste -sd,)
           test -n "$KEX"
@@ -103,73 +98,15 @@ jobs:
           scp -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \
             server/zhixin-api.gz "$DEPLOY_USER@$DEPLOY_HOST:/opt/zhixin/bin/$NAME.gz"
           ssh -i ~/.ssh/deploy_key "${SSH_OPTS[@]}" \
-            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- $NAME" <<'REMOTE'
-          set -euo pipefail
-          NAME="$1"
-          BIN=/opt/zhixin/bin
-          cd "$BIN"
-          gunzip -c "$NAME.gz" > "$NAME"
-          rm -f "$NAME.gz"
-          cp -p zhixin-api zhixin-api.prev
-          chmod 0755 "$NAME"
-          # 后台可热切换托管解析，替换二进制前先核对独立解释器、临时目录与显式上限覆盖。
-          # 只解析允许的配置项，禁止将 EnvironmentFile 当作 shell 程序执行。
-          if [ -r /etc/zhixin/api.env ]; then
-            while IFS='=' read -r key value; do
-              case "$key" in
-                TMPDIR|ZHIXIN_PDF_PYTHON|ZHIXIN_MAX_ATTACHMENT_BYTES|ZHIXIN_MAX_BACKUP_BYTES|ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES|ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES|ZHIXIN_PDF_PARSER_TIMEOUT)
-                  value="${value%$'\r'}"
-                  value="${value%\"}"; value="${value#\"}"
-                  export "$key=$value" ;;
-              esac
-            done < /etc/zhixin/api.env
-          else
-            echo "::warning::部署账号无权读取 api.env，以下为默认值，请由管理员核对实际目录、容量和超时"
-          fi
-          for key in ZHIXIN_MAX_ATTACHMENT_BYTES ZHIXIN_MAX_BACKUP_BYTES ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES; do
-            value=${!key:-}
-            if [[ -n $value && ! $value =~ ^[1-9][0-9]{0,17}$ ]]; then
-              echo "::error::$key 必须为正整数字节数"; exit 1
-            fi
-          done
-          attachment=${ZHIXIN_MAX_ATTACHMENT_BYTES:-536870912}
-          backup=${ZHIXIN_MAX_BACKUP_BYTES:-1073741824}
-          account=${ZHIXIN_MAX_ACCOUNT_ATTACHMENT_BYTES:-2147483648}
-          largest=$((attachment > backup ? attachment : backup))
-          budget=${ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES:-$((4*largest))}
-          (( budget >= largest && account >= attachment )) || { echo "::error::上传预算或账号上限过低"; exit 1; }
-          (( attachment >= 536870912 && backup >= 1073741824 )) || echo "::warning::附件或备份上限低于默认值"
-          [[ ${ZHIXIN_PDF_PARSER_TIMEOUT:-2m} = 10m ]] || echo "::warning::请核对解析超时，生产建议 10m"
-          TMP_TARGET="${TMPDIR:-/tmp}"
-          read -r TMP_FS TMP_AVAIL_KB < <(df -PTk "$TMP_TARGET" | awk 'NR==2 {print $2, $5}')
-          [[ $TMP_FS != tmpfs && $TMP_FS != ramfs ]] || echo "::warning::临时目录使用内存盘"
-          # 两个任务各保留原件及拆分页写入上限，另留 1 GiB 余量。
-          need=$(( budget + 2*(536870912+671088640) + 1073741824 ))
-          (( TMP_AVAIL_KB*1024 >= need )) || echo "::warning::临时目录可用空间低于 $need 字节"
-          "${ZHIXIN_PDF_PYTHON:-python3}" -I -c 'import pypdfium2, PIL.Image; pypdfium2.PdfDocument.new().close()'
-          # 服务用户启动时核对数据库结构，发布账号无需读取数据库凭据。
-          mv -f "$NAME" zhixin-api
-          sudo /usr/bin/systemctl restart zhixin-api
-          ready=0
-          for _ in $(seq 1 20); do
-            if curl -fsS -m 2 http://127.0.0.1:8080/readyz >/dev/null 2>&1; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          if [ "$ready" != "1" ]; then
-            echo "::error::部署后 /readyz 未通过，请管理员核对当前数据库结构、建库标记和服务配置"
-            exit 1
-          fi
-          echo "已切换到 $NAME"
-          REMOTE
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- $SHA $RUN_ID $ATTEMPT $EXPECTED" \
+            < server/ops/deploy-api.sh
 
       - name: 核对公网入口
         run: |
           set -euo pipefail
           curl -fsS --retry 5 --retry-delay 2 --retry-connrefused \
             https://zhixin.chensiyuan.work/readyz | tee /tmp/readyz.json
+          jq -e '.status == "ready"' /tmp/readyz.json >/dev/null
           {
             echo "### 服务端部署"
             echo ""
