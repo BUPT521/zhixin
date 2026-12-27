@@ -171,7 +171,7 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
     );
     final onCreate = widget.onCreate;
 
-    return ZhixinToastClearance(
+    final navigation = ZhixinToastClearance(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           safe.left + ZhixinBottomBar._horizontalMargin,
@@ -198,6 +198,18 @@ class _ZhixinBottomBarState extends State<ZhixinBottomBar>
             ),
           ),
         ),
+      ),
+    );
+    // 键盘动画只更新外层。底栏保持原位，完全遮住后不再接收焦点和点按。
+    return Builder(
+      builder: (context) => Visibility(
+        visible:
+            MediaQuery.viewInsetsOf(context).bottom <
+            safe.bottom + ZhixinBottomBar.clearanceFor(context),
+        maintainState: true,
+        maintainAnimation: true,
+        maintainSize: true,
+        child: navigation,
       ),
     );
   }
@@ -274,29 +286,26 @@ class ZhixinNavCreateButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.zhixin.colors;
-    return Semantics(
-      button: true,
+    return ZhixinNavAction(
+      key: hitKey,
       label: '新建',
+      onTap: onPressed,
       child: Tooltip(
         message: '新建',
+        excludeFromSemantics: true,
         child: PressFeedback.glass(
-          child: GestureDetector(
-            key: hitKey,
-            behavior: HitTestBehavior.opaque,
-            onTap: onPressed,
-            child: ZhixinLiquidGlass(
-              borderRadius: kCapsuleRadius,
-              subtleShadow: true,
-              interactive: true,
-              child: SizedBox(
-                width: ZhixinBottomBar._actionSize,
-                height: ZhixinBottomBar._actionSize,
-                child: Center(
-                  child: Icon(
-                    FLucideIcons.plus,
-                    size: ZhixinBottomBar._actionIconSize,
-                    color: colors.onSurface,
-                  ),
+          child: ZhixinLiquidGlass(
+            borderRadius: kCapsuleRadius,
+            subtleShadow: true,
+            interactive: true,
+            child: SizedBox(
+              width: ZhixinBottomBar._actionSize,
+              height: ZhixinBottomBar._actionSize,
+              child: Center(
+                child: Icon(
+                  FLucideIcons.plus,
+                  size: ZhixinBottomBar._actionIconSize,
+                  color: colors.onSurface,
                 ),
               ),
             ),
@@ -334,8 +343,6 @@ class _BottomBarSlot extends StatefulWidget {
 }
 
 class _BottomBarSlotState extends State<_BottomBarSlot> {
-  bool _focused = false;
-  bool _focusHighlight = false;
   late Color _color;
 
   Color _slotColor() => Color.lerp(
@@ -380,11 +387,71 @@ class _BottomBarSlotState extends State<_BottomBarSlot> {
       fontWeight: FontWeight.w600,
     );
 
+    return ZhixinNavAction(
+      selected: widget.selected,
+      label: widget.item.label,
+      onTap: widget.onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              widget.item.icon,
+              size: ZhixinBottomBar._iconSize,
+              color: _color,
+            ),
+            const SizedBox(height: 3),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                widget.item.label,
+                maxLines: 1,
+                softWrap: false,
+                style: baseLabelStyle.copyWith(color: _color),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 底栏、侧栏和新建共用同一套键盘与读屏操作。只有栏目参与互斥选择。
+class ZhixinNavAction extends StatefulWidget {
+  const ZhixinNavAction({
+    super.key,
+    required this.label,
+    required this.onTap,
+    required this.child,
+    this.selected,
+    this.onVerticalStep,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final Widget child;
+  final bool? selected;
+  final ValueChanged<int>? onVerticalStep;
+
+  @override
+  State<ZhixinNavAction> createState() => _ZhixinNavActionState();
+}
+
+class _ZhixinNavActionState extends State<ZhixinNavAction> {
+  bool _focused = false;
+  bool _focusHighlight = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final step = widget.onVerticalStep;
     return Semantics(
       button: true,
       selected: widget.selected,
-      inMutuallyExclusiveGroup: true,
-      label: widget.item.label,
+      inMutuallyExclusiveGroup: widget.selected != null,
+      label: widget.label,
       focusable: true,
       focused: _focused,
       excludeSemantics: true,
@@ -392,9 +459,17 @@ class _BottomBarSlotState extends State<_BottomBarSlot> {
       child: FocusableActionDetector(
         includeFocusSemantics: false,
         mouseCursor: SystemMouseCursors.click,
-        shortcuts: const {
-          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        shortcuts: {
+          const SingleActivator(LogicalKeyboardKey.enter):
+              const ActivateIntent(),
+          const SingleActivator(LogicalKeyboardKey.space):
+              const ActivateIntent(),
+          if (step != null) ...{
+            const SingleActivator(LogicalKeyboardKey.arrowUp):
+                const _StepIntent(-1),
+            const SingleActivator(LogicalKeyboardKey.arrowDown):
+                const _StepIntent(1),
+          },
         },
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(
@@ -403,6 +478,13 @@ class _BottomBarSlotState extends State<_BottomBarSlot> {
               return null;
             },
           ),
+          if (step != null)
+            _StepIntent: CallbackAction<_StepIntent>(
+              onInvoke: (intent) {
+                step(intent.delta);
+                return null;
+              },
+            ),
         },
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
@@ -413,7 +495,7 @@ class _BottomBarSlotState extends State<_BottomBarSlot> {
         child: forui.FFocusedOutline(
           focused: _focusHighlight,
           style: forui.FFocusedOutlineStyle(
-            color: theme.colors.onSurface,
+            color: context.zhixin.colors.onSurface,
             borderRadius: kCapsuleRadius,
             width: 2,
             spacing: -2,
@@ -421,33 +503,16 @@ class _BottomBarSlotState extends State<_BottomBarSlot> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    widget.item.icon,
-                    size: ZhixinBottomBar._iconSize,
-                    color: _color,
-                  ),
-                  const SizedBox(height: 3),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      widget.item.label,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: baseLabelStyle.copyWith(color: _color),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            child: widget.child,
           ),
         ),
       ),
     );
   }
+}
+
+class _StepIntent extends Intent {
+  const _StepIntent(this.delta);
+
+  final int delta;
 }

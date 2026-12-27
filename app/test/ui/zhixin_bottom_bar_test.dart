@@ -303,6 +303,39 @@ void main() {
     expect(index.value, 2);
   });
 
+  testWidgets('软键盘盖住底栏和新建时不响应点按、键盘与读屏，收起后恢复', (tester) async {
+    final index = ValueNotifier<int>(0);
+    addTearDown(index.dispose);
+    var creates = 0;
+    Widget bar(double height) => buildHarness(
+      index: index,
+      onCreate: () => creates++,
+      keyboardHeight: height,
+    );
+    await tester.pumpWidget(bar(0));
+    final button = find.byKey(const ValueKey('bottom-bar-create'));
+    final position = tester.getCenter(button);
+    expect(find.semantics.byLabel('新建'), findsOne);
+    await tester.pumpWidget(bar(310));
+    await tester.pumpAndSettle();
+    expect(find.semantics.byLabel('新建'), findsNothing);
+    expect(find.semantics.byLabel('记录'), findsNothing);
+    await tester.tapAt(position);
+    for (var i = 0; i < items.length + 1; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+    }
+    expect(creates, 0);
+    expect(index.value, 0);
+    await tester.pumpWidget(bar(0));
+    await tester.pumpAndSettle();
+    expect(find.semantics.byLabel('新建'), findsOne);
+    await tester.tapAt(position);
+    expect(creates, 1);
+  });
+
   testWidgets('键盘弹出与收起时底栏停在原处，只被键盘盖住', (tester) async {
     final index = ValueNotifier<int>(0);
     addTearDown(index.dispose);

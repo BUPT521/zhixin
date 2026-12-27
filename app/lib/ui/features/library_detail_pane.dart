@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/theme.dart';
 import '../design/zhixin_header.dart';
+import '../shared/space_switch_guard.dart';
 import 'navigation.dart';
 
 /// 学习库右栏里打开的一项：一道题（可直接开始新作答）、一份材料或一条讨论。
@@ -44,11 +46,21 @@ class LibraryPaneController extends ChangeNotifier {
   LibraryDetail? _current;
   LibraryDetail? get current => _current;
 
-  // 缩窄时题目页先卸载，随后列表在同一帧末尾接走草稿。关闭或换题时无需保留。
-  QuestionPaneHandoff? _questionHandoff;
-  QuestionPaneHandoff? get questionHandoff => _questionHandoff;
+  // 窗口收窄只改变布局，保留当前导航及其上所有页面。重新变宽时让当前页
+  // 继续占满窗口，返回列表后再恢复左右分栏。
+  bool _canSplit = false;
+  bool get split => _canSplit && !_fullPage;
+  bool _fullPage = false;
+  bool get fullPage => _fullPage;
 
-  GlobalKey<NavigatorState>? _navigator;
+  void updateLayout({required bool canSplit}) {
+    if (_canSplit == canSplit) return;
+    _canSplit = canSplit;
+    if (!canSplit && _current != null) _fullPage = true;
+    notifyListeners();
+  }
+
+  final _navigator = GlobalKey<NavigatorState>(debugLabel: 'library-pane');
   Completer<void>? _closing;
   int _showSequence = 0;
 
@@ -58,12 +70,8 @@ class LibraryPaneController extends ChangeNotifier {
   Future<void> show(LibraryDetail next) async {
     if (_current == next) return;
     final sequence = ++_showSequence;
-    final previousClosing = _closing;
-    _closing = null;
-    if (previousClosing != null && !previousClosing.isCompleted) {
-      previousClosing.complete();
-    }
-    final navigator = _navigator?.currentState;
+    _finishClosing();
+    final navigator = _navigator.currentState;
     if (_current != null && navigator != null) {
       // 右栏里从详情继续打开的页面先收起，再请详情本身离开。
       navigator.popUntil(
@@ -81,32 +89,36 @@ class LibraryPaneController extends ChangeNotifier {
       if (sequence != _showSequence) return;
     }
     _current = next;
-    _questionHandoff = null;
+    _fullPage = !_canSplit;
     notifyListeners();
   }
 
-  /// 不经过页面自己的离开规则直接清空；用于窗口变窄、详情改为整页打开。
-  LibraryDetail? take() {
+  /// 列表中已确认删除当前材料，关闭相应的详情。
+  void clear() {
     _showSequence++;
+    if (_current case final detail?) _removed(detail);
+  }
+
+  void _finishClosing() {
     final closing = _closing;
     _closing = null;
     if (closing != null && !closing.isCompleted) closing.complete();
-    final detail = _current;
-    if (detail == null) return null;
-    _current = null;
-    _questionHandoff = null;
-    notifyListeners();
-    return detail;
   }
 
   void _removed(LibraryDetail detail) {
     if (_current != detail) return;
     _current = null;
-    _questionHandoff = null;
-    final closing = _closing;
-    _closing = null;
-    if (closing != null && !closing.isCompleted) closing.complete();
+    _fullPage = false;
+    _finishClosing();
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    // 切换学习空间时，等待旧作答保存的换页请求也随之作废。
+    _showSequence++;
+    _finishClosing();
+    super.dispose();
   }
 }
 
@@ -115,64 +127,48 @@ class LibraryPaneController extends ChangeNotifier {
 ///
 /// 右栏页面与整页打开时是同一个组件。共享元素转场只属于根导航，右栏关闭
 /// [HeroMode]，列表行与右栏标题用同一个标签时不会互相冲突。
-class LibraryDetailPane extends StatefulWidget {
-  const LibraryDetailPane({super.key, required this.controller});
+class LibraryDetailPane extends StatelessWidget {
+  const LibraryDetailPane({
+    super.key,
+    required this.controller,
+    required this.activeTab,
+    required this.tabIndex,
+  });
 
   final LibraryPaneController controller;
-
-  @override
-  State<LibraryDetailPane> createState() => _LibraryDetailPaneState();
-}
-
-class _LibraryDetailPaneState extends State<LibraryDetailPane> {
-  final GlobalKey<NavigatorState> _navigator = GlobalKey<NavigatorState>(
-    debugLabel: 'library-pane',
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    widget.controller._navigator = _navigator;
-    widget.controller.addListener(_changed);
-  }
-
-  @override
-  void didUpdateWidget(covariant LibraryDetailPane oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller == widget.controller) return;
-    oldWidget.controller.removeListener(_changed);
-    oldWidget.controller._navigator = null;
-    widget.controller._navigator = _navigator;
-    widget.controller.addListener(_changed);
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_changed);
-    if (widget.controller._navigator == _navigator) {
-      widget.controller._navigator = null;
-    }
-    super.dispose();
-  }
-
-  void _changed() {
-    if (mounted) setState(() {});
-  }
+  final ValueListenable<int> activeTab;
+  final int tabIndex;
 
   @override
   Widget build(BuildContext context) {
-    final detail = widget.controller.current;
-    return HeroMode(
-      enabled: false,
-      child: Navigator(
-        key: _navigator,
-        pages: [
-          const _PaneEmptyPage(),
-          if (detail != null) _PaneDetailPage(detail, widget.controller),
-        ],
-        onDidRemovePage: (page) {
-          if (page is _PaneDetailPage) widget.controller._removed(page.detail);
-        },
+    final detail = controller.current;
+    return ValueListenableBuilder<int>(
+      valueListenable: activeTab,
+      builder: (context, tab, child) {
+        final active =
+            tab == tabIndex && detail != null && !SpaceSwitchScope.of(context);
+        return PopScope<Object?>(
+          canPop: !active,
+          onPopInvokedWithResult: (didPop, _) {
+            // 即便其他返回拦截器阻止了根路由退出，后台学习库也不能跟着返回。
+            if (didPop || !active) return;
+            unawaited(controller._navigator.currentState?.maybePop());
+          },
+          child: child!,
+        );
+      },
+      child: HeroMode(
+        enabled: false,
+        child: Navigator(
+          key: controller._navigator,
+          pages: [
+            const _PaneEmptyPage(),
+            if (detail != null) _PaneDetailPage(detail, controller),
+          ],
+          onDidRemovePage: (page) {
+            if (page is _PaneDetailPage) controller._removed(page.detail);
+          },
+        ),
       ),
     );
   }
@@ -221,16 +217,14 @@ class _PaneDetailPage extends _PaneFadePage {
   final LibraryPaneController controller;
 
   @override
-  Widget buildChild(BuildContext context) => ZhixinPaneRoot(
+  Widget buildChild(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, child) =>
+        ZhixinPaneRoot(split: controller.split, child: child!),
     child: switch (detail.kind) {
       LibraryDetailKind.question => questionDetailPane(
         detail.id,
         freshAttempt: detail.freshAttempt,
-        onPaneHandoff: (handoff) {
-          if (identical(controller.current, detail)) {
-            controller._questionHandoff = handoff;
-          }
-        },
       ),
       LibraryDetailKind.material => materialDetailPane(detail.id),
       LibraryDetailKind.discussion => discussionDetailPane(detail.id),

@@ -100,6 +100,7 @@ class RecordsRequest {
 class RecordsPage extends StatefulWidget {
   const RecordsPage({
     super.key,
+    this.paneController,
     required this.activeTab,
     this.tabIndex = 1,
     required this.request,
@@ -109,6 +110,15 @@ class RecordsPage extends StatefulWidget {
     this.onStartQuestion,
     this.preload,
   });
+
+  /// 首页按照同一份详情状态切换底栏和侧栏。单独打开学习库时由本页管理。
+  final LibraryPaneController? paneController;
+
+  /// 平板竖屏或手机横屏时左右栏过窄或过矮，直接整页查看详情。
+  static bool canSplit(BuildContext context) =>
+      ZhixinSideRail.isWide(context) &&
+      !TabScaffold.hasShortBody(context) &&
+      MediaQuery.sizeOf(context).width >= librarySplitWidth;
 
   /// 底栏当前栏的下标；页面自己监听，父级切栏时不再重建这一栏。
   final ValueListenable<int> activeTab;
@@ -177,13 +187,8 @@ class _RecordsPageState extends State<RecordsPage>
   int _seenRequest = 0;
 
   /// 宽屏右栏（界面重设计方案第 6 节）：列表点按在右栏打开，窄屏仍整页打开。
-  final LibraryPaneController _pane = LibraryPaneController();
-
-  /// 列表一栏的身份：宽窄切换时整栏换父节点，页签、筛选与滚动位置都留住。
-  final GlobalKey _listKey = GlobalKey(debugLabel: 'records-list');
-
-  /// 本次构建是否按宽屏分栏；打开详情的入口据此决定去右栏还是整页。
-  bool _wide = false;
+  late final _pane = widget.paneController ?? LibraryPaneController();
+  bool get _wide => _pane.split;
 
   /// 题目订阅与材料、讨论订阅；筛选变化时各自换一条流，旧订阅随 LiveView 退订。
   Stream<RecordsView>? _stream;
@@ -288,6 +293,9 @@ class _RecordsPageState extends State<RecordsPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (widget.paneController == null) {
+      _pane.updateLayout(canSplit: RecordsPage.canSplit(context));
+    }
     DiscussionActivity.generating.removeListener(repaintOnGeneratingChanged);
     DiscussionActivity.generating.addListener(repaintOnGeneratingChanged);
     // 整库恢复、清空与导入都会推进数据版本；页面常驻，日期分组要跟着重画。
@@ -330,9 +338,8 @@ class _RecordsPageState extends State<RecordsPage>
     _questionsScroll.dispose();
     _materialsScroll.dispose();
     _discussionsScroll.dispose();
-    _pane
-      ..removeListener(_onPaneChanged)
-      ..dispose();
+    _pane.removeListener(_onPaneChanged);
+    if (widget.paneController == null) _pane.dispose();
     super.dispose();
   }
 
@@ -981,66 +988,51 @@ class _RecordsPageState extends State<RecordsPage>
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    // 分栏要两栏都够宽够高：手机横屏只有三百来点高，平板竖屏（800 宽上下）
-    // 去掉侧栏后左右各分到三百多点宽，题目页的操作条放不下、筛选折成两行。
-    // 这两种窗口不分栏，点开一项整页打开，题目页与材料页会按整页宽度自己
-    // 分两栏；平板横屏与大屏才左列表右详情。
-    final wide =
-        ZhixinSideRail.isWide(context) &&
-        !TabScaffold.hasShortBody(context) &&
-        MediaQuery.sizeOf(context).width >= librarySplitWidth;
-    _wide = wide;
-    final list = KeyedSubtree(key: _listKey, child: _listColumn(theme));
-    if (!wide || !_needsDetailPane) {
-      if (_pane.current != null) _handOffToFullPage();
-      return list;
-    }
-    // 左栏列表、右栏详情：列表宽度随窗口在 320 至 420 之间取四成，右栏占余下。
+    // 缩窄时沿用原来的导航和编辑器。隐藏列表仍保留筛选和滚动位置，
+    // 但不能被读屏或键盘焦点访问。
+    final list = _listColumn(theme);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final listWidth = (constraints.maxWidth * 0.4).clamp(320.0, 420.0);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        final split = _wide && _needsDetailPane;
+        final listWidth = split
+            ? (constraints.maxWidth * 0.4).clamp(320.0, 420.0)
+            : constraints.maxWidth;
+        return Stack(
+          fit: StackFit.expand,
           children: [
-            SizedBox(width: listWidth, child: list),
-            ColoredBox(
-              color: theme.colors.outlineVariant,
-              child: const SizedBox(width: 0.5),
-            ),
-            Expanded(
-              child: LibraryDetailPane(
-                key: const ValueKey('library-detail-pane'),
-                controller: _pane,
+            Positioned(
+              top: 0,
+              bottom: 0,
+              left: 0,
+              width: listWidth,
+              child: Visibility(
+                visible: !_pane.fullPage,
+                maintainState: true,
+                child: list,
               ),
             ),
+            if (split || _pane.fullPage)
+              Positioned.fill(
+                left: split ? listWidth + 0.5 : 0,
+                child: LibraryDetailPane(
+                  key: const ValueKey('library-detail-pane'),
+                  controller: _pane,
+                  activeTab: widget.activeTab,
+                  tabIndex: widget.tabIndex,
+                ),
+              ),
+            if (split)
+              Positioned(
+                left: listWidth,
+                width: 0.5,
+                top: 0,
+                bottom: 0,
+                child: ColoredBox(color: theme.colors.outlineVariant),
+              ),
           ],
         );
       },
     );
-  }
-
-  /// 分屏变窄时右栏收起：正在看的那一项改为整页打开，不让它悄悄消失。
-  void _handOffToFullPage() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _wide) return;
-      final handoff = _pane.questionHandoff;
-      final detail = _pane.take();
-      if (detail == null) return;
-      unawaited(switch (detail.kind) {
-        // 只交接右栏尚未执行的重做，已打开的作答沿用同一份草稿。
-        LibraryDetailKind.question
-            when detail.freshAttempt && handoff?.freshStarted != true =>
-          _openFullFreshAttempt(detail.id),
-        LibraryDetailKind.question when handoff != null => openLearning(
-          context,
-          detail.id,
-          paneHandoff: handoff,
-        ),
-        LibraryDetailKind.question => widget.onOpenLearning(detail.id),
-        LibraryDetailKind.material => openMaterial(context, detail.id),
-        LibraryDetailKind.discussion => widget.onOpenDiscussion(detail.id),
-      });
-    });
   }
 
   /// 宽屏时给右栏正打开的那一行垫一层浅底；不改行内排版，只画在行的背后。
@@ -1668,7 +1660,7 @@ class _RecordsPageState extends State<RecordsPage>
     if (mounted &&
         deleted &&
         _pane.current == LibraryDetail.material(material.id)) {
-      _pane.take();
+      _pane.clear();
     }
   }
 

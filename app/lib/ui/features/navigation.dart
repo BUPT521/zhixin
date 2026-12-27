@@ -43,7 +43,6 @@ import '../shared/space_switch_guard.dart';
 import '../design/theme.dart';
 import 'trash_page.dart';
 
-export 'learning_page.dart' show QuestionPaneHandoff;
 export 'plan_entry.dart' show openPlanDetail, openPlanItem;
 
 /// 打开一页：路由类型与全屏设置只在这里出现。
@@ -164,7 +163,6 @@ Future<void> openLearning(
   String? sourcePageId,
   String? planItemId,
   bool fromDiscussion = false,
-  QuestionPaneHandoff? paneHandoff,
 }) => _push<void>(
   context,
   (_) => LearningPage(
@@ -172,7 +170,6 @@ Future<void> openLearning(
     sourcePageId: sourcePageId,
     planItemId: planItemId,
     fromDiscussion: fromDiscussion,
-    paneHandoff: paneHandoff,
   ),
 );
 
@@ -263,17 +260,13 @@ Future<void> openMaterial(
 
 /// 宽屏学习库右栏里的题目页：与 [openLearning] 和 [openFreshAttempt] 打开的是
 /// 同一个页面，只是放进右栏自己的导航里（界面重设计方案第 6 节）。
-Widget questionDetailPane(
-  String questionId, {
-  bool freshAttempt = false,
-  ValueChanged<QuestionPaneHandoff>? onPaneHandoff,
-}) => SpaceSwitchGuard(
-  child: LearningPage(
-    questionId: questionId,
-    startFreshAttempt: freshAttempt,
-    onPaneHandoff: onPaneHandoff,
-  ),
-);
+Widget questionDetailPane(String questionId, {bool freshAttempt = false}) =>
+    SpaceSwitchGuard(
+      child: LearningPage(
+        questionId: questionId,
+        startFreshAttempt: freshAttempt,
+      ),
+    );
 
 Widget sourceReader(
   String id, {

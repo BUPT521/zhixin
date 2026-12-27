@@ -57,13 +57,16 @@ class PageWidthScope extends InheritedWidget {
 /// 右栏有自己的导航，第一页下面只有空白说明；从这一页继续打开的页面不在这个
 /// 标记之内，仍然显示返回。
 class ZhixinPaneRoot extends InheritedWidget {
-  const ZhixinPaneRoot({super.key, required super.child});
+  const ZhixinPaneRoot({super.key, required this.split, required super.child});
+
+  final bool split;
 
   static bool of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<ZhixinPaneRoot>() != null;
+      context.dependOnInheritedWidgetOfExactType<ZhixinPaneRoot>()?.split ??
+      false;
 
   @override
-  bool updateShouldNotify(ZhixinPaneRoot oldWidget) => false;
+  bool updateShouldNotify(ZhixinPaneRoot oldWidget) => split != oldWidget.split;
 }
 
 /// 标题栏左右水平边距，与底栏悬浮胶囊 [ZhixinBottomBar] 保持同一呼吸留白。

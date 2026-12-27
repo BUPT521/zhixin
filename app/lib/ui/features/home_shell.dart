@@ -14,6 +14,7 @@ import '../../platform/share_intake_channel.dart';
 import '../shared/copy.dart';
 import '../design/haptics.dart';
 import '../design/keyboard_inset.dart';
+import 'library_detail_pane.dart';
 import 'mine_page.dart';
 import 'navigation.dart';
 import 'now_page.dart';
@@ -55,6 +56,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 当前栏与跳转请求都走 notifier：切栏只换常驻栈的下标，各栏的构造参数
   /// 不变，切栏那一帧因此不必把各栏一起重建。
   final ValueNotifier<int> _index = ValueNotifier<int>(0);
+  final _libraryPane = LibraryPaneController();
+  bool _libraryFullPage = false;
+
+  void _syncLibraryNavigation() {
+    final fullPage = _index.value == 1 && _libraryPane.fullPage;
+    if (_libraryFullPage != fullPage) {
+      setState(() => _libraryFullPage = fullPage);
+    }
+  }
+
   final ValueNotifier<RecordsRequest> _recordsRequest =
       ValueNotifier<RecordsRequest>(
         const RecordsRequest(RecordsTab.discussions, 0),
@@ -126,6 +137,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _index.addListener(_syncLibraryNavigation);
+    _libraryPane.addListener(_syncLibraryNavigation);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.pointerRouter.addGlobalRoute(_activity);
     _network.setMethodCallHandler((call) async {
@@ -148,6 +161,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _libraryPane.updateLayout(canSplit: RecordsPage.canSplit(context));
     final scope = AppScope.of(context);
     if (!_startupChecksScheduled) {
       _startupChecksScheduled = true;
@@ -198,6 +212,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       ),
       RecordsPage(
         key: const ValueKey('records'),
+        paneController: _libraryPane,
         activeTab: _index,
         tabIndex: 1,
         request: _recordsRequest,
@@ -218,6 +233,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _index.removeListener(_syncLibraryNavigation);
+    _libraryPane.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _syncEvents?.dispose();
     WidgetsBinding.instance.pointerRouter.removeGlobalRoute(_activity);
@@ -513,19 +530,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     // 只留系统安全区；分屏变窄时回到底栏。各栏页面仍是同一份实例，切换宽窄
     // 只换内边距，筛选、输入与滚动位置都留着。
     final wide = ZhixinSideRail.isWide(context);
-    final restingPadding = wide
-        ? EdgeInsets.fromLTRB(
-            viewPadding.left + ZhixinSideRail.clearance,
-            viewPadding.top,
-            viewPadding.right,
-            viewPadding.bottom,
-          )
-        : EdgeInsets.fromLTRB(
-            viewPadding.left,
-            viewPadding.top,
-            viewPadding.right,
-            viewPadding.bottom + ZhixinBottomBar.clearanceFor(context),
-          );
+    final restingPadding = viewPadding.copyWith(
+      left: !_libraryFullPage && wide
+          ? viewPadding.left + ZhixinSideRail.clearance
+          : null,
+      bottom: !_libraryFullPage && !wide
+          ? viewPadding.bottom + ZhixinBottomBar.clearanceFor(context)
+          : null,
+    );
     return forui.FScaffold(
       resizeToAvoidBottomInset: false,
       child: BackdropGroup(
@@ -552,7 +564,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            if (wide)
+            if (!_libraryFullPage && wide)
               Positioned(
                 left: 0,
                 top: 0,
@@ -567,7 +579,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   ),
                 ),
               )
-            else
+            else if (!_libraryFullPage)
               Positioned(
                 left: 0,
                 right: 0,
