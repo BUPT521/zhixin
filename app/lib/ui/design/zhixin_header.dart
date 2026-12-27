@@ -438,7 +438,7 @@ class _HeaderGlassCircle extends StatelessWidget {
         minHeight: kHeaderActionHeight,
       ),
       // 按下时整枚玻璃鼓起一点而不是缩下去：与 iOS 26 的可交互玻璃一致，也与
-      // 底栏、分段控件按住时透镜放大同一个方向。松手时以中心为轴缩回。
+      // 分段控件按住时透镜放大同一个方向。松手时以中心为轴缩回。
       // 鼓起的同时玻璃从指尖亮起，不能点的按钮两样都没有。
       child: PressFeedback.glass(
         enabled: _enabledOf(child),

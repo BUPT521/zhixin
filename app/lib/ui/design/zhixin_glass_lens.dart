@@ -1,38 +1,13 @@
 part of 'zhixin_glass.dart';
 
-// 选中胶囊的两层外观：静息时的平底与按住、拖动、行进时的透明透镜。
-
-/// 选中胶囊的外观令牌，底栏、侧栏与分段控件共用。
-///
-/// 按 iOS 26 的做法拆成两层，随浮起进度 `lift` 交叉过渡：
-///
-/// - 平底：画在图标与文字下面，一块不带投影、不带切面的纯色底，静息时只有它。
-///   底栏、侧栏与分段控件同取 [ZhixinColors.surfaceSelected]：浅色下是压在灰玻璃
-///   上的白底，深色下是压在深灰玻璃上更亮一档的灰底，主题色只出现在图标与文字上。
-/// - 透镜：画在图标与文字上面，面几乎透明，只有切面高光、暗色轮廓与外投影，
-///   按住与拖动时透过它看得见下面的图标与文字。尺寸比槽位大一圈，底栏上会越出
-///   玻璃底座的上下缘。
-///
-/// 两层在同一个变换里移动与缩放，透镜浮起时平底同步淡出，落回时反过来。透镜的
-/// 宽度与高度按同一比例放大，随浮起进度从 1 升上去，见 ADR-0140。底栏与分段
-/// 控件的图标、文字都在各自的槽位里围绕自身中心放大，中心不动。透镜不做背景
-/// 采样，也不做边缘折射。
+/// 分段控件的选中胶囊。浮起时，文字下的纯色背景淡出，文字上的透镜等比放大。
+/// 透镜不采样背景，也不做边缘折射。
 class ZhixinGlassLens {
   const ZhixinGlassLens._();
 
-  /// 底栏透镜相对槽位的放大量：宽高各多三成，越出底栏上下缘各 4 左右。
-  /// 宽高取同一比例，透镜只是等比放大，不会越拉越扁。
-  static const ({double x, double y}) barGrow = ZhixinGlassTokens.barGrow;
-
-  /// 分段控件透镜的放大量：宽高各多两成半，越出轨道上下缘各 1 到 2。
-  /// 与底栏同样取同一比例，透镜只是等比放大。
   static const ({double x, double y}) segmentGrow =
       ZhixinGlassTokens.segmentGrow;
 
-  /// 透镜完全浮起时选中项的放大倍数。底栏的图标与文字小，放大一成二才看得出是
-  /// 透过一块透镜在看；分段控件的页签字更大、轨道更窄，放大到 1.08 就够，再大
-  /// 字会顶到透镜边上。两处的图标与文字都围绕各自的中心放大，位置不动。
-  static const double barMagnification = ZhixinGlassTokens.barMagnification;
   static const double segmentMagnification =
       ZhixinGlassTokens.segmentMagnification;
 
@@ -87,11 +62,6 @@ class ZhixinGlassLens {
     );
   }
 
-  /// 压在玻璃底座上的平底颜色（底栏与侧栏）：与分段控件的选中项同取
-  /// [ZhixinColors.surfaceSelected]，浅色是纯白、深色比抬高表面亮一档，换主题色时
-  /// 不变。减少透明度时底座退回实色卡片，由调用方另取可见的一档。
-  static Color platterOnGlass(ZhixinTheme theme) => platterOnTrack(theme);
-
   /// 压在实色轨道上的平底颜色（分段控件）。
   static Color platterOnTrack(ZhixinTheme theme) =>
       theme.colors.surfaceSelected;
@@ -116,14 +86,14 @@ class ZhixinSlotCapsule extends StatelessWidget {
     required this.slider,
     required this.trackWidth,
     required this.count,
-    required this.grow,
+    this.grow,
     required this.child,
   });
 
   final ZhixinSlotSliderController slider;
   final double trackWidth;
   final int count;
-  final ({double x, double y}) grow;
+  final ({double x, double y})? grow;
   final Widget child;
 
   @override
@@ -142,10 +112,14 @@ class ZhixinSlotCapsule extends StatelessWidget {
         builder: (context, child) {
           final logicalX = slider.position.value * slotWidth;
           final dx = isRtl ? (trackWidth - slotWidth - logicalX) : logicalX;
+          final expansion = grow;
+          if (expansion == null) {
+            return Transform.translate(offset: Offset(dx, 0), child: child);
+          }
           final s = ZhixinGlassLens.scale(
             lift: slider.lift.value,
             stretch: slider.stretch,
-            grow: grow,
+            grow: expansion,
           );
           return Transform(
             alignment: Alignment.center,
@@ -316,7 +290,7 @@ class ZhixinLensPainter extends CustomPainter {
     final silhouette = geometry.silhouette;
 
     // 外投影：挖空内部，只在透镜外面落一圈，深浅随浮起渐显。
-    // 取轻量那一组：透镜只比底座高一点，投影重了像一块浮在底栏外的实体卡片。
+    // 透镜只比底座高一点，使用轻量投影。
     canvas.save();
     canvas.clipPath(geometry.clipPath);
     for (final layer in geometry.shadowLayers) {

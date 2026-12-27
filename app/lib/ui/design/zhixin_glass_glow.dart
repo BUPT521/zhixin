@@ -176,8 +176,7 @@ class ZhixinGlassGlowPainter extends CustomPainter {
 
 /// 给一块玻璃接上触摸辉光：自己监听指针，不参与手势竞争。
 ///
-/// [ZhixinLiquidGlass] 的 `interactive` 打开时套在它的内容外面；底栏这类自己就有
-/// 指针监听的组件可以直接传一个外部的 [controller]，与透镜共用同一束光。
+/// [ZhixinLiquidGlass] 开启交互时自动监听指针。调用方也可以通过 [controller] 控制辉光。
 class ZhixinGlassGlow extends StatefulWidget {
   const ZhixinGlassGlow({
     super.key,

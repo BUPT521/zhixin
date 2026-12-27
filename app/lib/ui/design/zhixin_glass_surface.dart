@@ -1115,9 +1115,6 @@ class ZhixinLiquidGlass extends StatelessWidget {
     this.borderWidth = 1.0,
     this.subtleShadow = false,
     this.interactive = false,
-    this.glow,
-    this.foreground,
-    this.foregroundCutout,
   });
 
   final Widget child;
@@ -1130,22 +1127,6 @@ class ZhixinLiquidGlass extends StatelessWidget {
   /// 只给能点的玻璃（按钮、底栏）开，提示与输入条这类不响应点按的不开。
   final bool interactive;
 
-  /// 外部的辉光状态：组件自己监听指针时传进来（如底栏，光要跟透镜同步），
-  /// 给了它就不必再开 [interactive]。
-  final ZhixinGlassGlowController? glow;
-
-  /// 画在面层与内容之上、切面轮廓之下的一层，允许越出玻璃轮廓。
-  ///
-  /// 与 [foregroundCutout] 一起用：它盖在面层与图标上，底座的切面轮廓和加色
-  /// 高光既不会从它里面透出来，也不会被画到它上面。底栏需要透镜盖过玻璃之外
-  /// 的同级控件，透镜改由调用方另排一层，只把 [foregroundCutout] 交给玻璃。
-  final Widget? foreground;
-
-  /// 前景盖住的那一块轮廓：玻璃自己的外投影与切面都让开这里。切面不会压在
-  /// 前景上，投影也不会从前景的半透明面里透出一道重复的底座边。给了它就在
-  /// 这里的轮廓之外绘制，不管 [foreground] 画在本层还是排在别处。
-  final CustomClipper<Path>? foregroundCutout;
-
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -1153,9 +1134,7 @@ class ZhixinLiquidGlass extends StatelessWidget {
     final reduceTransparency = context.reduceTransparency;
     final direction = Directionality.of(context);
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final content = interactive || glow != null
-        ? ZhixinGlassGlow(controller: glow, child: child)
-        : child;
+    final content = interactive ? ZhixinGlassGlow(child: child) : child;
 
     // 背景模糊按玻璃自己的实际短边取：Stack 先用非定位子项（内容）定尺寸，再把
     // 这个尺寸以紧约束交给 Positioned.fill 里的 LayoutBuilder。父级给的是宽松约束
@@ -1214,7 +1193,6 @@ class ZhixinLiquidGlass extends StatelessWidget {
         pixelRatio: dpr,
       ),
     );
-    final clip = foregroundCutout;
 
     final shadow = CustomPaint(
       painter: ZhixinGlassShadowPainter(
@@ -1227,17 +1205,12 @@ class ZhixinLiquidGlass extends StatelessWidget {
     );
     // 高光与轮廓叠在面层之上、不参与底座裁剪：高光跨在轮廓线上、轮廓压在轮廓之外，
     // 玻璃的形状不因描边缩小，边缘也不会出现亮线里面再镶一道暗边。
-    // 给了让位轮廓时，外投影与切面都在它之外绘制，前景画在哪里都一样。
-    Widget outsideForeground(Widget child) =>
-        clip != null ? ClipPath(clipper: clip, child: child) : child;
-
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Positioned.fill(child: outsideForeground(shadow)),
+        Positioned.fill(child: shadow),
         clipped,
-        if (foreground != null) Positioned.fill(child: foreground!),
-        Positioned.fill(child: IgnorePointer(child: outsideForeground(chrome))),
+        Positioned.fill(child: IgnorePointer(child: chrome)),
       ],
     );
   }

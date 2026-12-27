@@ -9,7 +9,7 @@ import 'zhixin_glass.dart';
 /// 宽屏导航（界面重设计方案第 6 节）：宽度达到 [wideBreakpoint] 时底栏移到左侧
 /// 竖排，栏目与底栏相同。
 ///
-/// 竖排胶囊贴左缘、竖直居中，仍是悬浮液态玻璃；选中块与底栏静息态同一块平底，
+/// 竖排胶囊贴左缘、竖直居中，仍是悬浮液态玻璃；选中块与底栏使用同一块平底，
 /// 主题色只给图标与文字。宽屏多半有键盘与指针，这里不做底栏那种横向拖动切栏，
 /// 只接点按、方向键与回车。系统开减少动态效果时选中块直接跳位。
 class ZhixinSideRail extends StatelessWidget {
@@ -72,9 +72,6 @@ class ZhixinSideRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final light = context.isLight;
-    final reduceTransparency = context.reduceTransparency;
     final safe = MediaQuery.viewPaddingOf(context);
     final duration = context.motionOf(const ZhixinMotion().emphasized);
     final count = items.length;
@@ -83,22 +80,7 @@ class ZhixinSideRail extends StatelessWidget {
     final selectionPill = IgnorePointer(
       child: DecoratedBox(
         key: const ValueKey('side-rail-selection'),
-        decoration: ShapeDecoration(
-          color: reduceTransparency
-              ? (light
-                    ? theme.colors.surfaceContainerHigh
-                    : theme.colors.surfaceSelected)
-              // 与底栏静息态同一块平底：不带投影与切面。
-              : ZhixinGlassLens.platterOnGlass(theme),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(
-              (railWidth - _innerPadding * 2) / 2,
-            ),
-            side: reduceTransparency
-                ? BorderSide(color: theme.colors.outlineVariant, width: 0.75)
-                : BorderSide.none,
-          ),
-        ),
+        decoration: navSelectionDecoration(context),
       ),
     );
     // 高窗口（平板）里竖排胶囊从标题栏下方排起，和页面内容同一个起点，
