@@ -41,7 +41,7 @@ class TodoActions {
     String? suggestedTitle,
   }) async {
     final plan = AppScope.of(context).study.plan;
-    await showZhixinDialog<WriteResult>(
+    final result = await showZhixinDialog<WriteResult>(
       context: context,
       builder: (_) => ItemDialog(
         suggestedTitle: suggestedTitle,
@@ -52,6 +52,16 @@ class TodoActions {
         ),
       ),
     );
+    if (result == null || !context.mounted) return;
+    if (!result.changed) {
+      if (result.skippedReason case final reason?) showToast(context, reason);
+      return;
+    }
+    if (result.receiptId case final id?) {
+      showUndoToast(context, '已添加待办', id);
+    } else {
+      showToast(context, '已添加待办');
+    }
   }
 
   /// 修改一条待办的名称与开始时间。
@@ -115,15 +125,13 @@ class TodoActions {
     try {
       final result = await AppScope.of(context).study.plan
           .setStatus(item.id, status);
-      if (status == PlanItemStatus.done) {
-        ZhixinHaptics.medium();
-      }
       if (!context.mounted) return;
       if (!result.changed) {
         final reason = result.skippedReason;
         if (reason != null && reason.isNotEmpty) showToast(context, reason);
         return;
       }
+      if (status == PlanItemStatus.done) ZhixinHaptics.medium();
       final receiptId = result.receiptId;
       final message = _statusMessage(status);
       if (receiptId == null) {

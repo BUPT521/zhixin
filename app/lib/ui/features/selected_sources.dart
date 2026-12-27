@@ -6,10 +6,13 @@ import '../../app_scope.dart';
 import '../../domain/models/source_excerpt.dart';
 import '../design/theme.dart';
 import '../design/zhixin_sheet.dart';
+import '../design/zhixin_toast.dart';
 
 /// “全部”和单个范围共用一处选择反馈，切换范围后仍能查看或移除。
 class SearchSourcesBanner extends StatelessWidget {
-  const SearchSourcesBanner({super.key});
+  const SearchSourcesBanner({super.key, this.onStartQuestion});
+
+  final VoidCallback? onStartQuestion;
 
   @override
   Widget build(BuildContext context) {
@@ -19,29 +22,94 @@ class SearchSourcesBanner extends StatelessWidget {
       listenable: sources,
       builder: (context, _) {
         if (sources.length == 0) return const SizedBox.shrink();
+        final review = SelectedSourcesLabel(
+          '已加入 ${sources.length} 条来源\n仅用于下一次回答',
+          onReview: () => reviewSelectedSources(context),
+        );
+        final actions = Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            forui.FButton(
+              variant: forui.FButtonVariant.ghost,
+              size: forui.FButtonSizeVariant.sm,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => clearSelectedSources(context),
+              child: const Text('清除'),
+            ),
+            if (onStartQuestion != null)
+              forui.FButton(
+                variant: forui.FButtonVariant.secondary,
+                mainAxisSize: MainAxisSize.min,
+                onPress: onStartQuestion,
+                child: const Text('去提问'),
+              ),
+          ],
+        );
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-          child: Row(
-            children: [
-              Expanded(
-                child: SelectedSourcesLabel(
-                  '已加入 ${sources.length} 条来源，仅用于下一次回答',
-                  onReview: () => reviewSelectedSources(context),
-                ),
-              ),
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                size: forui.FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: sources.clear,
-                child: const Text('清除'),
-              ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (onStartQuestion != null &&
+                  constraints.maxWidth <
+                      MediaQuery.textScalerOf(context).scale(290)) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Align(alignment: Alignment.centerLeft, child: review),
+                    actions,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: review),
+                  actions,
+                ],
+              );
+            },
           ),
         );
       },
     );
   }
+}
+
+/// 清除本次选择后可撤销。再次提问、换库或另选文件时保留新的状态。
+void clearSelectedSources(
+  BuildContext context, {
+  Set<String>? documents,
+  VoidCallback? onDocumentsChanged,
+}) {
+  final scope = AppScope.of(context);
+  final navigator = Navigator.of(context);
+  final files = documents?.toSet() ?? const <String>{};
+  final taken = scope.broughtSources.clearWithUndo();
+  if (files.isNotEmpty) {
+    documents!.clear();
+    onDocumentsChanged?.call();
+  }
+  final count = files.length + taken.sources.length;
+  if (count == 0) return;
+  showActionToast(
+    context,
+    '已移除 $count 条来源',
+    label: '撤销',
+    onPressed: () {
+      if (!scope.mounted || !navigator.mounted) return;
+      // 摘录在同一空间内共享，离开查找后仍能撤销。文件只属于当时的讨论。
+      if ((files.isNotEmpty && !context.mounted) ||
+          (documents?.isNotEmpty ?? false) ||
+          !taken.undo()) {
+        showToast(navigator.context, '这次选择已失效，请重新选择来源');
+        return;
+      }
+      if (files.isNotEmpty) {
+        documents!.addAll(files);
+        onDocumentsChanged?.call();
+      }
+    },
+  );
 }
 
 /// 保持输入区只占一行说明，用户需要核对其中一条时才展开。

@@ -9,6 +9,7 @@ import 'package:zhixin/application/embedding_client.dart';
 import '../support/fixed_embedding_client.dart';
 
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/rules/discussion_search.dart';
 import 'package:zhixin/domain/rules/embedding.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
@@ -124,7 +125,7 @@ void main() {
   Future<void> openSearch(
     WidgetTester tester, {
     SearchRange initialRange = SearchRange.discussions,
-    Future<void> Function(String, String, String?)? onOpenMessage,
+    Future<void> Function(String, String, DiscussionMatch?)? onOpenMessage,
   }) async {
     // 语义“按意思找”只出现在打开开发者模式后的单范围查找里；讨论范围承载
     // 消息命中的语义结果。
@@ -320,7 +321,7 @@ void main() {
       expect((await scope!.library.searchIndex.refresh()).failed, 0);
       return (first, second, reply);
     }))!;
-    final opened = <(String, String, String?)>[];
+    final opened = <(String, String, DiscussionMatch?)>[];
     await openSearch(
       tester,
       onOpenMessage: (id, message, text) async {
@@ -351,8 +352,8 @@ void main() {
     await settle(tester);
     final (first, second, reply) = messages;
     expect(opened, [
-      (first.conversationId, first.id, null),
-      (reply.conversationId, reply.id, null),
+      (first.conversationId, first.id, (text: '$query？', multiple: false)),
+      (reply.conversationId, reply.id, (text: '互斥，就不可能相互独立', multiple: false)),
     ]);
 
     // 去掉问号后，同一人的两条原话都逐字命中。搭子的摘录仍只定位这一条。
@@ -369,10 +370,18 @@ void main() {
     final anchor = excerpt(again).evaluate().isNotEmpty ? second : first;
     await tester.tap(excerpt(anchor.content));
     await settle(tester);
-    expect(opened.last, (anchor.conversationId, anchor.id, query));
+    expect(opened.last, (
+      anchor.conversationId,
+      anchor.id,
+      (text: query, multiple: true),
+    ));
     await tester.tap(excerpt(answer));
     await settle(tester);
-    expect(opened.last, (reply.conversationId, reply.id, null));
+    expect(opened.last, (
+      reply.conversationId,
+      reply.id,
+      (text: '互斥，就不可能相互独立', multiple: false),
+    ));
     expect(scope!.broughtSources.identities, isEmpty);
     expect(tester.takeException(), isNull);
     await drain(tester);
@@ -407,7 +416,7 @@ void main() {
       expect((await scope!.library.searchIndex.refresh()).failed, 0);
       return reply;
     }))!;
-    final opened = <(String, String, String?)>[];
+    final opened = <(String, String, DiscussionMatch?)>[];
     await openSearch(
       tester,
       onOpenMessage: (id, message, text) async {
@@ -430,7 +439,11 @@ void main() {
     expect(find.text(partial), findsNothing);
     await tester.tap(find.text(answer));
     await settle(tester);
-    expect(opened.single, (reply.conversationId, reply.id, null));
+    expect(opened.single, (
+      reply.conversationId,
+      reply.id,
+      (text: '互斥，就不可能相互独立', multiple: false),
+    ));
     expect(scope!.broughtSources.identities, isEmpty);
     expect(tester.takeException(), isNull);
     await drain(tester);

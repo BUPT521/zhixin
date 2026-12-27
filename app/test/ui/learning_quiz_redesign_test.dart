@@ -342,6 +342,61 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('模型可用时仍可手动核对，按未判定记录和撤销均不发送答案', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final server = FakeServer();
+    final ai = QuizTestAi((context, call) => const BuddyReply(text: '不应请求批改'));
+    await openApp(
+      tester,
+      ai: ai,
+      clock: () => now,
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: server.client),
+    );
+    await loginForModel(tester);
+    final id = (await tester.runAsync(
+      () => scope!.testing.questions.create(
+        stem: '两个互斥的事件一定不独立吗？',
+        nextReviewAt: now,
+      ),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: id));
+    expect(find.text('手动订正'), findsNothing);
+    await expandAnswer(tester);
+    const answer = '还要考虑其中一个事件的概率为零的情况。';
+    await tester.enterText(draftField(), answer);
+    await settle(tester);
+    expect(find.text('请 AI 批改'), findsOneWidget);
+    await preview(tester, 'manual-review');
+    await tapVisible(tester, find.text('手动订正'));
+    await waitForFinder(tester, find.text('按未判定记录'));
+    await settle(tester);
+    expect(find.text('重试批改'), findsNothing);
+    expect(find.text('AI 批改'), findsNothing);
+    expect(ai.contexts, isEmpty);
+    await tester.tap(find.text('按未判定记录'));
+    await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+    final result = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!.single;
+    expect(result.submitted, isTrue);
+    expect(result.answerText, answer);
+    expect(result.isCorrect, isNull);
+    expect(result.modelResult, isNull);
+    final question = await readQuestion(tester, id);
+    expect(question.mastery, QuestionMastery.unrated);
+    expect(question.nextReviewAt, now);
+    await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
+    await waitForFinder(tester, find.text('按未判定记录'));
+    await settle(tester);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(tester.widget<EditableText>(draftText()).controller.text, answer);
+    expect(ai.contexts, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('已配置模型也可以空白直判，撤销恢复原复习日期并可重新判错', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     final server = FakeServer();

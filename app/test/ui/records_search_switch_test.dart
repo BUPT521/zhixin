@@ -131,6 +131,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('乙的结果'), findsOneWidget);
     expect(find.text('甲的结果'), findsNothing);
+
+    // 只移动光标不应覆盖原请求或再次读取第一页。
+    final loaded = pending['乙'];
+    tester.widget<EditableText>(field).controller.selection =
+        const TextSelection.collapsed(offset: 0);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(pending['乙'], same(loaded));
+    expect(find.text('乙的结果'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

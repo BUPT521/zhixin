@@ -8,6 +8,8 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/design/zhixin_list_actions.dart';
+import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/ui_harness.dart';
@@ -187,6 +189,84 @@ void main() {
     expect(photo, findsNothing);
     expect(scope!.broughtSources.length, 1);
     expect(source, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('对话和学习库查找都能带着原话回到同一份草稿，不自动发送', (tester) async {
+    await openApp(tester, size: const Size(360, 820));
+    final source = (await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final id = await repo.create();
+      return repo.append(
+        id,
+        role: MessageRole.user,
+        content: '样本空间里还包括没有抽到红球的情形。',
+      );
+    }))!;
+    const draft = '如果放回再抽呢？';
+    await tester.enterText(homeField(), draft);
+    await tester.pump();
+    final controller = tester.widget<EditableText>(homeField()).controller;
+    controller.selection = const TextSelection.collapsed(offset: 3);
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    expect(find.text('去提问'), findsNothing);
+    final input = find.descendant(
+      of: find.byKey(const ValueKey('all-search-field')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(input, '样本空间');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await waitFor(tester, find.textContaining('没有抽到红球'));
+    await tester.tap(find.byType(ZhixinRowMenuButton));
+    await settle(tester);
+    await tester.tap(find.text('加入本次回答'));
+    await settle(tester);
+    expect(scope!.broughtSources.identities, {'message/${source.id}'});
+    await preview(tester, 'search-ask');
+
+    final picked = scope!.broughtSources.selection.values.single;
+    expect(picked, isNotNull);
+    await tester.tap(find.text('清除'));
+    await tester.pumpAndSettle();
+    expect(find.text('去提问'), findsNothing);
+    expect(scope!.broughtSources.isEmpty, isTrue);
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    expect(scope!.broughtSources.selection.values.single, same(picked));
+    expect(tester.widget<EditableText>(input).controller.text, '样本空间');
+
+    Future<void> returnToDraft() async {
+      await tester.tap(find.text('去提问').hitTestable());
+      await settle(tester);
+      final editor = tester.widget<EditableText>(homeField());
+      expect(editor.controller, same(controller));
+      expect(editor.controller.text, draft);
+      expect(editor.controller.selection.baseOffset, 3);
+      expect(editor.focusNode.hasFocus, isTrue);
+      expect(find.byKey(const ValueKey('now-review-sources')), findsOneWidget);
+      expect(find.byType(DiscussionPage), findsNothing);
+    }
+
+    await returnToDraft();
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('records-search-entry')));
+    await settle(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view.physicalSize = const Size(320, 690);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 265);
+    addTearDown(tester.view.resetViewInsets);
+    await settle(tester);
+    expect(find.text('去提问').hitTestable(), findsOneWidget);
+    await preview(tester, 'search-ask-narrow');
+    await returnToDraft();
+    expect(scope!.broughtSources.identities, {'message/${source.id}'});
+    final records = await tester.runAsync(
+      () => scope!.chat.discussion.records(),
+    );
+    expect(records!.single.id, source.conversationId);
     expect(tester.takeException(), isNull);
   });
 

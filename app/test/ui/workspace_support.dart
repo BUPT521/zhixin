@@ -50,6 +50,16 @@ Finder discussionMoreMenu() => find.byWidgetPredicate(
   (widget) => widget is ZhixinIconButton && widget.tooltip == '更多讨论操作',
 );
 
+Future<void> openMessageActions(WidgetTester tester) async {
+  final menu = find.byWidgetPredicate(
+    (widget) => widget is ZhixinIconButton && widget.tooltip == '消息操作',
+  );
+  await tester.ensureVisible(menu);
+  await tester.pumpAndSettle();
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
+}
+
 /// 提案卡里每道题行尾的更多菜单（改题干、追加到已有题目、暂缓）。
 Finder proposalQuestionMenu() => find.byWidgetPredicate(
   (widget) => widget is ZhixinIconButton && widget.tooltip == '这道题的更多操作',

@@ -443,26 +443,39 @@ class BroughtSources extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 用户主动清除和发送前取走选择都能撤销。换库、重新选择或开始下一问后，
+  /// 旧操作不再有权恢复原来的来源。整份文件由讨论页随这次选择一起恢复。
+  ({SelectedSources sources, bool Function() undo}) clearWithUndo() {
+    final selected = selection;
+    clear();
+    final revision = _revision;
+    return (
+      sources: selected,
+      undo: () {
+        if (_revision != revision || _selection.isNotEmpty) return false;
+        _revision++;
+        if (selected.isNotEmpty) {
+          _selection.addAll(selected);
+          notifyListeners();
+        }
+        return true;
+      },
+    );
+  }
+
   /// 在第一次异步操作前领取，避免另一条并行提问重复使用同一份授权。
-  /// 消息或草稿未能保存时，仅在用户没有重新选择、清空或换库的情况下恢复。
+  /// 仅在消息或草稿未能保存时尝试恢复。
   ({
     Set<String> identities,
     SelectedSources sources,
     void Function() restoreIfUnsent,
   })
   beginSend() {
-    final selected = selection;
-    clear();
-    final revision = _revision;
+    final taken = clearWithUndo();
     return (
-      identities: Set.unmodifiable(selected.keys),
-      sources: selected,
-      restoreIfUnsent: () {
-        if (_revision != revision || selected.isEmpty) return;
-        _revision++;
-        _selection.addAll(selected);
-        notifyListeners();
-      },
+      identities: Set.unmodifiable(taken.sources.keys),
+      sources: taken.sources,
+      restoreIfUnsent: taken.undo,
     );
   }
 }

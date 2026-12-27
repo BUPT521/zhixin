@@ -6,6 +6,7 @@ import '../domain/models/study.dart';
 import '../domain/models/write_result.dart';
 import '../domain/rules/uuid_v5.dart';
 import '../domain/rules/uuid_v7.dart';
+import 'paged_result.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
 import 'todo_merge.dart';
@@ -53,6 +54,22 @@ class PlanService {
     final open = await tasks.items(includeDone: false);
     return orderedTodoItems(open).take(limit).toList(growable: false);
   }
+
+  /// 展开后只订阅用户已翻到的范围，恢复或撤销时从后面补齐。
+  Stream<PagedResult<PlanItem>> watchCompleted({required int limit}) =>
+      runtime.watch(
+        tables: ScreenTables.planItems,
+        read: () async {
+          if (limit <= 0) return const PagedResult<PlanItem>();
+          final rows = await tasks.completedItems(limit: limit + 1);
+          final visible = rows.take(limit).toList(growable: false);
+          return PagedResult(
+            items: visible,
+            hasMore: rows.length > limit,
+            nextOffset: visible.length,
+          );
+        },
+      );
 
   Future<PlanItem?> itemById(String id) => tasks.byId(id);
 

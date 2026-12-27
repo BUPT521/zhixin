@@ -864,6 +864,7 @@ class _RecordsPageState extends State<RecordsPage>
     return openSearchPage(
       context,
       range: range,
+      onStartQuestion: widget.onStartQuestion,
       initialGoal: _activeGoals.where((goal) => goal.id == _goalId).firstOrNull,
       // 查找页盖在整个学习库上面，命中的结果整页打开，返回时仍回到查找页。
       onOpenLearning: widget.onOpenLearning,

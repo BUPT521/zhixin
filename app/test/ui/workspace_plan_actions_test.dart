@@ -90,6 +90,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新建待办'), findsOneWidget, reason: '对话框标题');
     expect(
+      tester.widget<EditableText>(titleField()).focusNode.hasFocus,
+      isFalse,
+      reason: '有预填标题时可以直接保存或选日期',
+    );
+    expect(
       tester.widget<EditableText>(titleField()).controller.text,
       '整理错题',
       reason: '从题目或标签进入时预填建议的标题',
@@ -166,7 +171,16 @@ void main() {
     expect(saved.startAt!.toLocal().hour, 9);
     expect(saved.startAt!.toLocal().minute, 0);
     expect(formatDate(saved.startAt!), formatDate(today));
+    expect(find.text('已添加待办'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await settlePlan(tester);
+    expect(await readItem(tester, saved.id), isNull);
+    expect(
+      await tester.runAsync(() => scope!.testing.questions.byId(questionId)),
+      isNotNull,
+    );
     expect(tester.takeException(), isNull);
+    await clearToasts(tester);
   });
 
   testWidgets('修改待办后立即返回，原页面卸载后仍能从提示条撤销', (tester) async {

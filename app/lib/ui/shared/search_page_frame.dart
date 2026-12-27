@@ -21,12 +21,26 @@ enum SearchRange {
 
 /// 同一路由内切换范围时保留输入、光标和键盘状态。
 class SearchInput {
-  SearchInput({String? text, this.select})
+  SearchInput({String? text, this.select, this.onStartQuestion})
     : controller = TextEditingController(text: text);
   final ValueChanged<SearchRange>? select;
+  final VoidCallback? onStartQuestion;
   final TextEditingController controller;
   final focus = FocusNode();
   final fieldKey = GlobalKey();
+
+  /// 只在首次进入查找页时聚焦。若过渡期间已打开筛选，键盘不应盖住面板。
+  void focusOnEntry(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!context.mounted) return;
+      final route = ModalRoute.of(context);
+      focusSearchAfterTransition(
+        context,
+        focus,
+        skip: () => route?.isCurrent == false,
+      );
+    });
+  }
 
   void dispose() {
     controller.dispose();
@@ -238,6 +252,8 @@ class _SearchTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    // 输入法的选区与光标变化也会通知输入框。文字没变时保留已读位置与当前结果。
+    var lastText = input.controller.text;
     return SafeArea(
       bottom: false,
       child: PageWidth(
@@ -258,7 +274,11 @@ class _SearchTopBar extends StatelessWidget {
                       controller: input.controller,
                       focusNode: input.focus,
                       hint: hint,
-                      onChanged: onChanged,
+                      onChanged: (text) {
+                        if (text == lastText) return;
+                        lastText = text;
+                        onChanged(text);
+                      },
                       onSubmitted: onSubmitted,
                       onCleared: onCleared,
                     ),

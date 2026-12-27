@@ -53,6 +53,26 @@ void main() {
     expect(sources.isEmpty, isTrue);
   });
 
+  test('清除只可撤销一次，开始下一问、改选或换库后不再恢复旧来源', () {
+    final sources = BroughtSources()..add('message/88');
+    final cleared = sources.clearWithUndo();
+    expect(sources.isEmpty, isTrue);
+    expect(cleared.undo(), isTrue);
+    expect(cleared.undo(), isFalse);
+    expect(sources.identities, {'message/88'});
+    final beforeSend = sources.clearWithUndo();
+    expect(sources.beginSend().identities, isEmpty);
+    expect(beforeSend.undo(), isFalse);
+    final beforeChange = sources.clearWithUndo();
+    sources.add('question/3');
+    expect(beforeChange.undo(), isFalse);
+    expect(sources.identities, {'question/3'});
+    final beforeReplace = sources.clearWithUndo();
+    sources.clear();
+    expect(beforeReplace.undo(), isFalse);
+    expect(sources.isEmpty, isTrue);
+  });
+
   test('保存失败可恢复原选择，主动清空、换库或另选后不恢复旧授权', () {
     final sources = BroughtSources()..add('message/88');
     final unsent = sources.beginSend();

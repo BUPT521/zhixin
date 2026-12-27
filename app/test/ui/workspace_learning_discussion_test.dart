@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show MaterialPageRoute;
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -116,7 +117,7 @@ void main() {
     await tester.tap(find.text('去作答'));
     await settle(tester);
     var page = tester.widget<LearningPage>(find.byType(LearningPage));
-    expect(page.fromDiscussion, isTrue);
+    expect(page.fromConversationId, conversationId);
     expect(page.planItemId, 'plan-discussion');
     await waitForFinder(tester, find.textContaining('来自讨论：讨论里的题目'));
 
@@ -138,7 +139,7 @@ void main() {
     await tester.tap(find.text('去作答'));
     await settle(tester);
     page = tester.widget<LearningPage>(find.byType(LearningPage));
-    expect(page.fromDiscussion, isTrue);
+    expect(page.fromConversationId, conversationId);
     await expandAnswer(tester);
     await tester.enterText(draftField(), '从讨论里写下的答案');
     await tester.pump();
@@ -152,9 +153,24 @@ void main() {
       tester,
       find.byKey(const ValueKey('learning-verdict-correct')),
     );
+    // 核对出处时尚未确认，回来后可直接提交刚才选的“做对”。
+    final correction = tester.element(find.byType(LearningPage));
+    await tapVisible(tester, find.textContaining('来自讨论：讨论里的题目'));
+    await settle(tester);
+    expect(
+      tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
+      conversationId,
+    );
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(tester.element(find.byType(LearningPage)), same(correction));
     await tester.tap(find.byKey(const ValueKey('learning-confirm-button')));
     await waitForFinder(tester, find.text('回到讨论'));
     await settle(tester);
+    final attempts = await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(questionId),
+    );
+    expect(attempts!.singleWhere((item) => item.submitted).isCorrect, isTrue);
     await tester.tap(find.byKey(const ValueKey('learning-primary-action')));
     await settle(tester);
 
@@ -177,16 +193,16 @@ void main() {
       size: const Size(390, 1400),
       clock: () => now,
     );
-    final conversationId = (await tester.runAsync(() async {
+    final (conversationId, originId) = (await tester.runAsync(() async {
       final id = await scope!.chat.discussion.createConversation(
         title: '带帮助消息的来源题',
       );
-      await scope!.testing.conversations.append(
+      final origin = await scope!.testing.conversations.append(
         id,
         role: MessageRole.user,
         content: '带帮助消息的来源题',
       );
-      return id;
+      return (id, origin.id);
     }))!;
     final navigator = tester.state<NavigatorState>(
       find.byType(Navigator).first,
@@ -197,12 +213,11 @@ void main() {
       ),
     );
     await settle(tester);
-    await tester.ensureVisible(find.text('收入题库'));
-    await tester.pumpAndSettle();
+    await openMessageActions(tester);
     await tester.tap(find.text('收入题库'));
     await settle(tester);
     final opened = tester.widget<LearningPage>(find.byType(LearningPage));
-    expect(opened.fromDiscussion, isTrue);
+    expect(opened.fromConversationId, conversationId);
     await tester.tap(find.text('要提示'));
     await waitForFinder(
       tester,
@@ -217,6 +232,16 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     expect(find.byType(DiscussionPage), findsNothing);
+    // 收题后讨论继续了好几屏，题目的出处仍是当时那一条。
+    await tester.runAsync(() async {
+      for (var i = 1; i <= 30; i++) {
+        await scope!.testing.conversations.append(
+          conversationId,
+          role: MessageRole.user,
+          content: '后来又问的第 $i 个问题。',
+        );
+      }
+    });
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     await tester.tap(find.text(recordsTabQuestions));
@@ -230,9 +255,22 @@ void main() {
 
     expect(find.byType(LearningPage), findsOneWidget);
     final reopened = tester.widget<LearningPage>(find.byType(LearningPage));
-    expect(reopened.fromDiscussion, isFalse);
+    expect(reopened.fromConversationId, isNull);
     await waitForFinder(tester, find.textContaining('来自讨论：带帮助消息的来源题'));
     expect(find.textContaining('来自讨论：带帮助消息的来源题'), findsOneWidget);
+
+    final practice = tester.element(find.byType(LearningPage));
+    final original = find.byWidgetPredicate(
+      (w) =>
+          w is DiscussionMessage && w.message.id == originId && w.highlighted,
+    );
+    await tester.tap(find.textContaining('来自讨论：带帮助消息的来源题'));
+    await waitForFinder(tester, original);
+    await settle(tester);
+    expect(tester.getCenter(original).dy, inInclusiveRange(60, 1200));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(tester.element(find.byType(LearningPage)), same(practice));
 
     await expandAnswer(tester);
     await tester.enterText(draftField(), '学习库重开后的答案');
@@ -259,6 +297,9 @@ void main() {
       tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
       conversationId,
     );
+    await waitForFinder(tester, original);
+    await settle(tester);
+    expect(tester.getCenter(original).dy, inInclusiveRange(60, 1200));
     expect(tester.takeException(), isNull);
   });
 

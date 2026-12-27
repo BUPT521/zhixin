@@ -7,4 +7,7 @@ class ContinueQueries {
 
   Future<bool> isLibraryEmpty() =>
       _db.selectGenerated((db) => db.libraryIsEmpty().getSingle());
+
+  Future<bool> hasCompletedItems() =>
+      _db.selectGenerated((db) => db.hasCompletedItems().getSingle());
 }

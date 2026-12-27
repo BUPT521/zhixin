@@ -8,7 +8,11 @@ import '../../ai/llm_client.dart';
 import '../../application/discussion_service.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/material.dart' show Citation;
+import '../../domain/rules/discussion_search.dart' show MessageHighlight;
+import '../../domain/rules/search_terms.dart' show literalMatchIndex;
+import 'material_markdown_highlight.dart';
 import '../design/haptics.dart';
+import '../design/zhixin_menu.dart';
 import '../shared/image_preview.dart';
 import '../shared/markdown_text.dart';
 import '../shared/streaming_reply.dart';
@@ -20,7 +24,7 @@ import '../design/zhixin_icon_button.dart';
 /// 现代 AI 对话风格的消息条目：
 /// - 用户消息：右对齐紧凑气泡；
 /// - 助手回答：无外框直排正文，直接铺在画布上，配折叠引用区与快捷复制动作；
-/// - 查找命中：整条消息外圈平滑亮起主色描边与浅底。
+/// - 原话查找只标出命中词。从其他记录跳转且没有查找词时标出整条消息。
 ///
 /// 回答不写角色名，也不画来源图标：同一条讨论里只有用户与搭子两种发声，气泡与
 /// 直排正文已经把两者分开。需要说明的只有停止、中断与截断这些状态，用标签写在
@@ -36,7 +40,7 @@ class DiscussionMessage extends StatelessWidget {
     this.noteSaved = false,
     this.questionSaved = false,
     this.highlighted = false,
-    this.searchActive = false,
+    this.highlight,
     this.justSettled = false,
     this.progressive = false,
   }) : live = null;
@@ -56,7 +60,7 @@ class DiscussionMessage extends StatelessWidget {
        noteSaved = false,
        questionSaved = false,
        highlighted = false,
-       searchActive = false,
+       highlight = null,
        justSettled = false,
        progressive = false;
 
@@ -80,17 +84,15 @@ class DiscussionMessage extends StatelessWidget {
   /// 这条消息的转存笔记是否仍然有效：回执撤销之后按钮恢复成“转存为笔记”。
   final bool noteSaved;
 
-  /// 这条用户消息是否已经收入题库：按钮改为“已收入”提示。
+  /// 已收入题库的消息可直接查看原题。
   final bool questionSaved;
 
   /// 生成中的正文与阶段；为空表示这是一条已经保存的消息。
   final LiveReply? live;
 
-  /// 讨论内查找的当前一处：整条消息带底色与描边，切到下一处后随之消失。
+  /// 定位到原话时标出命中词。没有查找词的来源跳转只标出整条消息。
   final bool highlighted;
-
-  /// 讨论内查找开启期间允许平滑过渡高亮框，平时跳过 AnimatedContainer 与圆角边框分配。
-  final bool searchActive;
+  final MessageHighlight? highlight;
 
   /// 刚从流式生成气泡接管而来：正文保持稳定不重播淡入，只让下方附带动作轻柔出现。
   final bool justSettled;
@@ -111,6 +113,7 @@ class DiscussionMessage extends StatelessWidget {
           _MessageText(
             text: message.content,
             live: live,
+            highlight: highlight,
             progressive: progressive,
           ),
           if (message.hasImages) SizedBox(height: theme.space.gap),
@@ -167,32 +170,58 @@ class DiscussionMessage extends StatelessWidget {
           message.isUser &&
           (message.content.trim().isNotEmpty || message.hasImages);
       final canSaveNote = saveNote != null && message.isUser;
-      final actions = <Widget>[
+      final menu = <ZhixinMenuItem>[
         if (canCopy)
-          _CopyReplyButton(
-            text: message.content,
-            semanticLabel: '复制消息',
-            toastMessage: '已复制消息',
+          ZhixinMenuItem(
+            icon: FLucideIcons.copy,
+            label: '复制消息',
+            onSelected: () => _copyText(context, message.content, '已复制消息'),
           ),
-        if (canAddQuestion)
-          _AddToQuestionButton(
-            saved: questionSaved,
+        if (canAddQuestion && !questionSaved)
+          ZhixinMenuItem(
+            icon: FLucideIcons.bookPlus,
+            label: '收入题库',
+            onSelected: () => addToQuestion(message),
+          ),
+        if (canSaveNote && !noteSaved)
+          ZhixinMenuItem(
+            icon: FLucideIcons.fileText,
+            label: '转存为笔记',
+            onSelected: () => saveNote(message),
+          ),
+      ];
+      final saved = <Widget>[
+        if (canAddQuestion && questionSaved)
+          _MessageLink(
+            icon: FLucideIcons.bookOpen,
+            label: '查看题目',
+            saved: true,
             onTap: () => addToQuestion(message),
           ),
-        if (canSaveNote)
-          _SaveNoteButton(saved: noteSaved, onTap: () => saveNote(message)),
+        if (canSaveNote && noteSaved)
+          _MessageLink.note(saved: true, onTap: () => saveNote(message)),
       ];
-      body = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          _UserBubble(isUser: message.isUser, child: content),
-          if (actions.isNotEmpty)
-            Padding(
-              padding: EdgeInsets.only(bottom: theme.space.md),
-              child: Wrap(spacing: 2, children: actions),
+      body = Padding(
+        padding: EdgeInsets.only(bottom: theme.space.md),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Row(
+              mainAxisAlignment: message.isUser
+                  ? MainAxisAlignment.end
+                  : MainAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (menu.isNotEmpty) moreMenu(items: menu, label: '消息操作'),
+                Flexible(
+                  child: _UserBubble(isUser: message.isUser, child: content),
+                ),
+              ],
             ),
-        ],
+            if (saved.isNotEmpty) Wrap(spacing: 2, children: saved),
+          ],
+        ),
       );
     } else if (live != null) {
       body = _AssistantReply(children: [content]);
@@ -205,7 +234,7 @@ class DiscussionMessage extends StatelessWidget {
         if (message.content.trim().isNotEmpty)
           _CopyReplyButton(text: message.content),
         if (saveNote != null)
-          _SaveNoteButton(saved: noteSaved, onTap: () => saveNote(message)),
+          _MessageLink.note(saved: noteSaved, onTap: () => saveNote(message)),
       ];
       body = _AssistantReply(
         status: message.stopped
@@ -246,28 +275,20 @@ class DiscussionMessage extends StatelessWidget {
       );
     }
 
-    if (!highlighted && !searchActive) {
+    // 查找不改变消息可用宽度。整条标记只绘制底色和描边，避免正文重新换行。
+    if (!highlighted || highlight != null) {
       return RepaintBoundary(child: body);
     }
 
     return RepaintBoundary(
-      child: AnimatedContainer(
-        duration: context.motionOf(theme.motion.fast),
-        curve: theme.motion.move,
+      child: DecoratedBox(
         decoration: ShapeDecoration(
-          color: highlighted
-              ? theme.colors.primaryContainer.withValues(alpha: 0.35)
-              : Colors.transparent,
+          color: theme.colors.primaryContainer.withValues(alpha: 0.35),
           shape: RoundedSuperellipseBorder(
             borderRadius: theme.radius.card,
-            side: BorderSide(
-              color: highlighted ? theme.colors.primary : Colors.transparent,
-              width: 1.5,
-            ),
+            side: BorderSide(color: theme.colors.primary, width: 1.5),
           ),
         ),
-        // 查找开启期间保持内边距与描边宽度恒定，切换命中时只过渡颜色而不重排正文。
-        padding: EdgeInsets.all(theme.space.xs),
         child: body,
       ),
     );
@@ -332,16 +353,21 @@ class _AssistantReply extends StatelessWidget {
   }
 }
 
+Future<bool> _copyText(BuildContext context, String text, String notice) async {
+  try {
+    await Clipboard.setData(ClipboardData(text: text));
+  } catch (_) {
+    if (context.mounted) showToast(context, '复制失败，请重试');
+    return false;
+  }
+  if (context.mounted) showToast(context, notice);
+  return true;
+}
+
 class _CopyReplyButton extends StatefulWidget {
-  const _CopyReplyButton({
-    required this.text,
-    this.semanticLabel = '复制回答',
-    this.toastMessage = '已复制回答',
-  });
+  const _CopyReplyButton({required this.text});
 
   final String text;
-  final String semanticLabel;
-  final String toastMessage;
 
   @override
   State<_CopyReplyButton> createState() => _CopyReplyButtonState();
@@ -354,21 +380,12 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
   Future<void> _copy() async {
     if (_copying) return;
     _copying = true;
-    try {
-      await Clipboard.setData(ClipboardData(text: widget.text));
-    } catch (_) {
-      if (mounted) {
-        setState(() => _copied = false);
-        showToast(context, '复制失败，请重试');
-      }
-      return;
-    } finally {
-      _copying = false;
-    }
+    final copied = await _copyText(context, widget.text, '已复制回答');
+    _copying = false;
     if (!mounted) return;
+    setState(() => _copied = copied);
+    if (!copied) return;
     ZhixinHaptics.selection();
-    setState(() => _copied = true);
-    showToast(context, widget.toastMessage);
     await Future<void>.delayed(const Duration(seconds: 2));
     if (mounted) setState(() => _copied = false);
   }
@@ -379,7 +396,7 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
     final colors = theme.colors;
     return Semantics(
       button: true,
-      label: widget.semanticLabel,
+      label: '复制回答',
       onTap: _copy,
       excludeSemantics: true,
       child: PressFeedback.scale(
@@ -390,7 +407,8 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
             highlightColor: Colors.transparent,
             onTap: _copy,
             borderRadius: theme.radius.inline,
-            child: Padding(
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -425,10 +443,24 @@ class _CopyReplyButtonState extends State<_CopyReplyButton> {
   }
 }
 
-/// “收入题库”的小按钮：让用户主动把某条用户消息连同图片收进题库并去作答。
-class _AddToQuestionButton extends StatelessWidget {
-  const _AddToQuestionButton({this.saved = false, required this.onTap});
+/// 回答可以直接转存，已有题目和笔记从原消息直接打开。
+class _MessageLink extends StatelessWidget {
+  const _MessageLink({
+    required this.icon,
+    required this.label,
+    required this.saved,
+    required this.onTap,
+  });
+  const _MessageLink.note({required bool saved, required VoidCallback onTap})
+    : this(
+        icon: saved ? FLucideIcons.notebook : FLucideIcons.fileText,
+        label: saved ? '查看笔记' : '转存为笔记',
+        saved: saved,
+        onTap: onTap,
+      );
 
+  final String label;
+  final IconData icon;
   final bool saved;
   final VoidCallback onTap;
 
@@ -439,7 +471,7 @@ class _AddToQuestionButton extends StatelessWidget {
     final foreground = saved ? colors.primary : colors.onSurfaceVariant;
     return Semantics(
       button: true,
-      label: saved ? '已收入题库' : '收入题库',
+      label: label,
       onTap: onTap,
       excludeSemantics: true,
       child: PressFeedback.scale(
@@ -450,70 +482,19 @@ class _AddToQuestionButton extends StatelessWidget {
             highlightColor: Colors.transparent,
             onTap: onTap,
             borderRadius: theme.radius.inline,
-            child: Padding(
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    saved ? FLucideIcons.check : FLucideIcons.bookPlus,
-                    size: 14,
-                    color: foreground,
-                  ),
+                  Icon(icon, size: 14, color: foreground),
                   const SizedBox(width: 4),
-                  Text(
-                    saved ? '已收入' : '收入题库',
-                    style: theme.text.labelMedium.copyWith(color: foreground),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 已转存的消息从原位置直接打开笔记。
-class _SaveNoteButton extends StatelessWidget {
-  const _SaveNoteButton({required this.saved, required this.onTap});
-
-  final bool saved;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final colors = theme.colors;
-    final foreground = saved ? colors.primary : colors.onSurfaceVariant;
-    return Semantics(
-      button: true,
-      label: saved ? '查看笔记' : '转存为笔记',
-      onTap: onTap,
-      excludeSemantics: true,
-      child: PressFeedback.scale(
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            splashFactory: NoSplash.splashFactory,
-            highlightColor: Colors.transparent,
-            onTap: onTap,
-            borderRadius: theme.radius.inline,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    saved ? FLucideIcons.notebook : FLucideIcons.fileText,
-                    size: 14,
-                    color: foreground,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    saved ? '查看笔记' : '转存为笔记',
-                    style: theme.text.labelMedium.copyWith(color: foreground),
+                  Flexible(
+                    child: Text(
+                      label,
+                      style: theme.text.labelMedium.copyWith(color: foreground),
+                    ),
                   ),
                 ],
               ),
@@ -778,6 +759,7 @@ class StreamingMessage extends StatelessWidget {
 class _MessageText extends StatefulWidget {
   const _MessageText({
     required this.text,
+    this.highlight,
     this.live,
     this.streaming = false,
     this.phase,
@@ -787,6 +769,7 @@ class _MessageText extends StatefulWidget {
   });
 
   final String text;
+  final MessageHighlight? highlight;
   final LiveReply? live;
   final bool streaming;
   final AnswerPhase? phase;
@@ -868,6 +851,8 @@ class _MessageTextState extends State<_MessageText> {
             : live.settling?.value ?? false,
         fadeBudget: live == null ? widget.fadeBudget : live.fadeBudget,
       );
+    } else if (widget.highlight case final match?) {
+      markdown = _matchedText(context, text, match);
     } else {
       markdown = MarkdownText(
         text,
@@ -876,6 +861,51 @@ class _MessageTextState extends State<_MessageText> {
       );
     }
     return _sawEmpty ? FadeIn(rise: false, child: markdown) : markdown;
+  }
+
+  Widget _matchedText(
+    BuildContext context,
+    String text,
+    MessageHighlight match,
+  ) {
+    final start = match.requireBoundary
+        ? literalMatchIndex(text, match.text)
+        : text.toLowerCase().indexOf(match.text.toLowerCase());
+    final end = start + match.text.length;
+    if (start < 0 || end > text.length) return MarkdownText(text, large: true);
+    final marked = annotateMaterialMarkdown(
+      text,
+      findQuery: match.text,
+      currentMatchOffset: start,
+      requireBoundary: match.requireBoundary,
+    );
+    if (marked.currentMatchHighlighted) {
+      return MarkdownText(
+        marked.markdown,
+        large: true,
+        inlinePatterns: zhixinMaterialHighlightPatterns,
+      );
+    }
+    // 公式和代码内部无法插入 Markdown 标记，查找时用原文定位。
+    final theme = context.zhixin;
+    return SelectionArea(
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: text.substring(0, start)),
+            MaterialCurrentMatchSpan(
+              text: text.substring(start, end),
+              style: TextStyle(
+                backgroundColor: theme.colors.attentionContainer,
+                color: theme.colors.onAttentionContainer,
+              ),
+            ),
+            TextSpan(text: text.substring(end)),
+          ],
+        ),
+        style: theme.text.bodyLarge,
+      ),
+    );
   }
 }
 
@@ -974,8 +1004,8 @@ class _UserBubble extends StatelessWidget {
     final fill = isUser ? theme.colors.primaryContainer : theme.colors.card;
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      widthFactor: 1,
       child: Container(
-        margin: EdgeInsets.only(bottom: theme.space.md),
         padding: EdgeInsets.symmetric(
           horizontal: theme.space.md + 2,
           vertical: theme.space.sm + 2,

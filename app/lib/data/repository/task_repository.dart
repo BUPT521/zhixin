@@ -241,6 +241,15 @@ class TaskRepository {
 
   // ---- 事项 ----
 
+  /// 按最近修改顺序读取已完成的待办及其关联，不推断具体的完成时刻。
+  Future<List<PlanItem>> completedItems({required int limit}) async {
+    if (limit <= 0) return const [];
+    final rows = await _db.selectGenerated(
+      (db) => db.completedItems(limit).get(),
+    );
+    return _withTargets(_db, rows);
+  }
+
   Future<List<PlanItem>> items({
     PlanItemStatus? status,
     bool includeDone = false,

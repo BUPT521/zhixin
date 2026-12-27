@@ -7,6 +7,7 @@ library;
 
 import '../../application/continue_service.dart';
 import '../../domain/models/conversation.dart';
+import '../../domain/models/study.dart';
 import '../../domain/models/time_values.dart';
 import '../../domain/rules/text.dart';
 import '../shared/format.dart';
@@ -80,6 +81,16 @@ String todoStartLabel(DateTime? startAt, DateTime now) {
 /// 待办面板固定显示月日，时刻与首屏的待办行保持一致。
 String todoStartDetail(DateTime startAt) =>
     _withStartTime(monthDay(startAt), startAt);
+
+/// 完成前后都能看出待办指向何处，关联未到齐时不推断目标。
+String? todoLinkLabel(PlanItem item) {
+  if (item.hasUnavailableTargets) {
+    return item.targets.isEmpty ? '关联内容暂时无法打开' : '部分关联内容暂时无法打开';
+  }
+  if (item.targets.isEmpty) return null;
+  if (item.targets.length > 1) return '关联 ${item.targets.length} 项内容';
+  return item.targets.single.isQuestion ? '关联题目' : '关联材料';
+}
 
 String _withStartTime(String date, DateTime startAt) {
   final start = startAt.toLocal();

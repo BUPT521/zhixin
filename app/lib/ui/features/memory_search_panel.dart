@@ -10,10 +10,12 @@ import '../../app_scope.dart';
 import '../../application/memory_service.dart';
 import '../../application/paged_result.dart';
 import '../../domain/models/memory.dart';
+import '../../domain/rules/search_terms.dart';
 import '../shared/copy.dart';
 import 'memory_actions.dart';
 import 'memory_filter_sheet.dart';
 import 'memory_origins.dart';
+import 'selected_sources.dart';
 import '../shared/search_page_frame.dart';
 import '../shared/search_panel_shell.dart';
 import '../shared/search_result_widgets.dart';
@@ -40,7 +42,6 @@ class MemorySearchPanel extends StatefulWidget {
 class _MemorySearchPanelState extends State<MemorySearchPanel> {
   late final _input = widget.input ?? SearchInput(text: widget.preview?.query);
   TextEditingController get _query => _input.controller;
-  FocusNode get _searchFocus => _input.focus;
   final ScrollController _scroll = ScrollController();
 
   late final SearchState<Memory> _matches = SearchState<Memory>(
@@ -60,10 +61,9 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     super.initState();
     _matches.addListener(_onSearchChanged);
     _filter.addListener(_onFilterChanged);
-    if (widget.preview != null) return;
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => focusSearchAfterTransition(context, _searchFocus),
-    );
+    if (widget.preview == null && widget.input == null) {
+      _input.focusOnEntry(context);
+    }
   }
 
   @override
@@ -200,6 +200,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
         filterSummary: _filterSummary,
         onOpenFilter: _openFilterSheet,
         onClearFilter: _clearFilters,
+        banner: SearchSourcesBanner(onStartQuestion: _input.onStartQuestion),
         loadingPadding: EdgeInsets.zero,
         entry: const SizedBox.shrink(),
         empty: (context) {
@@ -227,15 +228,21 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
               onClear: _clearFilters,
             );
           }
+          final selectRange = _input.select;
+          final retry = _filtersActive
+              ? _clearFilters
+              : selectRange == null
+              ? null
+              : () => selectRange(SearchRange.all);
           return SearchEmptyState(
             message: '${SearchRange.memory.label}里没有找到‘$keyword’',
-            action: _filtersActive
+            action: retry != null
                 ? forui.FButton(
                     variant: forui.FButtonVariant.secondary,
                     size: forui.FButtonSizeVariant.sm,
                     mainAxisSize: MainAxisSize.min,
-                    onPress: _clearFilters,
-                    child: const Text('清除筛选'),
+                    onPress: retry,
+                    child: Text(_filtersActive ? '清除筛选' : '搜索全部'),
                   )
                 : null,
           );
@@ -254,7 +261,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
         itemBuilder: (context, memory, index) => _memoryTile(
           context,
           memory,
-          query: query.text,
+          query: query.text.trim(),
           sourceLine: source(memory),
         ),
       );
@@ -279,44 +286,12 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     context,
     memory,
     searchTitle: SearchHighlightText(
-      _snippet(memory.content, query),
+      query.isEmpty ? memory.content : searchSnippet(memory.content, [query]),
       query: query,
-      maxLines: 3,
+      maxLines: query.isEmpty ? 3 : null,
+      overflow: query.isEmpty ? TextOverflow.ellipsis : TextOverflow.clip,
     ),
     sourceLine: sourceLine,
     reload: _search,
   );
-
-  String _snippet(String content, String rawQuery) {
-    final query = rawQuery.trim();
-    if (query.isEmpty) return content;
-    final index = content.toLowerCase().indexOf(query.toLowerCase());
-    if (index < 0) return content;
-    const radius = 60;
-    var start = index > radius ? index - radius : 0;
-    var end = index + query.length + radius < content.length
-        ? index + query.length + radius
-        : content.length;
-    // 避开 UTF-16 代理对中间位置，防止截断数学符号或表情字符。
-    if (start > 0 &&
-        start < content.length &&
-        _isLowSurrogate(content.codeUnitAt(start)) &&
-        _isHighSurrogate(content.codeUnitAt(start - 1))) {
-      start--;
-    }
-    if (end > 0 &&
-        end < content.length &&
-        _isLowSurrogate(content.codeUnitAt(end)) &&
-        _isHighSurrogate(content.codeUnitAt(end - 1))) {
-      end++;
-    }
-    final text = content
-        .substring(start, end)
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    return '${start > 0 ? '…' : ''}$text${end < content.length ? '…' : ''}';
-  }
-
-  static bool _isHighSurrogate(int unit) => unit >= 0xD800 && unit <= 0xDBFF;
-  static bool _isLowSurrogate(int unit) => unit >= 0xDC00 && unit <= 0xDFFF;
 }

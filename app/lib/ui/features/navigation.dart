@@ -16,6 +16,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/study.dart' show Tag;
+import '../../domain/rules/discussion_search.dart' show DiscussionMatch;
 import '../design/zhixin_header.dart';
 import '../shared/workspace_widgets.dart' show DetailScaffold;
 import 'about_page.dart';
@@ -162,14 +163,14 @@ Future<void> openLearning(
   String questionId, {
   String? sourcePageId,
   String? planItemId,
-  bool fromDiscussion = false,
+  String? fromConversationId,
 }) => _push<void>(
   context,
   (_) => LearningPage(
     questionId: questionId,
     sourcePageId: sourcePageId,
     planItemId: planItemId,
-    fromDiscussion: fromDiscussion,
+    fromConversationId: fromConversationId,
   ),
 );
 
@@ -193,14 +194,14 @@ Future<void> openDiscussion(
   String conversationId, {
   String? planItemId,
   String? initialMessageId,
-  String? initialSearchQuery,
+  DiscussionMatch? initialMatch,
 }) => _pushConversation(
   context,
   (_) => DiscussionPage(
     conversationId: conversationId,
     planItemId: planItemId,
     initialMessageId: initialMessageId,
-    initialSearchQuery: initialSearchQuery,
+    initialMatch: initialMatch,
   ),
 );
 
@@ -236,6 +237,7 @@ Future<void> openNewDiscussion(
 Future<void> openMaterial(
   BuildContext context,
   String materialId, {
+  String? fromMessageId,
   int? pageNo,
   int? pageFrom,
   int? pageTo,
@@ -248,6 +250,7 @@ Future<void> openMaterial(
   context,
   (_) => MaterialDetailPage(
     materialId: materialId,
+    fromMessageId: fromMessageId,
     pageFrom: pageFrom ?? pageNo,
     pageTo: pageTo ?? pageNo,
     stepTitle: stepTitle,
@@ -374,6 +377,7 @@ Future<void> openFeedback(BuildContext context) =>
 Future<void> openSearchPage(
   BuildContext context, {
   SearchRange range = SearchRange.all,
+  VoidCallback? onStartQuestion,
   Tag? initialGoal,
   Future<void> Function(String)? onOpenLearning,
   Future<void> Function(String)? onOpenDiscussion,
@@ -382,14 +386,21 @@ Future<void> openSearchPage(
   context,
   (route) => SearchPage(
     initialRange: range,
+    onStartQuestion: onStartQuestion == null
+        ? null
+        : () {
+            if (ModalRoute.isCurrentOf(route) != true) return;
+            Navigator.of(route).pop();
+            if (context.mounted) onStartQuestion();
+          },
     initialGoal: initialGoal,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
-    onOpenMessage: (id, messageId, query) => openDiscussion(
+    onOpenMessage: (id, messageId, match) => openDiscussion(
       route,
       id,
       initialMessageId: messageId,
-      initialSearchQuery: query,
+      initialMatch: match,
     ),
     onOpenFreshAttempt:
         onOpenFreshAttempt ?? (id) => openFreshAttempt(route, id),

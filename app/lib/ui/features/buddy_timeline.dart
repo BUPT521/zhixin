@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart'
+    show RenderSliverMultiBoxAdaptor, ScrollDirection;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -14,6 +15,7 @@ import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/material.dart' show Citation;
 import '../../domain/models/memory.dart' show Memory;
 import '../../domain/models/question.dart' show Question;
+import '../../domain/rules/discussion_search.dart' show MessageHighlight;
 import '../shared/copy.dart';
 import 'discussion_cards.dart';
 import 'discussion_message.dart';
@@ -46,7 +48,9 @@ class BuddyMessageEntry extends BuddyTimelineEntry {
   final ChatMessage message;
 
   @override
-  Object get identity => 'message:${message.id}';
+  Object get identity => identityOf(message.id);
+
+  static String identityOf(String id) => 'message:$id';
 }
 
 /// 正在生成的讨论回答。
@@ -249,6 +253,7 @@ abstract class BuddyTimelineAdapter {
 
   /// 讨论内查找的当前一处：这条消息高亮。
   bool isHighlighted(String messageId) => false;
+  MessageHighlight? get highlightedPhrase => null;
 
   /// 当前一处消息的定位键；只有正在查找时需要，跳转靠它滚到屏幕外的那一条。
   Key? messageKey(String messageId) => null;
@@ -257,7 +262,7 @@ abstract class BuddyTimelineAdapter {
   /// 键，之后按消息编号定位时拿到的是同一个。
   void adoptMessageKey(String messageId, GlobalKey key) {}
 
-  /// 查找打开时把整列消息都建出来，滚动定位才能拿到屏幕外那条的上下文。
+  /// 查找时完整排版已加载的长消息，避免定位之后正文继续展开。
   bool get revealAll => false;
 
   /// 底部悬浮输入条占用的高度，注入滚动容器底部留白让最新消息完整露在输入条上方。
@@ -336,10 +341,53 @@ class BuddyTimeline extends StatefulWidget {
   final BuddyTimelineAdapter adapter;
 
   @override
-  State<BuddyTimeline> createState() => _BuddyTimelineState();
+  BuddyTimelineState createState() => BuddyTimelineState();
 }
 
-class _BuddyTimelineState extends State<BuddyTimeline> {
+class BuddyTimelineState extends State<BuddyTimeline> {
+  Map<Object, int> _indices = const {};
+
+  /// 长回答可能占去十几屏。以已排版的边界为起点，只估算尚未排版的部分。
+  /// 卡片和消息共用实际的列表下标，流式回答沿用收尾时的键。
+  double? estimateMessageOffset(String id, ScrollPosition position) {
+    final index =
+        _indices[_successors[id]?.$1 ?? BuddyMessageEntry.identityOf(id)];
+    if (index == null) return null;
+    RenderSliverMultiBoxAdaptor? list;
+    void visit(RenderObject object) {
+      if (list != null) return;
+      if (object is RenderSliverMultiBoxAdaptor) {
+        list = object;
+      } else {
+        object.visitChildren(visit);
+      }
+    }
+
+    context.findRenderObject()?.visitChildren(visit);
+    final sliver = list;
+    final first = sliver?.firstChild;
+    final last = sliver?.lastChild;
+    if (sliver == null || first == null || last == null) return null;
+    final firstIndex = sliver.indexOf(first);
+    final lastIndex = sliver.indexOf(last);
+    final start = sliver.childScrollOffset(first);
+    final lastStart = sliver.childScrollOffset(last);
+    if (start == null || lastStart == null || !last.hasSize) return null;
+    final end = lastStart + last.size.height;
+    final screen = position.viewportDimension;
+    // 窗口内只有一篇长文时，不能把其余短消息也按整篇长文的高度推算。
+    final stride = ((end - start) / (lastIndex - firstIndex + 1)).clamp(
+      0.0,
+      screen / 3,
+    );
+    final center = index > lastIndex
+        ? end + (index - lastIndex - .5) * stride
+        : start - (firstIndex - index - .5) * stride;
+    return (center - screen / 2)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+  }
+
   /// 已经出现过的条目身份；第一次拿到的整屏内容不算新条目。
   final Set<Object> _seen = {};
   final Set<String> _settledFromStreaming = {};
@@ -511,6 +559,7 @@ class _BuddyTimelineState extends State<BuddyTimeline> {
       for (var index = 0; index < entries.length; index++)
         _listKeyOf(entries[index]): entries.length - 1 - index,
     };
+    _indices = indices;
     // 输入条换行、附件展开时只有底部留白变化。复用同一个 delegate，
     // 让 SliverList 保留视口里已经构建好的消息和选择区。
     final delegate = SliverChildBuilderDelegate(
@@ -610,7 +659,9 @@ class BuddyTimelineEntryView extends StatelessWidget {
           message: message,
           imagePath: adapter.imagePath,
           highlighted: adapter.isHighlighted(message.id),
-          searchActive: adapter.revealAll,
+          highlight: adapter.isHighlighted(message.id)
+              ? adapter.highlightedPhrase
+              : null,
           justSettled: justSettled,
           progressive: progressive,
           onOpenCitation: adapter.openCitation,

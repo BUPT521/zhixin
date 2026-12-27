@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderObject, RenderParagraph;
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -1184,6 +1185,37 @@ InlineSpan _buildMaterialHighlightSpan(
 /// 正文与 Markdown 共用的当前命中，阅读页按排版后的实际行位置滚动。
 class MaterialCurrentMatchSpan extends TextSpan {
   const MaterialCurrentMatchSpan({required super.text, required super.style});
+}
+
+/// 取实际排版后的命中行。讨论只查当前消息，材料页只查当前页的正文。
+double? currentMatchTop(RenderObject root, {required RenderObject viewport}) {
+  double? top;
+  void visit(RenderObject node) {
+    if (top != null) return;
+    if (node is RenderParagraph && node.hasSize) {
+      var cursor = 0;
+      node.text.visitChildren((span) {
+        final end = cursor + (span is TextSpan ? span.text?.length ?? 0 : 1);
+        if (span is MaterialCurrentMatchSpan) {
+          final box = node
+              .getBoxesForSelection(
+                TextSelection(baseOffset: cursor, extentOffset: end),
+              )
+              .firstOrNull;
+          if (box != null) {
+            top = node.localToGlobal(Offset(0, box.top), ancestor: viewport).dy;
+            return false;
+          }
+        }
+        cursor = end;
+        return true;
+      });
+    }
+    node.visitChildren(visit);
+  }
+
+  visit(root);
+  return top;
 }
 
 InlineSpan _buildCurrentFindSpan(

@@ -7741,6 +7741,22 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     ).asyncMap(this.planItems.mapFromRow);
   }
 
+  Selectable<bool> hasCompletedItems() {
+    return customSelect(
+      'SELECT EXISTS (SELECT 1 AS _c0 FROM plan_item WHERE status = \'done\' AND deleted_at IS NULL) AS present',
+      variables: [],
+      readsFrom: {this.planItems},
+    ).map((QueryRow row) => row.read<bool>('present'));
+  }
+
+  Selectable<PlanItemRow> completedItems(int rowLimit) {
+    return customSelect(
+      'SELECT * FROM plan_item WHERE status = \'done\' AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT ?1',
+      variables: [Variable<int>(rowLimit)],
+      readsFrom: {this.planItems},
+    ).asyncMap(this.planItems.mapFromRow);
+  }
+
   Selectable<PlanItemRow> openItemsForAnswer(String ids) {
     return customSelect(
       'SELECT * FROM plan_item WHERE deleted_at IS NULL AND status = \'todo\' AND id IN (SELECT value FROM json_each(?1))',

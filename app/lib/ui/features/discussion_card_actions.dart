@@ -99,7 +99,7 @@ class DiscussionCardActions {
               context,
               already.id,
               planItemId: planItemId,
-              fromDiscussion: true,
+              fromConversationId: conversationId,
             ),
           );
           return;
@@ -130,7 +130,7 @@ class DiscussionCardActions {
         context,
         questionId,
         planItemId: planItemId,
-        fromDiscussion: true,
+        fromConversationId: conversationId,
       );
     } on CaptureCancelled {
       return;
@@ -163,12 +163,15 @@ class DiscussionCardActions {
     required ChatMessage message,
   }) async {
     if (!_savingNotes.add(message.id)) return;
+    Future<void> viewNote(String id) =>
+        openMaterial(context, id, pageNo: 1, fromMessageId: message.id);
+
     try {
       final scope = AppScope.of(context);
       final saved = await scope.chat.discussion.savedNoteFor(message.id);
       if (!context.mounted) return;
       if (saved != null && !saved.canSaveAgain) {
-        await openMaterial(context, saved.materialId, pageNo: 1);
+        await viewNote(saved.materialId);
         return;
       }
       final target = saved == null
@@ -176,7 +179,7 @@ class DiscussionCardActions {
           : await showNoteSaveTarget(context, savedTitle: saved.title);
       if (target == null || !context.mounted) return;
       if (target == NoteSaveTarget.view) {
-        await openMaterial(context, saved!.materialId, pageNo: 1);
+        await viewNote(saved!.materialId);
         return;
       }
       String? noteId;
@@ -208,7 +211,7 @@ class DiscussionCardActions {
         context,
         '这条消息已经转存为笔记',
         label: '去查看',
-        onPressed: () => openMaterial(context, note.materialId),
+        onPressed: () => viewNote(note.materialId),
       );
     } catch (error, stack) {
       if (!context.mounted) return;
@@ -295,7 +298,11 @@ class DiscussionCardActions {
             context,
             '已追加到原题',
             label: '查看题目',
-            onPressed: () => openLearning(context, choice),
+            onPressed: () => openLearning(
+              context,
+              choice,
+              fromConversationId: conversationId,
+            ),
           );
         }
         return ProposalAcceptOutcome(
@@ -312,7 +319,11 @@ class DiscussionCardActions {
           context,
           '已收入题库',
           label: '查看题目',
-          onPressed: () => openLearning(context, questionId),
+          onPressed: () => openLearning(
+            context,
+            questionId,
+            fromConversationId: conversationId,
+          ),
         );
       }
       return ProposalAcceptOutcome(
@@ -391,7 +402,11 @@ class DiscussionCardActions {
         context,
         '已追加到原题',
         label: '查看题目',
-        onPressed: () => openLearning(context, questionId),
+        onPressed: () => openLearning(
+          context,
+          questionId,
+          fromConversationId: conversationId,
+        ),
       );
     } catch (error, stack) {
       if (!context.mounted) return;

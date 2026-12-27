@@ -232,9 +232,14 @@ void main() {
 
     expect(find.text('已加入 1 条来源，提示或讲解时带入一次。'), findsOneWidget);
     await tester.tap(find.text('不带入'));
-    await settle(tester);
+    await tester.pumpAndSettle();
     expect(find.text('已加入 1 条来源，提示或讲解时带入一次。'), findsNothing);
     expect(scope!.broughtSources.length, 0);
+    await tester.tap(find.text('撤销'));
+    await settle(tester);
+    expect(scope!.broughtSources.identities, {'question/$questionId'});
+    await tester.tap(find.text('不带入'));
+    await settle(tester);
 
     // 缺少登录时只提供一个能进入账号页的操作。
     await tester.tap(find.byKey(const ValueKey('learning-hint-button')));

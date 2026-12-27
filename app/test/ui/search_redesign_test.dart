@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -314,6 +315,93 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('窄屏大字能读到摘录末尾的原话，移动光标留在原处，改词立即撤下旧结果', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openApp(tester, size: const Size(360, 780));
+    const keyword = '样本空间';
+    String passage(String label) =>
+        '$label：从原来的一组事件中依次取出两个，先记下第一轮的结果，再看第二轮还可能发生哪些情况。\n\n这里要先约定$keyword。';
+    await tester.runAsync(() async {
+      final data = scope!.testing;
+      final discussion = await data.conversations.create(title: '两次抽取');
+      await data.conversations.append(
+        discussion,
+        role: MessageRole.user,
+        content: passage('提问'),
+      );
+      await data.conversations.append(
+        discussion,
+        role: MessageRole.assistant,
+        content: passage('回答'),
+      );
+      final material = await data.materials.create(title: '概率讲义');
+      await data.materials.addPage(
+        materialId: material,
+        pageNo: 7,
+        content: passage('材料'),
+      );
+      await data.questions.create(title: '随机试验', stem: passage('题干'));
+      final question = await data.questions.create(stem: '抽取两次时要注意什么？');
+      final attempt = await data.attempts.ensureOpen(question);
+      await data.attempts.submit(attempt.id, answerText: passage('作答'));
+      await insertRow(data.db, 'memory', {
+        'id': 'memory-probability',
+        'content': passage('记忆'),
+        'is_pinned': 0,
+        'created_at': '2026-12-15 09:00:00',
+        'updated_at': '2026-12-15 09:00:00',
+      });
+    });
+    await openSearch(tester);
+    await searchAll(tester, keyword);
+
+    // TextSpan 有命中字样时，屏幕上仍可能被行尾省略号截掉。
+    String shown(String label) => passage(label).replaceAll('\n\n', ' ');
+    for (final label in ['提问', '回答', '材料', '题干', '作答', '记忆']) {
+      final text = shown(label);
+      final line = find.text(text);
+      await pumpUntil(tester, line);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: line, matching: find.byType(RichText)),
+      );
+      expect(paragraph.didExceedMaxLines, isFalse, reason: label);
+      final start = text.indexOf(keyword);
+      expect(
+        paragraph.getBoxesForSelection(
+          TextSelection(
+            baseOffset: start,
+            extentOffset: start + keyword.length,
+          ),
+        ),
+        isNotEmpty,
+        reason: label,
+      );
+    }
+    expect(
+      tester.getTopLeft(find.text(shown('材料'))).dy,
+      lessThan(tester.getTopLeft(find.text('概率讲义 · 第 7 页')).dy),
+    );
+    await drainSearch(tester);
+    final position = Scrollable.of(tester.element(find.text('材料 · 1')))
+        .position;
+    position.jumpTo(100);
+    await tester.pumpAndSettle();
+    final field = fieldIn(SearchRange.all);
+    tester.widget<EditableText>(field).controller.selection =
+        const TextSelection.collapsed(offset: 1);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(position.pixels, 100);
+
+    await tester.enterText(field, 'QZ7619');
+    await tester.pump();
+    expect(find.text('材料 · 1'), findsNothing);
+    expect(find.text('没有找到‘QZ7619’'), findsNothing);
+    await pumpUntil(tester, find.text('没有找到‘QZ7619’'));
+    await drainSearch(tester);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('空组不显示，单范围空态写范围与关键词，全部都没有才写总空态', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
@@ -357,8 +445,25 @@ void main() {
     await tapRange(tester, SearchRange.discussions);
     await pumpUntil(tester, find.text('讨论里没有找到‘泰勒’'));
 
+    // 改变查找范围不会丢失已选的原话，记忆里没找到时仍能取消并按原词扩大查找。
+    await tapRange(tester, SearchRange.materials);
+    await pumpUntil(tester, find.text('泰勒展开的余项'));
+    await tester.tap(find.byType(ZhixinRowMenuButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加入本次回答'));
+    await tester.pumpAndSettle();
     await tapRange(tester, SearchRange.memory);
     await pumpUntil(tester, find.text('记忆里没有找到‘泰勒’'));
+    expect(find.textContaining('已加入 1 条来源'), findsOneWidget);
+    await tester.tap(find.text('清除'));
+    await tester.pumpAndSettle();
+    expect(scope!.broughtSources.identities, isEmpty);
+    await tester.tap(find.text('搜索全部'));
+    await pumpUntil(tester, find.text('材料 · 1'));
+    expect(
+      tester.widget<EditableText>(fieldIn(SearchRange.all)).controller.text,
+      '泰勒',
+    );
 
     await tapRange(tester, SearchRange.materials);
     await pumpUntil(tester, find.textContaining('联系泰勒的讲义'));
@@ -373,40 +478,74 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('切换范围保留关键词与光标，清空后不恢复旧查询', (tester) async {
+  testWidgets('切换范围保留光标和键盘状态，查看全部不重新弹键盘，清空后不恢复旧查询', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
-      final id = await scope!.testing.conversations.create(title: '泰勒讨论');
-      await scope!.testing.conversations.append(
-        id,
-        role: MessageRole.user,
-        content: '泰勒展开的余项为什么要这样写',
-      );
+      final discussions = scope!.testing.conversations;
+      for (var i = 1; i <= 4; i++) {
+        final id = await discussions.create(title: '泰勒讨论 $i');
+        await discussions.append(
+          id,
+          role: MessageRole.user,
+          content: '泰勒展开第 $i 次练习',
+        );
+      }
     });
 
     await openSearch(tester);
-    await searchAll(tester, '泰勒');
-    await pumpUntil(tester, find.text('讨论 · 1'));
+    final allField = fieldIn(SearchRange.all);
+    await tester.enterText(allField, '泰勒');
+    await pumpUntil(tester, find.text('讨论 · 4'));
+    final input = tester.widget<EditableText>(allField);
+    input.controller.selection = const TextSelection.collapsed(offset: 1);
+    await tester.pump();
+    expect(input.focusNode.hasFocus, isTrue);
 
     // 切到讨论范围：关键词、光标与焦点都还在。
     await tapRange(tester, SearchRange.discussions);
-    await pumpUntil(tester, find.text('泰勒展开的余项为什么要这样写'));
+    await pumpUntil(tester, find.text('泰勒展开第 1 次练习'));
     final discussionField = fieldIn(SearchRange.discussions);
     expect(tester.widget<EditableText>(discussionField).controller.text, '泰勒');
+    expect(
+      tester
+          .widget<EditableText>(discussionField)
+          .controller
+          .selection
+          .baseOffset,
+      1,
+    );
     expect(
       tester.widget<EditableText>(discussionField).focusNode.hasFocus,
       isTrue,
     );
 
-    // 切回全部再回来，输入框仍保留关键词。
+    // 已收起键盘后查看完整列表，再换到另一类结果，继续阅读。
+    input.focusNode.unfocus();
+    await tester.pumpAndSettle();
     await tapRange(tester, SearchRange.all);
-    await pumpUntil(tester, find.text('讨论 · 1'));
+    await pumpUntil(tester, find.text('讨论 · 4'));
     expect(
       tester.widget<EditableText>(fieldIn(SearchRange.all)).controller.text,
       '泰勒',
     );
+    await tester.tap(find.byKey(const ValueKey('search-view-all-discussions')));
+    await pumpUntil(tester, find.text('泰勒展开第 1 次练习'));
+    expect(
+      tester.widget<EditableText>(discussionField).focusNode.hasFocus,
+      isFalse,
+    );
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tapRange(tester, SearchRange.memory);
+    await pumpUntil(tester, find.text('记忆里没有找到‘泰勒’'));
+    expect(
+      tester
+          .widget<EditableText>(fieldIn(SearchRange.memory))
+          .focusNode
+          .hasFocus,
+      isFalse,
+    );
     await tapRange(tester, SearchRange.discussions);
-    await pumpUntil(tester, find.text('泰勒展开的余项为什么要这样写'));
+    await pumpUntil(tester, find.text('泰勒展开第 1 次练习'));
 
     // 清空输入：立即回到入口提示，切到全部也不会把旧查询带回来。
     final clearButton = find.descendant(
@@ -425,8 +564,8 @@ void main() {
     await tester.pump();
     expect(find.text('输入要查找的文字'), findsNothing);
     expect(find.text('输入关键词或记得的原话'), findsOneWidget);
-    expect(find.text('讨论 · 1'), findsNothing);
-    expect(find.text('泰勒展开的余项为什么要这样写'), findsNothing);
+    expect(find.text('讨论 · 4'), findsNothing);
+    expect(find.text('泰勒展开第 1 次练习'), findsNothing);
     expect(
       tester.widget<EditableText>(fieldIn(SearchRange.all)).controller.text,
       isEmpty,

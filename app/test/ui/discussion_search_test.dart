@@ -245,6 +245,12 @@ void main() {
     final hits = highlighted(tester);
     expect(hits, hasLength(1));
     expect(hits.single.message.content, '第一行：这里的苹果很甜。');
+    // 在讨论里主动发起的查找，系统返回先回到这条讨论。
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byKey(const ValueKey('discussion-search-field')), findsNothing);
+    expect(find.byType(DiscussionPage), findsOneWidget);
+    expect(highlighted(tester), isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -369,6 +375,41 @@ void main() {
     await settle(tester);
     expect(shown(tester), hasLength(50));
     expect(timeline(tester).hasOlder, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('查找跨过多屏长回答，前后两句短提问都能在输入条上方直接读到', (tester) async {
+    await openApp(tester, size: const Size(390, 800));
+    final id = await seedConversation(tester, [
+      for (var i = 0; i < 68; i++)
+        if (i == 35)
+          (MessageRole.assistant, '从单位换算开始，分步验证下列计算。' * 180)
+        else if (i == 19 || i == 49)
+          (MessageRole.user, '算到第 $i 步，量纲对吗？')
+        else
+          (MessageRole.user, '继续第 $i 步。'),
+    ]);
+    await openDiscussion(tester, id);
+    await openSearch(tester);
+    await typeQuery(tester, '量纲');
+    await waitFor(tester, find.text('第 1 处 / 共 2 处'));
+    Future<void> check(int step) async {
+      await settle(tester);
+      final target = find.byWidgetPredicate(
+        (w) =>
+            w is DiscussionMessage &&
+            w.highlighted &&
+            w.message.content == '算到第 $step 步，量纲对吗？',
+      );
+      expect(target, findsOneWidget);
+      expect(tester.getCenter(target).dy, inInclusiveRange(100, 700));
+    }
+
+    await check(19);
+    await tester.tap(find.byKey(const ValueKey('discussion-search-next')));
+    await check(49);
+    await tester.tap(find.byKey(const ValueKey('discussion-search-previous')));
+    await check(19);
     expect(tester.takeException(), isNull);
   });
 

@@ -10,6 +10,9 @@ import '../../app_scope.dart';
 import '../../application/paged_result.dart';
 import '../../application/search_service.dart';
 import '../../domain/models/material.dart';
+import '../../domain/rules/search_terms.dart'
+    show literalMatchIndex, searchSnippet;
+import '../../domain/rules/time_format.dart' show sourceTime;
 import '../shared/failure_feedback.dart';
 import '../shared/search_page_frame.dart';
 import '../shared/search_state.dart';
@@ -124,35 +127,136 @@ Future<Material?> showNotePicker(
     showToast(context, '暂无笔记，请先选“新建笔记”');
     return null;
   }
-  final picked = await showTaskPage<Material>(
+  return showTaskPage<Material>(
     context: context,
     title: '追加到哪份笔记',
-    builder: (context) => ZhixinSheetList(
+    builder: (_) => _NotePicker(notes, initialMaterialId),
+  );
+}
+
+/// 只筛选已经读到的标题和标签。同名笔记可先查看，返回后仍在原来的列表。
+class _NotePicker extends StatefulWidget {
+  const _NotePicker(this.notes, this.initialMaterialId);
+
+  final List<Material> notes;
+  final String? initialMaterialId;
+
+  @override
+  State<_NotePicker> createState() => _NotePickerState();
+}
+
+class _NotePickerState extends State<_NotePicker> {
+  final _query = TextEditingController();
+  final _duplicates = <String>{};
+  String _filter = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final seen = <String>{};
+    for (final note in widget.notes) {
+      if (!seen.add(note.title)) _duplicates.add(note.title);
+    }
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _apply(String value) =>
+      setState(() => _filter = value.trim().toLowerCase());
+
+  @override
+  Widget build(BuildContext context) {
+    final notes = _filter.isEmpty
+        ? widget.notes
+        : [
+            for (final note in widget.notes)
+              if (note.title.toLowerCase().contains(_filter) ||
+                  note.tags.any(
+                    (tag) => tag.title.toLowerCase().contains(_filter),
+                  ))
+                note,
+          ];
+    final now = AppScope.of(context).clock();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        GroupCard(
-          children: [
-            for (final note in notes)
-              ZhixinSheetOption(
-                key: ValueKey('note-pick-${note.id}'),
-                title: note.title,
-                subtitle: note.effectiveTotalPages > 1
-                    ? '${note.effectiveTotalPages} 页'
-                    : null,
-                selected: note.id == initialMaterialId,
-                onPress: () => Navigator.of(context).pop(note),
-              ),
-          ],
+        if (widget.notes.length > 1) ...[
+          ZhixinSearchField(
+            key: const ValueKey('note-picker-search'),
+            controller: _query,
+            hint: '按标题或标签查找笔记',
+            onChanged: _apply,
+            onSubmitted: _apply,
+            onCleared: () => _apply(''),
+          ),
+          SizedBox(height: context.zhixin.space.gap),
+        ],
+        Expanded(
+          child: ListView.builder(
+            key: ValueKey(_filter),
+            padding: EdgeInsets.zero,
+            itemCount: notes.isEmpty ? 1 : notes.length,
+            itemBuilder: (context, index) {
+              if (notes.isEmpty) {
+                return EmptyState(
+                  icon: FLucideIcons.searchX,
+                  title: '没有找到匹配的笔记',
+                  action: forui.FButton(
+                    variant: forui.FButtonVariant.secondary,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () {
+                      _query.clear();
+                      _apply('');
+                    },
+                    child: const Text('清除查询'),
+                  ),
+                );
+              }
+              final note = notes[index];
+              final detail = [
+                if (note.effectiveTotalPages > 1)
+                  '${note.effectiveTotalPages} 页，追加到第 1 页',
+                if (note.updatedAt case final time?)
+                  '${sourceTime(time, now: now)} 更新',
+                if (note.tags.isNotEmpty) note.tagNames.join('、'),
+              ].join(' · ');
+              return GroupCardSlice(
+                index: index,
+                count: notes.length,
+                child: GroupRow(
+                  key: ValueKey('note-pick-${note.id}'),
+                  title: note.title,
+                  subtitle: detail.isEmpty ? null : detail,
+                  icon: note.id == widget.initialMaterialId
+                      ? FLucideIcons.check
+                      : null,
+                  chevron: false,
+                  suffix: _duplicates.contains(note.title)
+                      ? forui.FButton(
+                          variant: forui.FButtonVariant.ghost,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => openMaterial(context, note.id),
+                          child: const Text('查看'),
+                        )
+                      : null,
+                  onPress: () => Navigator.of(context).pop(note),
+                ),
+              );
+            },
+          ),
         ),
       ],
-    ),
-  );
-  return picked;
+    );
+  }
 }
 
 /// 选择材料与页码；没有材料时提示先去记录里导入。
 ///
-/// 第一步按标题、来源和页标签过滤候选材料，第二步选页码。过滤只在本机进行
-/// 且不改变返回值：选中哪份材料、哪一页，仍按原来的 [MaterialSelection] 交出。
+/// 在本机按标题、来源、页标签和正文查找，核对具体页面后才交出选择。
 Future<MaterialSelection?> showMaterialPicker(
   BuildContext context, {
   String? initialMaterialId,
@@ -180,18 +284,32 @@ Future<MaterialSelection?> showMaterialPicker(
     showToast(context, '还没有材料，请到学习库导入');
     return null;
   }
-  final material = await showTaskPage<Material>(
+  return showTaskPage<MaterialSelection>(
     context: context,
     title: '查找材料',
     builder: (_) => MaterialPicker(
       materials: materials,
       initialMaterialId: initialMaterialId,
+      initialPageNo: initialPageNo,
+      selectionHint: selectionHint,
     ),
   );
-  if (material == null || !context.mounted) return null;
+}
 
+Future<MaterialSelection?> _choosePage(
+  BuildContext context,
+  Material material, {
+  required String query,
+  int? hitPageNo,
+  int? initialPageNo,
+  String? selectionHint,
+}) async {
   final pages = await _readPages(context, material);
-  if (pages == null || !context.mounted) return null;
+  if (pages == null ||
+      !context.mounted ||
+      ModalRoute.of(context)?.isCurrent != true) {
+    return null;
+  }
   if (pages.isEmpty) {
     showToast(
       context,
@@ -199,6 +317,20 @@ Future<MaterialSelection?> showMaterialPicker(
     );
     return null;
   }
+  // 查找后原页可能已有修改。只把仍能核对的命中页提到首行，摘录也从当前正文取。
+  final hit = hitPageNo == null
+      ? null
+      : pages
+            .where(
+              (page) =>
+                  page.pageNo == hitPageNo &&
+                  (literalMatchIndex(page.label, query) >= 0 ||
+                      literalMatchIndex(page.content, query) >= 0),
+            )
+            .firstOrNull;
+  final ordered = hit == null || pages.first == hit
+      ? pages
+      : [hit, ...pages.where((page) => page != hit)];
   final page = await showTaskPage<MaterialPage>(
     context: context,
     subtitle: selectionHint,
@@ -208,20 +340,21 @@ Future<MaterialSelection?> showMaterialPicker(
       primary: true,
       shrinkWrap: true,
       padding: EdgeInsets.only(bottom: context.zhixin.space.lg),
-      itemCount: pages.length,
+      itemCount: ordered.length,
       itemBuilder: (context, index) {
-        final page = pages[index];
+        final page = ordered[index];
         return GroupCardSlice(
           index: index,
-          count: pages.length,
+          count: ordered.length,
           child: ZhixinSheetOption(
+            icon: page == hit ? FLucideIcons.search : null,
             title:
                 '${material.position(page.pageNo)}'
                 '${page.label.isEmpty ? '' : ' · ${page.label}'}',
-            subtitle: page.preview,
-            selected:
-                material.id == initialMaterialId &&
-                page.pageNo == initialPageNo,
+            subtitle: page == hit
+                ? searchSnippet(page.content, [query], limit: 42, literal: true)
+                : page.preview,
+            selected: page.pageNo == initialPageNo,
             onPress: () => Navigator.of(context).pop(page),
           ),
         );
@@ -240,8 +373,7 @@ Future<MaterialSelection?> showMaterialPicker(
 
 /// 读一份材料的页码：读取失败时给出与材料列表同一套说明，不把异常留给框架。
 ///
-/// 选中材料之后紧接着就要读页码，这一步与前面读材料列表同样可能失败；失败时
-/// 返回空并把原因提示出来，调用方据此结束这次选择。
+/// 读取失败留在查找结果，用户可以再点同一份材料重试。
 Future<List<MaterialPage>?> _readPages(
   BuildContext context,
   Material material,
@@ -249,20 +381,22 @@ Future<List<MaterialPage>?> _readPages(
   try {
     return await AppScope.of(context).library.material.pages(material.id);
   } catch (error, stack) {
-    if (!context.mounted) return null;
+    if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) {
+      return null;
+    }
     showFailureToast(
       context,
       error,
       stack,
       action: '读取这份材料的页码',
       kind: 'material_picker_pages',
-      next: retryReopen,
+      next: retryReselect,
     );
     return null;
   }
 }
 
-/// 材料候选：按标题、来源和页标签过滤，查询变化后只显示最后一次请求的结果。
+/// 材料候选：按标题、来源、页标签和正文过滤，查询变化后只显示最后一次请求的结果。
 ///
 /// 没有查询时显示打开页面时读到的全部材料；有查询时由本地查找分页返回，超过
 /// 一页时继续加载，较早的命中也能翻到。没有命中时保留查询并给出清除操作。
@@ -271,12 +405,16 @@ class MaterialPicker extends StatefulWidget {
     super.key,
     required this.materials,
     this.initialMaterialId,
+    this.initialPageNo,
+    this.selectionHint,
   });
 
   /// 打开页面时读到的全部材料；没有查询时直接列出这一份。
   final List<Material> materials;
 
   final String? initialMaterialId;
+  final int? initialPageNo;
+  final String? selectionHint;
 
   @override
   State<MaterialPicker> createState() => _MaterialPickerState();
@@ -284,6 +422,7 @@ class MaterialPicker extends StatefulWidget {
 
 class _MaterialPickerState extends State<MaterialPicker> {
   final TextEditingController _query = TextEditingController();
+  bool _choosing = false;
 
   /// 候选材料的查找状态：输入防抖、请求序号与分页都在这一份里，翻页时按
   /// 材料标识去重。
@@ -377,6 +516,31 @@ class _MaterialPickerState extends State<MaterialPicker> {
     _search('');
   }
 
+  Future<void> _choose(Material material, MaterialMatch? match) async {
+    if (_choosing) return;
+    _choosing = true;
+    try {
+      FocusScope.of(context).unfocus();
+      final selection = await _choosePage(
+        context,
+        material,
+        query: _appliedQuery,
+        hitPageNo: match?.pageNo,
+        initialPageNo: material.id == widget.initialMaterialId
+            ? widget.initialPageNo
+            : null,
+        selectionHint: widget.selectionHint,
+      );
+      if (mounted &&
+          selection != null &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.of(context).pop(selection);
+      }
+    } finally {
+      _choosing = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
@@ -392,7 +556,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
         ZhixinSearchField(
           key: const ValueKey('material-picker-search'),
           controller: _query,
-          hint: '按标题、来源或页标签查找材料',
+          hint: '查找标题、正文、来源或页标签',
           onChanged: _onChanged,
           onSubmitted: _search,
           onCleared: () => _search(''),
@@ -531,7 +695,7 @@ class _MaterialPickerState extends State<MaterialPicker> {
           Text(summary),
         ],
       ),
-      onPress: () => Navigator.of(context).pop(material),
+      onPress: () => _choose(material, match),
     );
   }
 }
