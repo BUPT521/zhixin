@@ -181,11 +181,11 @@ void main() {
 
     // 关掉图片开关：整行点按切换。
     final imagesSwitch = find.ancestor(
-      of: find.text('允许上传题目图片'),
+      of: find.text('允许上传图片'),
       matching: find.byType(ZhixinSwitch),
     );
     await scrollTo(tester, imagesSwitch);
-    await tester.tap(find.text('允许上传题目图片'));
+    await tester.tap(find.text('允许上传图片'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<ZhixinSwitch>(imagesSwitch).value,
@@ -245,7 +245,7 @@ void main() {
 
     await scrollTo(tester, modelField());
     await tester.enterText(modelField(), 'zhixin-chat-preview');
-    await tester.tap(find.text('允许上传题目图片'));
+    await tester.tap(find.text('允许上传图片'));
     await tester.pumpAndSettle();
     final window = find.byType(ZhixinSelect<int>);
     await tester.tap(
@@ -272,7 +272,7 @@ void main() {
     );
     expect(tester.widget<ZhixinSelect<int>>(window).value, 32768);
     final imagesSwitch = find.ancestor(
-      of: find.text('允许上传题目图片'),
+      of: find.text('允许上传图片'),
       matching: find.byType(ZhixinSwitch),
     );
     expect(tester.widget<ZhixinSwitch>(imagesSwitch).value, isFalse);

@@ -680,7 +680,7 @@ class _NowPageState extends State<NowPage>
           key: const ValueKey('now-start-import'),
           icon: FLucideIcons.fileText,
           title: '导入材料',
-          subtitle: 'PDF、Word、PPT 或文本文件',
+          subtitle: '拍照、选图、导入文件或粘贴原文',
           onPressed: widget.onOpenMaterials,
         ),
         const SizedBox(height: 10),

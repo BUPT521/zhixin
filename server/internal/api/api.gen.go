@@ -2250,6 +2250,12 @@ type GetV1LlmUsageParams struct {
 	TaskId *string `form:"task_id,omitempty" json:"task_id,omitempty"`
 }
 
+// PostV1MaterialsImageParseJSONBody defines body for PostV1MaterialsImageParse for application/json ContentType.
+type PostV1MaterialsImageParseJSONBody struct {
+	// Image 图片字节的 Base64 编码
+	Image []byte `json:"image"`
+}
+
 // DeleteV1MeJSONBody defines body for DeleteV1Me for application/json ContentType.
 type DeleteV1MeJSONBody struct {
 	Password string `json:"password"`
@@ -2465,6 +2471,9 @@ type PutV1LlmPolicyJSONRequestBody = SpendingPolicy
 
 // PostV1LlmResponsesJSONRequestBody defines body for PostV1LlmResponses for application/json ContentType.
 type PostV1LlmResponsesJSONRequestBody PostV1LlmResponsesJSONBody
+
+// PostV1MaterialsImageParseJSONRequestBody defines body for PostV1MaterialsImageParse for application/json ContentType.
+type PostV1MaterialsImageParseJSONRequestBody PostV1MaterialsImageParseJSONBody
 
 // PostV1MaterialsPdfEstimateJSONRequestBody defines body for PostV1MaterialsPdfEstimate for application/json ContentType.
 type PostV1MaterialsPdfEstimateJSONRequestBody = PdfParseRequest
@@ -3211,6 +3220,9 @@ type ServerInterface interface {
 	// GetV1LlmUsage 消费授权、统一价目、可用额度和任务回执
 	// (GET /v1/llm/usage)
 	GetV1LlmUsage(w http.ResponseWriter, r *http.Request, params GetV1LlmUsageParams)
+	// PostV1MaterialsImageParse 将本次上传的图片作为一页精细解析
+	// (POST /v1/materials/image/parse)
+	PostV1MaterialsImageParse(w http.ResponseWriter, r *http.Request)
 	// PostV1MaterialsPdfEstimate 核验账号原件与可复用页，估计积分，不调用解析服务
 	// (POST /v1/materials/pdf/estimate)
 	PostV1MaterialsPdfEstimate(w http.ResponseWriter, r *http.Request)
@@ -5278,6 +5290,20 @@ func (siw *ServerInterfaceWrapper) GetV1LlmUsage(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// PostV1MaterialsImageParse operation middleware
+func (siw *ServerInterfaceWrapper) PostV1MaterialsImageParse(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1MaterialsImageParse(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PostV1MaterialsPdfEstimate operation middleware
 func (siw *ServerInterfaceWrapper) PostV1MaterialsPdfEstimate(w http.ResponseWriter, r *http.Request) {
 
@@ -6332,6 +6358,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/open/models", wrapper.GetV1OpenModels)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/open/responses", wrapper.PostV1OpenResponses)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/open/embeddings", wrapper.PostV1OpenEmbeddings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/image/parse", wrapper.PostV1MaterialsImageParse)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/pdf/parse", wrapper.PostV1MaterialsPdfParse)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/app/releases", wrapper.GetV1AppReleases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/active", wrapper.PostV1TelemetryActive)

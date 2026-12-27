@@ -1064,6 +1064,8 @@ class _FailingMaterialWrites extends MaterialService {
     required int pageNo,
     required String content,
     String? label,
+    String? imagePath,
+    int? expectedEpoch,
   }) async => throw StateError('内部异常详情');
 }
 

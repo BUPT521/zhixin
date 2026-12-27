@@ -8,7 +8,7 @@ import (
 
 // legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
 // 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
-const legalTextVersion = 15
+const legalTextVersion = 16
 
 // legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
 const legalUpdatedAt = "2026-12-27"
@@ -68,6 +68,9 @@ func TestEmbeddedDocuments(t *testing.T) {
 	}
 	if !strings.Contains(privacy.Markdown, "最后更新："+legalUpdatedAt) {
 		t.Fatal("隐私政策里缺少写死的更新日期")
+	}
+	if !strings.Contains(terms.Markdown, "一张图计一页") || !strings.Contains(privacy.Markdown, "| 图片文字识别 |") {
+		t.Fatal("缺少图片自动识别的使用范围或计费说明")
 	}
 	// 管道表格是两份正文里唯一需要按列解析的结构。
 	if !strings.Contains(privacy.Markdown, "| 场景 | 收集的信息 | 用途 | 是否必需 |") {

@@ -23,7 +23,7 @@ Future<QuickCreateKind?> showQuickCreateSheet(BuildContext context) {
               key: const ValueKey('quick-create-material'),
               icon: FLucideIcons.filePlus,
               title: '新建材料',
-              subtitle: '导入 PDF、Word、PPT，或粘贴原文',
+              subtitle: '拍照、选图、导入文件或粘贴原文',
               onPress: () => Navigator.of(sheet).pop(QuickCreateKind.material),
             ),
             ZhixinSheetOption(
@@ -38,7 +38,7 @@ Future<QuickCreateKind?> showQuickCreateSheet(BuildContext context) {
               key: const ValueKey('quick-create-question'),
               icon: FLucideIcons.squarePen,
               title: '新建题目',
-              subtitle: '写下题干或添加题图',
+              subtitle: '拍照、从相册选图或输入题干',
               onPress: () => Navigator.of(sheet).pop(QuickCreateKind.question),
             ),
           ],

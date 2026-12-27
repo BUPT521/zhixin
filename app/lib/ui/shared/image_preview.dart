@@ -106,6 +106,7 @@ class ImageThumbnail extends StatelessWidget {
     required this.width,
     required this.height,
     this.errorLabel,
+    this.fit = BoxFit.cover,
   });
 
   final String path;
@@ -114,6 +115,7 @@ class ImageThumbnail extends StatelessWidget {
 
   /// 读不到文件时写在占位里的说明；为空时只画图片图标。
   final String? errorLabel;
+  final BoxFit fit;
 
   @override
   Widget build(BuildContext context) {
@@ -129,7 +131,7 @@ class ImageThumbnail extends StatelessWidget {
           width: width,
           height: height,
           cacheWidth: cacheWidth,
-          fit: BoxFit.cover,
+          fit: fit,
           errorBuilder: (_, _, _) =>
               ImagePlaceholder(width: width, height: height, label: errorLabel),
         ),

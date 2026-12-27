@@ -21,6 +21,7 @@ import 'application/embedding_settings.dart';
 import 'application/evidence_service.dart';
 import 'application/feedback_service.dart';
 import 'application/learning_service.dart';
+import 'application/image_ocr_service.dart';
 import 'application/material_service.dart';
 import 'application/memory_service.dart';
 import 'application/persona_catalog.dart';
@@ -312,6 +313,7 @@ class AppComposition {
     ),
     study: StudyServices(plan: _plan, continueLast: _continueLast),
     library: LibraryServices(
+      imageOcr: _imageOcr,
       material: _material,
       search: _search,
       searchIndexFactory: () => _searchIndex,
@@ -360,6 +362,16 @@ class AppComposition {
       return active == null
           ? null
           : BuddyPersona(name: active.name, text: active.text);
+    },
+  );
+
+  late final ImageOcrService _imageOcr = ImageOcrService(
+    account: account,
+    runtime: _runtime,
+    allowImages: () async {
+      final read = await _llmStore.read();
+      return read.failureOrNull == null &&
+          (read.valueOrNull?.allowImages ?? true);
     },
   );
 
@@ -601,6 +613,7 @@ class AppComposition {
       _configuredAi = AiChatService(
         store: _llmStore,
         configSource: _configuredModelConfig,
+        recognizeImage: _imageOcr.attachment,
         confirmSpend: confirmSpend,
         lookupTask: account.taskReceipt,
       );

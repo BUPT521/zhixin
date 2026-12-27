@@ -1,3 +1,5 @@
+import 'package:path/path.dart' as p;
+
 import '../ai/ai_chat_service.dart';
 import '../ai/buddy_capabilities.dart';
 import '../ai/buddy_prompt.dart';
@@ -565,6 +567,10 @@ class LearningService {
     final requestEpoch = runtime.dataEpoch;
     final ingested = await _cache.ingest(images);
     try {
+      // 框选缓存读失败时不能将临时绝对路径当作题图哈希写入或同步。
+      if (ingested.refs.any(p.isAbsolute)) {
+        throw const UserFailure('图片没有读进来，可以重新选图后保存。');
+      }
       String? reuse;
       if (chooseDuplicate != null) {
         final candidates = await duplicateCandidates(text, ingested.refs);
@@ -1269,9 +1275,6 @@ class LearningService {
     Iterable<String>? tagNames,
   }) {
     final editedStem = stem?.trim();
-    if (editedStem != null && editedStem.isEmpty) {
-      throw const UserFailure('题干不能为空');
-    }
     final requestEpoch = runtime.dataEpoch;
     return transactions.run((txn) async {
       ensureAnswerEpoch(runtime, requestEpoch);
@@ -1279,6 +1282,9 @@ class LearningService {
       if (question == null) throw const UserFailure('未找到这道题');
       final name = title?.trim() ?? question.title;
       final text = editedStem ?? question.stem.trim();
+      if (text.isEmpty && !question.hasImages) {
+        throw const UserFailure('题干不能为空');
+      }
       final solution = referenceSolution == null
           ? question.referenceSolution
           : referenceSolution.trim();

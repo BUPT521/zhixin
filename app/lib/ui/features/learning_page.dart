@@ -40,6 +40,9 @@ import 'tag_picker.dart';
 import '../shared/workspace_widgets.dart';
 import 'capture_entry.dart'
     show
+        CropSubject,
+        RecognizedText,
+        ReadingImage,
         captureErrorText,
         deleteTemporaryCapture,
         kAnswerImageLimit,
@@ -155,6 +158,7 @@ class _LearningPageState extends State<LearningPage>
   /// 草稿里的作答图片（内容哈希）；随草稿一起保存与清空（清单 B6）。
   List<String> _draftImageHashes = const [];
   bool _addingDraftImage = false;
+  final _answerOcr = RecognizedText();
 
   /// 最近一次本轮求助的交付结果（流式结束后展示卡片与恢复入口）。
   AnswerOutcome? _lastHelpOutcome;
@@ -196,6 +200,7 @@ class _LearningPageState extends State<LearningPage>
     _draftFocus
       ..removeListener(_onDraftFocusChanged)
       ..dispose();
+    _answerOcr.clear();
     _answerDraft
       ..removeListener(_onDraftChanged)
       ..dispose();
@@ -321,6 +326,7 @@ class _LearningPageState extends State<LearningPage>
     final draft = AnswerDraft.forEditing(attempt);
     if (attempt?.id == _draftAttemptId && draft == _lastSavedDraft) return;
     _autoSaveTimer?.cancel();
+    if (_draftAttemptId != attempt?.id) _answerOcr.clear();
     _draftAttemptId = attempt?.id;
     _lastSavedDraft = draft;
     _fillDraft(_lastSavedDraft);
@@ -602,6 +608,7 @@ class _LearningPageState extends State<LearningPage>
     }
     final scope = AppScope.of(context);
     final picker = widget.answerImagePicker;
+    final attemptId = _draftAttemptId;
     XFile? photo;
     setState(() => _addingDraftImage = true);
     try {
@@ -610,11 +617,11 @@ class _LearningPageState extends State<LearningPage>
           : await pickCaptureWithinLimit(
               context,
               source,
-              forAnswer: true,
+              subject: CropSubject.answer,
               current: _draftImageHashes.length,
               limit: kAnswerImageLimit,
             );
-      if (photo == null || !mounted) return;
+      if (photo == null || !mounted || _dataReplaced || _leaving) return;
       final hashes = await scope.chat.learning.storeAnswerImages([photo.path]);
       if (!mounted) return;
       final added = [
@@ -625,10 +632,34 @@ class _LearningPageState extends State<LearningPage>
         showToast(context, hashes.isEmpty ? '图片读取失败，请换一张' : '这张照片已在作答中。');
         return;
       }
+      if (!mounted ||
+          _dataReplaced ||
+          _submittedView ||
+          _leaving ||
+          attemptId != _draftAttemptId) {
+        return;
+      }
       setState(() {
         _draftImageHashes = [..._draftImageHashes, ...added];
         _draftSaveState = DraftSaveStatus.saving;
       });
+      _autoSaveTimer?.cancel();
+      await _saveDraft(notify: false);
+      if (!mounted ||
+          _dataReplaced ||
+          _leaving ||
+          !_draftImageHashes.contains(added.single)) {
+        return;
+      }
+      final reading = _answerOcr.fill(
+        context,
+        _answerDraft,
+        added.single,
+        photo.path,
+      );
+      setState(() {});
+      await reading;
+      if (!mounted || _dataReplaced || _leaving || !_hasPendingDraft) return;
       _autoSaveTimer?.cancel();
       await _saveDraft(notify: false);
     } catch (error) {
@@ -643,6 +674,7 @@ class _LearningPageState extends State<LearningPage>
   void _removeDraftImage(int index) {
     if (_submittedView || _busy) return;
     if (index < 0 || index >= _draftImageHashes.length) return;
+    _answerOcr.remove(_answerDraft, _draftImageHashes[index]);
     setState(() {
       _draftImageHashes = [
         for (var i = 0; i < _draftImageHashes.length; i++)
@@ -1411,7 +1443,7 @@ class _LearningPageState extends State<LearningPage>
       context: context,
       builder: (_) => QuestionEditorDialog(
         initialTitle: question.title,
-        allowEmpty: question.hasImages && question.stem.trim().isEmpty,
+        imageHashes: question.imageHashes,
         initialStem: question.stem,
         initialSolution: question.referenceSolution,
       ),
@@ -2028,6 +2060,7 @@ class _LearningPageState extends State<LearningPage>
           onGallery: () => unawaited(_addDraftImage(ImageSource.gallery)),
         ),
       );
+      if (_answerOcr.reading) work.add(ReadingImage(onSkip: _answerOcr.stop));
       if (_failure != null && !_failureIsHelp) {
         work.add(
           Padding(

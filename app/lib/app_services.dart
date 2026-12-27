@@ -10,6 +10,7 @@ import '../application/discussion_service.dart';
 import '../application/embedding_settings.dart';
 import '../application/feedback_service.dart';
 import '../application/learning_service.dart';
+import '../application/image_ocr_service.dart';
 import '../application/material_service.dart';
 import '../application/memory_service.dart';
 import '../application/persona_catalog.dart';
@@ -71,11 +72,13 @@ class StudyServices {
 /// 材料、云端 PDF 解析与统一检索（ADR-0124）。
 class LibraryServices {
   const LibraryServices({
+    this.imageOcr,
     required this.material,
     required this.search,
     required this.searchIndexFactory,
   });
 
+  final ImageOcrService? imageOcr;
   final MaterialService material;
   final SearchService search;
   final SearchIndexService Function() searchIndexFactory;

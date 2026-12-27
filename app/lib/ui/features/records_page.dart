@@ -8,10 +8,13 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
 import 'package:path/path.dart' as p;
 
-import '../shared/voice_input.dart';
 import '../../domain/models/user_format_exception.dart';
 import '../design/theme.dart';
-import '../design/zhixin_form.dart';
+
+import 'package:image_picker/image_picker.dart';
+
+import 'capture_entry.dart';
+import 'image_material_dialog.dart';
 
 import '../../app_scope.dart';
 import '../../application/docx_import.dart';
@@ -30,6 +33,7 @@ import '../../platform/picked_file.dart';
 import 'discussion_activity.dart';
 import 'sync_progress.dart';
 import '../shared/copy.dart';
+import '../shared/image_preview.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
 import '../shared/goal_picker.dart';
@@ -59,7 +63,6 @@ import '../design/zhixin_dialog.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_list_actions.dart';
 import '../design/zhixin_segmented.dart';
-import '../design/zhixin_select.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_sheet_options.dart';
 import '../design/zhixin_side_rail.dart';
@@ -1504,6 +1507,14 @@ class _RecordsPageState extends State<RecordsPage>
           ),
         ],
         child: LibraryEntryRow(
+          leading: question.imageHashes.isEmpty
+              ? null
+              : ImageThumbnail(
+                  path: AppScope.of(context).paths
+                      .resolveImage(question.imageHashes.first),
+                  width: 52,
+                  height: 44,
+                ),
           title: question.displayTitle,
           heroTag: ZhixinHeroTags.continueEntry(question.id),
           preview: question.title.isEmpty
@@ -1624,8 +1635,8 @@ class _RecordsPageState extends State<RecordsPage>
                                 icon: FLucideIcons.bookOpenText,
                                 title: emptyMaterials,
                                 description: height == null
-                                    ? '支持导入 PDF、Word、PPT、文本或新建笔记，便于搜索和引用。'
-                                    : '可导入文档或新建笔记。',
+                                    ? '可以拍照、从相册或文件导入，也可以直接写笔记。'
+                                    : '可拍照、选图或导入文档。',
                                 action: forui.FButton(
                                   variant: forui.FButtonVariant.secondary,
                                   mainAxisSize: MainAxisSize.min,
@@ -1746,7 +1757,15 @@ class _RecordsPageState extends State<RecordsPage>
       title: '材料与笔记',
       builder: (sheet) => ZhixinSheetList(
         children: [
-          const ZhixinSheetSection(title: '创作与粘贴', first: true),
+          CaptureButtons(
+            keyPrefix: 'material',
+            onPick: (source) => Navigator.of(sheet).pop(
+              source == ImageSource.camera
+                  ? _MaterialImportChoice.camera
+                  : _MaterialImportChoice.gallery,
+            ),
+          ),
+          const ZhixinSheetSection(title: '创作与粘贴'),
           GroupCard(
             children: [
               ZhixinSheetOption(
@@ -1772,7 +1791,6 @@ class _RecordsPageState extends State<RecordsPage>
                 key: const ValueKey('material-import-pdf'),
                 icon: FLucideIcons.fileText,
                 title: '从 PDF 导入',
-                subtitle: '支持 .pdf，本机提取文字',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.pdf),
               ),
@@ -1780,7 +1798,6 @@ class _RecordsPageState extends State<RecordsPage>
                 key: const ValueKey('material-import-word'),
                 icon: FLucideIcons.fileType2,
                 title: '从 Word 导入',
-                subtitle: '支持 .docx，确认片段后保存',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.word),
               ),
@@ -1788,7 +1805,6 @@ class _RecordsPageState extends State<RecordsPage>
                 key: const ValueKey('material-import-pptx'),
                 icon: FLucideIcons.presentation,
                 title: '从 PPT 导入',
-                subtitle: '支持 .pptx，每张幻灯片一页',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.pptx),
               ),
@@ -1796,7 +1812,6 @@ class _RecordsPageState extends State<RecordsPage>
                 key: const ValueKey('material-import-text'),
                 icon: FLucideIcons.fileCode,
                 title: '从文本或 Markdown 导入',
-                subtitle: '支持 .txt、.md、.markdown',
                 onPress: () =>
                     Navigator.of(sheet).pop(_MaterialImportChoice.text),
               ),
@@ -1807,8 +1822,12 @@ class _RecordsPageState extends State<RecordsPage>
     );
     if (choice == null || !mounted) return;
     switch (choice) {
+      case _MaterialImportChoice.camera:
+        await _newNoteOrImages(ImageSource.camera);
+      case _MaterialImportChoice.gallery:
+        await _newNoteOrImages(ImageSource.gallery);
       case _MaterialImportChoice.note:
-        await _newNote();
+        await _newNoteOrImages(null);
       case _MaterialImportChoice.paste:
         await _importPaste();
       case _MaterialImportChoice.word:
@@ -1822,19 +1841,38 @@ class _RecordsPageState extends State<RecordsPage>
     }
   }
 
-  /// 新建一条笔记：标题与正文写进 `material` 与 `material_page` 第 1 页，
-  /// 来源类型是 `manual`；笔记复用材料表，不另建笔记表（ADR-0154）。
-  Future<void> _newNote() async {
-    final goals = await _loadGoals();
-    if (goals == null || !mounted) return;
-    final id = await showZhixinDialog<String>(
-      context: context,
-      builder: (_) => _NewNoteDialog(goals: goals, initialGoalId: _goalId),
-    );
-    if (id == null || !mounted) return;
-    _revealMaterialKind(MaterialSourceKind.manual);
-    showToast(context, '已保存笔记');
-    await _openMaterial(id);
+  Future<void> _newNoteOrImages(ImageSource? source) async {
+    final service = AppScope.of(context).library.material;
+    final epoch = service.dataEpoch;
+    final photo = source == null
+        ? null
+        : await pickMaterialPhoto(context, source);
+    if (source != null && photo == null) return;
+    try {
+      if (!mounted || service.dataEpoch != epoch) return;
+      final goals = await _loadGoals();
+      if (goals == null || !mounted || service.dataEpoch != epoch) return;
+      final id = await showZhixinDialog<String>(
+        context: context,
+        builder: (_) => ImageMaterialDialog(
+          goals: goals,
+          initialGoalId: _goalId,
+          note: source == null,
+          initialPhotos: [?photo],
+          expectedEpoch: epoch,
+        ),
+      );
+      if (id == null || !mounted) return;
+      if (source != null) {
+        await _openImportedMaterial(id, kind: MaterialSourceKind.image);
+        return;
+      }
+      _revealMaterialKind(MaterialSourceKind.manual);
+      showToast(context, '已保存笔记');
+      await _openMaterial(id);
+    } finally {
+      if (photo != null) await deleteTemporaryCapture(photo.path);
+    }
   }
 
   /// 导入前读一次标签列表；归属选项只在打开对话框时用得到。
@@ -2457,149 +2495,13 @@ enum _MaterialTypeFilter {
 }
 
 /// 标题栏加号打开的新建方式：新建笔记或导入一份材料。
-enum _MaterialImportChoice { note, paste, word, pdf, pptx, text }
-
-/// 新建一条笔记：只填标题、正文与可选标签；保存时写一份 `manual` 材料与第 1 页。
-///
-/// 笔记复用材料表，不另建笔记表（ADR-0154）；保存之后按材料打开详情，正文可以
-/// 继续编辑。
-class _NewNoteDialog extends StatefulWidget {
-  const _NewNoteDialog({required this.goals, this.initialGoalId});
-
-  final List<({String id, String title, bool active})> goals;
-  final String? initialGoalId;
-
-  @override
-  State<_NewNoteDialog> createState() => _NewNoteDialogState();
-}
-
-class _NewNoteDialogState extends State<_NewNoteDialog> {
-  bool _saving = false;
-  String? _failure;
-  final _title = TextEditingController();
-  final _content = TextEditingController();
-  GoalChoice _goal = GoalChoice.unassigned;
-  String? _titleError;
-  String? _contentError;
-
-  @override
-  void initState() {
-    super.initState();
-    final initial = widget.initialGoalId;
-    if (initial != null &&
-        widget.goals.any((goal) => goal.id == initial && goal.active)) {
-      _goal = GoalChoice(initial);
-    }
-  }
-
-  @override
-  void dispose() {
-    _title.dispose();
-    _content.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-    final title = _title.text.trim();
-    final content = _content.text.trim();
-    setState(() {
-      _titleError = title.isEmpty ? '请填写笔记标题。' : null;
-      _contentError = content.isEmpty ? '请填写笔记正文。' : null;
-      _failure = null;
-      _saving = _titleError == null && _contentError == null;
-    });
-    if (!_saving) return;
-    try {
-      final id = await AppScope.of(context).library.material
-          .saveAsNote(title: title, content: content, goalId: _goal.goalId);
-      if (mounted) Navigator.of(context).pop(id);
-    } catch (error, stack) {
-      if (!mounted) return;
-      final message = describeFailure(
-        context,
-        error,
-        stack,
-        action: '保存这条笔记',
-        kind: 'material_note_save',
-      );
-      setState(() {
-        _saving = false;
-        _failure = message;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    return PopScope<String>(
-      canPop: !_saving,
-      child: ZhixinDialogLayout(
-        title: const Text('新建笔记'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            forui.FTextField(
-              key: const ValueKey('note-title-field'),
-              enabled: !_saving,
-              control: .managed(
-                controller: _title,
-                onChange: (_) {
-                  if (_titleError != null) setState(() => _titleError = null);
-                },
-              ),
-              label: ZhixinFieldLabel('笔记标题', error: _titleError),
-              hint: '极值的判别步骤',
-              error: fieldErrorMarker(_titleError),
-            ),
-            SizedBox(height: theme.space.gap),
-            ZhixinSelect<GoalChoice>(
-              value: _goal,
-              label: goalSelectLabel,
-              options: goalChoiceOptionsFrom(widget.goals),
-              onChange: _saving
-                  ? null
-                  : (value) =>
-                        setState(() => _goal = value ?? GoalChoice.unassigned),
-            ),
-            SizedBox(height: theme.space.gap),
-            forui.FTextField(
-              suffixBuilder: voiceSuffix(_content, enabled: !_saving),
-              key: const ValueKey('note-content-field'),
-              enabled: !_saving,
-              control: .managed(
-                controller: _content,
-                onChange: (_) {
-                  if (_contentError != null) {
-                    setState(() => _contentError = null);
-                  }
-                },
-              ),
-              minLines: 6,
-              maxLines: 12,
-              label: ZhixinFieldLabel('笔记正文', error: _contentError),
-              hint: '先写结论，再补步骤或例子。',
-              error: fieldErrorMarker(_contentError),
-            ),
-            if (_failure != null) InlineNotice(message: _failure!),
-          ],
-        ),
-        actions: [
-          cancelZhixinButton(context, enabled: !_saving),
-          forui.FButton(
-            mainAxisSize: MainAxisSize.min,
-            onPress: _saving ? null : _save,
-            child: Text(
-              _saving
-                  ? '保存中…'
-                  : _failure != null
-                  ? '重试保存'
-                  : '保存',
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+enum _MaterialImportChoice {
+  camera,
+  gallery,
+  note,
+  paste,
+  word,
+  pdf,
+  pptx,
+  text,
 }

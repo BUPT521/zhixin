@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -13,7 +16,9 @@ import '../../app_scope.dart';
 import '../../domain/rules/attachments.dart';
 import '../shared/image_preview.dart';
 import 'navigation.dart';
-import 'question_crop_page.dart' show shrinkCaptureImage;
+import 'question_crop_page.dart'
+    show CropSubject, shrinkCaptureImage, resizeSharedPhoto;
+export 'question_crop_page.dart' show CropSubject;
 import '../design/theme.dart';
 import '../design/zhixin_toast.dart';
 
@@ -47,7 +52,7 @@ Future<XFile?> pickCaptureImage(ImageSource source) {
 Future<XFile?> pickQuestionImage(
   BuildContext context,
   ImageSource source, {
-  bool forAnswer = false,
+  CropSubject subject = CropSubject.question,
 }) async {
   // 相机可能走应用内预览，也可能交给系统相机；设置只影响相机，相册不变。
   final systemCamera =
@@ -69,7 +74,7 @@ Future<XFile?> pickQuestionImage(
         sourcePath: picked.path,
         outputDir: tempDir.path,
         allowRetake: source == ImageSource.camera,
-        forAnswer: forAnswer,
+        subject: subject,
       );
       if (result == null) return null;
       if (!result.retake) return XFile(result.path!);
@@ -100,14 +105,14 @@ Future<XFile?> pickCaptureWithinLimit(
   ImageSource source, {
   required int current,
   int limit = kCaptureLimit,
-  bool forAnswer = false,
+  CropSubject subject = CropSubject.question,
 }) async {
   if (current >= limit) {
     showToast(context, '最多添加 $limit 张图片，请先移除一张');
     return null;
   }
   try {
-    return await pickQuestionImage(context, source, forAnswer: forAnswer);
+    return await pickQuestionImage(context, source, subject: subject);
   } catch (error) {
     if (context.mounted) showToast(context, captureErrorText(error));
     return null;
@@ -203,6 +208,24 @@ Future<XFile?> captureQuestionShot(
   }
 }
 
+/// 仅处理宿主复制的分享文件。材料仍保存分享原图，对话将发送副本用作附件。
+Future<String> sharedUploadPath(String path) async {
+  try {
+    final source = File(path);
+    if (await source.length() > 32 * 1024 * 1024) return path;
+    final bytes = await resizeSharedPhoto(await source.readAsBytes());
+    if (bytes == null) return path;
+    final dir = await getTemporaryDirectory();
+    final target = File(
+      p.join(dir.path, 'shared-${DateTime.now().microsecondsSinceEpoch}.jpg'),
+    );
+    await target.writeAsBytes(bytes, flush: true);
+    return target.path;
+  } catch (_) {
+    return path;
+  }
+}
+
 /// 删除缓存目录里的取图副本；不在缓存目录的路径一律不动。
 ///
 /// 取图组件把相机与相册的图片复制进缓存，框选页也把裁剪结果写在这里；
@@ -287,6 +310,163 @@ Future<void> deleteTemporaryCaptures(Iterable<XFile> photos) async {
   }
 }
 
+/// 每张图只记录这次自动补入的原文。移除时保留已有文字和用户改过的部分。
+class RecognizedText {
+  final _inserted = <String, String>{};
+  final _pending = <String, Completer<void>>{};
+  bool get reading => _pending.isNotEmpty;
+
+  Future<void> fill(
+    BuildContext context,
+    TextEditingController input,
+    String key,
+    String path, {
+    bool shared = false,
+  }) async {
+    final library = AppScope.of(context).library;
+    final epoch = library.material.dataEpoch;
+    final ocr = library.imageOcr;
+    if (ocr == null) return;
+    final cancel = Completer<void>();
+    _pending[key] = cancel;
+    Future<String> read() async {
+      final upload = shared ? await sharedUploadPath(path) : path;
+      try {
+        if (cancel.isCompleted ||
+            !context.mounted ||
+            library.material.dataEpoch != epoch) {
+          return '';
+        }
+        return await ocr.file(upload, cancelled: cancel.future);
+      } finally {
+        if (upload != path) await deleteTemporaryCapture(upload);
+      }
+    }
+
+    try {
+      final text = await Future.any([read(), cancel.future.then((_) => '')]);
+      if (context.mounted &&
+          !cancel.isCompleted &&
+          library.material.dataEpoch == epoch) {
+        append(input, key, text);
+      }
+    } finally {
+      if (_pending[key] == cancel) _pending.remove(key);
+    }
+  }
+
+  void append(TextEditingController input, String key, String text) {
+    final block = text.trim();
+    if (block.isEmpty) return;
+    final current = input.text;
+    if (current.contains(block)) {
+      // 相同图片的识别段只显示一次，最后一张移除时才清掉这段文字。
+      if (_inserted.containsValue(block)) _inserted[key] = block;
+      return;
+    }
+    final next = current.isEmpty ? block : '$current\n$block';
+    _inserted[key] = block;
+    // 输入法正在组词时，保留原来的光标和组词范围。
+    input.value = current.isNotEmpty && input.selection.isValid
+        ? input.value.copyWith(text: next)
+        : TextEditingValue(
+            text: next,
+            selection: TextSelection.collapsed(offset: next.length),
+          );
+  }
+
+  void remove(TextEditingController input, String key) {
+    _pending.remove(key)?.complete();
+    final block = _inserted.remove(key);
+    if (block == null || _inserted.containsValue(block)) return;
+    final current = input.text;
+    final start = current.indexOf(block);
+    if (start < 0 || start != current.lastIndexOf(block)) return;
+    final end = start + block.length;
+    if ((start > 0 && current[start - 1] != '\n') ||
+        (end < current.length && current[end] != '\n')) {
+      return;
+    }
+    final next = current.replaceRange(
+      start > 0 ? start - 1 : start,
+      start == 0 && end < current.length ? end + 1 : end,
+      '',
+    );
+    input.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+  }
+
+  void stop() {
+    for (final pending in _pending.values) {
+      pending.complete();
+    }
+    _pending.clear();
+  }
+
+  void clear() {
+    stop();
+    _inserted.clear();
+  }
+}
+
+class ReadingImage extends StatelessWidget {
+  const ReadingImage({super.key, required this.onSkip});
+  final VoidCallback onSkip;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(child: Text('正在识别文字…', style: context.zhixin.text.bodySmall)),
+      forui.FButton(
+        variant: forui.FButtonVariant.ghost,
+        mainAxisSize: MainAxisSize.min,
+        onPress: onSkip,
+        child: const Text('跳过'),
+      ),
+    ],
+  );
+}
+
+/// 拍照和相册直接并列，避免先点一次“添加图片”。
+class CaptureButtons extends StatelessWidget {
+  const CaptureButtons({
+    super.key,
+    required this.onPick,
+    this.keyPrefix = 'capture',
+  });
+
+  final ValueChanged<ImageSource>? onPick;
+  final String keyPrefix;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: forui.FButton(
+          key: ValueKey('$keyPrefix-take-photo'),
+          mainAxisSize: MainAxisSize.max,
+          onPress: onPick == null ? null : () => onPick!(ImageSource.camera),
+          prefix: const Icon(FLucideIcons.camera),
+          child: const Text('拍照'),
+        ),
+      ),
+      SizedBox(width: context.zhixin.space.sm),
+      Expanded(
+        child: forui.FButton(
+          key: ValueKey('$keyPrefix-pick-gallery'),
+          variant: forui.FButtonVariant.secondary,
+          mainAxisSize: MainAxisSize.max,
+          onPress: onPick == null ? null : () => onPick!(ImageSource.gallery),
+          prefix: const Icon(FLucideIcons.images),
+          child: const Text('相册'),
+        ),
+      ),
+    ],
+  );
+}
+
 /// 录入区里的图片缩略图；点叉号移除一张。
 class CapturePhotoStrip extends StatelessWidget {
   const CapturePhotoStrip({
@@ -294,11 +474,13 @@ class CapturePhotoStrip extends StatelessWidget {
     required this.photos,
     required this.onRemove,
     this.size = 56,
+    this.preview = false,
   });
 
   final List<XFile> photos;
   final ValueChanged<int> onRemove;
   final double size;
+  final bool preview;
 
   /// 移除按钮超出缩略图外的那一截，给按钮留出放得下 44 点可点区域的外边距。
   static const double _overhang = 12;
@@ -325,10 +507,17 @@ class CapturePhotoStrip extends StatelessWidget {
                   child: Semantics(
                     image: true,
                     label: '已选图片 ${index + 1}',
-                    child: ImageThumbnail(
-                      path: photos[index].path,
-                      width: size,
-                      height: size,
+                    button: preview,
+                    child: GestureDetector(
+                      onTap: preview
+                          ? () => showImagePreview(context, photos[index].path)
+                          : null,
+                      child: ImageThumbnail(
+                        path: photos[index].path,
+                        width: size,
+                        height: size,
+                        fit: preview ? BoxFit.contain : BoxFit.cover,
+                      ),
                     ),
                   ),
                 ),

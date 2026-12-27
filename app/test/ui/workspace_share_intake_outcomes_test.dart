@@ -22,6 +22,7 @@ import 'package:zhixin/ui/shared/goal_picker.dart';
 import '../support/app_settle.dart';
 import '../support/pptx_fixture.dart';
 import '../support/ui_harness.dart';
+import 'image_input_support.dart';
 import 'workspace_support.dart';
 
 /// 分享接收一次调用的结果：是否真正发起了导入，以及是否已经结束。
@@ -360,6 +361,58 @@ void main() {
     await tester.binding.handlePopRoute();
     await pumpUntilFinished(tester);
     expect(probe.result, isFalse);
+  });
+
+  testWidgets('分享图文导入材料，关闭核对页后可再选，逐页保存原图和更正后的正文', (tester) async {
+    final images = [tempJpeg('image1.jpg'), tempJpeg('image2.jpg')];
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'share-images',
+        text: '分享的说明',
+        imagePaths: [for (final file in images) file.path],
+      ),
+    );
+    useImageReader(Future.value('纸上原文'));
+    await receive(tester);
+    await pumpUntil(tester, find.text('导入为材料'));
+    await tapPageAction(tester, '导入为材料');
+    await pumpUntil(tester, find.text('导入图片'));
+    await tester.binding.handlePopRoute();
+    await pumpFrames(tester);
+    expect(images.every((file) => file.existsSync()), isTrue);
+    await tapPageAction(tester, '导入为材料');
+    await pumpUntil(tester, find.text('第 2 页'));
+    await pumpUntil(tester, find.text('分享的说明\n纸上原文'));
+    // 两张图依次读取，第二页可编辑时仍可能有识别请求尚未结束。
+    await pumpUntil(tester, find.text('纸上原文'));
+    await tester.pumpAndSettle();
+    final fields = find.descendant(
+      of: find.byType(forui.FDialog),
+      matching: find.byType(EditableText),
+    );
+    expect(
+      tester.widget<EditableText>(fields.at(1)).controller.text,
+      '分享的说明\n纸上原文',
+    );
+    await tester.enterText(fields.last, '核对过的第二页');
+    await tester.pump();
+    await tester.tap(find.text('保存'));
+    await pumpUntilFinished(tester);
+    final pages = await tester.runAsync(() async {
+      final service = scope!.library.material;
+      return service.pages((await service.list()).single.id);
+    });
+    expect(pages!.map((page) => page.content), ['分享的说明\n纸上原文', '核对过的第二页']);
+    for (final page in pages) {
+      expect(
+        File(scope!.paths.resolveAsset(page.imageHash!)).existsSync(),
+        isTrue,
+      );
+    }
+    expect(images.any((file) => file.existsSync()), isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('分享图片超过上限时说明只保留前两张，标题取首行前 32 字', (tester) async {
