@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -867,10 +868,9 @@ func TestChatUnreachableSourcesGive502(t *testing.T) {
 
 func TestChatConnectionFailureSkipsSiblingRoutes(t *testing.T) {
 	backup := newFakeSource(t, "backup")
-	dead := httptest.NewServer(http.NotFoundHandler())
-	dead.Close()
+	const unavailable = "127.0.0.1:1"
 	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
-		putProvider(t, c, box, "primary", dead.URL, "sk-primary")
+		putProvider(t, c, box, "primary", "http://"+unavailable, "sk-primary")
 		putProvider(t, c, box, "backup", backup.URL, "sk-backup")
 		putModel(t, c, ModelRecord{Name: "m", Kind: KindChat, Routes: []Route{
 			{ProviderID: "primary", UpstreamModel: "a", Priority: 0},
@@ -879,18 +879,30 @@ func TestChatConnectionFailureSkipsSiblingRoutes(t *testing.T) {
 			{ProviderID: "backup", UpstreamModel: "d", Priority: 3},
 		}})
 	})
+	// 某些网络环境会先接通已关闭的端口再断开。直接模拟拨号失败，
+	// 以便区分连接失败与读取响应失败，备用来源仍走实际的 HTTP 请求。
+	transport := env.proxy.client.Transport.(*http.Transport)
+	dial := transport.DialContext
+	var primaryCalls atomic.Int32
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr == unavailable {
+			primaryCalls.Add(1)
+			return nil, errors.New("模拟拨号失败")
+		}
+		return dial(ctx, network, addr)
+	}
 	token := signIn(t, env.authSvc, "connect@example.test")
 	var out struct{ Tag string }
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, map[string]any{"model": "m", "input": []any{}}, &out); code != http.StatusOK || out.Tag != "backup" {
 		t.Fatalf("连接失败后应跳过同来源路由并调用备用来源：%d %+v", code, out)
 	}
 	health := env.proxy.router.health.view(healthKey{provider: "primary"})
-	if health.failures != 1 {
-		t.Fatalf("主来源只应尝试一次：%+v", health)
+	if health.failures != 1 || primaryCalls.Load() != 1 {
+		t.Fatalf("主来源只应尝试一次：拨号 %d，健康状态 %+v", primaryCalls.Load(), health)
 	}
 	env.proxy.cfg.MaxAttempts = 1
-	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, map[string]any{"model": "m", "input": []any{}}, nil); code != http.StatusBadGateway || backup.calls.Load() != 1 {
-		t.Fatalf("实际尝试用完后应停止切换：状态 %d，备用调用 %d", code, backup.calls.Load())
+	if code := env.c.JSON(http.MethodPost, "/v1/llm/responses", token, map[string]any{"model": "m", "input": []any{}}, nil); code != http.StatusBadGateway || primaryCalls.Load() != 2 || backup.calls.Load() != 1 {
+		t.Fatalf("实际尝试用完后应停止切换：状态 %d，主来源共拨号 %d，备用调用 %d", code, primaryCalls.Load(), backup.calls.Load())
 	}
 }
 
