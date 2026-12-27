@@ -31,6 +31,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/release"
 	"github.com/BUPT521/zhixin/server/internal/retention"
 	"github.com/BUPT521/zhixin/server/internal/routepolicy"
+	"github.com/BUPT521/zhixin/server/internal/speech"
 	"github.com/BUPT521/zhixin/server/internal/store/pg"
 	"github.com/BUPT521/zhixin/server/internal/syncsvc"
 )
@@ -425,6 +426,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		backups:       backupHandler,
 		blobs:         blobHandler,
 		llm:           llmProxy,
+		speech:        speech.New(ctx, cfg.SpeechAPIKey, cfg.SpeechResourceID, cfg.LLM.RequireVerifiedContact, cfg.RateLimitKeys),
 		payments:      st.payments,
 		llmAdmin:      llmproxy.NewAdmin(llmProxy, st.Catalog, startup.box, cfg.MaxJSONBytes),
 		accounts: admin.NewAccountAdmin(st.Auth, st.Quota, st.Quota, st.Quota,

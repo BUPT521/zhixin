@@ -5,6 +5,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/voice_input.dart';
 import '../design/theme.dart';
 import '../design/zhixin_form.dart';
 
@@ -282,6 +283,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
           ),
           SizedBox(height: theme.space.gap),
           forui.FTextField(
+            suffixBuilder: voiceSuffix(_stem),
             control: .managed(controller: _stem),
             minLines: 3,
             maxLines: 8,
@@ -329,6 +331,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
                 ),
                 const SizedBox(height: 12),
                 forui.FTextField(
+                  suffixBuilder: voiceSuffix(_solution),
                   control: .managed(controller: _solution),
                   label: const Text('参考解法（可选）'),
                 ),

@@ -1,6 +1,7 @@
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
+import '../shared/voice_input.dart';
 import '../../app_scope.dart';
 import '../../domain/models/material.dart';
 import '../../domain/rules/text.dart';
@@ -399,6 +400,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
             ],
             SizedBox(height: theme.space.gap),
             forui.FTextField(
+              suffixBuilder: voiceSuffix(_content, enabled: !_saving),
               enabled: !_saving,
               control: .managed(
                 controller: _content,

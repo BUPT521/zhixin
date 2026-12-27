@@ -8,6 +8,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material;
 import 'package:path/path.dart' as p;
 
+import '../shared/voice_input.dart';
 import '../../domain/models/user_format_exception.dart';
 import '../design/theme.dart';
 import '../design/zhixin_form.dart';
@@ -2564,6 +2565,7 @@ class _NewNoteDialogState extends State<_NewNoteDialog> {
             ),
             SizedBox(height: theme.space.gap),
             forui.FTextField(
+              suffixBuilder: voiceSuffix(_content, enabled: !_saving),
               key: const ValueKey('note-content-field'),
               enabled: !_saving,
               control: .managed(

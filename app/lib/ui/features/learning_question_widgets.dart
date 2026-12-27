@@ -8,6 +8,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/voice_input.dart';
 import '../../app_scope.dart';
 import '../../application/learning_service.dart' show SuggestedTagProposal;
 import '../../application/similar_questions.dart';
@@ -1019,6 +1020,7 @@ class QuizDraftEditor extends StatelessWidget {
             SizedBox(height: theme.space.md),
           ],
           forui.FTextField(
+            suffixBuilder: voiceSuffix(controller, enabled: enabled),
             key: const ValueKey('learning-answer-draft'),
             control: .managed(controller: controller),
             focusNode: focusNode,
@@ -1879,6 +1881,7 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
           ),
           const SizedBox(height: 12),
           forui.FTextField(
+            suffixBuilder: voiceSuffix(_stem),
             key: const ValueKey('question-edit-stem'),
             control: .managed(
               controller: _stem,
@@ -1895,6 +1898,7 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
           ),
           const SizedBox(height: 12),
           forui.FTextField(
+            suffixBuilder: voiceSuffix(_solution),
             key: const ValueKey('question-edit-solution'),
             control: .managed(controller: _solution),
             minLines: 2,

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'capture_entry.dart';
 import '../design/theme.dart';
+import '../shared/voice_input.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_glass.dart';
 
@@ -119,6 +120,10 @@ class DiscussionComposer extends StatelessWidget {
                 ),
               ),
               ComposerBar(
+                voiceInput: VoiceInputButton(
+                  controller: controller,
+                  enabled: !saving && !sending && !pickingPhotos,
+                ),
                 controller: controller,
                 hint: hasPhotos ? '可直接发图，也可补充说明' : '输入问题或添加内容',
                 onSend: pickingPhotos ? null : onSend,

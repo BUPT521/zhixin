@@ -11,6 +11,8 @@ var serviceOptions = []serviceOption{
 	{"PDF_PARSER_PROFILE", "解析配置标识（off 关闭复用）", "PDF 与 OCR", "live", "text"},
 	{"PDF_PARSER_PAGE_MICRO_YUAN", "每页单价（微元）", "PDF 与 OCR", "live", "number"},
 	{"PDF_PARSER_TIMEOUT", "解析超时", "PDF 与 OCR", "live", "duration"},
+	{"SPEECH_API_KEY", "豆包语音 API Key（清空后关闭）", "语音输入", "restart", "secret"},
+	{"SPEECH_RESOURCE_ID", "流式识别 2.0 资源 ID", "语音输入", "restart", "text"},
 	{"LLM_DAILY_FREE_POINTS", "每日免费积分", "模型与积分", "restart", "number"},
 	{"LLM_PROVIDER_DAILY_MICRO_YUAN", "全站每日模型与解析总预算（微元）", "模型与积分", "restart", "number"},
 	{"LLM_REQUIRE_VERIFIED_CONTACT", "要求已验证联系方式", "模型与积分", "restart", "switch"},

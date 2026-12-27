@@ -34,6 +34,7 @@ import java.util.UUID
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterFragmentActivity() {
+    private val voiceInput = VoiceInput(this)
     private val studySurface = StudySurface(this)
     private data class PendingExport(val source: File, val result: MethodChannel.Result)
 
@@ -146,6 +147,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     // 切到后台时再刷新桌面卡片：主题色与深浅色在这之前已经落盘。
     override fun onPause() {
+        voiceInput.interrupt()
         super.onPause()
         runCatching { WidgetTheme.refreshIfChanged(this) }
     }
@@ -194,11 +196,13 @@ class MainActivity : FlutterFragmentActivity() {
         onlineCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         stopService(Intent(this, TransferService::class.java))
         onlineCallback = null
+        voiceInput.detach()
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        voiceInput.attach(flutterEngine.dartExecutor.binaryMessenger)
         val online = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.zhixin.app/network")
         val manager = getSystemService(ConnectivityManager::class.java)
         online.setMethodCallHandler { call, result ->

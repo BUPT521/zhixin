@@ -1,0 +1,151 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
+import 'package:material_ui/material_ui.dart';
+import 'package:zhixin/platform/voice_session.dart';
+import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/shared/voice_input.dart';
+
+class _Socket extends Stream<dynamic> implements WebSocket {
+  final incoming = StreamController<dynamic>();
+  final sent = <dynamic>[];
+  bool closed = false;
+
+  @override
+  StreamSubscription<dynamic> listen(
+    void Function(dynamic)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => incoming.stream.listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+  @override
+  void add(dynamic data) => sent.add(data);
+  @override
+  Future<void> close([int? code, String? reason]) async {
+    closed = true;
+    await incoming.close();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  late _Socket socket;
+  late StreamController<Uint8List> mic;
+  late TextEditingController draft;
+  late VoiceSession session;
+  setUp(() {
+    socket = _Socket();
+    mic = StreamController<Uint8List>();
+    draft = TextEditingController(text: '前后')
+      ..selection = const TextSelection.collapsed(offset: 1);
+    session = VoiceSession(
+      connect: () async => socket,
+      microphone: () => mic.stream,
+    );
+  });
+  tearDown(() async {
+    draft.dispose();
+    await mic.close();
+  });
+  Future<void> tap(WidgetTester tester, String label) async {
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> start(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: zhixinTheme,
+        builder: (context, child) =>
+            forui.FTheme(data: zhixinForuiTheme, child: child!),
+        home: Scaffold(
+          body: Center(
+            child: VoiceInputButton(
+              controller: draft,
+              createSession: () => session,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(VoiceInputButton));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('火山引擎'), findsOneWidget);
+    expect(session.active, isFalse);
+    await tap(tester, '开始录音');
+    expect(mic.hasListener, isFalse);
+    socket.incoming.add('{"type":"ready"}');
+    await tester.pump();
+    expect(mic.hasListener, isTrue);
+    mic.add(Uint8List(5120));
+    await tester.pump();
+    socket.incoming.add('{"type":"partial","text":"之"}');
+    socket.incoming.add('{"type":"partial","text":"知新"}');
+    await tester.pumpAndSettle();
+    expect(find.text('知新'), findsOneWidget);
+    expect(draft.text, '前后');
+  }
+
+  testWidgets('预览整段替换，停止后接收末尾音节，确认前不改原文', (tester) async {
+    await start(tester);
+    await tap(tester, '停止录音');
+    mic.add(Uint8List(5120));
+    await tester.pump();
+    expect(mic.hasListener, isFalse);
+    expect(socket.sent, hasLength(3));
+    expect(socket.sent.last, '{"type":"finish"}');
+    socket.incoming.add('{"type":"final","text":"知新。"}');
+    await tester.pumpAndSettle();
+    expect(draft.text, '前后');
+    await tap(tester, '插入文字');
+    expect(draft.text, '前知新。后');
+    expect(draft.selection.baseOffset, 4);
+    expect(socket.closed, isTrue);
+  });
+
+  testWidgets('取消立即停止收音，不向服务端请求定稿', (tester) async {
+    await start(tester);
+    await tap(tester, '取消');
+    expect(draft.text, '前后');
+    expect(mic.hasListener, isFalse);
+    expect(socket.closed, isTrue);
+    expect(socket.sent, hasLength(1));
+  });
+
+  testWidgets('中断后明确提示部分文字并允许确认替换选区', (tester) async {
+    draft.selection = const TextSelection(baseOffset: 2, extentOffset: 1);
+    await start(tester);
+    socket.incoming.addError(const SocketException('interrupted'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('部分文字'), findsOneWidget);
+    expect(mic.hasListener, isFalse);
+    await tap(tester, '替换选中内容');
+    expect(draft.text, '前知新');
+  });
+
+  testWidgets('到一分钟自动停止，静音不插入空结果', (tester) async {
+    await start(tester);
+    for (var i = 1; i < 375; i++) {
+      mic.add(Uint8List(5120));
+    }
+    await tester.pump();
+    expect(session.seconds, 60);
+    expect(mic.hasListener, isFalse);
+    expect(socket.sent.last, '{"type":"finish"}');
+    socket.incoming.add('{"type":"error","code":"no_speech"}');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('没有听清'), findsOneWidget);
+    await tap(tester, '取消');
+    expect(draft.text, '前后');
+  });
+}

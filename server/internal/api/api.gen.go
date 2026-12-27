@@ -3205,6 +3205,9 @@ type ServerInterface interface {
 	// PostV1LlmResponses OpenAI Responses 代理
 	// (POST /v1/llm/responses)
 	PostV1LlmResponses(w http.ResponseWriter, r *http.Request, params PostV1LlmResponsesParams)
+	// GetV1LlmSpeech 语音输入，使用账号会话升级到 WebSocket
+	// (GET /v1/llm/speech)
+	GetV1LlmSpeech(w http.ResponseWriter, r *http.Request)
 	// GetV1LlmUsage 消费授权、统一价目、可用额度和任务回执
 	// (GET /v1/llm/usage)
 	GetV1LlmUsage(w http.ResponseWriter, r *http.Request, params GetV1LlmUsageParams)
@@ -5228,6 +5231,20 @@ func (siw *ServerInterfaceWrapper) PostV1LlmResponses(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// GetV1LlmSpeech operation middleware
+func (siw *ServerInterfaceWrapper) GetV1LlmSpeech(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetV1LlmSpeech(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetV1LlmUsage operation middleware
 func (siw *ServerInterfaceWrapper) GetV1LlmUsage(w http.ResponseWriter, r *http.Request) {
 
@@ -6304,6 +6321,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/model-quota-purchases", wrapper.GetV1MeModelQuotaPurchases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/model-quota-purchases", wrapper.PostV1MeModelQuotaPurchases)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/model-quota-purchases/quota", wrapper.GetV1MeModelQuotaPurchasesQuota)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/llm/speech", wrapper.GetV1LlmSpeech)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/llm/models", wrapper.GetV1LlmModels)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/llm/usage", wrapper.GetV1LlmUsage)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/llm/policy", wrapper.PutV1LlmPolicy)

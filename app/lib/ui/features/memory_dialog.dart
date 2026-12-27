@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/voice_input.dart';
 import '../design/theme.dart';
 
 import '../../app_scope.dart';
@@ -264,6 +265,7 @@ class _MemoryDialogState extends State<MemoryDialog> {
               SizedBox(height: theme.space.gap),
             ],
             forui.FTextField(
+              suffixBuilder: voiceSuffix(_content, enabled: !_saving),
               enabled: !_saving,
               control: .managed(
                 controller: _content,

@@ -7,6 +7,8 @@
 
     <!-- 题目图片改由应用内相机拍摄，按下快门直接进入框选；首次打开相机时申请。 -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- 默认启用回答进度通知，在首次问答时请求通知权限。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

@@ -105,6 +105,36 @@ class ServerClient {
   final _uploadTuning = _TransferTuning();
   final _downloadTuning = _TransferTuning();
 
+  /// 语音只用登录会话。保留服务地址的部署子路径，令牌不放在 URL 里。
+  Future<WebSocket> openSpeech(String token) async {
+    final base = Uri.parse('$baseUrl/v1/llm/speech');
+    final url = base.replace(scheme: base.scheme == 'https' ? 'wss' : 'ws');
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      return await WebSocket.connect(
+        url.toString(),
+        headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
+        compression: CompressionOptions.compressionOff,
+        customClient: client,
+      ).timeout(const Duration(seconds: 10));
+    } on WebSocketException catch (error) {
+      final status = error.httpStatusCode ?? 0;
+      throw ServerProblem(
+        status: status,
+        code: switch (status) {
+          401 => 'unauthorized',
+          403 => 'contact_unverified',
+          429 => 'rate_limited',
+          503 || 404 => 'unavailable',
+          _ => 'offline',
+        },
+      );
+    } finally {
+      // 成功升级的 socket 已从 HTTP 连接池分离，超时时关闭仍在握手的连接。
+      client.close(force: true);
+    }
+  }
+
   /// 规范化服务地址：去掉末尾斜杠，只接受 http 与 https。
   ///
   /// 正式构建默认只接受 https；http 需要构建时显式打开联调开关。
