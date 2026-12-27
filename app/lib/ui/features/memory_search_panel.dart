@@ -200,7 +200,7 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
         filterSummary: _filterSummary,
         onOpenFilter: _openFilterSheet,
         onClearFilter: _clearFilters,
-        banner: const SearchSourcesBanner(),
+        banner: SearchSourcesBanner(onStartQuestion: _input.onStartQuestion),
         loadingPadding: EdgeInsets.zero,
         entry: const SizedBox.shrink(),
         empty: (context) {

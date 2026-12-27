@@ -9,7 +9,9 @@ import '../design/zhixin_sheet.dart';
 
 /// “全部”和单个范围共用一处选择反馈，切换范围后仍能查看或移除。
 class SearchSourcesBanner extends StatelessWidget {
-  const SearchSourcesBanner({super.key});
+  const SearchSourcesBanner({super.key, this.onStartQuestion});
+
+  final VoidCallback? onStartQuestion;
 
   @override
   Widget build(BuildContext context) {
@@ -19,24 +21,52 @@ class SearchSourcesBanner extends StatelessWidget {
       listenable: sources,
       builder: (context, _) {
         if (sources.length == 0) return const SizedBox.shrink();
+        final review = SelectedSourcesLabel(
+          '已加入 ${sources.length} 条来源，仅用于下一次回答',
+          onReview: () => reviewSelectedSources(context),
+        );
+        final actions = Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            forui.FButton(
+              variant: forui.FButtonVariant.ghost,
+              size: forui.FButtonSizeVariant.sm,
+              mainAxisSize: MainAxisSize.min,
+              onPress: sources.clear,
+              child: const Text('清除'),
+            ),
+            if (onStartQuestion != null)
+              forui.FButton(
+                variant: forui.FButtonVariant.secondary,
+                mainAxisSize: MainAxisSize.min,
+                onPress: onStartQuestion,
+                child: const Text('去提问'),
+              ),
+          ],
+        );
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: theme.space.page),
-          child: Row(
-            children: [
-              Expanded(
-                child: SelectedSourcesLabel(
-                  '已加入 ${sources.length} 条来源，仅用于下一次回答',
-                  onReview: () => reviewSelectedSources(context),
-                ),
-              ),
-              forui.FButton(
-                variant: forui.FButtonVariant.ghost,
-                size: forui.FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: sources.clear,
-                child: const Text('清除'),
-              ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (onStartQuestion != null &&
+                  constraints.maxWidth <
+                      MediaQuery.textScalerOf(context).scale(290)) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Align(alignment: Alignment.centerLeft, child: review),
+                    actions,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: review),
+                  actions,
+                ],
+              );
+            },
           ),
         );
       },

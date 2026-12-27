@@ -748,7 +748,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       onOpenFilter: _openFilterSheet,
       onClearFilter: _resetScope,
       extraControls: _semanticControls(theme),
-      banner: const SearchSourcesBanner(),
+      banner: SearchSourcesBanner(onStartQuestion: _input.onStartQuestion),
       holdEmpty: _semanticLoading,
       entry: const SizedBox.shrink(),
       empty: (context) {

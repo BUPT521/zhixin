@@ -56,6 +56,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// 当前栏与跳转请求都走 notifier：切栏只换常驻栈的下标，各栏的构造参数
   /// 不变，切栏那一帧因此不必把各栏一起重建。
   final ValueNotifier<int> _index = ValueNotifier<int>(0);
+  final _questionFocus = FocusNode();
   final _libraryPane = LibraryPaneController();
   bool _libraryFullPage = false;
 
@@ -200,6 +201,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _pages ??= [
       NowPage(
         key: const ValueKey('now'),
+        inputFocus: _questionFocus,
         activeTab: _index,
         tabIndex: 0,
         onOpenLearning: _openLearning,
@@ -216,7 +218,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         activeTab: _index,
         tabIndex: 1,
         request: _recordsRequest,
-        onStartQuestion: () => _open(0),
+        onStartQuestion: _startQuestion,
         onOpenLearning: _openLearning,
         onOpenFreshAttempt: _openFreshAttempt,
         onOpenDiscussion: _openDiscussion,
@@ -234,6 +236,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     _index.removeListener(_syncLibraryNavigation);
+    _questionFocus.dispose();
     _libraryPane.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _syncEvents?.dispose();
@@ -472,6 +475,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _index.value = index;
   }
 
+  /// 复用对话页已写的内容。切栏完成布局后才交出焦点，避免焦点留在查找页。
+  void _startQuestion() {
+    if (!mounted) return;
+    if (_index.value != 0) _open(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          _index.value == 0 &&
+          ModalRoute.isCurrentOf(context) != false) {
+        _questionFocus.requestFocus();
+      }
+    });
+  }
+
   void _openMaterialImport() =>
       _openRecords(RecordsTab.materials, openCreate: true);
 
@@ -493,7 +509,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       case QuickCreateKind.material:
         _openMaterialImport();
       case QuickCreateKind.discussion:
-        _open(0);
+        _startQuestion();
       case QuickCreateKind.question:
         await captureQuestion(context, onOpenLearning: _openLearning);
     }

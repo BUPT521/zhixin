@@ -377,6 +377,7 @@ Future<void> openFeedback(BuildContext context) =>
 Future<void> openSearchPage(
   BuildContext context, {
   SearchRange range = SearchRange.all,
+  VoidCallback? onStartQuestion,
   Tag? initialGoal,
   Future<void> Function(String)? onOpenLearning,
   Future<void> Function(String)? onOpenDiscussion,
@@ -385,6 +386,13 @@ Future<void> openSearchPage(
   context,
   (route) => SearchPage(
     initialRange: range,
+    onStartQuestion: onStartQuestion == null
+        ? null
+        : () {
+            if (ModalRoute.isCurrentOf(route) != true) return;
+            Navigator.of(route).pop();
+            if (context.mounted) onStartQuestion();
+          },
     initialGoal: initialGoal,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),

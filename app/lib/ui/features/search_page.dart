@@ -28,6 +28,7 @@ class SearchPage extends StatefulWidget {
     super.key,
     required this.initialRange,
     this.initialGoal,
+    this.onStartQuestion,
     required this.onOpenLearning,
     required this.onOpenDiscussion,
     this.onOpenMessage,
@@ -36,6 +37,7 @@ class SearchPage extends StatefulWidget {
 
   final SearchRange initialRange;
   final Tag? initialGoal;
+  final VoidCallback? onStartQuestion;
   final Future<void> Function(String) onOpenLearning;
   final Future<void> Function(String) onOpenDiscussion;
   final Future<void> Function(String, String, DiscussionMatch?)? onOpenMessage;
@@ -46,7 +48,10 @@ class SearchPage extends StatefulWidget {
 
 class _SearchPageState extends State<SearchPage> {
   late SearchRange _range = widget.initialRange;
-  late final _input = SearchInput(select: _select);
+  late final _input = SearchInput(
+    select: _select,
+    onStartQuestion: widget.onStartQuestion,
+  );
   final _recordScope = ValueNotifier<EvidenceScope>(
     const EvidenceScope.userAll(),
   );
@@ -282,7 +287,7 @@ class _SearchPageState extends State<SearchPage> {
       onSubmitted: _submit,
       onCleared: () => _submit(''),
       scroll: _scroll,
-      banner: const SearchSourcesBanner(),
+      banner: SearchSourcesBanner(onStartQuestion: _input.onStartQuestion),
       results: SingleChildScrollView(
         controller: _scroll,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,

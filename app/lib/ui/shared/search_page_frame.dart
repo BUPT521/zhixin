@@ -21,9 +21,10 @@ enum SearchRange {
 
 /// 同一路由内切换范围时保留输入、光标和键盘状态。
 class SearchInput {
-  SearchInput({String? text, this.select})
+  SearchInput({String? text, this.select, this.onStartQuestion})
     : controller = TextEditingController(text: text);
   final ValueChanged<SearchRange>? select;
+  final VoidCallback? onStartQuestion;
   final TextEditingController controller;
   final focus = FocusNode();
   final fieldKey = GlobalKey();

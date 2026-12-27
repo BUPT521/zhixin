@@ -37,6 +37,7 @@ import 'selected_sources.dart';
 class NowPage extends StatefulWidget {
   const NowPage({
     super.key,
+    this.inputFocus,
     required this.activeTab,
     this.tabIndex = 0,
     required this.onOpenLearning,
@@ -51,6 +52,7 @@ class NowPage extends StatefulWidget {
   /// 底栏当前栏的下标；页面自己监听，父级切栏时不再重建这一栏。
   final ValueListenable<int> activeTab;
   final int tabIndex;
+  final FocusNode? inputFocus;
   final Future<void> Function(String questionId) onOpenLearning;
   final Future<void> Function(String questionId) onOpenFreshAttempt;
   final Future<void> Function(String conversationId) onOpenDiscussion;
@@ -81,7 +83,7 @@ class _NowPageState extends State<NowPage>
   int _draftRevision = 0;
   HomeQuestionDraft? _pending;
   ValueListenable<int>? _dataVersion;
-  final _inputFocus = FocusNode();
+  late final _inputFocus = widget.inputFocus ?? FocusNode();
   final _scroll = ScrollController();
   bool _opening = false;
   bool _showAllReviews = false;
@@ -151,7 +153,7 @@ class _NowPageState extends State<NowPage>
     WidgetsBinding.instance.removeObserver(this);
     _dataVersion?.removeListener(_resetDraft);
     _input.dispose();
-    _inputFocus.dispose();
+    if (widget.inputFocus == null) _inputFocus.dispose();
     _scroll.dispose();
     _composerClearance.dispose();
     super.dispose();
@@ -229,6 +231,7 @@ class _NowPageState extends State<NowPage>
 
   Future<void> _openSearch() => openSearchPage(
     context,
+    onStartQuestion: _focusComposer,
     onOpenLearning: widget.onOpenLearning,
     onOpenFreshAttempt: widget.onOpenFreshAttempt,
     onOpenDiscussion: widget.onOpenDiscussion,
