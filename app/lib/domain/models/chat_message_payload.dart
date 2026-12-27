@@ -72,12 +72,9 @@ class ChatMessagePayload {
       operations.isEmpty &&
       usedPages.isEmpty;
 
-  MemoryDraft? memoryItem(String itemId) {
-    for (final item in memoryItems) {
-      if (item.id == itemId) return item;
-    }
-    return null;
-  }
+  MemoryDraft? memoryItem(String itemId) => itemId.isEmpty
+      ? null
+      : memoryItems.where((item) => item.id == itemId).singleOrNull;
 
   ChatMessagePayload withNotice(Notice notice) =>
       notices.contains(notice) ? this : copyWith(notices: [...notices, notice]);
@@ -171,7 +168,7 @@ class ChatMessagePayload {
   ChatMessagePayload? memoryItemStatus(
     String itemId,
     MemoryCardStatus status, {
-    String? content,
+    MemoryDraft? saved,
     String? receiptId,
   }) {
     final items = <MemoryDraft>[];
@@ -183,8 +180,7 @@ class ChatMessagePayload {
       }
       found = true;
       items.add(
-        item.copyWith(
-          content: content,
+        (saved ?? item).copyWith(
           status: status,
           receiptId: receiptId,
           clearReceiptId: receiptId == null,
@@ -254,6 +250,7 @@ class ChatMessagePayload {
 
   ChatMessagePayload copyWith({
     List<Notice>? notices,
+    List<Citation>? citations,
     List<MemoryDraft>? memoryItems,
     List<ChatQuestionProposal>? questionProposals,
     List<ChatOperationReceipt>? operations,
@@ -279,7 +276,7 @@ class ChatMessagePayload {
       quotaReason: quotaReason,
       notices: notices ?? this.notices,
       memoryItems: memoryItems ?? this.memoryItems,
-      citations: citations,
+      citations: citations ?? this.citations,
       questionProposals: questionProposals ?? this.questionProposals,
       operations: operations ?? this.operations,
       usedPages: usedPages,

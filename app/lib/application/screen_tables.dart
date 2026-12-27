@@ -20,6 +20,7 @@ abstract final class ScreenTables {
     'question',
     'attempt',
     'material',
+    'material_page',
     'tag',
     'link',
     'action_receipt',

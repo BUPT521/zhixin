@@ -122,7 +122,7 @@ void main() {
       final acceptedMemory = await scope!.chat.discussion.acceptMemoryItem(
         conversationId: threadId,
         messageId: message.id,
-        itemId: first.memoryItems.single.itemId,
+        proposal: first.memoryItems.single.draft,
       );
       final receipt = acceptedMemory.change!.receiptId;
       expect(await scope!.testing.receipts.byId(receipt), isNotNull);

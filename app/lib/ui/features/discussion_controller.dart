@@ -185,6 +185,8 @@ class DiscussionController extends ChangeNotifier {
   List<AppliedChange> get changes => _view?.changes ?? const [];
   Map<String, String> get materialTitles => _view?.materialTitles ?? const {};
 
+  bool hasSavedNote(String id) =>
+      _view?.savedNoteMessages.contains(id) ?? false;
   /// 这条讨论是某次作答的求助线程时对应的题目；自由讨论为空。
   Question? get threadQuestion => _view?.threadQuestion;
 

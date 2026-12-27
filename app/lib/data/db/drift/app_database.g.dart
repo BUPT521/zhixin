@@ -9582,9 +9582,57 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     );
   }
 
+  Selectable<DiscussionsForPageResult> discussionsForPage(String pageId) {
+    return customSelect(
+      'SELECT c.id, c.title, msg.id AS message_id, msg.created_at, substr(msg.content, 1, 120) AS excerpt FROM link AS l JOIN material_page AS p ON p.id = l.target_id AND p.deleted_at IS NULL JOIN material AS m ON m.id = p.material_id AND m.deleted_at IS NULL JOIN conversation AS c ON c.id = l.source_id AND c.deleted_at IS NULL JOIN message AS msg ON msg.id = (SELECT u.id FROM message AS u WHERE u.conversation_id = c.id AND u.role = \'user\' AND u.deleted_at IS NULL ORDER BY u.created_at, u.id LIMIT 1) WHERE l.target_table = \'material_page\' AND l.target_id = ?1 AND l.kind = \'about\' AND l.source_table = \'conversation\' AND l.deleted_at IS NULL AND (c.attempt_id IS NULL OR EXISTS (SELECT 1 AS _c0 FROM attempt AS a JOIN question AS q ON q.id = a.question_id WHERE a.id = c.attempt_id AND a.deleted_at IS NULL AND q.deleted_at IS NULL)) ORDER BY c.updated_at DESC, c.id DESC',
+      variables: [Variable<String>(pageId)],
+      readsFrom: {
+        this.conversations,
+        this.messages,
+        this.links,
+        this.materialPages,
+        this.materials,
+        this.attempts,
+        this.questions,
+      },
+    ).map(
+      (QueryRow row) => DiscussionsForPageResult(
+        id: row.read<String>('id'),
+        title: row.read<String>('title'),
+        messageId: row.read<String>('message_id'),
+        createdAt: row.read<String>('created_at'),
+        excerpt: row.read<String>('excerpt'),
+      ),
+    );
+  }
+
+  Selectable<SavedMessageNotesResult> savedMessageNotes(String targets) {
+    return customSelect(
+      'SELECT l.target_id AS message_id, m.id AS material_id, m.title, l.updated_at, a.expires_at FROM json_each(?1) AS t JOIN link AS l ON l.target_table = \'message\' AND l.target_id = t."key" AND l.kind = \'origin\' AND l.deleted_at IS NULL AND l.source_table = \'material\' AND l.source_id = json_extract(t.value, \'\$[0]\') JOIN material AS m ON m.id = l.source_id AND m.source_kind = \'note\' AND m.deleted_at IS NULL LEFT JOIN action_receipt AS a ON a.id = json_extract(t.value, \'\$[1]\')',
+      variables: [Variable<String>(targets)],
+      readsFrom: {this.links, this.materials, this.actionReceipts},
+    ).map(
+      (QueryRow row) => SavedMessageNotesResult(
+        messageId: row.read<String>('message_id'),
+        materialId: row.read<String>('material_id'),
+        title: row.read<String>('title'),
+        updatedAt: row.read<String>('updated_at'),
+        expiresAt: row.readNullable<String>('expires_at'),
+      ),
+    );
+  }
+
+  Selectable<String> deletedNoteLinkIds(String noteId, String? deletionTime) {
+    return customSelect(
+      'SELECT l.id FROM link AS l JOIN material AS m ON m.id = l.source_id WHERE l.source_table = \'material\' AND l.source_id = ?1 AND l.kind IN (\'origin\', \'tag\') AND l.deleted_at = ?2 AND m.source_kind = \'note\'',
+      variables: [Variable<String>(noteId), Variable<String>(deletionTime)],
+      readsFrom: {this.links, this.materials},
+    ).map((QueryRow row) => row.read<String>('id'));
+  }
+
   Selectable<NoteOriginsResult> noteOrigins(String materialId) {
     return customSelect(
-      'SELECT l.target_table, l.target_id, msg.conversation_id AS message_conversation_id, msg.role AS message_role, CASE WHEN msg.deleted_at IS NULL AND c.id IS NOT NULL AND c.deleted_at IS NULL THEN substr(msg.content, 1, 120) END AS message_excerpt, msg.deleted_at AS message_deleted_at, c.title AS message_conversation_title, c.deleted_at AS message_conversation_deleted_at, q.stem AS question_stem, q.deleted_at AS question_deleted_at, p.page_no AS page_no, p.deleted_at AS page_deleted_at, p.material_id AS page_material_id, pm.title AS page_material_title, pm.deleted_at AS page_material_deleted_at, cv.title AS conversation_title, cv.deleted_at AS conversation_deleted_at FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id LEFT JOIN conversation AS c ON c.id = msg.conversation_id LEFT JOIN question AS q ON l.target_table = \'question\' AND q.id = l.target_id LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id LEFT JOIN material AS pm ON pm.id = p.material_id LEFT JOIN conversation AS cv ON l.target_table = \'conversation\' AND cv.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = ?1 AND l.kind = \'origin\' AND l.deleted_at IS NULL ORDER BY l.created_at ASC, l.id',
+      'SELECT l.target_table, l.target_id, msg.conversation_id AS message_conversation_id, msg.role AS message_role, msg.created_at AS message_created_at, CASE WHEN msg.deleted_at IS NULL AND c.id IS NOT NULL AND c.deleted_at IS NULL THEN substr(msg.content, 1, 120) END AS message_excerpt, CASE WHEN msg.role = \'assistant\' AND msg.deleted_at IS NULL AND c.id IS NOT NULL AND c.deleted_at IS NULL AND json_valid(msg.structured_json) THEN CAST(json_object(\'citations\', json_extract(msg.structured_json, \'\$.citations\')) AS TEXT) END AS message_citations, msg.deleted_at AS message_deleted_at, c.title AS message_conversation_title, c.deleted_at AS message_conversation_deleted_at, q.stem AS question_stem, q.deleted_at AS question_deleted_at, p.page_no AS page_no, p.deleted_at AS page_deleted_at, p.material_id AS page_material_id, pm.title AS page_material_title, pm.deleted_at AS page_material_deleted_at, cv.title AS conversation_title, cv.deleted_at AS conversation_deleted_at FROM link AS l LEFT JOIN message AS msg ON l.target_table = \'message\' AND msg.id = l.target_id LEFT JOIN conversation AS c ON c.id = msg.conversation_id LEFT JOIN question AS q ON l.target_table = \'question\' AND q.id = l.target_id LEFT JOIN material_page AS p ON l.target_table = \'material_page\' AND p.id = l.target_id LEFT JOIN material AS pm ON pm.id = p.material_id LEFT JOIN conversation AS cv ON l.target_table = \'conversation\' AND cv.id = l.target_id WHERE l.source_table = \'material\' AND l.source_id = ?1 AND l.kind = \'origin\' AND l.deleted_at IS NULL ORDER BY l.created_at ASC, l.id',
       variables: [Variable<String>(materialId)],
       readsFrom: {
         this.links,
@@ -9602,7 +9650,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
           'message_conversation_id',
         ),
         messageRole: row.readNullable<String>('message_role'),
+        messageCreatedAt: row.readNullable<String>('message_created_at'),
         messageExcerpt: row.readNullable<String>('message_excerpt'),
+        messageCitations: row.readNullable<String>('message_citations'),
         messageDeletedAt: row.readNullable<String>('message_deleted_at'),
         messageConversationTitle: row.readNullable<String>(
           'message_conversation_title',
@@ -10955,12 +11005,44 @@ class RelationsForIdsResult {
   });
 }
 
+class DiscussionsForPageResult {
+  final String id;
+  final String title;
+  final String messageId;
+  final String createdAt;
+  final String excerpt;
+  DiscussionsForPageResult({
+    required this.id,
+    required this.title,
+    required this.messageId,
+    required this.createdAt,
+    required this.excerpt,
+  });
+}
+
+class SavedMessageNotesResult {
+  final String messageId;
+  final String materialId;
+  final String title;
+  final String updatedAt;
+  final String? expiresAt;
+  SavedMessageNotesResult({
+    required this.messageId,
+    required this.materialId,
+    required this.title,
+    required this.updatedAt,
+    this.expiresAt,
+  });
+}
+
 class NoteOriginsResult {
   final String targetTable;
   final String targetId;
   final String? messageConversationId;
   final String? messageRole;
+  final String? messageCreatedAt;
   final String? messageExcerpt;
+  final String? messageCitations;
   final String? messageDeletedAt;
   final String? messageConversationTitle;
   final String? messageConversationDeletedAt;
@@ -10978,7 +11060,9 @@ class NoteOriginsResult {
     required this.targetId,
     this.messageConversationId,
     this.messageRole,
+    this.messageCreatedAt,
     this.messageExcerpt,
+    this.messageCitations,
     this.messageDeletedAt,
     this.messageConversationTitle,
     this.messageConversationDeletedAt,

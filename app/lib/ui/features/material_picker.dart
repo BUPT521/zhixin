@@ -41,7 +41,7 @@ class MaterialSelection {
 }
 
 /// 转存笔记的去向：新建一份，或追加到已有笔记（清单 B12）。
-enum NoteSaveTarget { create, append }
+enum NoteSaveTarget { create, append, view }
 
 /// 问一句这次转存是新建笔记还是追加到已有笔记。
 ///
@@ -51,6 +51,7 @@ Future<NoteSaveTarget?> showNoteSaveTarget(
   BuildContext context, {
   bool hasNotes = true,
   String? appendFailure,
+  String? savedTitle,
 }) => showZhixinSheet<NoteSaveTarget>(
   context: context,
   title: '转存为笔记',
@@ -58,6 +59,13 @@ Future<NoteSaveTarget?> showNoteSaveTarget(
     children: [
       GroupCard(
         children: [
+          if (savedTitle != null)
+            ZhixinSheetOption(
+              icon: FLucideIcons.notebook,
+              title: '查看上次转存的笔记',
+              subtitle: savedTitle.isEmpty ? null : savedTitle,
+              onPress: () => Navigator.of(context).pop(NoteSaveTarget.view),
+            ),
           ZhixinSheetOption(
             key: const ValueKey('note-target-create'),
             icon: FLucideIcons.filePlus,

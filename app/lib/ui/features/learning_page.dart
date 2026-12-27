@@ -44,7 +44,8 @@ import 'capture_entry.dart'
         deleteTemporaryCapture,
         kAnswerImageLimit,
         pickCaptureWithinLimit;
-import 'discussion_cards.dart' show MemoryCard, MemoryContentEditorDialog;
+import 'discussion_cards.dart' show MemoryCard;
+import 'memory_actions.dart' show editMemorySuggestion;
 import 'learning_question_parts.dart';
 import 'learning_question_widgets.dart';
 import 'material_picker.dart';
@@ -2052,7 +2053,8 @@ class _LearningPageState extends State<LearningPage>
                 onDismiss: () => unawaited(_dismissMemory(item)),
                 onUndo: () => unawaited(_undoMemory(item)),
                 onEdit: () => unawaited(_editAndAcceptMemory(item)),
-                onMerge: (target) => unawaited(_mergeMemory(item, target)),
+                onMerge: (target) =>
+                    unawaited(_editAndAcceptMemory(item, target)),
               ),
             ),
           );
@@ -2596,68 +2598,23 @@ class _LearningPageState extends State<LearningPage>
       accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
         conversationId: convId,
         messageId: messageId,
-        itemId: item.itemId,
+        proposal: item.draft,
       ),
       scope: 'learning',
       showNotice: (notice) => setState(() => _failure = notice),
     );
   }
 
-  Future<void> _editAndAcceptMemory(MemoryItemView item) async {
-    final messageId = item.messageId;
+  Future<void> _editAndAcceptMemory(
+    MemoryItemView item, [
+    Memory? target,
+  ]) async {
     final convId = _recentMessages
-        .where((m) => m.id == messageId)
+        .where((m) => m.id == item.messageId)
         .firstOrNull
         ?.conversationId;
-    if (convId == null || messageId == null || messageId.isEmpty) return;
-    final edited = await showZhixinDialog<String>(
-      context: context,
-      builder: (_) =>
-          MemoryContentEditorDialog(initialContent: item.draft.content),
-    );
-    if (edited == null || !mounted) return;
-    await acceptMemoryCard(
-      context: context,
-      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
-        conversationId: convId,
-        messageId: messageId,
-        itemId: item.itemId,
-        editedContent: edited,
-      ),
-      scope: 'learning',
-      showNotice: (notice) => setState(() => _failure = notice),
-    );
-  }
-
-  Future<void> _mergeMemory(MemoryItemView item, Memory target) async {
-    final messageId = item.messageId;
-    final convId = _recentMessages
-        .where((m) => m.id == messageId)
-        .firstOrNull
-        ?.conversationId;
-    if (convId == null || messageId == null || messageId.isEmpty) return;
-    final edited = await showZhixinDialog<String>(
-      context: context,
-      builder: (_) => MemoryContentEditorDialog(
-        initialContent: item.draft.content,
-        title: '合并到已有记忆',
-        subtitle: '将替换：${target.content}',
-        confirmLabel: '保存合并',
-      ),
-    );
-    if (edited == null || !mounted) return;
-    await acceptMemoryCard(
-      context: context,
-      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
-        conversationId: convId,
-        messageId: messageId,
-        itemId: item.itemId,
-        editedContent: edited,
-        mergeTarget: target,
-      ),
-      scope: 'learning',
-      showNotice: (notice) => setState(() => _failure = notice),
-    );
+    if (convId == null) return;
+    await editMemorySuggestion(context, convId, item, mergeTarget: target);
   }
 
   Future<void> _dismissMemory(MemoryItemView item) async {
@@ -2672,7 +2629,7 @@ class _LearningPageState extends State<LearningPage>
       dismiss: () => AppScope.of(context).chat.discussion.dismissMemoryItem(
         conversationId: convId,
         messageId: messageId,
-        itemId: item.itemId,
+        proposal: item.draft,
       ),
       scope: 'learning',
       showNotice: (notice) => setState(() => _failure = notice),

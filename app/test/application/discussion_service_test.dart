@@ -357,11 +357,15 @@ void main() {
     final result = await h.service.reply(text: '整理题目');
     final message = result.assistantMessage;
     final id = message.conversationId;
+    final second = DiscussionService.pendingQuestionProposals([message]).last;
     Future<String> accept(String key, {String? conversation}) =>
         h.service.acceptQuestionProposal(
           conversationId: conversation ?? id,
-          messageId: message.id,
-          proposalId: key,
+          proposal: PendingQuestionProposal(
+            messageId: message.id,
+            proposalId: key,
+            draft: second.draft,
+          ),
         );
     await expectLater(accept(''), throwsA(isA<UserFailure>()));
     await expectLater(
@@ -411,11 +415,13 @@ void main() {
     );
     final result = await h.service.reply(text: '整理题目');
     final message = result.assistantMessage;
-    Future<(String?, int?)> accept(String proposalId) async {
+    final proposals = DiscussionService.pendingQuestionProposals(
+      await h.service.history(message.conversationId),
+    );
+    Future<(String?, int?)> accept(PendingQuestionProposal proposal) async {
       final id = await h.service.acceptQuestionProposal(
         conversationId: message.conversationId,
-        messageId: message.id,
-        proposalId: proposalId,
+        proposal: proposal,
       );
       final question = (await h.questions.byId(id))!;
       return (question.materialId, question.pageNo);
@@ -426,8 +432,8 @@ void main() {
       materialId: material,
       pageNo: 1,
     );
-    expect(await accept('q1'), (null, null));
-    expect(await accept('q2'), (null, null));
+    expect(await accept(proposals.first), (null, null));
+    expect(await accept(proposals.last), (null, null));
   });
 
   test('同一消息的待确认题目拆分后可重合，旧身份不再可写', () async {
@@ -494,21 +500,20 @@ void main() {
     Future<List<PendingQuestionProposal>> pending() async =>
         DiscussionService.pendingQuestionProposals(await h.service.history(id));
     expect((await pending()).map((item) => item.draft.stem), ['题干甲', '题干乙']);
+    final original = await pending();
 
     // 空题干拒绝；改写写进消息载荷，待确认列表跟着换成新题干。
     await expectLater(
       h.service.renameQuestionProposalStem(
         conversationId: id,
-        messageId: message.id,
-        proposalId: 'q1',
+        proposal: original.first,
         newStem: '   ',
       ),
       throwsA(isA<UserFailure>()),
     );
     await h.service.renameQuestionProposalStem(
       conversationId: id,
-      messageId: message.id,
-      proposalId: 'q1',
+      proposal: original.first,
       title: '自定义题名',
       newStem: '  改写后的题干  ',
     );
@@ -517,13 +522,11 @@ void main() {
     // 暂缓第二题：待确认列表不再出现，消息与提案保留，重复暂缓不报错。
     await h.service.deferQuestionProposal(
       conversationId: id,
-      messageId: message.id,
-      proposalId: 'q2',
+      proposal: original.last,
     );
     await h.service.deferQuestionProposal(
       conversationId: id,
-      messageId: message.id,
-      proposalId: 'q2',
+      proposal: original.last,
     );
     expect((await pending()).map((item) => item.proposalId), ['q1']);
     final stored = (await h.conversations.messageById(message.id))!.payload!;
@@ -536,8 +539,7 @@ void main() {
     await expectLater(
       h.service.renameQuestionProposalStem(
         conversationId: id,
-        messageId: message.id,
-        proposalId: 'q2',
+        proposal: original.last,
         newStem: '不该保存',
       ),
       throwsA(isA<UserFailure>()),
@@ -545,15 +547,14 @@ void main() {
     await expectLater(
       h.service.acceptQuestionProposal(
         conversationId: id,
-        messageId: message.id,
-        proposalId: 'q2',
+        proposal: original.last,
       ),
       throwsA(isA<UserFailure>()),
     );
+    final edited = (await pending()).single;
     final qid = await h.service.acceptQuestionProposal(
       conversationId: id,
-      messageId: message.id,
-      proposalId: 'q1',
+      proposal: edited,
     );
     final question = (await h.questions.byId(qid))!;
     expect(question.stem, '改写后的题干');
@@ -562,8 +563,7 @@ void main() {
     await expectLater(
       h.service.renameQuestionProposalStem(
         conversationId: id,
-        messageId: message.id,
-        proposalId: 'q1',
+        proposal: edited,
         newStem: '已收入之后再改',
       ),
       throwsA(isA<UserFailure>()),
@@ -578,6 +578,79 @@ void main() {
     expect(after.questionProposals.first.acceptedQuestionId, qid);
     expect(after.questionProposals.first.stem, '改写后的题干');
     expect(after.questionProposals.last.deferred, isTrue);
+  });
+
+  test('待确认题目已改图或改名时，原卡片不能收题、追加、暂缓或删图', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final original = await h.questions.create(stem: '已有题目');
+    final first = 'a' * 64;
+    final second = 'b' * 64;
+    h.ai.reply = BuddyReply(
+      text: '整理好了',
+      questionProposals: [
+        QuestionProposalDraft(stem: '求导数', imageHashes: [first, second]),
+        const QuestionProposalDraft(stem: '求极限'),
+      ],
+    );
+    final message = (await h.service.reply(text: '整理题目')).assistantMessage;
+    final id = message.conversationId;
+    Future<List<PendingQuestionProposal>> pending() async =>
+        DiscussionService.pendingQuestionProposals(await h.service.history(id));
+    final cards = await pending();
+    await h.service.removeQuestionProposalImage(
+      conversationId: id,
+      proposal: cards.first,
+      imageHash: first,
+    );
+    await h.service.renameQuestionProposalStem(
+      conversationId: id,
+      proposal: cards.last,
+      newStem: '求极限',
+      title: '函数极限',
+    );
+    for (final stale in cards) {
+      await expectLater(
+        h.service.acceptQuestionProposal(conversationId: id, proposal: stale),
+        throwsA(isA<UserFailure>()),
+      );
+      await expectLater(
+        h.service.appendQuestionProposal(
+          conversationId: id,
+          proposal: stale,
+          questionId: original,
+        ),
+        throwsA(isA<UserFailure>()),
+      );
+      await expectLater(
+        h.service.deferQuestionProposal(conversationId: id, proposal: stale),
+        throwsA(isA<UserFailure>()),
+      );
+    }
+    await expectLater(
+      h.service.removeQuestionProposalImage(
+        conversationId: id,
+        proposal: cards.first,
+        imageHash: second,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(await h.attempts.openFor(original), isNull);
+    expect(await h.questions.list(), hasLength(1));
+    expect(await h.receipts.active(), isEmpty);
+    final latest = await pending();
+    expect(latest, hasLength(2));
+    expect(latest.first.draft.imageHashes, [second]);
+    expect(latest.last.draft.title, '函数极限');
+    for (final card in latest) {
+      await h.service.acceptQuestionProposal(
+        conversationId: id,
+        proposal: card,
+      );
+    }
+    expect(await pending(), isEmpty);
+    expect(await h.questions.list(), hasLength(3));
   });
 
   test('题目提案追加到已有题目只新增作答，原题不变，撤销后提案重新等待确认', () async {
@@ -607,11 +680,11 @@ void main() {
         item.proposalId,
     ];
 
+    final proposals = DiscussionService.pendingQuestionProposals([message]);
     await expectLater(
       h.service.appendQuestionProposal(
         conversationId: id,
-        messageId: message.id,
-        proposalId: 'q1',
+        proposal: proposals.first,
         questionId: 'missing',
       ),
       throwsA(isA<UserFailure>()),
@@ -619,8 +692,7 @@ void main() {
 
     final appended = await h.service.appendQuestionProposal(
       conversationId: id,
-      messageId: message.id,
-      proposalId: 'q1',
+      proposal: proposals.first,
       questionId: original,
     );
     expect(appended, original);
@@ -631,8 +703,7 @@ void main() {
     await expectLater(
       h.service.acceptQuestionProposal(
         conversationId: id,
-        messageId: message.id,
-        proposalId: 'q1',
+        proposal: proposals.first,
       ),
       throwsA(isA<UserFailure>()),
     );
@@ -640,8 +711,7 @@ void main() {
     // 原题已有草稿时沿用那一条，不另建；撤销也不删它。
     await h.service.appendQuestionProposal(
       conversationId: id,
-      messageId: message.id,
-      proposalId: 'q2',
+      proposal: proposals.last,
       questionId: drafted,
     );
     expect((await h.attempts.openFor(drafted))!.id, draft.id);
@@ -1470,7 +1540,7 @@ void main() {
     final accepted = await h.service.acceptMemoryItem(
       conversationId: conversationId,
       messageId: items.single.messageId!,
-      itemId: items.single.itemId,
+      proposal: items.single.draft,
     );
     expect(accepted.applied, isTrue);
     final saved = (await h.memories.list()).single;
@@ -1531,7 +1601,7 @@ void main() {
     final accepted = await h.service.acceptMemoryItem(
       conversationId: conversationId,
       messageId: items.single.messageId!,
-      itemId: items.single.itemId,
+      proposal: items.single.draft,
     );
     expect(accepted.applied, isFalse);
     expect(accepted.notice, contains('未保存'));
@@ -1573,7 +1643,7 @@ void main() {
     final accepted = await h.service.acceptMemoryItem(
       conversationId: conversationId,
       messageId: items.single.messageId!,
-      itemId: items.single.itemId,
+      proposal: items.single.draft,
     );
     expect(accepted.applied, isTrue);
     final written = await h.memories.activeForContext(
@@ -1624,8 +1694,8 @@ void main() {
     final merged = await h.service.acceptMemoryItem(
       conversationId: conversationId,
       messageId: items.single.messageId!,
-      itemId: items.single.itemId,
-      editedContent: '本周晚上只有半小时，周末多练题',
+      proposal: items.single.draft,
+      edited: const MemoryDraft(content: '本周晚上只有半小时，周末多练题', isPinned: true),
       mergeTarget: items.single.similarMemories.single,
     );
     expect(merged.applied, isTrue);
@@ -1655,7 +1725,7 @@ void main() {
     final created = await h.service.acceptMemoryItem(
       conversationId: original.id,
       messageId: first.assistantMessage.id,
-      itemId: first.assistantMessage.payload!.memoryItems.single.id,
+      proposal: first.assistantMessage.payload!.memoryItems.single,
     );
     final saved = (await h.memories.byId(created.change!.memoryId!))!;
     h.ai.reply = BuddyReply(
@@ -1673,8 +1743,8 @@ void main() {
     final edited = await h.service.acceptMemoryItem(
       conversationId: second.assistantMessage.conversationId,
       messageId: second.assistantMessage.id,
-      itemId: second.assistantMessage.payload!.memoryItems.single.id,
-      editedContent: '条件概率题先画图',
+      proposal: second.assistantMessage.payload!.memoryItems.single,
+      edited: const MemoryDraft(content: '条件概率题先画图'),
     );
     final changed = (await h.memories.byId(saved.id))!;
     expect(changed.content, '条件概率题先画图');
@@ -1709,8 +1779,8 @@ void main() {
       h.service.acceptMemoryItem(
         conversationId: conversationId,
         messageId: item.messageId!,
-        itemId: item.itemId,
-        editedContent: '考试期间只练选择题',
+        proposal: item.draft,
+        edited: const MemoryDraft(content: '考试期间只练选择题'),
         mergeTarget: preview,
       ),
       throwsA(isA<UserFailure>()),
@@ -1724,17 +1794,70 @@ void main() {
     await h.service.dismissMemoryItem(
       conversationId: conversationId,
       messageId: item.messageId!,
-      itemId: item.itemId,
+      proposal: item.draft,
     );
     await expectLater(
       h.service.acceptMemoryItem(
         conversationId: conversationId,
         messageId: item.messageId!,
-        itemId: item.itemId,
+        proposal: item.draft,
       ),
       throwsA(isA<UserFailure>()),
     );
     expect((await h.memories.list()).single.content, '考试期间先练选择题，时间充足时再做大题');
+  });
+
+  test('核对时建议换成了同编号的另一项操作，旧卡片无法确认或拒绝', () async {
+    final h = _Harness(
+      reply: const BuddyReply(
+        text: '建议记下',
+        memories: [MemoryDraft(content: '上课前先预习')],
+      ),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final id = await h.memories.create(content: '上课前先预习');
+    final existing = (await h.memories.byId(id))!;
+    final message = (await h.service.reply(text: '更新偏好')).assistantMessage;
+    final old = message.payload!.memoryItems.single;
+    await h.conversations.updatePayload(
+      message.id,
+      (payload) => payload.copyWith(
+        memoryItems: [
+          MemoryDraft(
+            id: old.id,
+            action: MemoryCardAction.delete,
+            targetId: id,
+            content: existing.content,
+            previous: MemoryDraftSnapshot.of(existing),
+          ),
+        ],
+      ),
+    );
+    await expectLater(
+      h.service.acceptMemoryItem(
+        conversationId: message.conversationId,
+        messageId: message.id,
+        proposal: old,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    await expectLater(
+      h.service.dismissMemoryItem(
+        conversationId: message.conversationId,
+        messageId: message.id,
+        proposal: old,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect((await h.memories.list()).single.content, existing.content);
+    expect(await h.receipts.active(), isEmpty);
+    final current = (await h.conversations.messageById(message.id))!
+        .payload!
+        .memoryItems
+        .single;
+    expect(current.action, MemoryCardAction.delete);
+    expect(current.status, MemoryCardStatus.pending);
   });
 
   test('待确认期间到期的新增、修改和删除建议均不写入或生成回执', () async {
@@ -1761,11 +1884,21 @@ void main() {
     final message = result.assistantMessage;
     h.now = until;
     expect(message.payload!.memoryItems, hasLength(3));
+    await expectLater(
+      h.service.acceptMemoryItem(
+        conversationId: message.conversationId,
+        messageId: message.id,
+        proposal: message.payload!.memoryItems.first,
+        edited: const MemoryDraft(content: '这次先看定义'),
+      ),
+      throwsA(isA<UserFailure>()),
+      reason: '不能在编辑期间移除已经到期的原建议期限',
+    );
     for (final draft in message.payload!.memoryItems) {
       final expired = await h.service.acceptMemoryItem(
         conversationId: message.conversationId,
         messageId: message.id,
-        itemId: draft.id,
+        proposal: draft,
       );
       expect(expired.applied, isFalse);
       expect(expired.skip?.reason, MemorySkipReason.expired);
@@ -1819,7 +1952,7 @@ void main() {
       () => h.service.acceptMemoryItem(
         conversationId: conversationId,
         messageId: items.single.messageId!,
-        itemId: items.single.itemId,
+        proposal: items.single.draft,
       ),
       throwsA(anything),
     );
@@ -1833,7 +1966,7 @@ void main() {
     final retried = await h.service.acceptMemoryItem(
       conversationId: conversationId,
       messageId: items.single.messageId!,
-      itemId: items.single.itemId,
+      proposal: items.single.draft,
     );
     expect(retried.applied, isTrue);
     expect(
@@ -1879,7 +2012,7 @@ void main() {
     final accepted = await h.service.acceptMemoryItem(
       conversationId: conversationId,
       messageId: item.messageId!,
-      itemId: item.itemId,
+      proposal: item.draft,
     );
     expect(accepted.applied, isFalse);
     expect(accepted.notice, contains('已经存在'));
@@ -1914,7 +2047,7 @@ void main() {
     await h.service.dismissMemoryItem(
       conversationId: conversationId,
       messageId: item.messageId!,
-      itemId: item.itemId,
+      proposal: item.draft,
     );
 
     expect(
@@ -1949,14 +2082,14 @@ void main() {
     await h.service.acceptMemoryItem(
       conversationId: conversationId,
       messageId: item.messageId!,
-      itemId: item.itemId,
+      proposal: item.draft,
     );
 
     await expectLater(
       h.service.dismissMemoryItem(
         conversationId: conversationId,
         messageId: item.messageId!,
-        itemId: item.itemId,
+        proposal: item.draft,
       ),
       throwsA(isA<UserFailure>()),
     );

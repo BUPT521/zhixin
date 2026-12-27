@@ -13,6 +13,7 @@ import 'discussion_cards.dart';
 import 'discussion_stream.dart';
 import '../shared/failure_feedback.dart';
 import 'material_picker.dart';
+import 'memory_actions.dart' show editMemorySuggestion;
 import 'navigation.dart';
 import 'question_picker.dart';
 import '../shared/undo_feedback.dart';
@@ -155,8 +156,7 @@ class DiscussionCardActions {
   ///
   /// 新建写入一份笔记与第 1 页正文；追加写进那份笔记第 1 页正文的末尾，用
   /// 分隔线隔开，消息图片并入这一页。两种方式都写 `origin` 指向这条消息。
-  /// 转存成功后提示条上的“撤销”走同一条回执路径；同一消息再点一次时只提示
-  /// 已经转存，并把原来那份笔记打开（清单 B12、B4）。
+  /// 转存后从原消息直接打开笔记。用户选择去向期间如果已有转存，提示并保留查看入口。
   Future<void> saveAsNote(
     BuildContext context, {
     required String conversationId,
@@ -165,20 +165,20 @@ class DiscussionCardActions {
     if (!_savingNotes.add(message.id)) return;
     try {
       final scope = AppScope.of(context);
-      // 已经转存且回执仍可撤销时只提示并打开原笔记，不再问一次去向。
       final saved = await scope.chat.discussion.savedNoteFor(message.id);
       if (!context.mounted) return;
-      if (saved != null) {
-        showActionToast(
-          context,
-          '这条消息已经转存为笔记',
-          label: '去查看',
-          onPressed: () => openMaterial(context, saved.materialId),
-        );
+      if (saved != null && !saved.canSaveAgain) {
+        await openMaterial(context, saved.materialId, pageNo: 1);
         return;
       }
-      final target = await _chooseNoteTarget(context);
+      final target = saved == null
+          ? await _chooseNoteTarget(context)
+          : await showNoteSaveTarget(context, savedTitle: saved.title);
       if (target == null || !context.mounted) return;
+      if (target == NoteSaveTarget.view) {
+        await openMaterial(context, saved!.materialId, pageNo: 1);
+        return;
+      }
       String? noteId;
       if (target == NoteSaveTarget.append) {
         final note = await showNotePicker(context);
@@ -286,8 +286,7 @@ class DiscussionCardActions {
       if (choice.isNotEmpty) {
         await chat.discussion.appendQuestionProposal(
           conversationId: conversationId,
-          messageId: proposal.messageId,
-          proposalId: proposal.proposalId,
+          proposal: proposal,
           questionId: choice,
         );
         if (notify && context.mounted) {
@@ -305,8 +304,7 @@ class DiscussionCardActions {
       }
       final questionId = await chat.discussion.acceptQuestionProposal(
         conversationId: conversationId,
-        messageId: proposal.messageId,
-        proposalId: proposal.proposalId,
+        proposal: proposal,
       );
       if (notify && context.mounted) {
         showActionToast(
@@ -349,8 +347,7 @@ class DiscussionCardActions {
     try {
       await AppScope.of(context).chat.discussion.removeQuestionProposalImage(
         conversationId: conversationId,
-        messageId: proposal.messageId,
-        proposalId: proposal.proposalId,
+        proposal: proposal,
         imageHash: imageHash,
       );
     } catch (error, stack) {
@@ -385,8 +382,7 @@ class DiscussionCardActions {
     try {
       await AppScope.of(context).chat.discussion.appendQuestionProposal(
         conversationId: conversationId,
-        messageId: proposal.messageId,
-        proposalId: proposal.proposalId,
+        proposal: proposal,
         questionId: questionId,
       );
       if (!context.mounted) return;
@@ -422,8 +418,7 @@ class DiscussionCardActions {
     try {
       await AppScope.of(context).chat.discussion.deferQuestionProposal(
         conversationId: conversationId,
-        messageId: proposal.messageId,
-        proposalId: proposal.proposalId,
+        proposal: proposal,
       );
     } catch (error, stack) {
       if (!context.mounted) return;
@@ -440,7 +435,7 @@ class DiscussionCardActions {
     }
   }
 
-  /// 改一条题目提案的题干：确定之后写回消息载荷，收入题库时按新题干保存。
+  /// 拆分或合并前让用户核对划分，保存后仍须逐题确认。
   Future<void> regroupQuestions(
     BuildContext context,
     String conversationId,
@@ -479,42 +474,20 @@ class DiscussionCardActions {
     required String conversationId,
     required PendingQuestionProposal proposal,
   }) async {
-    final edited = await showZhixinDialog<({String title, String stem})>(
+    final service = AppScope.of(context).chat.discussion;
+    final saved = await showZhixinDialog<bool>(
       context: context,
       builder: (_) => QuestionStemEditorDialog(
-        initialTitle: proposal.draft.title,
-        initialStem: proposal.draft.stem,
+        proposal: proposal,
+        onSave: (current, title, stem) => service.renameQuestionProposalStem(
+          conversationId: conversationId,
+          proposal: current,
+          newStem: stem,
+          title: title,
+        ),
       ),
     );
-    if (edited == null || !context.mounted) return;
-    final next = edited.stem;
-    final current = proposal.draft.stem.trim();
-    if (next.isEmpty ||
-        (next == current && edited.title == proposal.draft.title)) {
-      return;
-    }
-    try {
-      await AppScope.of(context).chat.discussion.renameQuestionProposalStem(
-        conversationId: conversationId,
-        messageId: proposal.messageId,
-        proposalId: proposal.proposalId,
-        newStem: next,
-        title: edited.title,
-      );
-      if (context.mounted) showToast(context, '题干已更新');
-    } catch (error, stack) {
-      if (!context.mounted) return;
-      showNotice(
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '保存题干',
-          kind: 'discussion_rename_question',
-          next: retryNext,
-        ),
-      );
-    }
+    if (saved == true && context.mounted) showToast(context, '题干已更新');
   }
 
   /// 撤销一次写入；回执里的每条改动都走这里。
@@ -534,72 +507,26 @@ class DiscussionCardActions {
       accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
         conversationId: conversationId,
         messageId: messageId,
-        itemId: item.itemId,
+        proposal: item.draft,
       ),
       scope: 'discussion',
       showNotice: showNotice,
     );
   }
 
-  /// 记忆卡片超长时先弹出编辑框删减正文，确认后再写入并更新原卡片内容。
   Future<void> editAndAcceptMemory(
     BuildContext context, {
     required String conversationId,
     required MemoryItemView item,
-  }) async {
-    final messageId = item.messageId;
-    if (messageId == null) return;
-    final edited = await showZhixinDialog<String>(
-      context: context,
-      builder: (_) =>
-          MemoryContentEditorDialog(initialContent: item.draft.content),
-    );
-    if (edited == null || !context.mounted) return;
-    await acceptMemoryCard(
-      context: context,
-      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
-        conversationId: conversationId,
-        messageId: messageId,
-        itemId: item.itemId,
-        editedContent: edited,
-      ),
-      scope: 'discussion',
-      showNotice: showNotice,
-    );
-  }
+  }) => editMemorySuggestion(context, conversationId, item);
 
-  /// 命中相似旧记忆时先让用户核对合并后的正文，再按修改写入并保留撤销回执。
   Future<void> mergeMemory(
     BuildContext context, {
     required String conversationId,
     required MemoryItemView item,
     required Memory target,
-  }) async {
-    final messageId = item.messageId;
-    if (messageId == null) return;
-    final edited = await showZhixinDialog<String>(
-      context: context,
-      builder: (_) => MemoryContentEditorDialog(
-        initialContent: item.draft.content,
-        title: '合并到已有记忆',
-        subtitle: '将替换：${target.content}',
-        confirmLabel: '保存合并',
-      ),
-    );
-    if (edited == null || !context.mounted) return;
-    await acceptMemoryCard(
-      context: context,
-      accept: () => AppScope.of(context).chat.discussion.acceptMemoryItem(
-        conversationId: conversationId,
-        messageId: messageId,
-        itemId: item.itemId,
-        editedContent: edited,
-        mergeTarget: target,
-      ),
-      scope: 'discussion',
-      showNotice: showNotice,
-    );
-  }
+  }) =>
+      editMemorySuggestion(context, conversationId, item, mergeTarget: target);
 
   Future<void> dismissMemory(
     BuildContext context, {
@@ -613,7 +540,7 @@ class DiscussionCardActions {
       dismiss: () => AppScope.of(context).chat.discussion.dismissMemoryItem(
         conversationId: conversationId,
         messageId: messageId,
-        itemId: item.itemId,
+        proposal: item.draft,
       ),
       scope: 'discussion',
       showNotice: showNotice,

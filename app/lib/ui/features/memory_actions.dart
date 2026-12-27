@@ -2,7 +2,10 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
+import '../../application/memory_service.dart' show MemoryEditConflict;
+import '../../application/memory_view.dart' show MemoryItemView;
 import '../../domain/models/memory.dart';
+import '../../domain/models/write_result.dart';
 import '../shared/failure_feedback.dart';
 import 'memory_dialog.dart';
 import '../design/theme.dart';
@@ -25,6 +28,41 @@ Future<bool> addMemory(
   Future<void> Function()? reload,
 }) => _saveMemory(context, reload: reload);
 
+/// 讨论和求助共用记忆编辑框。取消不会处理原卡片，确认后仍走提案核对。
+Future<void> editMemorySuggestion(
+  BuildContext context,
+  String conversationId,
+  MemoryItemView item, {
+  Memory? mergeTarget,
+}) async {
+  final messageId = item.messageId;
+  if (messageId == null) return;
+  final discussion = AppScope.of(context).chat.discussion;
+  final result = await showZhixinDialog<MemoryDialogResult>(
+    context: context,
+    builder: (_) => MemoryDialog(
+      suggestion: item.draft,
+      memory: mergeTarget,
+      onSave: (target, draft) async {
+        final accepted = await discussion.acceptMemoryItem(
+          conversationId: conversationId,
+          messageId: messageId,
+          proposal: item.draft,
+          edited: draft,
+          mergeTarget: target,
+        );
+        final change = accepted.change;
+        return change == null
+            ? WriteResult.skipped(accepted.notice)
+            : WriteResult.applied(receiptId: change.receiptId);
+      },
+    ),
+  );
+  final write = result?.writeResult;
+  if (write == null || !context.mounted) return;
+  showToast(context, write.skippedReason ?? '已记下这条记忆');
+}
+
 Future<bool> editMemory(
   BuildContext context,
   Memory memory, {
@@ -41,14 +79,14 @@ Future<bool> _saveMemory(
     context: context,
     builder: (_) => MemoryDialog(
       memory: memory,
-      onSave: (draft) => memory == null
+      onSave: (current, draft) => current == null
           ? service.add(
               content: draft.content,
               isPinned: draft.isPinned,
               validUntil: draft.validUntil,
             )
           : service.save(
-              memory,
+              current,
               content: draft.content,
               isPinned: draft.isPinned,
               validUntil: draft.validUntil,
@@ -137,6 +175,11 @@ Future<bool> restoreMemory(
       reload: reload,
     );
     return true;
+  } on MemoryEditConflict {
+    if (!context.mounted) return false;
+    showToast(context, '有效期已在别处修改，请核对后再延长。');
+    await reload?.call();
+    return false;
   } catch (error, stack) {
     if (!context.mounted) return false;
     showToast(
@@ -169,8 +212,13 @@ Future<bool> deleteMemory(
   );
   if (!confirmed || !context.mounted) return false;
   try {
-    final result = await AppScope.of(context).memory.edit.delete(memory.id);
-    if (!context.mounted || !result.changed) return false;
+    final result = await AppScope.of(context).memory.edit.delete(memory);
+    if (!context.mounted) return false;
+    if (!result.changed) {
+      showToast(context, result.skippedReason ?? '这条记忆已不存在');
+      await reload?.call();
+      return false;
+    }
     showMemoryReceipt(context, '已删除这条记忆', result.receiptId, reload: reload);
     return true;
   } catch (error, stack) {

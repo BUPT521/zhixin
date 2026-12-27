@@ -87,22 +87,19 @@ class _EdgeDiscussionService extends DiscussionService {
   @override
   Future<String> acceptQuestionProposal({
     required String conversationId,
-    required String messageId,
-    required String proposalId,
+    required PendingQuestionProposal proposal,
   }) async {
     if (failAcceptProposal) throw StateError('测试注入：收入题库失败');
     return super.acceptQuestionProposal(
       conversationId: conversationId,
-      messageId: messageId,
-      proposalId: proposalId,
+      proposal: proposal,
     );
   }
 
   @override
   Future<String> appendQuestionProposal({
     required String conversationId,
-    required String messageId,
-    required String proposalId,
+    required PendingQuestionProposal proposal,
     required String questionId,
   }) async {
     appendCalls++;
@@ -113,8 +110,7 @@ class _EdgeDiscussionService extends DiscussionService {
   @override
   Future<void> deferQuestionProposal({
     required String conversationId,
-    required String messageId,
-    required String proposalId,
+    required PendingQuestionProposal proposal,
   }) async {
     if (failDeferProposal) throw StateError('测试注入：暂缓失败');
   }
@@ -122,8 +118,7 @@ class _EdgeDiscussionService extends DiscussionService {
   @override
   Future<void> renameQuestionProposalStem({
     required String conversationId,
-    required String messageId,
-    required String proposalId,
+    required PendingQuestionProposal proposal,
     String? title,
     required String newStem,
   }) async {
@@ -462,8 +457,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).last, '新题干');
     await tester.tap(find.widgetWithText(forui.FButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('保存题干没有完成'), findsOneWidget);
+    expect(find.text('新题干'), findsOneWidget);
+    discussion.failRenameProposal = false;
+    await tester.tap(find.widgetWithText(forui.FButton, '保存'));
     await pumpDone(tester, renameFail);
-    expect(notices.last, contains('保存题干没有完成'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改题干'), findsNothing);
+    await clearToasts(tester);
 
     // undoMemory：无回执早退；有回执调用撤销并写失败说明。
     final beforeUndo = notices.length;

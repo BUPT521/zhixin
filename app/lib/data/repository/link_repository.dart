@@ -388,6 +388,16 @@ Future<bool> cascade(
       }
     }
     if (restore) {
+      // 撤销新建笔记时，回执也会软删同一次转存写入的来源和标签。
+      // 只恢复与笔记同时删除的关联，早先撤销的追加仍然无效。
+      if (name == 'material') {
+        final links = await txn.executor.selectGenerated(
+          (db) => db.deletedNoteLinkIds(key, stamp).get(),
+        );
+        for (final linkId in links) {
+          await visit('link', linkId);
+        }
+      }
       await txn.restoreValues(name, key);
     } else {
       await txn.softDeleteValues(name, key);

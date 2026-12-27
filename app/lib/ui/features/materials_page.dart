@@ -17,16 +17,20 @@ import '../../app_scope.dart';
 import '../../application/user_failure.dart';
 import '../../application/material_service.dart';
 import '../../domain/models/chat_message.dart' show MessageRole;
+import '../../domain/models/conversation.dart' show RelatedRecord;
 import '../../domain/models/material.dart';
+import '../../domain/models/question.dart' show Question;
 import '../../domain/models/server_models.dart' show ServerProblem;
 import '../../domain/models/write_result.dart';
 import '../../domain/rules/pdf_page_state.dart';
 import '../../domain/rules/search_terms.dart';
+import '../../domain/rules/time_format.dart' show sourceTime;
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
 import '../shared/image_preview.dart' show CachedImageFile;
 import '../shared/live_view.dart';
 import '../shared/refine_notice.dart';
+import 'discussion_message.dart' show CitationStrip;
 import 'material_find_controller.dart';
 import 'material_markdown_highlight.dart';
 import 'material_page_widgets.dart';
@@ -693,46 +697,81 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     }
   }
 
-  Future<void> _pageQuestions(MaterialPage source) async {
+  Future<void> _pageRecords(MaterialPage source) async {
     try {
       final page = source.pageNo;
-      final matches = await AppScope.of(context).chat.learning
-          .questionsForMaterialPage(source.id);
+      final chat = AppScope.of(context).chat;
+      final (discussions, questions) = await (
+        chat.discussion.discussionsForPage(source.id),
+        chat.learning.questionsForMaterialPage(source.id),
+      ).wait;
       if (!mounted || _currentPage?.id != source.id) return;
-      if (matches.isEmpty) {
-        showToast(context, '第 $page 页暂无关联题目');
+      if (discussions.isEmpty && questions.isEmpty) {
+        showToast(context, '第 $page 页暂无关联的讨论或题目');
         return;
       }
       final theme = context.zhixin;
-      final selected = matches.length == 1
-          ? matches.single.id
-          : await showTaskPage<String>(
+      final now = DateTime.now();
+      final kinds = [
+        if (discussions.isNotEmpty) '讨论',
+        if (questions.isNotEmpty) '题目',
+      ].join('与');
+      final items = <Object>[...discussions, ...questions];
+      final selected = items.length == 1
+          ? items.single
+          : await showTaskPage<Object>(
               context: context,
-              title: '第 $page 页的题目',
+              title: '第 $page 页的$kinds',
               builder: (sheet) => SingleChildScrollView(
                 padding: EdgeInsets.only(bottom: theme.space.xs),
                 child: GroupCard(
                   children: [
-                    for (final q in matches)
+                    for (final record in discussions)
+                      GroupRow(
+                        icon: FLucideIcons.messageSquare,
+                        title: record.content.trim().isNotEmpty
+                            ? record.content.trim()
+                            : (record.title?.trim().isNotEmpty ?? false)
+                            ? record.title!
+                            : '未命名讨论',
+                        subtitle: [
+                          '讨论',
+                          if (record.createdAt case final time?)
+                            sourceTime(time, now: now),
+                        ].join(' · '),
+                        onPress: () => Navigator.pop(sheet, record),
+                      ),
+                    for (final q in questions)
                       GroupRow(
                         icon: FLucideIcons.circleDot,
                         title: q.displayTitle,
-                        subtitle: q.mastery.isRated ? q.mastery.label : null,
-                        onPress: () => Navigator.pop(sheet, q.id),
+                        subtitle: discussions.isEmpty && !q.mastery.isRated
+                            ? null
+                            : [
+                                if (discussions.isNotEmpty) '题目',
+                                if (q.mastery.isRated) q.mastery.label,
+                              ].join(' · '),
+                        onPress: () => Navigator.pop(sheet, q),
                       ),
                   ],
                 ),
               ),
             );
-      if (mounted && selected != null && _currentPage?.id == source.id) {
-        await openLearning(
-          Navigator.of(context, rootNavigator: true).context,
-          selected,
-          sourcePageId: source.id,
-        );
+      if (!mounted || selected == null || _currentPage?.id != source.id) return;
+      final root = Navigator.of(context, rootNavigator: true).context;
+      if (!root.mounted) return;
+      switch (selected) {
+        case RelatedRecord():
+          await openDiscussion(
+            root,
+            selected.conversationId,
+            initialMessageId: selected.messageId,
+          );
+        case Question():
+          await openLearning(root, selected.id, sourcePageId: source.id);
       }
     } catch (_) {
-      if (mounted) showToast(context, '读取本页题目失败，请稍后重试');
+      if (mounted) showToast(context, '读取本页讨论与题目失败，请稍后重试');
     }
   }
 
@@ -743,11 +782,11 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final isPdf = material.sourceKind == MaterialSourceKind.pdf;
     return [
       ZhixinMenuItem(
-        label: '本页题目',
+        label: '本页讨论与题目',
         icon: FLucideIcons.fileQuestion,
         enabled: page != null,
         onSelected: () {
-          if (page != null) _pageQuestions(page);
+          if (page != null) _pageRecords(page);
         },
       ),
       if (isPdf) ...[
@@ -1413,11 +1452,14 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           ),
           GroupCard(
             children: [
-              for (final origin in items)
+              for (final origin in items) ...[
                 GroupRow(
                   key: ValueKey('note-origin-${origin.table}-${origin.id}'),
                   icon: _originIcon(origin),
                   title: _originTitle(origin),
+                  trailingText: origin.messageTime == null
+                      ? null
+                      : sourceTime(origin.messageTime!, now: DateTime.now()),
                   subtitle: origin.deleted
                       ? '这条来源已经删除'
                       : _originSubtitle(origin),
@@ -1425,6 +1467,26 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                       ? null
                       : () => _openOrigin(context, origin),
                 ),
+                for (final (index, citation) in origin.citations.indexed)
+                  CitationStrip(
+                    key: ValueKey((
+                      origin.id,
+                      index,
+                      citation.materialId,
+                      citation.pageNo,
+                      citation.quote,
+                    )),
+                    citation: citation,
+                    onOpen: () => openMaterial(
+                      context,
+                      citation.materialId,
+                      pageNo: citation.pageNo,
+                      stepTitle: '引用原文',
+                      citationQuote: citation.quote,
+                      citationVerified: citation.verified,
+                    ),
+                  ),
+              ],
             ],
           ),
         ],
@@ -1761,6 +1823,7 @@ class _EditContentDialog extends StatefulWidget {
 
 class _EditContentDialogState extends State<_EditContentDialog> {
   late final _content = TextEditingController(text: widget.page.content);
+  MaterialPage? _latest;
   String? _contentError;
   String? _failure;
   bool _saving = false;
@@ -1786,8 +1849,14 @@ class _EditContentDialogState extends State<_EditContentDialog> {
     });
     try {
       final result = await AppScope.of(context).library.material
-          .correctPage(page: widget.page, corrected: content);
+          .correctPage(page: _latest ?? widget.page, corrected: content);
       if (mounted) Navigator.of(context).pop(result);
+    } on MaterialEditConflict catch (conflict) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _latest = conflict.latest;
+      });
     } catch (error, stack) {
       if (!mounted) return;
       final message = describeFailure(
@@ -1823,6 +1892,21 @@ class _EditContentDialogState extends State<_EditContentDialog> {
           children: [
             Text(_isNote ? '《${widget.material.title}》' : '保存后，后续引用将使用新内容。'),
             SizedBox(height: theme.space.gap),
+            if (_latest case final latest?) ...[
+              const Text('正文已在别处修改。请核对最新内容，确认后将以输入框中的文字替换正文。'),
+              SizedBox(height: theme.space.sm),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 160),
+                child: SingleChildScrollView(
+                  key: ValueKey(latest.updatedAt),
+                  primary: false,
+                  child: SelectionArea(
+                    child: Text(latest.content, style: theme.text.bodySmall),
+                  ),
+                ),
+              ),
+              SizedBox(height: theme.space.gap),
+            ],
             forui.FTextField(
               key: _isNote ? const ValueKey('note-edit-content') : null,
               enabled: !_saving,
@@ -1853,6 +1937,8 @@ class _EditContentDialogState extends State<_EditContentDialog> {
             child: Text(
               _saving
                   ? '保存中…'
+                  : _latest != null
+                  ? '确认修改'
                   : _failure != null
                   ? '重试保存'
                   : saveLabel,

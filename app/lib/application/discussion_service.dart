@@ -80,6 +80,7 @@ class SavedNote {
     required this.receiptId,
     required this.created,
     this.appended = false,
+    this.canSaveAgain = false,
     this.title = '',
   });
 
@@ -87,6 +88,7 @@ class SavedNote {
   final String receiptId;
   final bool created;
   final bool appended;
+  final bool canSaveAgain;
 
   /// 笔记标题；新建时是这次写定的标题，追加时是那份笔记原来的标题。
   final String title;
@@ -106,6 +108,67 @@ class PendingQuestionProposal {
   final String messageId;
   final String proposalId;
   final QuestionProposalDraft draft;
+
+  factory PendingQuestionProposal._from(
+    String messageId,
+    ChatQuestionProposal item,
+  ) => PendingQuestionProposal(
+    messageId: messageId,
+    proposalId: item.id,
+    draft: QuestionProposalDraft(
+      title: item.title,
+      stem: item.stem,
+      referenceSolution: item.referenceSolution,
+      suggestedTags: item.suggestedTags,
+      materialId: item.materialId,
+      pageNo: item.pageNo,
+      imageHashes: item.imageHashes,
+    ),
+  );
+
+  /// 只核对这道题。用户可能在同一条消息里先后确认多道题。
+  ChatQuestionProposal _currentIn(
+    ChatMessagePayload payload, {
+    bool editing = false,
+    bool allowDeferred = false,
+  }) {
+    final item = payload.questionProposals
+        .where((q) => q.id == proposalId)
+        .singleOrNull;
+    if (proposalId.isEmpty || item == null) {
+      throw const UserFailure('题目提案不明确，请重新选择');
+    }
+    if (item.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
+    if (item.deferred) {
+      if (allowDeferred) return item;
+      throw const UserFailure('这道题已暂缓');
+    }
+    bool sameValues(List<String> left, List<String> right) =>
+        left.length == right.length &&
+        left.indexed.every((e) => e.$2 == right[e.$1]);
+    if (item.referenceSolution != draft.referenceSolution ||
+        item.materialId != draft.materialId ||
+        item.pageNo != draft.pageNo ||
+        !sameValues(item.imageHashes, draft.imageHashes) ||
+        !sameValues(item.suggestedTags, draft.suggestedTags)) {
+      throw const UserFailure('题目已变化，请重新核对这道题');
+    }
+    if (item.stem != draft.stem || item.title != draft.title) {
+      if (editing) {
+        throw QuestionProposalConflict(
+          PendingQuestionProposal._from(messageId, item),
+        );
+      }
+      throw const UserFailure('题目已变化，请重新核对这道题');
+    }
+    return item;
+  }
+}
+
+/// 编辑框保留本次输入，同时显示已经保存的题名和题干。
+final class QuestionProposalConflict implements Exception {
+  const QuestionProposalConflict(this.current);
+  final PendingQuestionProposal current;
 }
 
 /// 单流对话工作区的一屏（ADR-0121）：讨论、关联题目、消息、提案、记忆卡与回执。
@@ -119,6 +182,7 @@ class ConversationView {
     this.proposals = const [],
     this.memoryItems = const [],
     this.changes = const [],
+    this.savedNoteMessages = const {},
     this.materialTitles = const {},
     this.threadQuestion,
     this.threadOrigin,
@@ -133,6 +197,7 @@ class ConversationView {
   final List<PendingQuestionProposal> proposals;
   final List<MemoryItemView> memoryItems;
   final List<AppliedChange> changes;
+  final Set<String> savedNoteMessages;
 
   /// 提案引用到的材料主键到标题的映射；材料已删除或读不到时省略。
   final Map<String, String> materialTitles;
@@ -195,6 +260,9 @@ class DiscussionService {
   );
 
   Future<ConversationRecord?> byId(String id) => conversations.byId(id);
+
+  Future<List<RelatedRecord>> discussionsForPage(String pageId) =>
+      conversations.discussionsForPage(pageId);
 
   /// 按消息标识找到它所属的讨论。
   ///
@@ -275,9 +343,14 @@ class DiscussionService {
         }
       }
     }
-    final (memoryItems, changes) = await (
+    final (memoryItems, changes, savedNotes, citations) = await (
       memoryItemsFromMessages(messages),
       changesFromMessages(messages),
+      _savedNotes(messages),
+      materials.citationsForReading({
+        for (final message in messages)
+          if (citationsOf(message).isNotEmpty) message.id: citationsOf(message),
+      }),
     ).wait;
     // 求助线程按 conversation.attempt_id 找到本次作答的题目，不再从消息里
     // 的题目标识猜；题目自身的来源讨论链接给出回看入口，链接目标已删除时
@@ -319,12 +392,27 @@ class DiscussionService {
     return ConversationView(
       record: record,
       goals: goals,
-      messages: messages,
+      // 仅为这次阅读重查引文，不改写原消息，也不将新材料送入下一轮求助。
+      messages: [
+        for (final message in messages)
+          if (citationsOf(message).isNotEmpty)
+            message.copyWith(
+              payload: message.payload!.copyWith(
+                citations: citations[message.id] ?? const [],
+              ),
+            )
+          else
+            message,
+      ],
       hasOlder: record != null && page.hasOlder,
       questions: resolvedQuestions,
       proposals: proposals,
       memoryItems: memoryItems,
       changes: changes,
+      savedNoteMessages: {
+        for (final entry in savedNotes.entries)
+          if (!entry.value.canSaveAgain) entry.key,
+      },
       materialTitles: materialTitles,
       threadQuestion: threadQuestion,
       threadOrigin: threadOrigin,
@@ -347,21 +435,7 @@ class DiscussionService {
       if (payload == null) continue;
       for (final proposal in payload.questionProposals) {
         if (proposal.acceptedQuestionId != null || proposal.deferred) continue;
-        result.add(
-          PendingQuestionProposal(
-            messageId: message.id,
-            proposalId: proposal.id,
-            draft: QuestionProposalDraft(
-              title: proposal.title,
-              stem: proposal.stem,
-              referenceSolution: proposal.referenceSolution,
-              suggestedTags: proposal.suggestedTags,
-              materialId: proposal.materialId,
-              pageNo: proposal.pageNo,
-              imageHashes: proposal.imageHashes,
-            ),
-          ),
-        );
+        result.add(PendingQuestionProposal._from(message.id, proposal));
       }
     }
     return result;
@@ -811,7 +885,7 @@ class DiscussionService {
     String messageId,
     String itemId, {
     required MemoryCardStatus status,
-    String? content,
+    MemoryDraft? saved,
     String? receiptId,
     WriteTransaction? transaction,
   }) async {
@@ -821,7 +895,7 @@ class DiscussionService {
           payload.memoryItemStatus(
             itemId,
             status,
-            content: content,
+            saved: saved,
             receiptId: receiptId,
           ) ??
           payload,
@@ -941,11 +1015,28 @@ class DiscussionService {
     return result;
   }
 
+  Future<ChatMessagePayload> _proposalPayload(
+    WriteTransaction txn,
+    String conversationId,
+    String messageId,
+  ) async {
+    final message = await conversations.messageById(
+      messageId,
+      transaction: txn,
+    );
+    if (message == null ||
+        message.conversationId != conversationId ||
+        message.role != MessageRole.assistant ||
+        message.payload == null) {
+      throw const UserFailure('未找到这条提案');
+    }
+    return message.payload!;
+  }
+
   /// 将消息内的题目提案收编为独立题目实体（ADR-0123 第 1 条）。
   Future<String> acceptQuestionProposal({
     required String conversationId,
-    required String messageId,
-    required String proposalId,
+    required PendingQuestionProposal proposal,
   }) async {
     final qRepo = questions;
     if (qRepo == null) throw const UserFailure('题库服务未启用');
@@ -954,21 +1045,9 @@ class DiscussionService {
       ensureAnswerEpoch(runtime, epoch);
       final record = await conversations.byId(conversationId, transaction: txn);
       if (record == null) throw const UserFailure('未找到这条讨论');
-      final message = await conversations.messageById(
-        messageId,
-        transaction: txn,
-      );
-      if (message == null ||
-          message.conversationId != conversationId ||
-          message.role != MessageRole.assistant) {
-        throw const UserFailure('未找到这条题目提案');
-      }
-      final items =
-          message.payload?.questionProposals ?? const <ChatQuestionProposal>[];
-      final saved = _matchQuestionProposal(items, proposalId);
-      if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
-      if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
-      if (saved.deferred) throw const UserFailure('这道题已暂缓，不再收入题库');
+      final messageId = proposal.messageId;
+      final current = await _proposalPayload(txn, conversationId, messageId);
+      final saved = proposal._currentIn(current);
       final questionId = newUuidV7();
       final undo = UndoChanges(txn);
       await undo.capture('question', questionId);
@@ -1011,7 +1090,7 @@ class DiscussionService {
             ChatOperationReceipt(receiptId: receiptId, text: summary),
           ],
           questionProposals: [
-            for (final item in items)
+            for (final item in current.questionProposals)
               if (identical(item, saved))
                 item.copyWith(acceptedQuestionId: questionId)
               else
@@ -1039,8 +1118,7 @@ class DiscussionService {
   /// 卡片随之收起；回执可撤销，撤销时删去新建的作答并恢复提案。返回原题编号。
   Future<String> appendQuestionProposal({
     required String conversationId,
-    required String messageId,
-    required String proposalId,
+    required PendingQuestionProposal proposal,
     required String questionId,
   }) async {
     final qRepo = questions;
@@ -1053,21 +1131,9 @@ class DiscussionService {
       ensureAnswerEpoch(runtime, epoch);
       final record = await conversations.byId(conversationId, transaction: txn);
       if (record == null) throw const UserFailure('未找到这条讨论');
-      final message = await conversations.messageById(
-        messageId,
-        transaction: txn,
-      );
-      if (message == null ||
-          message.conversationId != conversationId ||
-          message.role != MessageRole.assistant) {
-        throw const UserFailure('未找到这条题目提案');
-      }
-      final items =
-          message.payload?.questionProposals ?? const <ChatQuestionProposal>[];
-      final saved = _matchQuestionProposal(items, proposalId);
-      if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
-      if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
-      if (saved.deferred) throw const UserFailure('这道题已暂缓，不再收入题库');
+      final messageId = proposal.messageId;
+      final current = await _proposalPayload(txn, conversationId, messageId);
+      final saved = proposal._currentIn(current);
       final target = await qRepo.byId(questionId, transaction: txn);
       if (target == null) throw const UserFailure('未找到要追加的题目');
       final undo = UndoChanges(txn);
@@ -1091,8 +1157,8 @@ class DiscussionService {
             ChatOperationReceipt(receiptId: receiptId, text: summary),
           ],
           questionProposals: [
-            for (final item in payload.questionProposals)
-              if (item.id == saved.id && item.stem == saved.stem)
+            for (final item in current.questionProposals)
+              if (identical(item, saved))
                 item.copyWith(acceptedQuestionId: questionId)
               else
                 item,
@@ -1117,27 +1183,11 @@ class DiscussionService {
   /// 暂缓的提案直接返回，重复点按不会多写一次。
   Future<void> deferQuestionProposal({
     required String conversationId,
-    required String messageId,
-    required String proposalId,
-  }) async {
-    final message = await conversations.messageById(messageId);
-    if (message == null ||
-        message.conversationId != conversationId ||
-        message.role != MessageRole.assistant) {
-      throw const UserFailure('未找到这条题目提案');
-    }
-    final saved = _matchQuestionProposal(
-      message.payload?.questionProposals ?? const <ChatQuestionProposal>[],
-      proposalId,
-    );
-    if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
-    if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
-    if (saved.deferred) return;
-    await conversations.updatePayload(
-      messageId,
-      (current) => current.deferQuestionProposal(proposalId) ?? current,
-    );
-  }
+    required PendingQuestionProposal proposal,
+  }) => _changeProposals(conversationId, proposal.messageId, (current) {
+    final saved = proposal._currentIn(current, allowDeferred: true);
+    return saved.deferred ? null : current.deferQuestionProposal(saved.id);
+  });
 
   /// 重排只影响同一条消息内选中的待确认项。新身份让旧卡片无法误收新题。
   Future<void> regroupQuestions({
@@ -1157,81 +1207,49 @@ class DiscussionService {
         selected.any((p) => p.messageId != messageId)) {
       throw const UserFailure('只能合并同一条消息中的题目');
     }
-    final epoch = runtime.dataEpoch;
-    await transactions.run((txn) async {
-      ensureAnswerEpoch(runtime, epoch);
-      final message = await conversations.messageById(
-        messageId,
-        transaction: txn,
-      );
-      if (message == null ||
-          message.role != MessageRole.assistant ||
-          message.conversationId != conversationId) {
-        throw const UserFailure('未找到这条题目提案');
+    await _changeProposals(conversationId, messageId, (current) {
+      final items = current.questionProposals;
+      final chosen = [for (final p in selected) p._currentIn(current)];
+      final first = chosen.first;
+      if (chosen.any(
+        (q) => q.materialId != first.materialId || q.pageNo != first.pageNo,
+      )) {
+        throw const UserFailure('所选题目出处不同，请分别保留');
       }
-      await conversations.updatePayload(messageId, (current) {
-        final items = current.questionProposals;
-        bool sameValues(List<String> left, List<String> right) =>
-            left.length == right.length &&
-            left.indexed.every((e) => e.$2 == right[e.$1]);
-        final chosen = <ChatQuestionProposal>[];
-        for (final p in selected) {
-          final item = _matchQuestionProposal(items, p.proposalId);
-          if (item == null ||
-              item.deferred ||
-              item.acceptedQuestionId != null ||
-              item.stem != p.draft.stem ||
-              item.title != p.draft.title ||
-              item.referenceSolution != p.draft.referenceSolution ||
-              item.materialId != p.draft.materialId ||
-              item.pageNo != p.draft.pageNo ||
-              !sameValues(item.imageHashes, p.draft.imageHashes) ||
-              !sameValues(item.suggestedTags, p.draft.suggestedTags)) {
-            throw const UserFailure('题目已变化，请重新选择');
-          }
-          chosen.add(item);
-        }
-        final first = chosen.first;
-        if (chosen.any(
-          (q) => q.materialId != first.materialId || q.pageNo != first.pageNo,
-        )) {
-          throw const UserFailure('所选题目出处不同，请分别保留');
-        }
-        final images = {for (final q in chosen) ...q.imageHashes}.toList();
-        final tags = {for (final q in chosen) ...q.suggestedTags}.toList();
-        final replacements = [
-          for (final stem in stems)
-            ChatQuestionProposal(
-              id: newUuidV7(),
-              stem: stem.trim(),
-              imageHashes: images,
-              suggestedTags: tags,
-              materialId: first.materialId,
-              pageNo: first.pageNo,
-              referenceSolution: chosen.length == 1
-                  ? ''
-                  : chosen
-                        .map((q) => q.referenceSolution)
-                        .where((s) => s.isNotEmpty)
-                        .join('\n\n'),
-            ),
-        ];
-        return current.copyWith(
-          // 未配对的原始提案会被原样写回，替换时同时移除旧项。
-          proposals: [
-            for (final entry in current.otherProposals)
-              if (entry['kind'] != 'question' || !ids.contains(entry['id']))
-                entry,
-          ],
-          questionProposals: [
-            for (final q in items)
-              if (q.id == first.id)
-                ...replacements
-              else if (!ids.contains(q.id))
-                q,
-          ],
-        );
-      }, transaction: txn);
+      final images = {for (final q in chosen) ...q.imageHashes}.toList();
+      final tags = {for (final q in chosen) ...q.suggestedTags}.toList();
+      final replacements = [
+        for (final stem in stems)
+          ChatQuestionProposal(
+            id: newUuidV7(),
+            stem: stem.trim(),
+            imageHashes: images,
+            suggestedTags: tags,
+            materialId: first.materialId,
+            pageNo: first.pageNo,
+            referenceSolution: chosen.length == 1
+                ? ''
+                : chosen
+                      .map((q) => q.referenceSolution)
+                      .where((s) => s.isNotEmpty)
+                      .join('\n\n'),
+          ),
+      ];
+      return current.copyWith(
+        // 未配对的原始提案会被原样写回，替换时同时移除旧项。
+        proposals: [
+          for (final entry in current.otherProposals)
+            if (entry['kind'] != 'question' || !ids.contains(entry['id']))
+              entry,
+        ],
+        questionProposals: [
+          for (final q in items)
+            if (q.id == first.id)
+              ...replacements
+            else if (!ids.contains(q.id))
+              q,
+        ],
+      );
     });
   }
 
@@ -1241,75 +1259,52 @@ class DiscussionService {
   /// 消息载荷，不改题目或作答，也不写回执；暂缓或已收入的提案拒绝再改。
   Future<void> renameQuestionProposalStem({
     required String conversationId,
-    required String messageId,
-    required String proposalId,
+    required PendingQuestionProposal proposal,
     required String newStem,
     String? title,
   }) async {
     final trimmed = newStem.trim();
     if (trimmed.isEmpty) throw const UserFailure('题干不能为空');
-    final message = await conversations.messageById(messageId);
-    if (message == null ||
-        message.conversationId != conversationId ||
-        message.role != MessageRole.assistant) {
-      throw const UserFailure('未找到这条题目提案');
-    }
-    final saved = _matchQuestionProposal(
-      message.payload?.questionProposals ?? const <ChatQuestionProposal>[],
-      proposalId,
-    );
-    if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
-    if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
-    if (saved.deferred) throw const UserFailure('这道题已暂缓，不能再改题干');
-    if ((title == null || title == saved.title) && saved.stem == trimmed) {
-      return;
-    }
-    await conversations.updatePayload(
-      messageId,
-      (current) =>
-          current.renameQuestionProposalStem(
-            proposalId,
-            trimmed,
-            title: title?.trim(),
-          ) ??
-          current,
-    );
+    await _changeProposals(conversationId, proposal.messageId, (current) {
+      final saved = proposal._currentIn(current, editing: true);
+      final nextTitle = title?.trim() ?? saved.title;
+      if (nextTitle == saved.title && saved.stem == trimmed) return null;
+      return current.renameQuestionProposalStem(
+        saved.id,
+        trimmed,
+        title: nextTitle,
+      );
+    });
   }
 
   /// 从一条尚未处理的题目提案里移除误挂的题图；原消息图片保持不变。
   Future<void> removeQuestionProposalImage({
     required String conversationId,
-    required String messageId,
-    required String proposalId,
+    required PendingQuestionProposal proposal,
     required String imageHash,
-  }) async {
-    final message = await conversations.messageById(messageId);
-    if (message == null ||
-        message.conversationId != conversationId ||
-        message.role != MessageRole.assistant) {
-      throw const UserFailure('未找到这条题目提案');
-    }
-    final saved = _matchQuestionProposal(
-      message.payload?.questionProposals ?? const <ChatQuestionProposal>[],
-      proposalId,
-    );
-    if (saved == null) throw const UserFailure('题目提案不明确，请重新选择');
-    if (saved.acceptedQuestionId != null) throw const UserFailure('这道题已收入题库');
-    if (saved.deferred) throw const UserFailure('这道题已暂缓，不能再改题图');
-    if (!saved.imageHashes.contains(imageHash)) return;
-    await conversations.updatePayload(
-      messageId,
-      (current) =>
-          current.removeQuestionProposalImage(proposalId, imageHash) ?? current,
-    );
-  }
+  }) => _changeProposals(conversationId, proposal.messageId, (current) {
+    final saved = proposal._currentIn(current);
+    return current.removeQuestionProposalImage(saved.id, imageHash);
+  });
 
-  static ChatQuestionProposal? _matchQuestionProposal(
-    List<ChatQuestionProposal> items,
-    String proposalId,
-  ) => proposalId.isEmpty
-      ? null
-      : items.where((item) => item.id == proposalId).singleOrNull;
+  Future<void> _changeProposals(
+    String conversationId,
+    String messageId,
+    ChatMessagePayload? Function(ChatMessagePayload current) change,
+  ) {
+    final epoch = runtime.dataEpoch;
+    return transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, epoch);
+      final current = await _proposalPayload(txn, conversationId, messageId);
+      final next = change(current);
+      if (next == null) return;
+      await conversations.updatePayload(
+        messageId,
+        (_) => next,
+        transaction: txn,
+      );
+    });
+  }
 
   /// 把一条讨论消息转存成笔记（材料）；[targetNoteId] 非空时追加到那份笔记。
   ///
@@ -1340,12 +1335,9 @@ class DiscussionService {
       if (message == null || message.conversationId != conversationId) {
         throw const UserFailure('未找到这条消息');
       }
-      final existing = await _existingNote(
-        message: message,
-        transaction: txn,
-        clock: clock,
-      );
-      if (existing != null) {
+      final notes = await _savedNotes([message], transaction: txn);
+      final existing = notes[message.id];
+      if (existing != null && !existing.canSaveAgain) {
         return existing;
       }
       final body = message.content.trim();
@@ -1426,52 +1418,45 @@ class DiscussionService {
     });
   }
 
-  /// 这条消息此前已经转存出的笔记；没有或可以重新转存时为空。
-  ///
-  /// 界面在弹出“新建还是追加”之前先问一次：已经转存且回执仍可撤销（或笔记
-  /// 已从回收站恢复）时只提示“已转存”并打开原笔记，不再问一次去向。
+  /// 最近一次转存的笔记。回执过期后可以再次转存，也仍可查看原笔记。
   Future<SavedNote?> savedNoteFor(String messageId) async {
     final message = await conversations.messageById(messageId);
     if (message == null) return null;
-    return _existingNote(message: message, clock: runtime.policy.clock);
+    return (await _savedNotes([message]))[message.id];
   }
 
-  /// 回执仍有效，或者笔记虽然撤销过但已经从回收站恢复，都不再写第二份。
-  ///
-  /// [transaction] 为空时走普通读取；写事务里那些行用同一事务读，避免检查与
-  /// 写入之间被别的写入插进来。
-  Future<SavedNote?> _existingNote({
-    required ChatMessage message,
-    required DateTime Function() clock,
+  /// 撤销追加后笔记仍在，只有这条消息的来源关联被撤销。展示和提交都核对同一关联。
+  Future<Map<String, SavedNote>> _savedNotes(
+    List<ChatMessage> messages, {
     WriteTransaction? transaction,
   }) async {
-    final payload = message.payload ?? const ChatMessagePayload();
-    final receiptId = payload.noteReceiptId;
-    final materialId = payload.noteMaterialId;
-    if (receiptId == null || materialId == null) return null;
-    final existing = await receipts.byId(receiptId, transaction: transaction);
-    final stillThere =
-        existing != null &&
-        !existing.reverted &&
-        !existing.isExpiredAt(clock());
-    if (transaction == null) {
-      final material = await materials.byId(materialId);
-      if (!stillThere && material == null) return null;
-      return SavedNote(
-        materialId: materialId,
-        receiptId: receiptId,
-        created: false,
-        title: material?.title ?? '',
-      );
-    }
-    final row = await materials.rowInTransaction(transaction, materialId);
-    if (!stillThere && row == null) return null;
-    return SavedNote(
-      materialId: materialId,
-      receiptId: receiptId,
-      created: false,
-      title: row?.title ?? '',
+    final targets = {
+      for (final message in messages)
+        if (message.payload case ChatMessagePayload(
+          noteMaterialId: final id?,
+          noteReceiptId: final receipt?,
+        ))
+          message.id: [id, receipt],
+    };
+    if (targets.isEmpty) return const {};
+    final rows = await materials.savedMessageNotes(
+      targets,
+      transaction: transaction,
     );
+    final now = runtime.policy.clock();
+    return {
+      for (final row in rows)
+        row.messageId: SavedNote(
+          materialId: row.materialId,
+          receiptId: targets[row.messageId]!.last,
+          created: false,
+          canSaveAgain:
+              !(optionalDateTime(row.expiresAt) ??
+                      requiredDateTime(row.updatedAt).add(receipts.retention))
+                  .isAfter(now),
+          title: row.title,
+        ),
+    };
   }
 
   /// 把一段转存正文追加到已有笔记：第 1 页末尾接分隔线，图片并入该页，另写
@@ -1593,39 +1578,48 @@ class DiscussionService {
   Future<AcceptedMemory> acceptMemoryItem({
     required String conversationId,
     required String messageId,
-    required String itemId,
-    String? editedContent,
+    required MemoryDraft proposal,
+    MemoryDraft? edited,
     Memory? mergeTarget,
   }) async {
+    final epoch = runtime.dataEpoch;
     return transactions.run((txn) async {
+      ensureAnswerEpoch(runtime, epoch);
       final record = await conversations.byId(conversationId, transaction: txn);
       if (record == null) throw const UserFailure('未找到这条讨论');
-      final message = await conversations.messageById(
-        messageId,
-        transaction: txn,
-      );
-      if (message == null || message.conversationId != conversationId) {
-        throw const UserFailure('未找到这条记忆');
-      }
-      final item = message.payload?.memoryItem(itemId);
-      if (item == null) throw const UserFailure('未找到这条记忆');
+      final payload = await _proposalPayload(txn, conversationId, messageId);
+      final item = payload.memoryItem(proposal.id);
+      if (item == null) throw const UserFailure('未找到这条记忆建议');
       if (item.status == MemoryCardStatus.accepted) {
         return const AcceptedMemory(applied: true, notice: '这条记忆已经处理。');
       }
-      if (item.status != MemoryCardStatus.pending) {
-        throw const UserFailure('这条记忆已经处理');
+      if (item.status != MemoryCardStatus.pending ||
+          proposal.status != MemoryCardStatus.pending ||
+          !item.sameProposal(proposal)) {
+        throw const UserFailure('这条记忆建议已变化，请核对最新内容');
       }
-      var effectiveDraft = item;
-      if (editedContent != null) {
-        final trimmed = editedContent.trim();
+      if (edited != null) {
+        if (item.action == MemoryCardAction.delete) {
+          throw const UserFailure('删除建议不能改成写入');
+        }
+        final trimmed = edited.content.trim();
         if (trimmed.isEmpty) throw const UserFailure('记忆内容不能为空');
         if (trimmed.runes.length > memoryContentLimit) {
           throw const UserFailure('记忆内容超过 $memoryContentLimit 字，请删减后再记下');
         }
-        effectiveDraft = item.copyWith(content: trimmed);
+        if (item.validUntil?.isAfter(runtime.policy.now) == false) {
+          throw const UserFailure('这条记忆建议已经过期，没有改动');
+        }
+        if (edited.validUntil != item.validUntil) {
+          final problem = memoryValidUntilProblem(
+            edited.validUntil,
+            runtime.policy.now,
+          );
+          if (problem != null) throw UserFailure(problem);
+        }
       }
       if (mergeTarget != null) {
-        if (item.action != MemoryCardAction.add) {
+        if (item.action != MemoryCardAction.add || edited == null) {
           throw const UserFailure('只有新增记忆建议可以合并');
         }
         final target = await memories.byId(mergeTarget.id, transaction: txn);
@@ -1636,18 +1630,26 @@ class DiscussionService {
         if (!preview.matches(target)) {
           throw const UserFailure('这条记忆已在别处修改，请核对最新内容后再合并');
         }
-        effectiveDraft = MemoryDraft(
-          id: item.id,
-          action: MemoryCardAction.update,
-          targetId: target.id,
-          previousContent: target.content,
-          previous: preview,
-          isPinned: item.isPinned || target.isPinned,
-          content: effectiveDraft.content,
-          validUntil: item.validUntil ?? target.validUntil,
-          source: item.source,
-        );
       }
+      // 表单只决定正文、置顶与期限，写入对象和操作种类仍由原提案与合并选择确定。
+      final effectiveDraft = edited == null
+          ? item
+          : MemoryDraft(
+              extras: item.extras,
+              id: item.id,
+              action: mergeTarget == null
+                  ? item.action
+                  : MemoryCardAction.update,
+              targetId: mergeTarget?.id ?? item.targetId,
+              previousContent: mergeTarget?.content ?? item.previousContent,
+              previous: mergeTarget == null
+                  ? item.previous
+                  : MemoryDraftSnapshot.of(mergeTarget),
+              isPinned: edited.isPinned,
+              content: edited.content.trim(),
+              validUntil: edited.validUntil,
+              source: item.source,
+            );
 
       return confirmMemoryDraft(
         transaction: txn,
@@ -1659,11 +1661,9 @@ class DiscussionService {
         clock: runtime.policy.clock,
         recordStatus: (status, receiptId) => _setMemoryCardStatus(
           messageId,
-          itemId,
+          item.id,
           status: status,
-          content: editedContent == null && mergeTarget == null
-              ? null
-              : effectiveDraft.content,
+          saved: status == MemoryCardStatus.accepted ? effectiveDraft : null,
           receiptId: receiptId,
           transaction: txn,
         ),
@@ -1674,24 +1674,22 @@ class DiscussionService {
   Future<void> dismissMemoryItem({
     required String conversationId,
     required String messageId,
-    required String itemId,
+    required MemoryDraft proposal,
   }) async {
+    final epoch = runtime.dataEpoch;
     await transactions.run((txn) async {
-      final message = await conversations.messageById(
-        messageId,
-        transaction: txn,
-      );
-      if (message == null || message.conversationId != conversationId) {
-        throw const UserFailure('未找到这条记忆');
-      }
-      final item = message.payload?.memoryItem(itemId);
-      if (item == null) throw const UserFailure('未找到这条记忆');
-      if (item.status != MemoryCardStatus.pending) {
-        throw const UserFailure('这条记忆已经处理');
+      ensureAnswerEpoch(runtime, epoch);
+      final payload = await _proposalPayload(txn, conversationId, messageId);
+      final item = payload.memoryItem(proposal.id);
+      if (item == null ||
+          item.status != MemoryCardStatus.pending ||
+          proposal.status != MemoryCardStatus.pending ||
+          !item.sameProposal(proposal)) {
+        throw const UserFailure('这条记忆建议已变化，请核对最新内容');
       }
       await _setMemoryCardStatus(
         messageId,
-        itemId,
+        item.id,
         status: MemoryCardStatus.dismissed,
         transaction: txn,
       );

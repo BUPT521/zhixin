@@ -1,10 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/ui/features/discussion_cards.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/memory_dialog.dart';
 
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
@@ -123,6 +125,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('改题干时另一处也改了同一题，保留输入并核对最新题干后才能保存', (tester) async {
+    await openApp(tester, size: const Size(390, 1100));
+    final seeded = await seedProposal(tester, stem: '求导数');
+    await openConversation(tester, seeded.conversationId);
+    await tester.tap(proposalQuestionMenu().first);
+    await settle(tester);
+    await tester.tap(find.text('改题干').last);
+    await waitFor(tester, find.text('修改题干'));
+    await settle(tester);
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('proposal-stem-field')),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(field, '求一阶导数');
+    await tester.runAsync(
+      () => scope!.testing.conversations.updatePayload(
+        seeded.messageId,
+        (payload) =>
+            payload.renameQuestionProposalStem('q1', '求二阶导数', title: '函数求导')!,
+      ),
+    );
+    await tester.tap(find.text('保存'));
+    await settle(tester);
+    Future<ChatQuestionProposal> stored() async => (await tester.runAsync(
+      () => scope!.testing.conversations.messageById(seeded.messageId),
+    ))!.payload!.questionProposals.single;
+    expect((await stored()).stem, '求二阶导数');
+    expect(tester.widget<EditableText>(field).controller.text, '求一阶导数');
+    expect(find.textContaining('求二阶导数'), findsWidgets);
+    await tester.enterText(field, '求一阶和二阶导数');
+    await tester.tap(find.text('确认修改'));
+    await settle(tester);
+    final saved = await stored();
+    expect(saved.stem, '求一阶和二阶导数');
+    expect(saved.title, '函数求导');
+    expect(saved.acceptedQuestionId, isNull);
+    expect(find.text('修改题干'), findsNothing);
+    await clearToasts(tester);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('提案行菜单把这道题追加到已有题目，只新增作答不建新题', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     final seeded = await tester.runAsync(() async {
@@ -170,6 +213,111 @@ void main() {
     );
     expect(questions, isEmpty, reason: '追加只新增作答，不再建一道新题');
     await clearToasts(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('先修改记忆建议可取消，确认后只保存核对过的正文、置顶和期限', (tester) async {
+    await openApp(
+      tester,
+      size: const Size(390, 1200),
+      clock: () => DateTime(2026, 12, 27),
+    );
+    final message = (await tester.runAsync(() async {
+      final id = await scope!.chat.discussion.createConversation(title: '推导练习');
+      return scope!.testing.conversations.append(
+        id,
+        role: MessageRole.assistant,
+        content: '可以按你的需要调整。',
+        payload: const ChatMessagePayload(
+          memoryItems: [
+            MemoryDraft(id: 'm0', content: '只想要提示', isPinned: true),
+          ],
+        ),
+      );
+    }))!;
+    await openConversation(tester, message.conversationId);
+    await tester.tap(find.text('先修改'));
+    await settle(tester);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    expect(
+      await tester.runAsync(() => scope!.testing.memories.list()),
+      isEmpty,
+    );
+    expect(find.text('只想要提示'), findsOneWidget);
+    await tester.tap(find.text('先修改'));
+    await settle(tester);
+    final field = find.descendant(
+      of: find.byType(MemoryDialog),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(field, '本周做推导练习时，先给一点提示');
+    await tester.tap(find.text('置顶为常驻记忆'));
+    await tester.tap(find.text('长期有效'));
+    await settle(tester);
+    await tester.tap(find.text('确定'));
+    await settle(tester);
+    await tester.tap(find.text('保存并记下'));
+    await waitFor(tester, find.byType(ReceiptStrip));
+    await settle(tester);
+    final saved = (await tester.runAsync(() => scope!.testing.memories.list()))!
+        .single;
+    expect(saved.content, '本周做推导练习时，先给一点提示');
+    expect(saved.isPinned, isFalse);
+    expect(saved.validUntil!.toLocal(), DateTime(2026, 12, 28));
+    expect(saved.link!.messageId, message.id);
+    final card = (await tester.runAsync(
+      () => scope!.testing.conversations.messageById(message.id),
+    ))!.payload!.memoryItems.single;
+    expect(card.status, MemoryCardStatus.accepted);
+    expect(card.content, saved.content);
+    expect(card.isPinned, saved.isPinned);
+    expect(card.validUntil, saved.validUntil);
+    await clearToasts(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('编辑建议时过期，清除期限也不能确认，仍可取消和拒绝', (tester) async {
+    var now = DateTime(2026, 12, 27, 23, 59);
+    await openApp(tester, size: const Size(390, 1200), clock: () => now);
+    final conversationId = (await tester.runAsync(() async {
+      final id = await scope!.chat.discussion.createConversation(title: '复习');
+      await scope!.testing.conversations.append(
+        id,
+        role: MessageRole.assistant,
+        content: '请核对本次记忆。',
+        payload: ChatMessagePayload(
+          memoryItems: [
+            MemoryDraft(
+              id: 'm0',
+              content: '今晚复习极限',
+              validUntil: DateTime(2026, 12, 28),
+            ),
+          ],
+        ),
+      );
+      return id;
+    }))!;
+    await openConversation(tester, conversationId);
+    await tester.tap(find.text('先修改'));
+    await settle(tester);
+    now = DateTime(2026, 12, 28);
+    await tester.tap(find.text('改回长期'));
+    await settle(tester);
+    expect(find.textContaining('建议或原记忆已经过期'), findsOneWidget);
+    final button = tester.widget<forui.FButton>(
+      find.widgetWithText(forui.FButton, '保存并记下'),
+    );
+    expect(button.onPress, isNull);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    await tester.tap(find.text('不记'));
+    await settle(tester);
+    expect(find.text('今晚复习极限'), findsNothing);
+    expect(
+      await tester.runAsync(() => scope!.testing.memories.list()),
+      isEmpty,
+    );
     expect(tester.takeException(), isNull);
   });
 

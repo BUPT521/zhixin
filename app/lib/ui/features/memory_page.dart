@@ -18,8 +18,8 @@ import '../design/zhixin_header.dart';
 
 /// 记忆：搭子记得什么，可改、可删、可补一条。
 ///
-/// 记忆是扁平自由文本条目，按置顶常驻与其他记忆两组排列；已过期的排在本组
-/// 末尾并标“已过期”，可以延长有效期或删除。已删除的条目不在这里出现，可从
+/// 记忆是扁平自由文本条目，按置顶常驻、其他记忆与过期记忆分组。
+/// 过期后可以延长有效期或删除。已删除的条目不在这里出现，可从
 /// 右上角查找里筛选并恢复。
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key});
@@ -148,7 +148,7 @@ class _MemoryPageState extends State<MemoryPage>
     );
   }
 
-  /// 按置顶常驻与普通记忆分组列出；过期的排在本组末尾并标出。
+  /// 过期的置顶记忆保留用户的置顶选择，但不再列为常驻。
   List<Widget Function(BuildContext)> _entries(
     ZhixinTheme theme,
     List<Memory> memories,
@@ -172,22 +172,29 @@ class _MemoryPageState extends State<MemoryPage>
       ];
     }
 
-    final pinned = active.where((memory) => memory.isPinned).toList();
-    final normal = active.where((memory) => !memory.isPinned).toList();
+    final pinned = <Memory>[];
+    final normal = <Memory>[];
+    final expired = <Memory>[];
+    for (final memory in active) {
+      if (!memory.isValidAt(now)) {
+        expired.add(memory);
+      } else if (memory.isPinned) {
+        pinned.add(memory);
+      } else {
+        normal.add(memory);
+      }
+    }
     final sections = <(String title, List<Memory> items)>[
       if (pinned.isNotEmpty) ('置顶常驻', pinned),
       if (normal.isNotEmpty) ('其他记忆', normal),
+      if (expired.isNotEmpty) ('过期记忆', expired),
     ];
 
     final builders = <Widget Function(BuildContext)>[];
     var first = true;
-    for (final (title, group) in sections) {
+    for (final (title, ordered) in sections) {
       final isFirstSection = first;
       builders.add((_) => SectionHeading(title: title, first: isFirstSection));
-      final ordered = [
-        ...group.where((memory) => memory.isValidAt(now)),
-        ...group.where((memory) => !memory.isValidAt(now)),
-      ];
       if (ordered.length <= 6) {
         builders.add(
           (context) => GroupCard(

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 import 'package:zhixin/app_services.dart';
 import 'package:zhixin/application/material_service.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
+import 'package:zhixin/domain/models/chat_message_payload.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
@@ -15,6 +16,7 @@ import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
 
+import '../support/app_settle.dart';
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
@@ -127,7 +129,7 @@ void main() {
       findsOneWidget,
     );
     await openMoreMenu(tester);
-    for (final label in ['本页题目', '更正这一页', '更正记录', '改标签', '删除材料']) {
+    for (final label in ['本页讨论与题目', '更正这一页', '更正记录', '改标签', '删除材料']) {
       expect(find.text(label), findsOneWidget, reason: '菜单里没有 $label');
     }
     expect(find.text('页内查找'), findsNothing);
@@ -279,8 +281,8 @@ void main() {
 
     // 本页没有关联题目：只提示一句，不打开题目面板。
     await openMoreMenu(tester);
-    await tester.tap(find.text('本页题目'));
-    await pumpUntil(tester, find.text('第 1 页暂无关联题目'));
+    await tester.tap(find.text('本页讨论与题目'));
+    await pumpUntil(tester, find.text('第 1 页暂无关联的讨论或题目'));
     expect(find.text('第 1 页的题目'), findsNothing);
 
     // 更正记录为空：面板里写一句没有可撤销的近期更正。
@@ -410,6 +412,96 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('从笔记读到引文原页，返回后原文更正、删除和还原也更新原讨论', (tester) async {
+    final navigator = await pumpShell(tester);
+    late String source, noteId, conversation, messageId;
+    const quote = '只有分母非零时才能相除。';
+    await tester.runAsync(() async {
+      final materials = scope!.testing.materials;
+      source = await materials.create(title: '代数讲义');
+      await materials.addPage(materialId: source, pageNo: 1, content: '第一章');
+      await materials.addPage(
+        materialId: source,
+        pageNo: 2,
+        content: '只有分母非零时\n才能相除。',
+      );
+      final chat = scope!.chat.discussion;
+      conversation = await chat.createConversation(title: '等式两边相除');
+      final message = await scope!.testing.conversations.append(
+        conversation,
+        role: MessageRole.assistant,
+        content: '先检查两边要除的数是否可能为零。',
+        payload: ChatMessagePayload(
+          citations: [
+            Citation(
+              materialId: source,
+              materialTitle: '旧书名',
+              pageNo: 2,
+              quote: quote,
+              verified: true,
+            ),
+          ],
+        ),
+      );
+      messageId = message.id;
+      noteId = (await chat.saveAsNote(
+        conversationId: conversation,
+        messageId: messageId,
+      )).materialId;
+    });
+
+    await pushDetail(tester, navigator, noteId);
+    await pumpUntil(tester, find.byType(CitationStrip));
+    expect(find.text('代数讲义'), findsOneWidget);
+    expect(find.text('原文已核对'), findsOneWidget);
+    await tester.tap(find.byType(CitationStrip));
+    await pumpUntil(tester, find.text('2 / 2 页'));
+    await finishTransition(tester);
+    final page = tester.widget<MaterialDetailPage>(
+      find.byType(MaterialDetailPage),
+    );
+    expect(page.materialId, source);
+    expect(page.citationQuote, quote);
+    expect(find.text('原文已核对'), findsOneWidget);
+    navigator.currentState!.pop();
+    await finishTransition(tester);
+
+    await tester.runAsync(() async {
+      final library = scope!.library.material;
+      await library.correctPage(
+        page: (await library.page(source, 2))!,
+        corrected: '两边不能同时除以零。',
+      );
+    });
+    await pumpUntil(tester, find.text('待核实'));
+    expect(find.text('原文已核对'), findsNothing);
+    await tester.tap(find.byKey(ValueKey('note-origin-message-$messageId')));
+    await pumpUntil(tester, find.byType(DiscussionMessage));
+    await finishTransition(tester);
+    expect(find.text('待核实'), findsOneWidget);
+    await tester.runAsync(() => scope!.library.material.delete(source));
+    await settle(tester);
+    expect(find.byType(CitationStrip), findsNothing);
+    expect(find.text('代数讲义'), findsNothing);
+    await tester.runAsync(() => scope!.testing.materials.restore(source));
+    await pumpUntil(tester, find.byType(CitationStrip));
+    expect(find.text('待核实'), findsOneWidget);
+    await tester.runAsync(() async {
+      final library = scope!.library.material;
+      final stored = await scope!.testing.conversations.messageById(messageId);
+      expect(stored!.payload!.citations.single.verified, isTrue);
+      await library.correctPage(
+        page: (await library.page(source, 2))!,
+        corrected: quote,
+      );
+    });
+    await pumpUntil(tester, find.text('原文已核对'));
+    navigator.currentState!.pop();
+    await finishTransition(tester);
+    expect(find.text('原文已核对'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('多页笔记在第 2 页同样显示来源卡片', (tester) async {
     final navigator = await pumpShell(tester);
     late String noteId;
@@ -487,6 +579,45 @@ void main() {
     );
     await pumpUntil(tester, find.text('编辑之后的笔记正文。'));
     expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('编辑时另一端追加内容，保留输入并在每次确认前核对最新正文', (tester) async {
+    final navigator = await pumpShell(tester);
+    final service = scope!.library.material;
+    final note = await tester.runAsync(
+      () => service.writeNote(title: '条件', content: '原文'),
+    );
+    final id = note!.materialId;
+    await pushDetail(tester, navigator, id);
+    await pumpUntil(tester, find.text('原文'));
+    await openMoreMenu(tester);
+    await tester.tap(find.text('编辑笔记'));
+    final field = find.descendant(
+      of: find.byKey(const ValueKey('note-edit-content')),
+      matching: find.byType(EditableText),
+    );
+    await pumpUntil(tester, field);
+    await finishTransition(tester);
+    await tester.enterText(field, '我补充的条件。');
+    for (final extra in ['新的推导', '第二次更正']) {
+      await tester.runAsync(
+        () => service.appendToNote(materialId: id, content: extra),
+      );
+      await tester.tap(find.text(extra == '新的推导' ? '保存' : '确认修改'));
+      await pumpUntil(tester, find.text('确认修改'));
+      await settleFrames(tester, scope);
+      expect(tester.widget<EditableText>(field).controller.text, '我补充的条件。');
+      final page = await tester.runAsync(() => service.page(id, 1));
+      expect(page!.content, contains(extra));
+      expect(find.text(page.content), findsWidgets);
+    }
+    await tester.enterText(field, '我补充的条件与第二次更正。');
+    await tester.tap(find.text('确认修改'));
+    await pumpUntil(tester, find.text('已保存笔记'));
+    await finishTransition(tester);
+    expect(field, findsNothing);
+    expect(find.text('我补充的条件与第二次更正。'), findsOneWidget);
     await clearToasts(tester);
   });
 

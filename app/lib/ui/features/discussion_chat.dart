@@ -13,7 +13,6 @@ import '../../application/answer_outcome.dart';
 import '../../application/buddy_actions.dart';
 import '../../application/discussion_service.dart';
 import '../../application/memory_view.dart';
-import '../../domain/models/action_receipt.dart' show ReceiptState;
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/chat_message_payload.dart' show ChatProposal;
 import '../../domain/models/material.dart' show Citation;
@@ -1287,15 +1286,7 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
       );
 
   @override
-  bool isNoteSaved(ChatMessage message) {
-    final receiptId = message.payload?.noteReceiptId;
-    if (receiptId == null) return false;
-    return _c.changes.any(
-      (change) =>
-          change.receiptId == receiptId &&
-          change.receiptState != ReceiptState.reverted,
-    );
-  }
+  bool isNoteSaved(ChatMessage message) => _c.hasSavedNote(message.id);
 
   @override
   bool isQuestionSaved(ChatMessage message) =>

@@ -137,6 +137,24 @@ class ConversationRepository {
     return hydrated.single;
   }
 
+  /// 每条讨论只读第一句仍能查看的提问，保留消息编号供阅读时定位。
+  Future<List<RelatedRecord>> discussionsForPage(String pageId) async {
+    final rows = await _db.selectGenerated(
+      (db) => db.discussionsForPage(pageId).get(),
+    );
+    return [
+      for (final row in rows)
+        RelatedRecord(
+          conversationId: row.id,
+          title: row.title,
+          content: row.excerpt,
+          messageId: row.messageId,
+          messageRole: MessageRole.user,
+          createdAt: optionalDateTime(row.createdAt),
+        ),
+    ];
+  }
+
   /// 查找页只读当前一页讨论的标题与关联题数，不加载最近讨论或逐条查标签。
   Future<List<ConversationRecord>> summariesByIds(
     Iterable<String> ids, {

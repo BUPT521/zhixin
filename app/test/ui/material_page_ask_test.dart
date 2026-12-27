@@ -20,6 +20,7 @@ import 'package:zhixin/ui/features/materials_page.dart';
 import 'package:zhixin/ui/features/source_panes.dart';
 
 import '../support/app_settle.dart';
+import '../support/ui_harness.dart' show waitFor, waitForGone;
 import 'workspace_support.dart';
 
 /// 记下每次回答请求拿到的上下文，用来确认“就这一页提问”把当前页传给了回答。
@@ -428,9 +429,57 @@ void main() {
       ),
     );
     await settle(tester);
-    await tester.tap(find.text('本页题目'));
+    await tester.tap(find.text('本页讨论与题目'));
     await settle(tester);
   }
+
+  testWidgets('只列明确关联到本页的讨论和题目，打开原话并返回原页', (tester) async {
+    await openApp(tester);
+    final id = await seedMaterial(tester);
+    late String original;
+    await tester.runAsync(() async {
+      final chats = scope!.testing.conversations;
+      Future<String> ask(int? page, String text) async {
+        final key = await chats.create(materialId: id, pageNo: page);
+        await chats.append(key, role: MessageRole.user, content: text);
+        return key;
+      }
+
+      original = await ask(2, '这里为什么要加余项？');
+      await chats.append(
+        original,
+        role: MessageRole.assistant,
+        content: '先看两式的差。',
+      );
+      await ask(1, '仅关联第一页');
+      await ask(null, '仅关联整本讲义');
+      await chats.delete(await ask(2, '已删的提问'));
+      final moved = await ask(2, '后来换到第三页');
+      await chats.setMaterial(moved, materialId: id, pageNo: 3);
+      await scope!.chat.learning.capture(
+        stem: '计算余项',
+        materialId: id,
+        pageNo: 2,
+      );
+    });
+    await openPageQuestions(tester, id);
+    await pumpUntil(tester, find.text('第 2 页的讨论与题目'));
+    expect(find.text('计算余项'), findsOneWidget);
+    for (final hidden in ['仅关联第一页', '仅关联整本讲义', '已删的提问', '后来换到第三页']) {
+      expect(find.text(hidden), findsNothing);
+    }
+    await tester.tap(find.text('这里为什么要加余项？'));
+    await settle(tester);
+    await pumpUntil(tester, find.byType(DiscussionPage));
+    final opened = tester.widget<DiscussionPage>(find.byType(DiscussionPage));
+    expect(opened.conversationId, original);
+    expect(opened.initialMessageId, isNotNull);
+    expect(find.text('先看两式的差。', findRichText: true), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('2 / 3 页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('本页只有一道题时直接打开，保留左右双栏', (tester) async {
     await openApp(tester, size: const Size(1200, 900));
@@ -722,6 +771,9 @@ void main() {
       isNotEmpty,
     );
 
+    // 请求已经到达模型时，回答可能还在写入。等正文显示且本轮结束后再追问。
+    await waitFor(tester, find.textContaining('针对这一页的回答', findRichText: true));
+    await waitForGone(tester, find.bySemanticsLabel('停止生成'));
     // 已有讨论里继续问：当前页仍传给回答。
     final composer = find.descendant(
       of: find.byType(DiscussionPage),
@@ -732,6 +784,16 @@ void main() {
     await tester.enterText(composer.last, '那它的误差怎么估计？');
     await tester.pump();
     await tester.tap(find.bySemanticsLabel('发送'));
+    // 输入框也能命中问题文字，等第二次调用确实收到页面再检查。
+    for (var round = 0; round < 100 && ai.contexts.length < 2; round++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await advanceAsync(
+        tester,
+        scope?.testing.gate,
+        const Duration(milliseconds: 20),
+      );
+    }
+    await waitForGone(tester, find.bySemanticsLabel('停止生成'));
     await settle(tester);
     expect(ai.contexts, hasLength(2));
     expect(ai.contexts.last.material?.id, materialId);

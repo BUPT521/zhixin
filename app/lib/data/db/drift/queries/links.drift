@@ -30,12 +30,53 @@ WHERE l.source_table = :sourceTable AND l.deleted_at IS NULL
   AND l.source_id IN (SELECT value FROM json_each(:sourceIds))
 ORDER BY l.created_at DESC, l.id;
 
+-- 只沿当前页的显式关联回看，整份材料的关联不属于其中某一页。
+discussionsForPage:
+SELECT c.id, c.title, msg.id AS message_id, msg.created_at,
+  substr(msg.content, 1, 120) AS excerpt
+FROM link l
+JOIN material_page p ON p.id = l.target_id AND p.deleted_at IS NULL
+JOIN material m ON m.id = p.material_id AND m.deleted_at IS NULL
+JOIN conversation c ON c.id = l.source_id AND c.deleted_at IS NULL
+JOIN message msg ON msg.id = (
+  SELECT u.id FROM message u
+  WHERE u.conversation_id = c.id AND u.role = 'user' AND u.deleted_at IS NULL
+  ORDER BY u.created_at, u.id LIMIT 1
+)
+WHERE l.target_table = 'material_page' AND l.target_id = :pageId
+  AND l.kind = 'about' AND l.source_table = 'conversation' AND l.deleted_at IS NULL
+  AND (c.attempt_id IS NULL OR EXISTS (
+    SELECT 1 FROM attempt a JOIN question q ON q.id = a.question_id
+    WHERE a.id = c.attempt_id AND a.deleted_at IS NULL AND q.deleted_at IS NULL
+  ))
+ORDER BY c.updated_at DESC, c.id DESC;
+
+-- 只检查消息上一次转存的去向。回执仅留在本机，其他设备按来源建立时间判断。
+savedMessageNotes:
+SELECT l.target_id AS message_id, m.id AS material_id, m.title, l.updated_at, a.expires_at
+FROM json_each(:targets) t
+JOIN link l ON l.target_table = 'message' AND l.target_id = t.key
+  AND l.kind = 'origin' AND l.deleted_at IS NULL AND l.source_table = 'material'
+  AND l.source_id = json_extract(t.value, '$[0]')
+JOIN material m ON m.id = l.source_id AND m.source_kind = 'note' AND m.deleted_at IS NULL
+LEFT JOIN action_receipt a ON a.id = json_extract(t.value, '$[1]');
+
+deletedNoteLinkIds:
+SELECT l.id FROM link l JOIN material m ON m.id = l.source_id
+WHERE l.source_table = 'material' AND l.source_id = :noteId
+  AND l.kind IN ('origin', 'tag') AND l.deleted_at = :deletionTime AND m.source_kind = 'note';
+
 noteOrigins:
 SELECT l.target_table, l.target_id,
   msg.conversation_id AS message_conversation_id,
   msg.role AS message_role,
+  msg.created_at AS message_created_at,
   CASE WHEN msg.deleted_at IS NULL AND c.id IS NOT NULL AND c.deleted_at IS NULL
     THEN substr(msg.content, 1, 120) END AS message_excerpt,
+  CASE WHEN msg.role = 'assistant' AND msg.deleted_at IS NULL AND c.id IS NOT NULL
+    AND c.deleted_at IS NULL AND json_valid(msg.structured_json)
+    THEN CAST(json_object('citations', json_extract(msg.structured_json, '$.citations')) AS TEXT)
+    END AS message_citations,
   msg.deleted_at AS message_deleted_at,
   c.title AS message_conversation_title,
   c.deleted_at AS message_conversation_deleted_at,
