@@ -70,7 +70,9 @@ void main() {
     expect(adapter.loadingOlder, isFalse);
     await adapter.loadOlder();
     expect(adapter.controller, isNull);
-    expect(adapter.isHighlighted('m1'), isFalse);
+    expect(adapter.highlightChanges, isNull);
+    expect(adapter.highlightedMessageId, isNull);
+    expect(adapter.highlightedPhrase, isNull);
     expect(adapter.messageKey('m1'), isNull);
     adapter.adoptMessageKey('m1', anchor);
     expect(adapter.revealAll, isFalse);

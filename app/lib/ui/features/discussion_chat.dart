@@ -1238,7 +1238,10 @@ class _DiscussionTimelineAdapter extends BuddyTimelineAdapter {
   String imagePath(String stored) => _state._imagePath(stored);
 
   @override
-  bool isHighlighted(String messageId) => _c.highlightedMessageId == messageId;
+  Listenable get highlightChanges => _c.searchListenable;
+
+  @override
+  String? get highlightedMessageId => _c.highlightedMessageId;
 
   @override
   MessageHighlight? get highlightedPhrase => _c.highlightedPhrase;

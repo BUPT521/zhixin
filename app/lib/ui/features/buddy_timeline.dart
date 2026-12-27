@@ -251,8 +251,9 @@ abstract class BuddyTimelineAdapter {
   /// 讨论消息里的图片按应用私有目录解析。
   String imagePath(String stored);
 
-  /// 讨论内查找的当前一处：这条消息高亮。
-  bool isHighlighted(String messageId) => false;
+  /// 查找只改变一处高亮，单独通知对应的消息。学习页不订阅。
+  Listenable? get highlightChanges => null;
+  String? get highlightedMessageId => null;
   MessageHighlight? get highlightedPhrase => null;
 
   /// 当前一处消息的定位键；只有正在查找时需要，跳转靠它滚到屏幕外的那一条。
@@ -480,7 +481,20 @@ class BuddyTimelineState extends State<BuddyTimeline> {
     final adapter = widget.adapter;
     final entries = adapter.entries;
     final fresh = _freshOf(entries);
-    if (adapter.scrollable) return _scrolling(context, entries, fresh);
+    if (adapter.scrollable) {
+      final list = _scrolling(context, entries, fresh);
+      final changes = adapter.highlightChanges;
+      if (changes == null) return list;
+      return ListenableBuilder(
+        listenable: changes,
+        builder: (context, child) => _TimelineHighlight(
+          id: adapter.highlightedMessageId,
+          phrase: adapter.highlightedPhrase,
+          child: child!,
+        ),
+        child: list,
+      );
+    }
     if (entries.isEmpty) return adapter.emptyState ?? const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -623,6 +637,36 @@ class BuddyTimelineState extends State<BuddyTimeline> {
   }
 }
 
+/// 消息按自己的编号订阅，切换命中不重新组装整条讨论与列表索引。
+class _TimelineHighlight extends InheritedModel<String> {
+  const _TimelineHighlight({
+    required this.id,
+    required this.phrase,
+    required super.child,
+  });
+
+  final String? id;
+  final MessageHighlight? phrase;
+
+  static _TimelineHighlight? forMessage(BuildContext context, String id) {
+    final mark = InheritedModel.inheritFrom<_TimelineHighlight>(
+      context,
+      aspect: id,
+    );
+    return mark?.id == id ? mark : null;
+  }
+
+  @override
+  bool updateShouldNotify(_TimelineHighlight oldWidget) =>
+      oldWidget.id != id || oldWidget.phrase != phrase;
+
+  @override
+  bool updateShouldNotifyDependent(
+    _TimelineHighlight oldWidget,
+    Set<String> dependencies,
+  ) => dependencies.contains(oldWidget.id) || dependencies.contains(id);
+}
+
 /// 时间线里的一条内容。
 ///
 /// 讨论页由 [BuddyTimeline] 把它铺进滚动列表；学习页把它直接作为页面列表的
@@ -651,6 +695,11 @@ class BuddyTimelineEntryView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final space = context.zhixin.space;
+    final mark = switch (entry) {
+      BuddyMessageEntry(:final message) when adapter.highlightChanges != null =>
+        _TimelineHighlight.forMessage(context, message.id),
+      _ => null,
+    };
     return switch (entry) {
       BuddyMessageEntry(:final message) => Padding(
         padding: EdgeInsets.symmetric(horizontal: space.page),
@@ -658,10 +707,8 @@ class BuddyTimelineEntryView extends StatelessWidget {
           key: messageKey ?? adapter.messageKey(message.id),
           message: message,
           imagePath: adapter.imagePath,
-          highlighted: adapter.isHighlighted(message.id),
-          highlight: adapter.isHighlighted(message.id)
-              ? adapter.highlightedPhrase
-              : null,
+          highlighted: mark != null,
+          highlight: mark?.phrase,
           justSettled: justSettled,
           progressive: progressive,
           onOpenCitation: adapter.openCitation,

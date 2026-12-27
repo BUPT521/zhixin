@@ -136,8 +136,6 @@ class DiscussionSearch {
   void _onTextChanged() {
     // 编辑器移动光标、调整选区也会通知，保留用户当前选中的命中。
     if (!open || input.text == _lastText) return;
-    _lastText = input.text;
-    _requireBoundary = false;
     run(input.text);
   }
 
@@ -158,25 +156,38 @@ class DiscussionSearch {
   void run(String text) {
     if (!open) return;
     final query = text.trim();
+    final previous = _lastText.trim();
+    _lastText = text;
     if (query.isEmpty) {
       _clearHits();
       onChanged();
       return;
     }
+    if (ready && query == previous) {
+      // 键盘提交时输入框已经查过一次，回到正在看的原话。
+      if (hits.isNotEmpty) onReveal();
+      return;
+    }
+    // 手动查找加字时，新结果一定在旧结果里。从学习库带入的原词要求
+    // 词边界，第一次改词后要重新查全部消息，不能漏掉原来不符的长词。
+    final narrow =
+        ready &&
+        !_requireBoundary &&
+        previous.isNotEmpty &&
+        query.toLowerCase().contains(previous.toLowerCase());
+    _requireBoundary = false;
     if (!ready) {
       loading = true;
       failure = null;
       onChanged();
       return;
     }
-    final result = searchDiscussionMessages(
-      allMessages,
-      query,
-      requireBoundary: _requireBoundary,
-    );
+    final selected = narrow ? highlightedId : null;
+    final result = searchDiscussionMessages(narrow ? hits : allMessages, query);
     if (!isMounted()) return;
     hits = result;
-    index = result.isEmpty ? -1 : 0;
+    index = selected == null ? -1 : result.indexWhere((m) => m.id == selected);
+    if (index < 0 && result.isNotEmpty) index = 0;
     loading = false;
     failure = null;
     onChanged();

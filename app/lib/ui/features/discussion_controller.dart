@@ -265,8 +265,6 @@ class DiscussionController extends ChangeNotifier {
   }
 
   bool _searchWasOpen = false;
-  String? _previousHighlight;
-  MessageHighlight? _previousPhrase;
 
   void _notifySearch() {
     if (_disposed) return;
@@ -280,15 +278,12 @@ class DiscussionController extends ChangeNotifier {
     }
     final changed = _searchWasOpen != search.open;
     _searchWasOpen = search.open;
-    if (changed) _headerSignal.fire();
-    _searchSignal.fire();
-    if (changed ||
-        _previousHighlight != highlightedMessageId ||
-        _previousPhrase != highlightedPhrase) {
-      _previousHighlight = highlightedMessageId;
-      _previousPhrase = highlightedPhrase;
+    // 开关查找会切换长回答的排版方式。词句或位置变化只更新查找条和命中行。
+    if (changed) {
+      _headerSignal.fire();
       _timelineSignal.fire();
     }
+    _searchSignal.fire();
     notifyListeners();
   }
 

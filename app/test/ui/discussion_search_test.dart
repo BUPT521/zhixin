@@ -272,8 +272,17 @@ void main() {
     await openSearch(tester);
     await typeQuery(tester, '苹果');
     await waitFor(tester, find.text('第 1 处 / 共 4 处'), rounds: 480);
+    await settle(tester);
 
     final first = highlighted(tester).single.message;
+    Map<String, DiscussionMessage> visibleMessages() => {
+      for (final item in tester.widgetList<DiscussionMessage>(
+        find.byType(DiscussionMessage),
+      ))
+        item.message.id: item,
+    };
+    final before = visibleMessages();
+    expect(before, hasLength(5));
 
     await tester.tap(find.byKey(const ValueKey('discussion-search-next')));
     await tester.pump(const Duration(milliseconds: 300));
@@ -282,6 +291,15 @@ void main() {
     expect(second, hasLength(1));
     expect(second.single.message.content, '回答里也提到苹果。');
     expect(second.single.message.id, isNot(first.id));
+    final after = visibleMessages();
+    expect(
+      [
+        for (final id in before.keys)
+          if (!identical(before[id], after[id])) before[id]!.message.content,
+      ],
+      unorderedEquals([first.content, second.single.message.content]),
+      reason: '只切换命中时，其他已排版的正文应原样保留。',
+    );
 
     await tester.tap(find.byKey(const ValueKey('discussion-search-next')));
     await tester.pump(const Duration(milliseconds: 300));
