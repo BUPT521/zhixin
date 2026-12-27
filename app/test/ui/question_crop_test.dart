@@ -12,6 +12,18 @@ import 'package:zhixin/ui/features/question_crop_page.dart';
 import 'package:zhixin/ui/design/theme.dart';
 
 void main() {
+  testWidgets('分享的小截图保留 PNG，其他可解码格式转为可上传的 JPEG', (tester) async {
+    final image = img.Image(width: 40, height: 20);
+    final png = img.encodePng(image);
+    final bmp = img.encodeBmp(image);
+    await tester.runAsync(() async {
+      expect(await resizeSharedPhoto(png), isNull);
+      final copy = await resizeSharedPhoto(bmp);
+      expect(img.decodeJpg(copy!)?.width, 40);
+      expect(img.decodeBmp(bmp)?.height, 20);
+    });
+  });
+
   test('相机原图压到取图上限，没超过时保持原尺寸', () async {
     final source = img.Image(width: 1200, height: 800);
     final jpeg = Uint8List.fromList(img.encodeJpg(source, quality: 100));

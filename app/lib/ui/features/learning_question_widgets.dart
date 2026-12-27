@@ -929,6 +929,7 @@ class QuizDraftEditor extends StatelessWidget {
     required this.expanded,
     required this.onToggle,
     this.addingImage = false,
+    this.imageProgress,
     this.images = const [],
     this.onRemoveImage,
     this.onCamera,
@@ -937,6 +938,7 @@ class QuizDraftEditor extends StatelessWidget {
 
   final TextEditingController controller;
   final bool addingImage;
+  final Widget? imageProgress;
   final FocusNode focusNode;
   final bool enabled;
   final DraftSaveStatus status;
@@ -1031,6 +1033,7 @@ class QuizDraftEditor extends StatelessWidget {
                         onRemove: enabled ? onRemoveImage : null,
                       ),
                     ],
+                    ?imageProgress,
                   ],
                 ),
               ),

@@ -211,6 +211,21 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
     }
   }
 
+  Future<void> _retryImage(String path) async {
+    if (_saving ||
+        _picking ||
+        path != _draft.photo?.path ||
+        AppScope.of(context).library.material.dataEpoch != _epoch) {
+      return;
+    }
+    setState(() => _picking = true);
+    try {
+      await _draft.read(context);
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
   late final _pageNumbers = {...widget.pageNumbers};
   MaterialSourceKind _kind = MaterialSourceKind.text;
   GoalChoice _goal = GoalChoice.unassigned;
@@ -361,6 +376,9 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
                 ),
               if (_draft.inputOcr.reading)
                 ReadingImage(onSkip: _draft.inputOcr.stop),
+              ?_draft.inputOcr.retryButton(
+                _picking || _saving || changed ? null : _retryImage,
+              ),
               SizedBox(height: theme.space.gap),
             ],
             if (material == null) ...[

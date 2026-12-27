@@ -13,6 +13,7 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../domain/rules/attachments.dart';
 import 'capture_entry.dart' show deleteTemporaryCapture;
 import '../shared/failure_feedback.dart';
 import '../design/haptics.dart';
@@ -803,12 +804,13 @@ class _CropGridPainter extends CustomPainter {
       oldDelegate.opacity != opacity;
 }
 
-/// 系统分享的图片没有经过框选。小图保持原字节，过大的照片另做发送副本。
+/// 系统分享的图片没有经过框选。可直接上传的小图保留原字节，过大或格式不支持时只转换发送副本。
 Future<Uint8List?> resizeSharedPhoto(Uint8List source) async {
   final size = await _encodedSize(source);
   if (size.width <= 2048 &&
       size.height <= 2048 &&
-      source.length <= 4 * 1024 * 1024) {
+      source.length <= maxUploadImageBytes &&
+      uploadImageMime(source) != null) {
     return null;
   }
   return shrinkCaptureImage(source, maxSide: 1600, quality: 88);

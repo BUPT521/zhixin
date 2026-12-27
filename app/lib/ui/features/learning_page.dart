@@ -651,23 +651,57 @@ class _LearningPageState extends State<LearningPage>
           !_draftImageHashes.contains(added.single)) {
         return;
       }
-      final reading = _answerOcr.fill(
-        context,
-        _answerDraft,
-        added.single,
-        photo.path,
-      );
-      setState(() {});
-      await reading;
-      if (!mounted || _dataReplaced || _leaving || !_hasPendingDraft) return;
-      _autoSaveTimer?.cancel();
-      await _saveDraft(notify: false);
+      await _readDraftImage(added.single);
     } catch (error) {
       if (mounted) showToast(context, captureErrorText(error));
     } finally {
       if (mounted) setState(() => _addingDraftImage = false);
       if (photo != null) await deleteTemporaryCapture(photo.path);
     }
+  }
+
+  Future<void> _retryDraftImage(String hash) async {
+    if (_busy ||
+        _addingDraftImage ||
+        _submittedView ||
+        _dataReplaced ||
+        _leaving ||
+        !_draftImageHashes.contains(hash)) {
+      return;
+    }
+    setState(() => _addingDraftImage = true);
+    try {
+      await _readDraftImage(hash);
+    } finally {
+      if (mounted) setState(() => _addingDraftImage = false);
+    }
+  }
+
+  Future<void> _readDraftImage(String hash) async {
+    final reading = _answerOcr.fill(
+      context,
+      _answerDraft,
+      hash,
+      AppScope.of(context).paths.resolveImage(hash),
+    );
+    setState(() {});
+    // 缩略图与识别稿会依次撑高作答区。只跟随本次添加，等候时用户翻回题干就不再滚动。
+    final scroll = _workScroll.hasClients ? _workScroll : _scroll;
+    double? revealedAt;
+    _revealDraft(
+      onRevealed: () {
+        if (scroll.hasClients) revealedAt = scroll.offset;
+      },
+    );
+    await reading;
+    if (!mounted || _dataReplaced || _leaving || !_hasPendingDraft) return;
+    if (revealedAt != null &&
+        scroll.hasClients &&
+        scroll.offset == revealedAt) {
+      _revealDraft();
+    }
+    _autoSaveTimer?.cancel();
+    await _saveDraft(notify: false);
   }
 
   /// 移除草稿里的一张作答图片；图片文件按内容哈希共用，这里只改草稿。
@@ -2048,6 +2082,11 @@ class _LearningPageState extends State<LearningPage>
         QuizDraftEditor(
           key: _draftEditor,
           addingImage: _addingDraftImage,
+          imageProgress: _answerOcr.reading
+              ? ReadingImage(onSkip: _answerOcr.stop)
+              : _answerOcr.retryButton(
+                  _busy || _addingDraftImage ? null : _retryDraftImage,
+                ),
           controller: _answerDraft,
           focusNode: _draftFocus,
           enabled: !_busy,
@@ -2060,7 +2099,6 @@ class _LearningPageState extends State<LearningPage>
           onGallery: () => unawaited(_addDraftImage(ImageSource.gallery)),
         ),
       );
-      if (_answerOcr.reading) work.add(ReadingImage(onSkip: _answerOcr.stop));
       if (_failure != null && !_failureIsHelp) {
         work.add(
           Padding(
@@ -2425,9 +2463,12 @@ class _LearningPageState extends State<LearningPage>
   void _toggleAnswer() {
     if (_answerExpanded) _draftFocus.unfocus();
     setState(() => _answerExpanded = !_answerExpanded);
-    if (!_answerExpanded) return;
+    if (_answerExpanded) _revealDraft();
+  }
+
+  void _revealDraft({VoidCallback? onRevealed}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_answerExpanded) return;
+      if (!mounted || !_answerExpanded || _leaving || _submittedView) return;
       final editor = _draftEditor.currentContext;
       if (editor != null) {
         unawaited(
@@ -2436,6 +2477,7 @@ class _LearningPageState extends State<LearningPage>
             alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
           ),
         );
+        onRevealed?.call();
       }
     });
   }

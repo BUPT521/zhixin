@@ -5,6 +5,18 @@ import 'package:path/path.dart' as p;
 /// 题目与讨论图片的目录名；导出包与数据库路径都以它为准。
 const String questionImagesDirName = 'question_images';
 
+/// 图片识别与模型附件使用同一份发送副本，限制按实际字节计算。
+const maxUploadImageBytes = 4 * 1024 * 1024;
+
+/// 保存后的文件名可能统一带 .jpg 后缀，系统分享的小图则仍保留原编码。
+String? uploadImageMime(List<int> bytes) => switch (bytes) {
+  [0xff, 0xd8, 0xff, ...] => 'image/jpeg',
+  [0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...] => 'image/png',
+  [71, 73, 70, 56, 55 || 57, 97, ...] => 'image/gif',
+  [82, 73, 70, 70, _, _, _, _, 87, 69, 66, 80, ...] => 'image/webp',
+  _ => null,
+};
+
 /// PDF 精细解析待校验、入库的临时页图目录。
 const String pdfPageImagesDirName = 'pdf_page_images';
 

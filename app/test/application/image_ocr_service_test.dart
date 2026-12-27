@@ -35,6 +35,46 @@ class _Account implements AccountService {
 }
 
 void main() {
+  test('只为临时失败的录入显示重试，空白图片与额度不足不提示重试', () async {
+    final dir = await Directory.systemTemp.createTemp('ocr-failure-');
+    final image = await File('${dir.path}/input').writeAsBytes([1]);
+    addTearDown(() => dir.delete(recursive: true));
+    for (final status in [502, 429, 200]) {
+      var retry = false;
+      final service = ImageOcrService(
+        account: _Account(
+          ServerClient(
+            baseUrl: 'http://server.test',
+            httpClient: MockClient(
+              (_) async => http.Response(
+                status == 200
+                    ? '{"pages":[],"cost_points":0}'
+                    : '{"code":"failed","detail":"failed"}',
+                status,
+                headers: {'content-type': 'application/json'},
+              ),
+            ),
+          ),
+        ),
+        runtime: ServiceRuntime(
+          policySource: () => throw UnimplementedError(),
+          filesDirSource: () => '',
+          dataEpochSource: () => 0,
+        ),
+        allowImages: () async => true,
+      );
+      expect(
+        await service.file(
+          image.path,
+          cancelled: Completer<void>().future,
+          onRetryableFailure: () => retry = true,
+        ),
+        isEmpty,
+      );
+      expect(retry, status == 502);
+    }
+  });
+
   test('选图与模型附件复用识别原文，切换账号或空间后不复用，撤销授权不读缓存', () async {
     final requests = <http.Request>[];
     final bytes = Uint8List.fromList([1, 2, 3]);

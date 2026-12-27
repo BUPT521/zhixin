@@ -1,7 +1,15 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../ai/llm_client.dart';
 import '../domain/rules/attachments.dart';
+
+/// 超限时跳过这一张。读取后复查，避免检查与读取之间文件被替换。
+Future<Uint8List?> readUploadImage(File file) async {
+  if (await file.length() > maxUploadImageBytes) return null;
+  final bytes = await file.readAsBytes();
+  return bytes.length > maxUploadImageBytes ? null : bytes;
+}
 
 /// 一张图片没有随这次请求发送的原因；[label] 是给人看的说法，界面与应用层
 /// 的失败说明共用同一份，不再各自拼枚举名。
@@ -53,17 +61,19 @@ class AttachmentService {
           omitted.add(AttachmentOmissionReason.missing);
           continue;
         }
-        const maxBytes = 4 * 1024 * 1024;
-        if (await file.length() > maxBytes) {
+        final bytes = await readUploadImage(file);
+        if (bytes == null) {
           omitted.add(AttachmentOmissionReason.tooLarge);
           continue;
         }
-        final bytes = await file.readAsBytes();
-        if (bytes.length > maxBytes) {
-          omitted.add(AttachmentOmissionReason.tooLarge);
+        if (bytes.isEmpty) {
+          omitted.add(AttachmentOmissionReason.unreadable);
           continue;
         }
-        final image = LlmImage(bytes: bytes);
+        final image = LlmImage(
+          bytes: bytes,
+          mimeType: uploadImageMime(bytes) ?? 'image/jpeg',
+        );
         if (!seenImages.add(image.id)) continue;
         if (images.length >= maxImages) {
           omitted.add(AttachmentOmissionReason.tooMany);

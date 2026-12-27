@@ -356,7 +356,7 @@ class AiChatService implements BuddyAi {
     }
   }
 
-  // 共享文档解析的两个并发位。等待有上限，单张失败时其余识别稿与原图照常发送。
+  // 共享文档解析的两个并发位，给回答留出至少一半的剩余时间。单张失败仍发送其余识别稿和原图。
   Future<List<String>> _recognizeAttachments(
     List<LlmImage> images,
     Future<String> Function(LlmImage, Future<void> Function(), Future<void>)
@@ -386,7 +386,7 @@ class AiChatService implements BuddyAi {
       await Future.any<void>([
         Future.wait([worker(), worker()]).then((_) {}),
         abort,
-      ]).timeout(const Duration(seconds: 20), onTimeout: () {});
+      ]).timeout(budget.remaining ~/ 2, onTimeout: () {});
       return rows;
     } finally {
       stopped.complete();
