@@ -35,7 +35,7 @@ func TestServiceSettings(t *testing.T) {
 		if rec.Code != status {
 			t.Fatalf("status %d, want %d", rec.Code, status)
 		}
-		for _, v := range []string{"original-credential", "private-", "test-ocr-token"} {
+		for _, v := range []string{"original-credential", "private-", "test-ocr-token", "test-speech-key"} {
 			if strings.Contains(result, v) || strings.Contains(store.saved, v) {
 				t.Fatal("credential disclosed")
 			}
@@ -43,6 +43,7 @@ func TestServiceSettings(t *testing.T) {
 		return result
 	}
 	call("", 200)
+	call(`{"values":{"SPEECH_RESOURCE_ID":"volc.bigasr.sauc.duration"},"reset":[]}`, 400)
 	for _, bad := range []string{`"PDF_PARSER_URL":"http://private.test"`, `"PDF_PARSER_URL":"https://user:pass@example.test"`, `"ADMIN_TOKEN":"foo"`, `"PDF_PARSER_PAGE_MICRO_YUAN":"-1"`, `"PDF_PARSER_TIMEOUT":"2h"`, `"ACCESS_TTL":"800h"`, `"PDF_PARSER_PROVIDER":"paddleocr"`} {
 		call(`{"values":{`+bad+`},"reset":[]}`, 400)
 	}
@@ -81,6 +82,18 @@ func TestServiceSettings(t *testing.T) {
 	call(`{"values":{},"reset":["PDF_PARSER_PROVIDER","PDF_PARSER_KEY","PDF_PARSER_URL","PADDLEOCR_ACCESS_TOKEN"]}`, 200)
 	if applied.PDFParserKey != "original-credential" {
 		t.Fatal("reset failed")
+	}
+	call(`{"values":{"SPEECH_API_KEY":"test-speech-key","SPEECH_RESOURCE_ID":"volc.seedasr.sauc.concurrent"},"reset":[]}`, 200)
+	store.raw = store.saved
+	next, _, err = LoadServiceSettings(t.Context(), base, store, lookup, discardLog())
+	if err != nil || next.SpeechAPIKey != "test-speech-key" || next.SpeechResourceID != "volc.seedasr.sauc.concurrent" {
+		t.Fatal("speech settings not restored on restart", err)
+	}
+	call(`{"values":{"SPEECH_API_KEY":""},"reset":[]}`, 200)
+	store.raw = store.saved
+	next, _, err = LoadServiceSettings(t.Context(), base, store, lookup, discardLog())
+	if err != nil || next.SpeechAPIKey != "" {
+		t.Fatal("speech still enabled after clearing the key", err)
 	}
 }
 

@@ -15,6 +15,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/voice_input.dart';
 import '../../app_scope.dart';
 import '../../application/feedback_service.dart';
 import '../../domain/models/server_models.dart';
@@ -253,6 +254,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     forui.FTextField(
+                      suffixBuilder: voiceSuffix(_content, enabled: !_sending),
                       control: .managed(
                         controller: _content,
                         onChange: (_) {

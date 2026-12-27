@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/voice_input.dart';
 import '../design/theme.dart';
 import '../design/zhixin_checkbox.dart';
 import '../design/zhixin_dialog.dart';
@@ -1377,6 +1378,7 @@ class _QuestionGroupingState extends State<QuestionGroupingDialog> {
           const Text('原参考解法无法自动分配，拆分后不保留。'),
         const SizedBox(height: 12),
         forui.FTextField(
+          suffixBuilder: voiceSuffix(_first),
           control: .managed(controller: _first),
           minLines: 3,
           maxLines: 8,
@@ -1401,6 +1403,7 @@ class _QuestionGroupingState extends State<QuestionGroupingDialog> {
             child: const Text('从光标处拆分'),
           ),
           forui.FTextField(
+            suffixBuilder: voiceSuffix(_second),
             control: .managed(controller: _second),
             minLines: 2,
             maxLines: 6,
@@ -1524,6 +1527,7 @@ class _QuestionStemEditorDialogState extends State<QuestionStemEditorDialog> {
             const SizedBox(height: 12),
             forui.FTextField(
               enabled: !_saving,
+              suffixBuilder: voiceSuffix(_controller, enabled: !_saving),
               key: const ValueKey('proposal-stem-field'),
               control: .managed(controller: _controller),
               minLines: 2,

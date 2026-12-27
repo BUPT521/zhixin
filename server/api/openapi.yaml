@@ -1201,6 +1201,26 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Problem' }
+  /v1/llm/speech:
+    get:
+      tags: [llm]
+      summary: 语音输入，使用账号会话升级到 WebSocket
+      description: |
+        握手通过 Authorization 传递 Bearer 令牌。收到 {"type":"ready"} 后，
+        客户端每 160 毫秒发送一个二进制消息，内容为 5120 字节单声道、
+        16000 Hz、16 位小端有符号 PCM。单次最多 60 秒。
+        客户端发送文本消息 {"type":"finish"} 请求定稿，直接关闭连接表示取消。
+        服务端发送 JSON 文本消息，type 为 partial 或 final 时 text 是整段文字，
+        后一次结果替换前一次。type 为 error 时 code 为 invalid_audio、
+        no_speech、timeout 或 upstream_failed。定稿或错误后结束。
+      responses:
+        "101":
+          description: Switching Protocols
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/llm/models:
     get:
       tags: [llm]

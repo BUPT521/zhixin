@@ -30,6 +30,7 @@ type routes struct {
 	backups  *backup.Handler
 	blobs    *blobs.Handler
 	llm      *llmproxy.Proxy
+	speech   http.Handler
 	payments *nowpay.Handler
 	llmAdmin *llmproxy.Admin
 	accounts *admin.AccountAdmin
@@ -204,6 +205,7 @@ func (rt routes) GetV1MeModelQuotaPurchasesQuota(w http.ResponseWriter, r *http.
 	rt.payments.Balance(w, r)
 }
 
+func (rt routes) GetV1LlmSpeech(w http.ResponseWriter, r *http.Request) { rt.speech.ServeHTTP(w, r) }
 func (rt routes) GetV1LlmModels(w http.ResponseWriter, r *http.Request) { rt.llm.Models(w, r) }
 func (rt routes) GetV1LlmQuota(w http.ResponseWriter, r *http.Request)  { rt.llm.QuotaStatus(w, r) }
 func (rt routes) PostV1LlmResponses(w http.ResponseWriter, r *http.Request, params api.PostV1LlmResponsesParams) {

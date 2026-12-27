@@ -2,6 +2,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/voice_input.dart';
 import '../../application/plan_service.dart' show PlanItemConflict;
 import '../../domain/models/study.dart';
 import '../../domain/models/time_values.dart';
@@ -193,6 +194,7 @@ class _ItemDialogState extends State<ItemDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             forui.FTextField(
+              suffixBuilder: voiceSuffix(_title, enabled: !_saving),
               enabled: !_saving,
               control: .managed(
                 controller: _title,

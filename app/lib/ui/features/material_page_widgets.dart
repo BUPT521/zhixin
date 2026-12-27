@@ -17,6 +17,7 @@ import '../design/zhixin_toast.dart';
 import '../shared/image_preview.dart' show CachedImageFile, showImagePreview;
 import '../shared/markdown_extensions.dart';
 import '../shared/markdown_text.dart';
+import '../shared/voice_input.dart';
 import '../shared/workspace_widgets.dart';
 
 /// 阅读页页首：细体等宽的大号页码“41 / 120 页”，右侧是引用的核对状态。
@@ -360,6 +361,7 @@ class MaterialAskComposer extends StatelessWidget {
             Padding(
               padding: EdgeInsetsDirectional.only(start: theme.space.sm),
               child: ComposerBar(
+                voiceInput: VoiceInputButton(controller: controller),
                 controller: controller,
                 focusNode: focusNode,
                 maxLines: 4,

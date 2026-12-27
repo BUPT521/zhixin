@@ -194,6 +194,7 @@ class ComposerBar extends StatelessWidget {
     this.saving = false,
     this.onStop,
     this.onPickImage,
+    this.voiceInput,
     this.pickingImage = false,
     this.onEmptyAction,
     this.emptyIcon,
@@ -237,6 +238,7 @@ class ComposerBar extends StatelessWidget {
 
   /// 添加内容；为空时不显示这个入口。
   final VoidCallback? onPickImage;
+  final Widget? voiceInput;
 
   /// 正在选图：添加内容入口先不可点，避免同时开两个相机。
   final bool pickingImage;
@@ -310,6 +312,7 @@ class ComposerBar extends StatelessWidget {
           ),
         ),
         SizedBox(width: theme.space.xs),
+        ?voiceInput,
         if (saving)
           Semantics(
             label: '正在保存问题',

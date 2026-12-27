@@ -10,6 +10,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
+import '../shared/voice_input.dart';
 import '../design/theme.dart';
 import '../design/zhixin_form.dart';
 
@@ -1908,6 +1909,7 @@ class _EditContentDialogState extends State<_EditContentDialog> {
               SizedBox(height: theme.space.gap),
             ],
             forui.FTextField(
+              suffixBuilder: voiceSuffix(_content, enabled: !_saving),
               key: _isNote ? const ValueKey('note-edit-content') : null,
               enabled: !_saving,
               control: .managed(

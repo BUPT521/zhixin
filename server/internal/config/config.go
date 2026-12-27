@@ -214,6 +214,9 @@ type Config struct {
 	Releases []release.Entry
 
 	LLM LLMConfig
+	// SpeechAPIKey 只用于豆包流式语音识别，不复用聊天模型的密钥。
+	SpeechAPIKey     string
+	SpeechResourceID string
 
 	// AdminToken 是管理后台的令牌；为空时 /admin 一律 404。
 	AdminToken string
@@ -594,6 +597,8 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 			PDFParserTimeout:          dur("ZHIXIN_PDF_PARSER_TIMEOUT", "2m"),
 		},
 
+		SpeechAPIKey:       strings.TrimSpace(get("ZHIXIN_SPEECH_API_KEY", "")),
+		SpeechResourceID:   strings.TrimSpace(get("ZHIXIN_SPEECH_RESOURCE_ID", "volc.seedasr.sauc.duration")),
 		AdminToken:         get("ZHIXIN_ADMIN_TOKEN", ""),
 		AdminRatePerSecond: fnum("ZHIXIN_ADMIN_RATE", "0.05"),
 		AdminBurst:         int(num("ZHIXIN_ADMIN_BURST", "5")),
@@ -614,6 +619,12 @@ func load(getenv func(string) string, resolved map[string]string) (Config, error
 		errs = append(errs, fmt.Errorf("%s: set explicitly because the default upload budget exceeds int64", uploadBudgetKey))
 	} else {
 		cfg.UploadTempBudgetBytes = maxUploadBytes * defaultUploadConcurrency
+	}
+	if cfg.SpeechResourceID != "volc.seedasr.sauc.duration" && cfg.SpeechResourceID != "volc.seedasr.sauc.concurrent" {
+		errs = append(errs, errors.New("ZHIXIN_SPEECH_RESOURCE_ID: expected a Doubao streaming ASR 2.0 resource"))
+	}
+	if strings.ContainsAny(cfg.SpeechAPIKey, "\r\n") {
+		errs = append(errs, errors.New("ZHIXIN_SPEECH_API_KEY: invalid header value"))
 	}
 	if cfg.AdminToken != "" && len(cfg.AdminToken) < 32 {
 		errs = append(errs, errors.New("ZHIXIN_ADMIN_TOKEN: use at least 32 characters, e.g. `openssl rand -base64 32`"))
