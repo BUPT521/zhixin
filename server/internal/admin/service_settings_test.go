@@ -2,11 +2,95 @@ package admin
 
 import (
 	"errors"
-	"github.com/BUPT521/zhixin/server/internal/config"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/BUPT521/zhixin/server/internal/config"
 )
+
+func TestServiceSettingsVersionsAndHiddenValues(t *testing.T) {
+	lookup := func(k string) string {
+		switch k {
+		case "ZHIXIN_SPEECH_API_KEY":
+			return "example-initial"
+		case "ZHIXIN_PDF_PARSER_URL":
+			return "https://old.example.test"
+		}
+		return ""
+	}
+	base, err := config.Load(lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.SecretKey = make([]byte, 32)
+	store := &stubSettingStore{}
+	start := func() *ServiceSettings {
+		t.Helper()
+		_, settings, err := LoadServiceSettings(t.Context(), base, store, lookup, discardLog())
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings.ApplyPDF = func(config.LLMConfig) {}
+		return settings
+	}
+	s := start()
+	call := func(tag, body string, status int) string {
+		t.Helper()
+		method := "GET"
+		if body != "" {
+			method = "PUT"
+		}
+		req := httptest.NewRequest(method, "/admin/v1/settings/service", strings.NewReader(body))
+		req.Header.Set("If-Match", tag)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(settingsWriter{rec, &s.mu, t}, req)
+		if rec.Code != status {
+			t.Fatalf("%s: got %d, want %d", method, rec.Code, status)
+		}
+		result := rec.Body.String() + rec.Header().Get("ETag") + store.saved
+		if strings.Contains(result, "example-initial") || strings.Contains(result, "example-next") {
+			t.Fatal("凭据未脱敏")
+		}
+		return rec.Header().Get("ETag")
+	}
+	check := func(pending bool) {
+		t.Helper()
+		for _, f := range s.fields {
+			if f.Key == "SPEECH_API_KEY" {
+				if f.PendingRestart != pending || f.Value != "已配置" || f.Active != "已配置" {
+					t.Fatalf("凭据轮换后的生效状态不符，待重启应为 %v", pending)
+				}
+				return
+			}
+		}
+		t.Fatal("缺少语音输入配置")
+	}
+	first := call("", "", 200)
+	check(false)
+	next := call(first, `{"values":{"SPEECH_API_KEY":"example-next"},"reset":[]}`, 200)
+	check(true)
+	if first == "" || first == next || next != call("", "", 200) {
+		t.Fatal("凭据轮换后版本未更新")
+	}
+	key := store.saved
+	call(first, `{"values":{"PDF_PARSER_KEY":"example-next"},"reset":[]}`, 412)
+	if key != store.saved || next != call("", "", 200) {
+		t.Fatal("旧页面覆盖了当前配置")
+	}
+	store.setErr = errors.New("unavailable")
+	const reset = `{"values":{},"reset":["SPEECH_API_KEY"]}`
+	call(next, reset, 500)
+	check(true)
+	store.setErr = nil
+	newTag := call(next, reset, 200)
+	check(false)
+	call(newTag, `{"values":{"SPEECH_API_KEY":"example-next"},"reset":[]}`, 200)
+	check(true)
+	store.raw, store.ok = store.saved, true
+	s = start()
+	check(false)
+}
 
 func TestServiceSettings(t *testing.T) {
 	env := map[string]string{"ZHIXIN_PDF_PARSER_URL": "https://old.example.test/parse", "ZHIXIN_PDF_PARSER_KEY": "original-credential", "ZHIXIN_DATABASE_URL": "postgres://private-db", "ZHIXIN_CODE_SECRET": "private-code-fixture-only-0123456789abcdef01234567", "ZHIXIN_TELEMETRY_SECRET": "private-telemetry-fixture-only-0123456789abcdef01234567"}

@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,16 @@ const parserKey = "PDF_PARSER_KEY"
 const parserProvider = "PDF_PARSER_PROVIDER"
 const paddleToken = "PADDLEOCR_ACCESS_TOKEN"
 
+// 一次成功保存会替换整个快照。独立版本使凭据轮换后脱敏值相同的两份配置也能区分。
+type serviceSnapshot struct {
+	fields []api.ServiceField
+	etag   string
+}
+
+func newServiceSnapshot(fields []api.ServiceField) serviceSnapshot {
+	return serviceSnapshot{fields: fields, etag: strconv.Quote(rand.Text())}
+}
+
 type ServiceSettings struct {
 	mu        sync.Mutex
 	store     SettingStore
@@ -32,8 +43,9 @@ type ServiceSettings struct {
 	log       *slog.Logger
 	maxJSON   int64
 	overrides map[string]string
-	fields    []api.ServiceField
-	ApplyPDF  func(config.LLMConfig)
+	serviceSnapshot
+	running  map[string]string
+	ApplyPDF func(config.LLMConfig)
 }
 
 // LoadServiceSettings 在连接数据库后、创建业务服务前应用已保存的配置。
@@ -68,7 +80,7 @@ func LoadServiceSettings(ctx context.Context, cfg config.Config, store SettingSt
 	}
 	next.ReleaseManifest, next.Releases = cfg.ReleaseManifest, cfg.Releases
 	next.Addr, next.NowPay = cfg.Addr, cfg.NowPay
-	s.fields = fields
+	s.serviceSnapshot = newServiceSnapshot(fields)
 	return next, s, nil
 }
 
@@ -108,6 +120,11 @@ func (s *ServiceSettings) preview(values map[string]string) (config.Config, []ap
 	resolved["ZHIXIN_"+parserProvider] = cfg.LLM.PDFParserProvider
 	resolved["ZHIXIN_UPLOAD_SESSION_DIR"] = cfg.UploadSessionDir
 	resolved["ZHIXIN_UPLOAD_TEMP_BUDGET_BYTES"] = strconv.FormatInt(cfg.UploadTempBudgetBytes, 10)
+	// 启动时记录重启项的实际生效值，后续保存只更换配置快照。
+	boot := s.running == nil
+	if boot {
+		s.running = make(map[string]string)
+	}
 	fields := make([]api.ServiceField, 0, len(serviceOptions))
 	for _, o := range serviceOptions {
 		key := "ZHIXIN_" + o.key
@@ -115,20 +132,34 @@ func (s *ServiceSettings) preview(values map[string]string) (config.Config, []ap
 		if !ok {
 			v = strings.TrimSpace(lookup(key))
 		}
-		if o.kind == "secret" || o.kind == "status" {
-			if v != "" {
-				v = "已配置"
-			} else {
-				v = "未配置"
+		active := v
+		if o.mode == "restart" {
+			if boot {
+				s.running[o.key] = v
 			}
-		}
-		if o.key == parserURL && v != "" && !safeParserURL(v) {
-			v = "（地址已隐藏）"
+			active = s.running[o.key]
 		}
 		_, overridden := values[o.key]
-		fields = append(fields, api.ServiceField{Key: o.key, Label: o.label, Group: o.group, Kind: o.kind, Mode: o.mode, Active: v, Value: v, Overridden: overridden})
+		fields = append(fields, api.ServiceField{
+			Key: o.key, Label: o.label, Group: o.group, Kind: o.kind, Mode: o.mode,
+			Active: displayServiceValue(o, active), Value: displayServiceValue(o, v),
+			Overridden: overridden, PendingRestart: active != v,
+		})
 	}
 	return cfg, fields, nil
+}
+
+func displayServiceValue(o serviceOption, v string) string {
+	if o.kind == "secret" || o.kind == "status" {
+		if v != "" {
+			return "已配置"
+		}
+		return "未配置"
+	}
+	if o.key == parserURL && v != "" && !safeParserURL(v) {
+		return "（地址已隐藏）"
+	}
+	return v
 }
 
 func safeParserURL(v string) bool {
@@ -212,60 +243,67 @@ func (s *ServiceSettings) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		s.mu.Lock()
 		// 每次保存都会替换整份字段清单，已经发布的快照不会再被修改。
-		fields := s.fields
+		snapshot := s.serviceSnapshot
 		s.mu.Unlock()
-		httpx.WriteJSON(w, http.StatusOK, fields)
+		snapshot.write(w)
 		return
 	}
 	var in api.ServiceChanges
 	if !httpx.DecodeJSON(w, r, s.maxJSON, &in) {
 		return
 	}
-	fields, status, err := s.save(r.Context(), in)
+	snapshot, status, err := s.save(r.Context(), in, r.Header.Get("If-Match"))
 	if err != nil {
 		if status == http.StatusBadRequest {
 			httpx.WriteProblem(w, r, status, httpx.CodeInvalidRequest, err.Error())
+		} else if status == http.StatusPreconditionFailed {
+			httpx.WriteProblem(w, r, status, httpx.CodeConflict, err.Error())
 		} else {
 			httpx.WriteInternal(w, r, s.log, err)
 		}
 		return
 	}
-	httpx.WriteJSON(w, status, fields)
+	snapshot.write(w)
 }
 
-func (s *ServiceSettings) save(ctx context.Context, in api.ServiceChanges) ([]api.ServiceField, int, error) {
+func (snapshot serviceSnapshot) write(w http.ResponseWriter) {
+	w.Header().Set("ETag", snapshot.etag)
+	httpx.WriteJSON(w, http.StatusOK, snapshot.fields)
+}
+
+func (s *ServiceSettings) save(ctx context.Context, in api.ServiceChanges, expected string) (serviceSnapshot, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !matchesSettings(expected, s.etag) {
+		return serviceSnapshot{}, http.StatusPreconditionFailed, errSettingsChanged
+	}
 	next, err := s.changes(in)
 	if err != nil {
-		return nil, http.StatusBadRequest, err
+		return serviceSnapshot{}, http.StatusBadRequest, err
 	}
 	cfg, fields, err := s.preview(next)
 	if err != nil {
-		return nil, http.StatusBadRequest, err
+		return serviceSnapshot{}, http.StatusBadRequest, err
 	}
 	data, err := json.Marshal(next)
 	if err != nil {
-		return nil, http.StatusInternalServerError, err
+		return serviceSnapshot{}, http.StatusInternalServerError, err
 	}
 	sealed, err := s.box.Seal(string(data), SettingServiceOverrides)
 	if err == nil {
 		err = s.store.SetSetting(ctx, SettingServiceOverrides, sealed)
 	}
 	if err != nil {
-		return nil, http.StatusInternalServerError, err
+		return serviceSnapshot{}, http.StatusInternalServerError, err
 	}
 	var keys []string
-	for i, f := range fields {
-		if f.Mode != "live" {
-			fields[i].Active = s.fields[i].Active
-		}
+	for _, f := range fields {
 		if _, ok := in.Values[f.Key]; ok {
 			keys = append(keys, f.Key)
 		}
 	}
 	s.ApplyPDF(cfg.LLM)
-	s.fields, s.overrides = fields, next
+	s.serviceSnapshot, s.overrides = newServiceSnapshot(fields), next
 	s.log.Info("admin audit", "action", "settings.service", "request_id", httpx.RequestIDFrom(ctx), "keys", keys, "reset", in.Reset)
-	return fields, http.StatusOK, nil
+	return s.serviceSnapshot, http.StatusOK, nil
 }

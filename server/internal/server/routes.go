@@ -330,7 +330,7 @@ func (rt routes) GetAdminV1TransferStats(w http.ResponseWriter, r *http.Request)
 func (rt routes) GetAdminV1Settings(w http.ResponseWriter, r *http.Request) {
 	rt.settingsAdmin.Get(w, r)
 }
-func (rt routes) PutAdminV1Settings(w http.ResponseWriter, r *http.Request) {
+func (rt routes) PutAdminV1Settings(w http.ResponseWriter, r *http.Request, _ api.PutAdminV1SettingsParams) {
 	rt.settingsAdmin.Put(w, r)
 }
 
@@ -349,7 +349,7 @@ func (rt routes) PostV1TelemetryFeatures(w http.ResponseWriter, r *http.Request)
 func (rt routes) GetAdminV1SettingsService(w http.ResponseWriter, r *http.Request) {
 	rt.serviceSettings.ServeHTTP(w, r)
 }
-func (rt routes) PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request) {
+func (rt routes) PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request, _ api.PutAdminV1SettingsServiceParams) {
 	rt.serviceSettings.ServeHTTP(w, r)
 }
 

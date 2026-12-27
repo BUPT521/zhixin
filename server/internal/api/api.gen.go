@@ -1817,7 +1817,10 @@ type ServiceField struct {
 	// Mode live / restart / deployment
 	Mode       string `json:"mode"`
 	Overridden bool   `json:"overridden"`
-	Value      string `json:"value"`
+
+	// PendingRestart 保存值需在重启后生效，凭据按实际值比较且不回传原文
+	PendingRestart bool   `json:"pending_restart"`
+	Value          string `json:"value"`
 }
 
 // SpendingPolicy defines model for SpendingPolicy.
@@ -2129,6 +2132,18 @@ type PutAdminV1ProvidersIdParams struct {
 type GetAdminV1RetentionParams struct {
 	// Days 包含今天，按服务端时区计算；匿名活跃最多保留 180 天
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
+}
+
+// PutAdminV1SettingsParams defines parameters for PutAdminV1Settings.
+type PutAdminV1SettingsParams struct {
+	// IfMatch 携带本组上一次读取或保存返回的 ETag。配置已变化时拒绝覆盖。
+	IfMatch *string `json:"If-Match,omitempty"`
+}
+
+// PutAdminV1SettingsServiceParams defines parameters for PutAdminV1SettingsService.
+type PutAdminV1SettingsServiceParams struct {
+	// IfMatch 携带本组上一次读取或保存返回的 ETag。配置已变化时拒绝覆盖。
+	IfMatch *string `json:"If-Match,omitempty"`
 }
 
 // GetAdminV1StatisticsParams defines parameters for GetAdminV1Statistics.
@@ -3137,13 +3152,13 @@ type ServerInterface interface {
 	GetAdminV1Settings(w http.ResponseWriter, r *http.Request)
 	// PutAdminV1Settings 更新可动态调整的实例运行配置
 	// (PUT /admin/v1/settings)
-	PutAdminV1Settings(w http.ResponseWriter, r *http.Request)
+	PutAdminV1Settings(w http.ResponseWriter, r *http.Request, params PutAdminV1SettingsParams)
 	// GetAdminV1SettingsService 读取服务配置，凭据仅返回配置状态
 	// (GET /admin/v1/settings/service)
 	GetAdminV1SettingsService(w http.ResponseWriter, r *http.Request)
 	// PutAdminV1SettingsService 更新指定配置，空字符串清除凭据，reset 恢复部署值
 	// (PUT /admin/v1/settings/service)
-	PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request)
+	PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request, params PutAdminV1SettingsServiceParams)
 	// GetAdminV1Statistics 任务、路由、积分、采购和异常对账
 	// (GET /admin/v1/statistics)
 	GetAdminV1Statistics(w http.ResponseWriter, r *http.Request, params GetAdminV1StatisticsParams)
@@ -4364,8 +4379,35 @@ func (siw *ServerInterfaceWrapper) GetAdminV1Settings(w http.ResponseWriter, r *
 // PutAdminV1Settings operation middleware
 func (siw *ServerInterfaceWrapper) PutAdminV1Settings(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutAdminV1SettingsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutAdminV1Settings(w, r)
+		siw.Handler.PutAdminV1Settings(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4392,8 +4434,35 @@ func (siw *ServerInterfaceWrapper) GetAdminV1SettingsService(w http.ResponseWrit
 // PutAdminV1SettingsService operation middleware
 func (siw *ServerInterfaceWrapper) PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutAdminV1SettingsServiceParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutAdminV1SettingsService(w, r)
+		siw.Handler.PutAdminV1SettingsService(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

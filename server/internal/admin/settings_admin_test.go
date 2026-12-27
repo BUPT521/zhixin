@@ -218,3 +218,36 @@ func TestSettingsSerializePersistenceAndApply(t *testing.T) {
 		}
 	})
 }
+
+func TestSettingsRejectStaleDomains(t *testing.T) {
+	store, domains := &stubSettingStore{}, &stubDomains{}
+	a := NewSettingsAdmin(store, domains, 1024, discardLog())
+	get := func() string {
+		rec := httptest.NewRecorder()
+		a.Get(settingsWriter{rec, &a.mu, t}, httptest.NewRequest("GET", "/admin/v1/settings", nil))
+		return rec.Header().Get("ETag")
+	}
+	put := func(tag string, body string, status int) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("PUT", "/admin/v1/settings", strings.NewReader(body))
+		req.Header.Set("If-Match", tag)
+		a.Put(settingsWriter{rec, &a.mu, t}, req)
+		if rec.Code != status {
+			t.Fatalf("save: %d, want %d", rec.Code, status)
+		}
+		return rec.Header().Get("ETag")
+	}
+	old := get()
+	updated := put(old, `{"register_email_domains":["new.example"]}`, 200)
+	if old == "" || old == updated || updated != get() {
+		t.Fatal("注册域名版本未更新")
+	}
+	put(old, `{"register_email_domains":[]}`, 412)
+	if store.saved != "new.example" || domains.calls != 1 {
+		t.Fatal("旧页面覆盖了当前域名限制")
+	}
+	if put(updated, `{"register_email_domains":[]}`, 200) != old {
+		t.Fatal("开放注册后的清单版本不符")
+	}
+}

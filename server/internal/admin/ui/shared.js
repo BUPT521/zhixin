@@ -97,6 +97,11 @@ function copyChip(value, display = value) {
 }
 
 async function api(method, path, body, cancel) {
+  return (await apiResult(method, path, body, cancel)).data;
+}
+
+// 设置页在修改前要核对版本，只有成功读取并接受的快照可以成为下一次保存的依据。
+async function apiResult(method, path, body, cancel, etag) {
   const token = state.token;
   const signal = cancel ? AbortSignal.any([session.signal, cancel]) : session.signal;
   let res;
@@ -106,6 +111,7 @@ async function api(method, path, body, cancel) {
       headers: {
         Authorization: 'Bearer ' + token,
         ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(etag ? { 'If-Match': etag } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -116,7 +122,7 @@ async function api(method, path, body, cancel) {
       : '连接中断，未能确认操作结果。请先刷新核对。');
   }
   signal.throwIfAborted();
-  if (res.status === 204) return null;
+  if (res.status === 204) return { data: null };
   const data = await res.json().catch(() => null);
   signal.throwIfAborted();
   if (!res.ok) {
@@ -131,7 +137,7 @@ async function api(method, path, body, cancel) {
     throw err;
   }
   if (data == null) throw new Error('未收到有效的响应，请刷新核对。');
-  return data;
+  return { data, etag: res.headers.get('ETag') };
 }
 
 function problemText(p, status) {
@@ -661,7 +667,7 @@ async function runSave(button, action, errorID) {
 }
 
 export {
-  $, state, endSession, el, svgEl, svgIcon, zhixinMark, api, toast, copyText, copyChip,
+  $, state, endSession, el, svgEl, svgIcon, zhixinMark, api, apiResult, toast, copyText, copyChip,
   number, compactNumber, percent, kindName, kindList, moment, clock,
   routeShare, formatMicroYuanPerMillion, formatCostYuan, kpiCard, emptyCard, renderBarChart,
   initSegmented, syncSegmented, positionSegmentedThumb, initSearchFields, syncSearchField,

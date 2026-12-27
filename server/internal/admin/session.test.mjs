@@ -9,7 +9,7 @@ globalThis.document = Object.assign(new EventTarget(), {
   querySelectorAll: () => [],
 });
 
-const { api, state, endSession, markClean, isDirty } = await import('./ui/shared.js');
+const { api, apiResult, state, endSession, markClean, isDirty } = await import('./ui/shared.js');
 
 test('重新登录同一令牌后，旧请求既不能回填数据也不能结束新会话', async () => {
   let expired = 0;
@@ -59,4 +59,21 @@ test('修改和撤回编辑均按实际内容判断，表单值不写入页面�
   } finally {
     globalThis.FormData = original;
   }
+});
+
+test('设置使用已读取的版本保存，冲突保留服务端给出的说明', async () => {
+  const headers = { ETag: '"one"' };
+  globalThis.fetch = async () => Response.json([], { headers });
+  const snapshot = await apiResult('GET', '/settings/service');
+  assert.equal(snapshot.etag, headers.ETag);
+  let expected;
+  globalThis.fetch = async (_, init) => {
+    expected = init.headers['If-Match'];
+    return Response.json({ detail: '配置已更新' }, { status: 412 });
+  };
+  await assert.rejects(
+    apiResult('PUT', '/settings/service', {}, undefined, snapshot.etag),
+    { status: 412, message: '配置已更新' },
+  );
+  assert.equal(expected, headers.ETag);
 });

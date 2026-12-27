@@ -2,6 +2,9 @@ package admin
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -39,18 +42,43 @@ func NewSettingsAdmin(store SettingStore, domains EmailDomainApplier, maxJSON in
 	return &SettingsAdmin{store: store, domains: domains, maxJSON: maxJSON, log: log}
 }
 
+var errSettingsChanged = errors.New("配置已更新，请重新读取并核对后再保存")
+
+// 后台读取的都是完整配置，保存时使用同一份快照的强 ETag。
+func matchesSettings(expected, current string) bool {
+	if expected == "" || expected == "*" {
+		return true
+	}
+	for tag := range strings.SplitSeq(expected, ",") {
+		if strings.TrimSpace(tag) == current {
+			return true
+		}
+	}
+	return false
+}
+
+func domainsETag(list []string) string {
+	return fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(strings.Join(list, ","))))
+}
+
+func writeDomains(w http.ResponseWriter, domains []string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("ETag", domainsETag(domains))
+	httpx.WriteJSON(w, http.StatusOK, api.AdminSettings{RegisterEmailDomains: domains})
+}
+
 func (s *SettingsAdmin) Get(w http.ResponseWriter, r *http.Request) {
-	domains, err := s.readDomains(r.Context())
+	s.mu.Lock()
+	domains, err := s.readDomainsLocked(r.Context())
+	s.mu.Unlock()
 	if err != nil {
 		httpx.WriteInternal(w, r, s.log, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, api.AdminSettings{RegisterEmailDomains: domains})
+	writeDomains(w, domains)
 }
 
-func (s *SettingsAdmin) readDomains(ctx context.Context) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *SettingsAdmin) readDomainsLocked(ctx context.Context) ([]string, error) {
 	domains := s.domains.RegisterEmailDomains()
 	if s.store != nil {
 		if raw, ok, err := s.store.GetSetting(ctx, SettingRegisterEmailDomains); err != nil {
@@ -82,14 +110,18 @@ func (s *SettingsAdmin) Put(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
-	if err := s.saveDomains(r.Context(), cleaned); err != nil {
+	if err := s.saveDomains(r.Context(), cleaned, r.Header.Get("If-Match")); err != nil {
+		if errors.Is(err, errSettingsChanged) {
+			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, httpx.CodeConflict, err.Error())
+			return
+		}
 		httpx.WriteInternal(w, r, s.log, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, api.AdminSettings{RegisterEmailDomains: cleaned})
+	writeDomains(w, cleaned)
 }
 
-func (s *SettingsAdmin) saveDomains(ctx context.Context, cleaned []string) error {
+func (s *SettingsAdmin) saveDomains(ctx context.Context, cleaned []string, expected string) error {
 	encoded := "*"
 	if len(cleaned) > 0 {
 		encoded = strings.Join(cleaned, ",")
@@ -97,6 +129,15 @@ func (s *SettingsAdmin) saveDomains(ctx context.Context, cleaned []string) error
 	// 同一次保存的持久化和热更新必须保持顺序。
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if expected != "" {
+		current, err := s.readDomainsLocked(ctx)
+		if err != nil {
+			return err
+		}
+		if !matchesSettings(expected, domainsETag(current)) {
+			return errSettingsChanged
+		}
+	}
 	if s.store != nil {
 		if err := s.store.SetSetting(ctx, SettingRegisterEmailDomains, encoded); err != nil {
 			return err

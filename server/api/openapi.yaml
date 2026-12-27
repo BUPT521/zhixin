@@ -2507,6 +2507,10 @@ paths:
       responses:
         "200": &serviceSettings
           description: 服务配置及生效状态
+          headers:
+            ETag:
+              description: 当前配置版本，供保存时核对
+              schema: { type: string }
           content:
             application/json:
               schema:
@@ -2517,6 +2521,11 @@ paths:
       tags: [admin]
       security: [{ admin: [] }]
       summary: 更新指定配置，空字符串清除凭据，reset 恢复部署值
+      parameters:
+        - name: If-Match
+          in: header
+          schema: { type: string }
+          description: 携带本组上一次读取或保存返回的 ETag。配置已变化时拒绝覆盖。
       requestBody:
         required: true
         content:
@@ -2525,6 +2534,7 @@ paths:
       responses:
         "200": *serviceSettings
         "400": { $ref: "#/components/responses/Problem" }
+        "412": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
   /admin/v1/settings:
     get:
@@ -2535,6 +2545,10 @@ paths:
       responses:
         "200":
           description: OK
+          headers:
+            ETag:
+              description: 当前配置版本，供保存时核对
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminSettings" }
@@ -2546,6 +2560,11 @@ paths:
       description: |
         更新注册邮箱域名白名单，无需重启服务立即生效并持久化保存（存在 `app_setting` 时
         优先于启动环境变量）。传入 `[]` 或 `["*"]` 表示不限制注册邮箱后缀。
+      parameters:
+        - name: If-Match
+          in: header
+          schema: { type: string }
+          description: 携带本组上一次读取或保存返回的 ETag。配置已变化时拒绝覆盖。
       requestBody:
         required: true
         content:
@@ -2554,10 +2573,15 @@ paths:
       responses:
         "200":
           description: 保存后生效的配置
+          headers:
+            ETag:
+              description: 当前配置版本，供保存时核对
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdminSettings" }
         "400": { $ref: "#/components/responses/Problem" }
+        "412": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
 
 components:
@@ -3637,7 +3661,7 @@ components:
           items: { type: string }
     ServiceField:
       type: object
-      required: [key, label, group, mode, kind, active, value, overridden]
+      required: [key, label, group, mode, kind, active, value, overridden, pending_restart]
       properties:
         key: { type: string }
         label: { type: string }
@@ -3647,6 +3671,7 @@ components:
         active: { type: string }
         value: { type: string }
         overridden: { type: boolean }
+        pending_restart: { type: boolean, description: 保存值需在重启后生效，凭据按实际值比较且不回传原文 }
     AdminSettings:
       type: object
       required: [register_email_domains]

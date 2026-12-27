@@ -531,46 +531,62 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">服务设置</h1>
-          <p class="hint">OCR 与注册域名保存后立即生效。其他业务参数重启服务后生效，部署项仅供核对。</p>
+          <p class="hint">PDF 解析和注册域名保存后立即生效。其他参数需重启，部署项仅供核对。</p>
+        </div>
+        <div class="panel-actions">
+          <button id="open-transfers" type="button" class="ghost" aria-haspopup="dialog">文件传输统计</button>
         </div>
       </div>
-      <section class="surface-card">
-        <div class="card-head">
-          <h2>文件传输</h2>
-          <button id="refresh-transfers" type="button">刷新统计</button>
-        </div>
-        <div id="transfer-stats" aria-live="polite"></div>
-      </section>
-      <form id="service-form">
-        <div class="surface-card">
-          <div class="card-head">
-            <div class="search-field">
-              <span class="search-icon" data-icon="search" aria-hidden="true"></span>
-              <input id="service-search" type="search" aria-label="查找服务配置" placeholder="搜索 OCR、积分或环境变量名">
-            </div>
-            <div class="panel-actions">
-              <button id="service-reload" class="ghost" type="button">重新读取</button>
-              <button id="service-save" class="primary" type="submit" disabled>保存服务配置</button>
-            </div>
+      <div id="settings-toolbar" class="surface-card">
+        <div class="service-tools">
+          <div class="search-field">
+            <span class="search-icon" data-icon="search" aria-hidden="true"></span>
+            <input id="service-search" type="search" aria-label="查找服务配置" placeholder="搜索配置名称、分组或环境变量">
+            <button type="button" class="search-clear" aria-label="清空搜索" hidden></button>
           </div>
-          <p class="hint" id="service-count"></p>
-          <p id="service-status" class="status-banner inline-notice" role="status" hidden></p>
+          <select id="service-filter" aria-label="配置状态" data-segmented>
+            <option value="all">全部</option>
+            <option value="draft">未保存</option>
+            <option value="pending">待重启</option>
+          </select>
         </div>
-        <div id="service-groups"></div>
-      </form>
-      <form id="settings-form" class="surface-card">
-        <div class="card-head">
-          <div><h3>注册域名</h3><p id="settings-summary" class="summary" aria-live="polite"></p></div>
-          <button id="refresh-settings" class="ghost" type="button">刷新域名</button>
+        <div class="service-tools">
+          <p class="hint" id="service-count" role="status"></p>
+          <div class="panel-actions">
+            <button id="service-reload" class="ghost" type="button">重新读取</button>
+            <button id="service-save" form="service-form" class="primary" type="submit" disabled>保存服务配置</button>
+          </div>
         </div>
-        <div class="form-section">
-          <label for="register-domains">允许注册的邮箱域名</label>
-          <textarea id="register-domains" rows="6" placeholder="bupt.cn" aria-describedby="domains-help" spellcheck="false" autocapitalize="none" disabled></textarea>
-          <p id="domains-help" class="hint">每行填写一个完整域名，也可用逗号分隔，最多 200 项。子域名需单独填写。向所有邮箱开放时，请单独填写 *。</p>
+        <p id="service-status" class="status-banner inline-notice" role="status" hidden></p>
+      </div>
+      <div id="settings-sections">
+        <details id="domains-group" class="surface-card setting-group">
+          <summary>
+            <span>注册域名</span>
+            <span id="settings-summary" class="hint"></span>
+            <span id="domains-state" class="setting-mode">立即生效</span>
+          </summary>
+          <form id="settings-form">
+            <div class="form-section">
+              <label for="register-domains">允许注册的邮箱域名</label>
+              <textarea id="register-domains" rows="4" placeholder="bupt.cn" aria-describedby="domains-help" spellcheck="false" autocapitalize="none" disabled></textarea>
+              <p id="domains-help" class="hint">每行填写一个完整域名，也可用逗号分隔，最多 200 项。子域名需单独填写。向所有邮箱开放时，请单独填写 *。</p>
+            </div>
+            <p id="settings-status" class="status-banner inline-notice" role="status" hidden></p>
+            <div class="panel-actions">
+              <button id="refresh-settings" class="ghost" type="button">刷新域名</button>
+              <button id="save-settings" class="primary" type="submit" disabled>保存注册域名</button>
+            </div>
+          </form>
+        </details>
+        <form id="service-form">
+          <div id="service-groups"></div>
+        </form>
+        <div id="service-empty" class="surface-card" hidden>
+          <p id="service-empty-text" role="status"></p>
+          <button id="service-clear" class="ghost" type="button">查看全部设置</button>
         </div>
-        <p id="settings-status" class="status-banner inline-notice" role="status" hidden></p>
-        <div class="panel-actions"><button id="save-settings" class="primary" type="submit" disabled>保存注册域名</button></div>
-      </form>
+      </div>
     </section>
 
     <section id="tab-feedback" class="panel" role="tabpanel" aria-labelledby="nav-feedback" hidden>
@@ -991,6 +1007,24 @@
     <a id="error-external-link" class="ghost sm" href="https://zhixin.chensiyuan.work/errors/zhixin/issues/" target="_blank" rel="noopener noreferrer">在 GlitchTip 中打开</a>
     <button type="button" class="ghost" data-close="error-detail-dialog">关闭</button>
   </footer>
+</dialog>
+
+<dialog id="transfer-dialog" class="drawer wide" aria-labelledby="transfer-title" aria-describedby="transfer-desc">
+  <header class="dialog-head">
+    <div class="dialog-heading">
+      <h2 id="transfer-title">文件传输统计</h2>
+      <p id="transfer-desc" class="dialog-sub">统计本次启动以来的请求。直传签发量不代表实际流量。</p>
+    </div>
+    <button type="button" class="icon-button" data-close="transfer-dialog" aria-label="关闭"></button>
+  </header>
+  <div class="dialog-body">
+    <div class="section-head">
+      <p id="transfer-since" class="hint"></p>
+      <button id="refresh-transfers" type="button" class="ghost">刷新统计</button>
+    </div>
+    <p id="transfer-status" class="status-banner inline-notice" role="status" hidden></p>
+    <div id="transfer-stats"></div>
+  </div>
 </dialog>
 
 <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">

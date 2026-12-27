@@ -1,117 +1,106 @@
-import { $, api, askConfirm, clearBanner, setBanner } from './shared.js';
+import {
+  $, apiResult, askConfirm, clearBanner, el, setBanner, syncSearchField, syncSegmented,
+} from './shared.js';
+import { resetTransfers } from './transfers.js';
 
 const field = $('#register-domains');
 const summary = $('#settings-summary');
 const save = $('#save-settings');
 const refresh = $('#refresh-settings');
+const domainsGroup = $('#domains-group');
+const groups = $('#service-groups');
+const search = $('#service-search');
+const filter = $('#service-filter');
+const serviceSave = $('#service-save');
+const reload = $('#service-reload');
+const modes = { live: '立即生效', restart: '重启生效', deployment: '仅供核对' };
 let saved = null;
+let domainVersion = null;
+let serviceVersion = null;
 let request = null;
+let serviceRequest = null;
+let sections = [];
+let beforeFilter = null;
 
-function syncControls() {
-  refresh.disabled = !!request;
-  field.disabled = !!request || saved === null;
-  save.disabled = field.disabled || field.value === saved;
+function domainsDirty() {
+  return saved !== null && field.value !== saved;
 }
 
 export function settingsDirty() {
-  return (saved !== null && field.value !== saved) || serviceDirty() > 0;
+  return domainsDirty() || sections.some(sectionDirty);
 }
 
 export function resetSettings() {
-  transfers?.abort();
-  transfers = null;
-  $('#transfer-stats').replaceChildren();
-  resetService();
   request?.abort();
-  request = null;
-  saved = null;
+  serviceRequest?.abort();
+  request = serviceRequest = null;
+  saved = domainVersion = serviceVersion = beforeFilter = null;
+  sections = [];
+  groups.replaceChildren();
+  domainsGroup.open = false;
   field.value = '';
   summary.textContent = '';
   clearBanner('settings-status');
-  syncControls();
+  clearBanner('service-status');
+  resetTransfers();
+  clearFilter();
+}
+
+export function loadSettings() {
+  if (!sections.some(sectionDirty)) updateService();
+  if (!domainsDirty()) return updateSettings();
+}
+
+function syncDomains() {
+  refresh.disabled = !!request;
+  field.disabled = !!request || saved === null;
+  save.disabled = field.disabled || !domainsDirty();
+  const badge = $('#domains-state');
+  badge.textContent = domainsDirty() ? '未保存' : '立即生效';
+  badge.classList.toggle('changed', domainsDirty());
 }
 
 async function updateSettings(domains) {
   if (request) return;
   request = new AbortController();
   const { signal } = request;
-  syncControls();
+  syncDomains();
   setBanner('settings-status', domains ? '正在保存…' : '正在读取…');
   try {
-    const result = domains
-      ? await api('PUT', '/settings', { register_email_domains: domains }, signal)
-      : await api('GET', '/settings', undefined, signal);
+    const { data, etag } = domains
+      ? await apiResult('PUT', '/settings', { register_email_domains: domains }, signal, domainVersion)
+      : await apiResult('GET', '/settings', undefined, signal);
     if (signal.aborted) return;
-    const list = result?.register_email_domains;
-    if (!Array.isArray(list)) throw new Error('未收到有效的域名清单，请刷新核对。');
+    const list = data?.register_email_domains;
+    if (!etag || !Array.isArray(list)) throw new Error('未收到有效的域名清单，请刷新核对。');
+    domainVersion = etag;
     saved = list.length ? list.join('\n') : '*';
     field.value = saved;
-    summary.textContent = list.length ? `当前允许 ${list.length} 个域名注册` : '当前允许所有邮箱注册';
-    if (domains) setBanner('settings-status', '设置已保存并生效。');
+    summary.textContent = list.length ? `允许 ${list.length} 个域名注册` : '允许所有邮箱注册';
+    if (domains) setBanner('settings-status', '注册域名已保存并生效。');
     else clearBanner('settings-status');
   } catch (err) {
-    if (!signal.aborted) setBanner('settings-status', err.message, { tone: 'error' });
+    if (signal.aborted) return;
+    summary.textContent = '未能核对当前域名';
+    setBanner('settings-status', err.message, { tone: 'error' });
   } finally {
     if (!signal.aborted) {
       request = null;
-      syncControls();
+      syncService();
     }
   }
-}
-
-let transfers = null;
-const requestLabels = { sync: '同步', upload: '中转上传', download: '中转下载', confirm: '完成确认' };
-const eventLabels = {
-  direct_start: '直传签发', direct_upload: '直传完成', multipart_upload: '分片完成',
-  fallback_upload: '上传改用中转', dedup: '免传', resume_upload: '上传续传',
-  direct_download: '下载签发', fallback_download: '下载改用中转', ticket_reuse: '复用票据',
-  range_download: '分段下载',
-};
-const mib = n => (n / 1048576).toFixed(2);
-
-async function loadTransferStats() {
-  transfers?.abort();
-  transfers = new AbortController();
-  const { signal } = transfers;
-  const area = $('#transfer-stats');
-  try {
-    const data = await api('GET', '/transfer-stats', undefined, signal);
-    if (signal.aborted) return;
-    const start = new Date(data.since).toLocaleString();
-    area.replaceChildren(element('p', `自 ${start} 服务启动起累计。耗时取每类最近 512 次请求，直连签发量不代表实际网络流量。`, 'hint'));
-    for (const [key, name] of Object.entries(requestLabels)) {
-      const r = data.requests[key];
-      if (r) area.append(element('p', `${name} · ${r.count} 次，失败 ${r.failed} 次，${mib(r.bytes)} MiB，平均 ${mib(r.bytes_per_second)} MiB/s，P50 / P95 为 ${r.p50_ms} / ${r.p95_ms} ms`));
-    }
-    const events = Object.entries(eventLabels).map(([key, name]) => {
-      const e = data.events[key];
-      return e ? `${name} ${e.count} 次（${mib(e.bytes)} MiB）` : '';
-    }).filter(Boolean);
-    if (events.length) area.append(element('p', events.join('，')));
-    else if (!Object.keys(data.requests).length) area.append(element('p', '暂无传输记录'));
-  } catch {
-    if (!signal.aborted) area.textContent = '未能读取传输统计，请稍后刷新。';
-  }
-}
-
-$('#refresh-transfers').addEventListener('click', loadTransferStats);
-
-export function loadSettings() {
-  loadTransferStats();
-  if (!serviceDirty()) updateService();
-  if (saved === null || field.value === saved) return updateSettings();
 }
 
 refresh.addEventListener('click', async () => {
-  if (saved !== null && field.value !== saved && !await askConfirm({
-    title: '放弃未保存的修改？', message: '刷新将重新读取当前生效的域名清单。', ok: '刷新',
+  if (domainsDirty() && !await askConfirm({
+    title: '放弃未保存的域名修改？', message: '刷新将重新读取当前生效的域名清单。', ok: '刷新',
   })) return;
   await updateSettings();
 });
 
 field.addEventListener('input', () => {
   clearBanner('settings-status');
-  syncControls();
+  syncService();
 });
 
 $('#settings-form').addEventListener('submit', async (event) => {
@@ -131,154 +120,197 @@ $('#settings-form').addEventListener('submit', async (event) => {
   await updateSettings(domains);
 });
 
-const groups = $('#service-groups');
-const search = $('#service-search');
-const serviceSave = $('#service-save');
-const reload = $('#service-reload');
-const modes = { live: '立即生效', restart: '重启生效', deployment: '部署配置 · 只读' };
-let serviceRequest = null;
-let sections = [];
-
-function resetService() {
-  serviceRequest?.abort();
-  serviceRequest = null;
-  sections = [];
-  groups.replaceChildren();
-  search.value = '';
-  clearBanner('service-status');
-  syncService();
-}
-
-function element(tag, text, className) {
-  const node = document.createElement(tag);
-  if (text) node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
-
 function makeField(field) {
-  const row = element('div', '', 'form-section');
-  const label = element('label', field.label);
   const name = 'ZHIXIN_' + field.key;
-  row.append(label, element('span', name, 'hint'));
+  const id = 'service-' + field.key;
   const secret = field.kind === 'secret';
+  const label = el('label', { for: id }, field.label);
+  const row = el('div', { class: 'form-section' }, label, el('span', { class: 'hint setting-key' }, name));
   const options = field.kind === 'provider'
     ? [['', '关闭'], ['paddleocr', 'PaddleOCR 官方服务'], ['http', '自托管 HTTP 适配器']]
     : field.kind === 'switch' ? [['1', '开启'], ['0', '关闭']] : null;
-  const input = element(options ? 'select' : 'input');
-  input.id = 'service-' + field.key;
-  label.htmlFor = input.id;
-  if (options) {
-    for (const [value, title] of options) input.add(new Option(title, value));
+  const input = options ? el('select', { id }, options.map(([value, title]) => el('option', { value }, title)))
+    : el('input', {
+      id, type: secret ? 'password' : 'text', spellcheck: 'false',
+      autocomplete: secret ? 'new-password' : 'off', maxlength: 4096,
+      placeholder: secret ? field.value + '，留空保留' : field.kind === 'duration' ? '例如 30s、2m、1h' : null,
+    });
+  const clear = el('input', { type: 'checkbox' });
+  if (field.mode === 'deployment') {
+    label.removeAttribute('for');
+    row.append(el('span', { class: 'setting-readonly' }, field.value || '未设置'));
   } else {
-    input.type = secret ? 'password' : 'text';
-    input.spellcheck = false;
-    input.autocomplete = secret ? 'new-password' : 'off';
-    if (field.kind === 'duration') input.placeholder = '例如 30s、2m、1h';
+    row.append(input);
   }
-  const clear = element('input');
-  clear.type = 'checkbox';
-  row.append(input);
   if (secret) {
-    input.placeholder = field.value + '，留空保留';
-    const toggle = element('label', '', 'check');
-    toggle.append(clear, '清除已保存的凭据');
-    row.append(toggle);
+    if (field.value === '已配置') row.append(el('label', { class: 'check' }, clear, '清除已保存的凭据'));
   } else {
     input.value = field.value;
   }
-  if (field.mode === 'deployment') input.disabled = true;
-  if (field.active !== field.value) {
-    row.append(element('span', '当前生效 ' + field.active + ' · 待重启', 'hint pending-value'));
+  if (field.pending_restart) {
+    row.append(el('span', { class: 'hint pending-value' },
+      secret ? (field.active === field.value ? '凭据已更换，重启后生效' : `当前${field.active}，重启后${field.value}`)
+        : `当前使用 ${field.active || '默认值'}，重启后切换`));
   } else if (field.overridden) {
-    row.append(element('span', '使用后台设置', 'hint'));
+    row.append(el('span', { class: 'hint' }, '使用后台设置'));
   }
-  return { field, row, input, clear, secret };
+  return { field, row, input, clear, secret, keywords: (field.label + ' ' + name).toLowerCase() };
 }
 
 function renderService(fields) {
   const opened = new Set(sections.filter(s => s.card.open).map(s => s.group));
-  groups.replaceChildren();
-  sections = [];
-  for (const group of new Set(fields.map(f => f.group))) {
-    const list = fields.filter(f => f.group === group);
+  const byGroup = Map.groupBy(fields, field => field.group);
+  sections = Array.from(byGroup, ([group, list]) => {
     const mode = list[0].mode;
-    const card = element('details', '', 'surface-card');
-    card.open = mode === 'live' || opened.has(group);
-    const title = element('summary', group + ' · ' + list.length);
-    const pending = list.filter(f => f.value !== f.active).length;
-    title.append(element('span', pending ? pending + ' 项待重启' : modes[mode], pending ? 'hint pending-value' : 'hint'));
-    card.append(title);
-    if (mode === 'live') {
-      card.append(element('p', '切换服务会清除原服务的凭据。更换适配器地址时请重新填写密钥。超时范围为 1s 至 1h，每页单价为 0 至 1 亿微元。', 'hint'));
-    } else if (mode === 'restart') {
-      card.append(element('p', '时长请带单位，例如 30s、2m、1h。保存后需重启服务。', 'hint'));
-    }
-    const grid = element('div', '', 'field-grid-2');
+    const badge = el('span', { class: 'setting-mode' });
+    const count = el('span', { class: 'hint' });
+    const title = el('summary', {}, el('span', {}, group), count, badge);
+    const card = el('details', { class: 'surface-card setting-group', open: opened.has(group) }, title);
     const controls = list.map(makeField);
-    grid.append(...controls.map(c => c.row));
-    card.append(grid);
-    const reset = element('input');
-    reset.type = 'checkbox';
-    if (list.some(f => f.overridden)) {
-      const label = element('label', '', 'check');
-      label.append(reset, '整组恢复为部署值');
-      card.append(label);
+    if (mode === 'live') {
+      card.append(el('p', { class: 'hint' }, '切换解析服务将清除原服务的凭据。更换适配器地址时请重新填写密钥。超时可设为 1 秒至 1 小时，每页单价为 0 至 1 亿微元。'));
+    } else if (mode === 'restart') {
+      const duration = list.some(f => f.kind === 'duration') ? '时长请带单位，例如 30s、2m、1h。' : '';
+      card.append(el('p', { class: 'hint' }, '保存后需重启服务。' + duration));
     }
-    sections.push({ card, group, controls, reset, mode });
-    groups.append(card);
-  }
-  syncService();
+    card.append(el('div', { class: 'field-grid-2' }, controls.map(c => c.row)));
+    const reset = el('input', { type: 'checkbox' });
+    if (list.some(f => f.overridden)) {
+      card.append(el('label', { class: 'check' }, reset, '整组恢复为部署值'));
+    }
+    return { card, group, controls, reset, mode, badge, count };
+  });
+  groups.replaceChildren(...sections.map(s => s.card));
 }
 
-function serviceChanges() {
+function applicable(control, provider) {
+  switch (control.field.key) {
+    case 'PDF_PARSER_URL':
+    case 'PDF_PARSER_KEY': return provider === 'http';
+    case 'PADDLEOCR_ACCESS_TOKEN': return provider === 'paddleocr';
+    default: return true;
+  }
+}
+
+function changed({ field, input, clear, secret }) {
+  return secret ? clear.checked || input.value !== '' : input.value !== field.value;
+}
+
+function providerOf(controls) {
+  return controls.find(c => c.field.kind === 'provider')?.input.value;
+}
+
+function sectionDirty({ mode, reset, controls }) {
+  if (mode === 'deployment') return false;
+  const provider = providerOf(controls);
+  return reset.checked || controls.some(c => applicable(c, provider) && changed(c));
+}
+
+// 搜索和筛选只影响显示。保存时逐组核对，凭据与地址不会出现在确认框中。
+export function servicePlan(items) {
   const values = {};
   const reset = [];
-  for (const section of sections) {
-    if (section.mode === 'deployment') continue;
-    for (const { field, input, clear, secret, row } of section.controls) {
-      if (section.reset.checked) {
-        reset.push(field.key);
-      } else if (!row.hidden) {
-        if (secret && clear.checked) values[field.key] = '';
-        else if (input.value !== (secret ? '' : field.value)) values[field.key] = input.value;
-      }
+  const lines = [];
+  for (const section of items) {
+    if (!sectionDirty(section)) continue;
+    const { group, mode, controls } = section;
+    const provider = providerOf(controls);
+    lines.push(`${group} · ${modes[mode]}`);
+    if (section.reset.checked) {
+      const saved = controls.filter(c => c.field.overridden);
+      reset.push(...saved.map(c => c.field.key));
+      lines.push(`整组恢复为部署值，将清除 ${saved.length} 项后台设置。`);
+      continue;
+    }
+    for (const control of controls) {
+      if (!applicable(control, provider) || !changed(control)) continue;
+      const { field, input, secret, clear } = control;
+      const value = clear.checked ? '' : input.value;
+      values[field.key] = value;
+      let action;
+      if (secret) action = value ? '设置新凭据' : '清除凭据';
+      else if (field.kind === 'url') action = value ? '更换地址，旧密钥不会沿用' : '清除地址及密钥';
+      else if (field.kind === 'provider') action = '切换至' + input.selectedOptions[0].text + '，清除原服务凭据';
+      else if (field.kind === 'switch') action = value === '1' ? '开启' : '关闭';
+      else action = `${field.value || '未设置'} → ${value.trim() || '留空'}`;
+      lines.push(`${field.label}　${action}`);
     }
   }
-  return { values, reset };
-}
-
-function serviceDirty() {
-  const { values, reset } = serviceChanges();
-  return reset.length + Object.keys(values).length;
+  return { changes: { values, reset }, message: lines.join('\n') };
 }
 
 function syncService() {
+  syncDomains();
   const query = search.value.trim().toLowerCase();
-  let count = 0;
-  let pending = 0;
-  for (const { card, group, controls, reset, mode } of sections) {
-    const provider = controls.find(c => c.field.kind === 'provider')?.input.value;
-    reset.disabled = !!serviceRequest;
-    card.hidden = !controls.some(({ field }) =>
-      (group + field.label + 'ZHIXIN_' + field.key).toLowerCase().includes(query));
-    if (!card.hidden && query) card.open = true;
-    for (const { field, row, input, clear } of controls) {
-      row.hidden = (['PDF_PARSER_URL', 'PDF_PARSER_KEY'].includes(field.key) && provider !== 'http')
-        || (field.key === 'PADDLEOCR_ACCESS_TOKEN' && provider !== 'paddleocr');
-      clear.disabled = !!serviceRequest || reset.checked;
-      input.disabled = mode === 'deployment' || clear.disabled || clear.checked;
-      const match = mode === 'live' || (group + field.label + 'ZHIXIN_' + field.key).toLowerCase().includes(query);
-      row.classList.toggle('search-hidden', !match);
-      if (!card.hidden && !row.hidden && match) count++;
-      if (field.active !== field.value) pending++;
-    }
+  const filterBy = filter.value;
+  const filtering = !!query || filterBy !== 'all';
+  if (filtering && !beforeFilter) {
+    beforeFilter = new Set(sections.filter(s => s.card.open).map(s => s.group));
+    if (domainsGroup.open) beforeFilter.add('注册域名');
   }
-  $('#settings-form').hidden = !'注册邮箱域名zhixin_register_email_domains'.includes(query);
-  const dirty = serviceDirty();
-  $('#service-count').textContent = '显示 ' + count + ' 项 · 待重启 ' + pending + ' 项 · 未保存 ' + dirty + ' 项';
+  const show = (card, group, visible) => {
+    card.hidden = !visible;
+    if (filtering && visible) card.open = true;
+    else if (!filtering && beforeFilter) card.open = beforeFilter.has(group);
+  };
+  const domainMatch = ['注册域名', '注册邮箱域名', 'zhixin_register_email_domains'].some(s => s.includes(query));
+  const directMatch = domainMatch || sections.some(s => s.controls.some(c => c.keywords.includes(query)));
+  show(domainsGroup, '注册域名', domainMatch && (filterBy === 'all' || (filterBy === 'draft' && domainsDirty())));
+  let shown = domainsGroup.hidden ? 0 : 1;
+  let dirty = 0;
+  let pending = 0;
+  for (const { card, group, controls, reset, mode, badge, count } of sections) {
+    const provider = providerOf(controls);
+    const name = group.toLowerCase();
+    const wholeGroup = name === query || (!directMatch && name.includes(query))
+      || (mode === 'live' && controls.some(c => c.keywords.includes(query)));
+    const restarting = controls.filter(c => c.field.pending_restart).length;
+    let edits = 0;
+    let visible = 0;
+    reset.disabled = !!serviceRequest;
+    for (const c of controls) {
+      const { field, input, row, clear } = c;
+      const enabled = applicable(c, provider);
+      const edited = mode !== 'deployment' && (reset.checked ? field.overridden : enabled && changed(c));
+      if (edited) edits++;
+      const match = filterBy === 'pending' ? field.pending_restart
+        : filterBy === 'draft' ? edited || input === document.activeElement : true;
+      row.hidden = !enabled || !match || !(wholeGroup || c.keywords.includes(query));
+      if (!row.hidden) visible++;
+      clear.disabled = !!serviceRequest || reset.checked;
+      input.disabled = !enabled || mode === 'deployment' || clear.disabled || clear.checked;
+      row.classList.toggle('is-modified', edited);
+    }
+    dirty += edits;
+    pending += restarting;
+    const resetVisible = reset.checked && filterBy === 'draft' && (wholeGroup || controls.some(c => c.keywords.includes(query)));
+    show(card, group, visible > 0 || resetVisible);
+    if (!card.hidden) shown++;
+    count.textContent = visible + ' 项';
+    badge.textContent = edits ? edits + ' 项未保存' : restarting ? restarting + ' 项待重启' : modes[mode];
+    badge.classList.toggle('changed', edits > 0);
+    badge.classList.toggle('pending-value', !edits && restarting > 0);
+  }
+  if (!filtering) beforeFilter = null;
+  const empty = !shown && filtering && !!serviceVersion && !serviceRequest;
+  $('#service-empty').hidden = !empty;
+  $('#service-empty-text').textContent = empty ? query ? '没有符合条件的设置' :
+    filterBy === 'draft' ? '没有未保存的修改' : '没有等待重启的配置' : '';
+  $('#service-form').hidden = !groups.querySelector('details:not([hidden])');
+  $('#service-count').textContent = serviceVersion
+    ? [`${shown} 组`, `${pending} 项待重启`, dirty && `${dirty} 项未保存`, domainsDirty() && '域名单独保存'].filter(Boolean).join(' · ')
+    : '';
   serviceSave.disabled = !!serviceRequest || !dirty;
-  reload.disabled = !!serviceRequest;
+  serviceSave.hidden = !dirty;
+  reload.disabled = !!serviceRequest || !!request;
+}
+
+function clearFilter() {
+  search.value = '';
+  filter.value = 'all';
+  syncSearchField(search);
+  syncSegmented(filter);
+  syncService();
 }
 
 async function updateService(changes) {
@@ -288,12 +320,16 @@ async function updateService(changes) {
   syncService();
   setBanner('service-status', changes ? '正在保存…' : '正在读取…');
   try {
-    const fields = await api(changes ? 'PUT' : 'GET', '/settings/service', changes, signal);
+    const { data: fields, etag } = await apiResult(changes ? 'PUT' : 'GET', '/settings/service',
+      changes, signal, changes ? serviceVersion : null);
     if (signal.aborted) return;
-    if (!Array.isArray(fields) || !fields.length) throw new Error('未收到服务配置。');
+    if (!etag || !Array.isArray(fields) || !fields.length) throw new Error('未收到完整的服务配置，请重新读取。');
     renderService(fields);
-    if (changes) setBanner('service-status', '服务配置已保存。' + (fields.some(f => f.active !== f.value) ? '部分设置需重启服务后生效。' : ''));
-    else clearBanner('service-status');
+    serviceVersion = etag;
+    if (changes) {
+      const pending = fields.filter(f => f.pending_restart).length;
+      setBanner('service-status', pending ? `配置已保存，${pending} 项待重启。` : '服务配置已保存并生效。');
+    } else clearBanner('service-status');
   } catch (err) {
     if (!signal.aborted) setBanner('service-status', err.message, { tone: 'error' });
   } finally {
@@ -304,20 +340,26 @@ async function updateService(changes) {
   }
 }
 
-$('#service-form').addEventListener('input', syncService);
-search.addEventListener('input', () => {
-  $('#service-form').scrollIntoView({ block: 'start' });
+search.addEventListener('input', syncService);
+filter.addEventListener('change', syncService);
+$('#service-clear').addEventListener('click', () => {
+  clearFilter();
+  search.focus();
+});
+$('#service-form').addEventListener('input', () => {
+  clearBanner('service-status');
+  syncService();
 });
 reload.addEventListener('click', async () => {
-  if (serviceDirty() && !await askConfirm({ title: '放弃未保存的服务配置？', message: '将重新读取所有服务参数。', ok: '重新读取' })) return;
-  await updateService();
+  if (settingsDirty() && !await askConfirm({
+    title: '放弃未保存的设置？', message: '将重新读取服务参数和注册域名。', ok: '重新读取',
+  })) return;
+  await Promise.all([updateService(), updateSettings()]);
 });
 $('#service-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (serviceSave.disabled) return;
-  const changes = serviceChanges();
-  const labels = sections.flatMap(s => s.reset.checked ? [s.group + '（恢复部署值）']
-    : s.controls.filter(c => Object.hasOwn(changes.values, c.field.key)).map(c => c.field.label));
-  if (!await askConfirm({ title: '保存服务配置？', message: labels.join('、') + '。OCR 立即生效，其他参数需重启。', ok: '保存' })) return;
+  const { changes, message } = servicePlan(sections);
+  if (!await askConfirm({ title: '保存服务配置？', message, ok: '保存' })) return;
   await updateService(changes);
 });
