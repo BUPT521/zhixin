@@ -1,6 +1,7 @@
 // 录入一道题的流程：只填文字、空内容校验，以及题干重复时选原题继续作答
 // 或放弃这次录入。表单与写入都走真实的应用作用域与临时库。
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -11,14 +12,33 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/capture_entry.dart';
+import 'package:zhixin/ui/design/zhixin_dialog.dart';
+import 'package:zhixin/ui/features/image_material_dialog.dart';
+import 'package:zhixin/ui/features/materials_list.dart' show addMaterialPage;
 import 'package:zhixin/ui/features/question_capture_button.dart';
+import 'package:zhixin/ui/shared/image_preview.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
 import '../support/ui_harness.dart';
+import 'image_input_support.dart';
 import 'workspace_support.dart';
 
 void main() {
   registerWorkspaceTests();
+
+  test('多张图识别到相同段落时不重复填入，补文字不移动输入光标', () {
+    final input = TextEditingController(text: '正在输入')
+      ..selection = const TextSelection.collapsed(offset: 2);
+    addTearDown(input.dispose);
+    final reader = RecognizedText();
+    reader.append(input, 'a', '图中文字');
+    reader.append(input, 'b', '图中文字');
+    expect(input.selection.baseOffset, 2);
+    reader.remove(input, 'a');
+    expect(input.text, '正在输入\n图中文字');
+    reader.remove(input, 'b');
+    expect(input.text, '正在输入');
+  });
 
   late List<String> opened;
 
@@ -28,7 +48,10 @@ void main() {
   });
 
   /// 相册取图 → 框选 → 确认，走的是对话框里“相册”按钮的完整一轮。
-  Future<void> addPhotoFromGallery(WidgetTester tester) async {
+  Future<void> addPhotoFromGallery(
+    WidgetTester tester, {
+    bool waitForReading = true,
+  }) async {
     await tester.tap(find.byKey(const ValueKey('capture-pick-gallery')));
     await tester.pump();
     await waitFor(tester, find.text('框选题目'));
@@ -38,6 +61,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('question-crop-confirm')));
     await waitForGone(tester, find.text('框选题目'));
     await tester.pumpAndSettle();
+    if (waitForReading) {
+      await waitForGone(tester, find.byType(ReadingImage));
+      await tester.pumpAndSettle();
+    }
   }
 
   /// 推进到条件成立：录入要过表单、临时库与学习页回调，只有真实时间放行才走完。
@@ -97,6 +124,8 @@ void main() {
       await tester.pumpAndSettle();
     }
     if (solution != null) {
+      await tester.tap(find.text('标题、出处和参考解法'));
+      await tester.pumpAndSettle();
       await tester.enterText(fields().last, solution);
       await tester.pump();
     }
@@ -239,7 +268,8 @@ void main() {
 
     await fill(tester, stem: '求条件概率');
     expect(find.text('填写题目文字或添加图片后保存。'), findsNothing);
-    expect(find.text('出处（可选）'), findsOneWidget);
+    expect(find.text('标题、出处和参考解法'), findsOneWidget);
+    expect(find.text('出处（可选）'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -322,6 +352,117 @@ void main() {
       () => messenger.setMockMethodCallHandler(imagePickerChannel, null),
     );
   }
+
+  testWidgets('拍照写笔记和追加页面都填写正文并保存原图，标题可留空', (tester) async {
+    mockGallery();
+    scope = await pumpAppScope(
+      tester,
+      size: const Size(390, 844),
+      home: const Scaffold(body: Text('笔记入口')),
+    );
+    useImageReader(Future.value('纸上的笔记'));
+    final context = tester.element(find.text('笔记入口'));
+    final service = scope!.library.material;
+    final result = showZhixinDialog<String>(
+      context: context,
+      builder: (_) => ImageMaterialDialog(
+        note: true,
+        goals: const [],
+        expectedEpoch: service.dataEpoch,
+      ),
+    );
+    Future<void> addPagePhoto(String key) async {
+      await waitFor(tester, find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey(key)));
+      await waitFor(tester, find.text('框选材料'));
+      await waitForGone(tester, find.byType(PageLoading));
+      await waitForGone(tester, find.byType(forui.FCircularProgress));
+      await tester.tap(find.byKey(const ValueKey('question-crop-confirm')));
+      await waitForGone(tester, find.text('框选材料'));
+      await waitFor(tester, find.text('纸上的笔记'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ImageThumbnail));
+      await waitFor(tester, find.byType(InteractiveViewer));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    await addPagePhoto('material-page-pick-gallery');
+    await submit(tester);
+    await pumpUntil(
+      tester,
+      () => find.byType(forui.FDialog).evaluate().isEmpty,
+    );
+    final id = await result;
+    final note = (await tester.runAsync(() => service.list()))!.single;
+    expect(note.id, id);
+    expect(note.title, '纸上的笔记');
+    expect(note.sourceKind.value, 'note');
+    if (!context.mounted) fail('笔记入口已关闭');
+    final added = addMaterialPage(context, note);
+    await addPagePhoto('add-page-pick-gallery');
+    await tester.enterText(fields().last, '第二页改过的文字');
+    await submit(tester);
+    await pumpUntil(
+      tester,
+      () => find.byType(forui.FDialog).evaluate().isEmpty,
+    );
+    await added;
+    final pages = (await tester.runAsync(() => service.pages(note.id)))!;
+    expect(pages.map((page) => page.content), ['纸上的笔记', '第二页改过的文字']);
+    expect(
+      pages.every(
+        (page) => File(scope!.paths.resolveAsset(page.imageHash!)).existsSync(),
+      ),
+      isTrue,
+    );
+  });
+
+  testWidgets('识别中可以继续输入，移除图片保留手工修订', (tester) async {
+    mockGallery();
+    await openCapture(tester);
+    final text = Completer<String>();
+    useImageReader(text.future);
+    await addPhotoFromGallery(tester, waitForReading: false);
+    expect(find.text('正在识别文字…'), findsOneWidget);
+    await fill(tester, stem: '我的说明');
+    text.complete('识别题干');
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(fields().first).controller.text,
+      '我的说明\n识别题干',
+    );
+    await fill(tester, stem: '我的说明\n修正题干');
+    await tester.tap(find.bySemanticsLabel('移除图片'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(fields().first).controller.text,
+      '我的说明\n修正题干',
+    );
+    await submit(tester);
+    await pumpUntil(tester, () => opened.isNotEmpty);
+    await tester.pumpAndSettle();
+    expect((await storedQuestions(tester)).single.stem, '我的说明\n修正题干');
+  });
+
+  testWidgets('识别完成前删图，迟到的结果不再写入题干', (tester) async {
+    mockGallery();
+    await openCapture(tester);
+    final text = Completer<String>();
+    useImageReader(text.future);
+    await addPhotoFromGallery(tester, waitForReading: false);
+    await tester.tap(find.bySemanticsLabel('移除图片'));
+    await tester.pumpAndSettle();
+    text.complete('已移除的原文');
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(fields().first).controller.text,
+      isEmpty,
+    );
+    expect(find.text('正在识别文字…'), findsNothing);
+  });
 
   testWidgets('只用图片保存时等待写入完成再移除框选副本', (tester) async {
     mockGallery();

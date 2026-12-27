@@ -75,9 +75,9 @@ func (p *Proxy) SetPDFParser(blobs PdfBlobReader, images PdfImageSink, parser Pd
 // 调用云端解析后端精细解析请求页范围并结算 KindPDF 用量。首次导入 PDF 的轻量解析在
 // 客户端完成，这里只处理客户端按需请求的页面（ADR-0132）。未配置解析后端时返回 503，
 // 不扣减积分。
-func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request)    { p.pdfRequest(w, r, false) }
-func (p *Proxy) EstimatePDF(w http.ResponseWriter, r *http.Request) { p.pdfRequest(w, r, true) }
-func (p *Proxy) pdfRequest(w http.ResponseWriter, r *http.Request, estimateOnly bool) {
+func (p *Proxy) ParsePDF(w http.ResponseWriter, r *http.Request)    { p.pdfRequest(w, r, false, false) }
+func (p *Proxy) EstimatePDF(w http.ResponseWriter, r *http.Request) { p.pdfRequest(w, r, true, false) }
+func (p *Proxy) pdfRequest(w http.ResponseWriter, r *http.Request, estimateOnly, imageInput bool) {
 	pr := auth.MustPrincipal(r.Context())
 	if p.cfg.RequireVerifiedContact && p.verifyContact != nil {
 		verified, err := p.verifyContact(r.Context(), pr.UserID)
@@ -98,27 +98,28 @@ func (p *Proxy) pdfRequest(w http.ResponseWriter, r *http.Request, estimateOnly 
 	defer p.releaseConcurrency(pr.UserID, false)
 
 	var in api.PdfParseRequest
-	if !httpx.DecodeJSON(w, r, 1<<20, &in) {
-		return
+	if !imageInput {
+		if !httpx.DecodeJSON(w, r, 1<<20, &in) {
+			return
+		}
+		in.Sha256 = strings.TrimSpace(in.Sha256)
+		if !httpx.ValidSHA256(in.Sha256) {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "sha256 must be 64 lowercase hex characters")
+			return
+		}
+		if in.PageFrom < 1 || in.PageFrom > 5000 {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "page_from: 1 to 5000")
+			return
+		}
+		if in.PageTo < 1 || in.PageTo > 5000 {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "page_to: 1 to 5000")
+			return
+		}
+		if in.PageFrom > in.PageTo {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "page_from must not be greater than page_to")
+			return
+		}
 	}
-	sha := strings.TrimSpace(in.Sha256)
-	if !httpx.ValidSHA256(sha) {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "sha256 must be 64 lowercase hex characters")
-		return
-	}
-	if in.PageFrom < 1 || in.PageFrom > 5000 {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "page_from: 1 to 5000")
-		return
-	}
-	if in.PageTo < 1 || in.PageTo > 5000 {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "page_to: 1 to 5000")
-		return
-	}
-	if in.PageFrom > in.PageTo {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "page_from must not be greater than page_to")
-		return
-	}
-
 	p.pdfMu.RLock()
 	parser := p.effectivePDFParser()
 	hosted := p.pdfParser == nil && p.hostedPDFParser != nil
@@ -127,27 +128,13 @@ func (p *Proxy) pdfRequest(w http.ResponseWriter, r *http.Request, estimateOnly 
 	perPage := max(int64(0), p.cfg.PDFParserPageMicroYuan)
 	timeout := p.cfg.PDFParserTimeout
 	p.pdfMu.RUnlock()
-	if p.pdfBlobs == nil || parser == nil {
+	if (!imageInput && p.pdfBlobs == nil) || parser == nil {
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable,
 			"cloud pdf parser is not configured on this server")
 		return
 	}
 
 	ctx := r.Context()
-	statSize, err := p.pdfBlobs.Stat(ctx, pr.UserID, sha)
-	if err != nil {
-		if errors.Is(err, blobs.ErrNotFound) {
-			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment is not uploaded for this account")
-			return
-		}
-		httpx.WriteInternal(w, r, p.log, err)
-		return
-	}
-	if statSize <= 0 || statSize > maxPDFSourceBytes || (!hosted && statSize > 64<<20) {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
-		return
-	}
-
 	if p.pdfSlots != nil {
 		select {
 		case p.pdfSlots <- struct{}{}:
@@ -158,7 +145,47 @@ func (p *Proxy) pdfRequest(w http.ResponseWriter, r *http.Request, estimateOnly 
 		}
 	}
 
-	reuse := allowReuse && p.pdfCache != nil && r.Header.Get("X-Zhixin-PDF-Reuse") == "1"
+	var raw []byte
+	var statSize int64
+	if imageInput {
+		// 在解码图片前，先为请求体、光栅与单页编码预留空间。生成的 PDF 无需再切页。
+		release, ok := p.mem.reserve(80 << 20)
+		if !ok {
+			httpx.TooMany(w, r, 5)
+			return
+		}
+		defer release()
+		var input api.PostV1MaterialsImageParseJSONBody
+		if !httpx.DecodeJSON(w, r, 6<<20, &input) {
+			return
+		}
+		page, err := imagePDF(input.Image)
+		if err != nil {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid image")
+			return
+		}
+		raw = page
+		statSize = int64(len(raw))
+		in = api.PdfParseRequest{Sha256: fmt.Sprintf("%x", sha256.Sum256(raw)), PageFrom: 1, PageTo: 1}
+		hosted = false
+	} else {
+		var err error
+		statSize, err = p.pdfBlobs.Stat(ctx, pr.UserID, in.Sha256)
+		if err != nil {
+			if errors.Is(err, blobs.ErrNotFound) {
+				httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment is not uploaded for this account")
+				return
+			}
+			httpx.WriteInternal(w, r, p.log, err)
+			return
+		}
+		if statSize <= 0 || statSize > maxPDFSourceBytes || (!hosted && statSize > 64<<20) {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
+			return
+		}
+	}
+	sha := in.Sha256
+	reuse := allowReuse && p.pdfCache != nil && (imageInput || r.Header.Get("X-Zhixin-PDF-Reuse") == "1")
 	// 托管原件写入临时文件。复用时先为累计页结果预留内存，确认缺页后才需要上传与拉取缓冲。
 	reserveBytes := statSize + paddleOCRMaxResultBytes
 	var parseBytes int64
@@ -185,40 +212,41 @@ func (p *Proxy) pdfRequest(w http.ResponseWriter, r *http.Request, estimateOnly 
 	}
 	// 只接受当前账号已上传、字节与摘要一致的文件。仅知道摘要不能探测缓存。
 	prepStarted := time.Now()
-	rc, size, err := p.pdfBlobs.Open(ctx, pr.UserID, sha)
-	if err != nil {
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment could not be opened")
-		return
-	}
-	var raw []byte
 	var source string
-	var readErr error
-	hash := sha256.New()
-	var n int64
-	reader := io.LimitReader(rc, statSize+1)
-	if hosted {
-		file, err := os.CreateTemp("", "zhixin-pdf-*")
+	if !imageInput {
+		rc, size, err := p.pdfBlobs.Open(ctx, pr.UserID, sha)
 		if err != nil {
-			rc.Close()
-			httpx.WriteInternal(w, r, p.log, err)
+			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "pdf attachment could not be opened")
 			return
 		}
-		source = file.Name()
-		defer os.Remove(source)
-		n, readErr = io.Copy(io.MultiWriter(hash, file), reader)
-		if err := file.Close(); err != nil && readErr == nil {
-			readErr = err
+		var readErr error
+		hash := sha256.New()
+		var n int64
+		reader := io.LimitReader(rc, statSize+1)
+		if hosted {
+			file, err := os.CreateTemp("", "zhixin-pdf-*")
+			if err != nil {
+				rc.Close()
+				httpx.WriteInternal(w, r, p.log, err)
+				return
+			}
+			source = file.Name()
+			defer os.Remove(source)
+			n, readErr = io.Copy(io.MultiWriter(hash, file), reader)
+			if err := file.Close(); err != nil && readErr == nil {
+				readErr = err
+			}
+		} else {
+			raw, readErr = io.ReadAll(io.TeeReader(reader, hash))
+			n = int64(len(raw))
 		}
-	} else {
-		raw, readErr = io.ReadAll(io.TeeReader(reader, hash))
-		n = int64(len(raw))
-	}
-	rc.Close()
-	if readErr != nil || n != size || size != statSize || fmt.Sprintf("%x", hash.Sum(nil)) != sha {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
-		return
-	}
+		rc.Close()
+		if readErr != nil || n != size || size != statSize || fmt.Sprintf("%x", hash.Sum(nil)) != sha {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "invalid PDF attachment")
+			return
+		}
 
+	}
 	pages := make(map[int]CachedPDFPage)
 	var total int
 	if reuse {
@@ -331,6 +359,10 @@ func (p *Proxy) pdfRequest(w http.ResponseWriter, r *http.Request, estimateOnly 
 		before := len(fresh)
 		for _, page := range filterPDFPages(out.Pages, span.first, span.last) {
 			item := parsedPDFPage(page, out.Images)
+			if imageInput {
+				// 图片由客户端保留，识别只需要正文。
+				item.Image = nil
+			}
 			total += pdfPageBytes(item)
 			if total > paddleOCRMaxResultBytes {
 				return tooLarge

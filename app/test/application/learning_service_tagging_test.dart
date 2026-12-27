@@ -375,9 +375,9 @@ void main() {
     question = (await rig.questions.load(id))!;
     expect(question.tagNames, containsAll(['概率', '条件概率']));
 
-    // 空题干在进入事务之前就拒绝，测试里用同步抛错的写法接住。
-    expect(
-      () => learning.updateQuestionContent(id, stem: '   '),
+    // 以事务内读到的题图为准。没有题图时不能清空文字。
+    await expectLater(
+      learning.updateQuestionContent(id, stem: '   '),
       throwsA(isA<UserFailure>()),
     );
   });

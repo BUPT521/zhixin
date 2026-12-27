@@ -674,8 +674,8 @@ class _DeveloperPageState extends State<DeveloperPage> {
             ),
             SizedBox(height: theme.space.md),
             ZhixinSwitch(
-              label: const Text('允许上传题目图片'),
-              description: const Text('请求提示、讲解或读图时发送当前图片。'),
+              label: const Text('允许上传图片'),
+              description: const Text('选图录入时自动识别文字，提问时发送本轮图片和识别文字。'),
               value: _form.allowImages,
               onChange: _busy
                   ? null

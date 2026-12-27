@@ -107,6 +107,14 @@ class DiscussionMessage extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (live != null || message.content.trim().isNotEmpty) ...[
+          _MessageText(
+            text: message.content,
+            live: live,
+            progressive: progressive,
+          ),
+          if (message.hasImages) SizedBox(height: theme.space.gap),
+        ],
         if (message.hasImages)
           Wrap(
             spacing: theme.space.sm,
@@ -135,8 +143,8 @@ class DiscussionMessage extends StatelessWidget {
                           ),
                           child: ImageThumbnail(
                             path: imagePath(path),
-                            width: 160,
-                            height: 120,
+                            width: message.content.trim().isEmpty ? 160 : 80,
+                            height: message.content.trim().isEmpty ? 120 : 60,
                             errorLabel: '找不到原图',
                           ),
                         ),
@@ -146,14 +154,6 @@ class DiscussionMessage extends StatelessWidget {
                 ),
             ],
           ),
-        if (live != null || message.content.trim().isNotEmpty) ...[
-          if (message.hasImages) SizedBox(height: theme.space.gap),
-          _MessageText(
-            text: message.content,
-            live: live,
-            progressive: progressive,
-          ),
-        ],
       ],
     );
 

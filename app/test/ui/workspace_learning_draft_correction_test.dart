@@ -13,6 +13,7 @@ import 'package:zhixin/domain/models/answer_draft.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/shared/copy.dart';
 
+import 'image_input_support.dart';
 import 'workspace_support.dart';
 
 /// 分别控制照片入库和草稿首次写入，核对等待期间的操作。
@@ -127,6 +128,37 @@ void main() {
     );
     return service;
   }
+
+  testWidgets('作答照片自动补入草稿，删掉原图时只移除未修改的识别段', (tester) async {
+    await openApp(tester);
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '核对草稿的识别结果'),
+    ))!;
+    final photo = File('${directory.path}/written-answer.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 20, height: 12)));
+    useImageReader(Future.value('纸上算式'));
+    await pushLearning(
+      tester,
+      LearningPage(
+        questionId: questionId,
+        answerImagePicker: (_, _) async => XFile(photo.path),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
+    await tester.enterText(draftField(), '我的答案');
+    await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
+    await waitFor(tester, find.text('我的答案\n纸上算式'));
+    await settle(tester);
+    expect(find.text('已自动保存'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('learning-draft-image-remove-0')),
+    );
+    await tester.pump(const Duration(milliseconds: 700));
+    await settle(tester);
+    expect(tester.widget<EditableText>(draftField()).controller.text, '我的答案');
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('取图和保存中不重复打开或缺图提交，文字可编辑，重复照片只保留一张', (tester) async {
     await openApp(tester);

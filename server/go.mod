@@ -4,12 +4,14 @@ go 1.27.5
 
 require (
 	github.com/coder/websocket v1.8.17
+	github.com/go-pdf/fpdf v0.9.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/oapi-codegen/runtime v1.10.0
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.45.0

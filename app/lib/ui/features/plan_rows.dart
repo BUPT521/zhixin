@@ -22,6 +22,7 @@ class LibraryEntryRow extends StatelessWidget {
     required this.heroTag,
     required this.onTap,
     this.preview,
+    this.leading,
     this.trailing,
     this.footer,
   });
@@ -30,6 +31,7 @@ class LibraryEntryRow extends StatelessWidget {
   final String heroTag;
   final VoidCallback onTap;
   final String? preview;
+  final Widget? leading;
   final Widget? trailing;
   final Widget? footer;
 
@@ -50,6 +52,11 @@ class LibraryEntryRow extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (leading != null)
+                    Padding(
+                      padding: EdgeInsets.only(top: 8, right: theme.space.sm),
+                      child: leading,
+                    ),
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.only(top: 11, bottom: 5),

@@ -213,7 +213,22 @@ class QuizQuestionCard extends StatelessWidget {
         children: [
           if (imagePaths.isEmpty)
             body
-          else
+          else if (question.stem.trim().isEmpty) ...[
+            if (question.title.trim().isNotEmpty)
+              QuestionBody(title: question.title, stem: ''),
+            for (final path in imagePaths)
+              Padding(
+                padding: EdgeInsets.symmetric(vertical: theme.space.xs),
+                child: LayoutBuilder(
+                  builder: (_, box) => _QuestionImage(
+                    path: path,
+                    width: box.maxWidth,
+                    height: box.maxWidth.clamp(140.0, 300.0),
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
+          ] else
             LayoutBuilder(
               builder: (context, box) {
                 const thumbnail = 76.0;
@@ -741,8 +756,10 @@ class _QuestionImage extends StatelessWidget {
     required this.path,
     required this.width,
     required this.height,
+    this.fit = BoxFit.cover,
   });
 
+  final BoxFit fit;
   final String path;
   final double width;
   final double height;
@@ -762,6 +779,7 @@ class _QuestionImage extends StatelessWidget {
             width: width,
             height: height,
             errorLabel: '找不到题图',
+            fit: fit,
           ),
         ),
       ),
@@ -1020,7 +1038,10 @@ class QuizDraftEditor extends StatelessWidget {
             SizedBox(height: theme.space.md),
           ],
           forui.FTextField(
-            suffixBuilder: voiceSuffix(controller, enabled: enabled),
+            suffixBuilder: voiceSuffix(
+              controller,
+              enabled: enabled && !addingImage,
+            ),
             key: const ValueKey('learning-answer-draft'),
             control: .managed(controller: controller),
             focusNode: focusNode,
@@ -1425,10 +1446,6 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
                 ),
             ],
           ),
-          if (form.images.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            QuizAttemptImages(hashes: form.images, size: 90),
-          ],
           if (hasText) ...[
             const SizedBox(height: 8),
             _AnswerLines(
@@ -1436,6 +1453,10 @@ class _QuizCorrectionViewState extends State<QuizCorrectionView> {
               errorIndex: errorIndex,
               errorLineKey: _errorLineKey,
             ),
+          ],
+          if (form.images.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            QuizAttemptImages(hashes: form.images, size: hasText ? 64 : 120),
           ],
         ],
         if (hasVerdict) ...[
@@ -1817,13 +1838,13 @@ class QuestionEditorDialog extends StatefulWidget {
   const QuestionEditorDialog({
     super.key,
     this.initialTitle = '',
-    this.allowEmpty = false,
+    this.imageHashes = const [],
     required this.initialStem,
     required this.initialSolution,
   });
 
   final String initialTitle;
-  final bool allowEmpty;
+  final List<String> imageHashes;
   final String initialStem;
   final String initialSolution;
 
@@ -1854,7 +1875,7 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
   }
 
   void _save() {
-    if (!widget.allowEmpty && _stem.text.trim().isEmpty) {
+    if (widget.imageHashes.isEmpty && _stem.text.trim().isEmpty) {
       setState(() => _stemError = '题干不能为空');
       return;
     }
@@ -1874,6 +1895,14 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.imageHashes.isNotEmpty) ...[
+            QuizAttemptImages(
+              hashes: widget.imageHashes,
+              size: 96,
+              label: '查看题图',
+            ),
+            const SizedBox(height: 12),
+          ],
           forui.FTextField(
             key: const ValueKey('question-edit-title'),
             control: .managed(controller: _title),
@@ -1893,7 +1922,7 @@ class _QuestionEditorDialogState extends State<QuestionEditorDialog> {
             ),
             minLines: 2,
             maxLines: 6,
-            label: const Text('题干'),
+            label: Text(widget.imageHashes.isEmpty ? '题干' : '题干（可选）'),
             error: _stemError == null ? null : Text(_stemError!),
           ),
           const SizedBox(height: 12),

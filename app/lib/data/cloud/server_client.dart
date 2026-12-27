@@ -1379,6 +1379,24 @@ class ServerClient {
     ),
   );
 
+  Future<ServerPdfParseResult> parseImage(
+    String accessToken,
+    Uint8List bytes, {
+    required Map<String, String> taskHeaders,
+    required RequestCancelToken cancelToken,
+  }) async {
+    final json = await _json(
+      'POST',
+      '/v1/materials/image/parse',
+      accessToken: accessToken,
+      headers: taskHeaders,
+      body: {'image': base64Encode(bytes)},
+      timeout: const Duration(seconds: 30),
+      cancelToken: cancelToken,
+    );
+    return ServerPdfParseResult.fromJson(json);
+  }
+
   /// 云端精细解析已上传 PDF 的指定页范围并计入共享积分。
   Future<ServerPdfParseResult> parsePdf(
     String accessToken, {

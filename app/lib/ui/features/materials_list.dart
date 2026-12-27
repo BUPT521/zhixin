@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:image_picker/image_picker.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart' hide Material, MaterialPage;
 
@@ -14,6 +17,8 @@ import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
 import '../shared/undo_feedback.dart';
 import '../shared/workspace_widgets.dart' show InlineNotice;
+import 'capture_entry.dart';
+import 'image_material_dialog.dart';
 import 'tag_picker.dart';
 
 /// 删除材料：材料与页码一起进入回收站，提示条提供撤销。
@@ -180,7 +185,32 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
   final _source = TextEditingController();
   final _pageNo = TextEditingController();
   final _label = TextEditingController();
-  final _content = TextEditingController();
+  final _draft = MaterialPhotoDraft();
+  TextEditingController get _content => _draft.input;
+  bool _picking = false;
+  late final _epoch = AppScope.of(context).library.material.dataEpoch;
+
+  Future<void> _pick(ImageSource source) async {
+    if (_saving || _picking) return;
+    setState(() => _picking = true);
+    try {
+      final image = await pickMaterialPhoto(context, source);
+      if (image == null) return;
+      if (!mounted ||
+          AppScope.of(context).library.material.dataEpoch != _epoch) {
+        await deleteTemporaryCapture(image.path);
+        return;
+      }
+      setState(() {
+        _draft.attach(image);
+        _contentError = null;
+      });
+      await _draft.read(context);
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
   late final _pageNumbers = {...widget.pageNumbers};
   MaterialSourceKind _kind = MaterialSourceKind.text;
   GoalChoice _goal = GoalChoice.unassigned;
@@ -212,7 +242,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
     _source.dispose();
     _pageNo.dispose();
     _label.dispose();
-    _content.dispose();
+    _draft.dispose();
     super.dispose();
   }
 
@@ -229,7 +259,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
     setState(() {
       _failure = null;
       _titleError = material == null && title.isEmpty ? '请填写材料名称。' : null;
-      _contentError = content.isNotEmpty
+      _contentError = content.isNotEmpty || _draft.photo != null
           ? null
           : material == null
           ? '请粘贴页面原文。'
@@ -250,6 +280,8 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
       if (material != null) {
         await service.addPage(
           materialId: material.id,
+          imagePath: _draft.photo?.path,
+          expectedEpoch: _epoch,
           pageNo: pageNo,
           content: content,
           label: label,
@@ -303,6 +335,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final material = widget.material;
+    final changed = AppScope.of(context).library.material.dataEpoch != _epoch;
     return PopScope<ImportedMaterial>(
       canPop: !_saving,
       child: ZhixinDialogLayout(
@@ -310,6 +343,26 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (changed) const InlineNotice(message: '数据已切换，请重新导入。'),
+            if (material != null) ...[
+              if (_draft.photo case final image?)
+                CapturePhotoStrip(
+                  photos: [image],
+                  size: 90,
+                  preview: true,
+                  onRemove: (_) {
+                    if (!_saving) setState(_draft.remove);
+                  },
+                )
+              else
+                CaptureButtons(
+                  keyPrefix: 'add-page',
+                  onPick: _picking || _saving || changed ? null : _pick,
+                ),
+              if (_draft.inputOcr.reading)
+                ReadingImage(onSkip: _draft.inputOcr.stop),
+              SizedBox(height: theme.space.gap),
+            ],
             if (material == null) ...[
               forui.FTextField(
                 enabled: !_saving,
@@ -400,7 +453,10 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
             ],
             SizedBox(height: theme.space.gap),
             forui.FTextField(
-              suffixBuilder: voiceSuffix(_content, enabled: !_saving),
+              suffixBuilder: voiceSuffix(
+                _content,
+                enabled: !_saving && !_picking,
+              ),
               enabled: !_saving,
               control: .managed(
                 controller: _content,
@@ -413,7 +469,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
               minLines: 4,
               maxLines: 10,
               label: ZhixinFieldLabel('页面原文', error: _contentError),
-              hint: '粘贴当前页原文',
+              hint: _draft.photo == null ? '粘贴当前页原文' : '可补充或更正文字，也可只存图片',
               error: fieldErrorMarker(_contentError),
             ),
             if (_failure != null) InlineNotice(message: _failure),
@@ -423,7 +479,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
           cancelZhixinButton(context, enabled: !_saving),
           forui.FButton(
             mainAxisSize: MainAxisSize.min,
-            onPress: _saving ? null : _save,
+            onPress: _saving || _picking || changed ? null : _save,
             child: Text(
               _saving
                   ? '保存中…'

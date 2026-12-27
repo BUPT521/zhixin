@@ -80,7 +80,9 @@ void main() {
                           sourcePath: sourcePath,
                           outputDir: outputDir ?? workDir.path,
                           allowRetake: allowRetake,
-                          forAnswer: forAnswer,
+                          subject: forAnswer
+                              ? CropSubject.answer
+                              : CropSubject.question,
                         ),
                       ),
                     );
@@ -134,7 +136,9 @@ void main() {
                   context,
                   ImageSource.gallery,
                   current: 0,
-                  forAnswer: forAnswer,
+                  subject: forAnswer
+                      ? CropSubject.answer
+                      : CropSubject.question,
                 );
                 popped = true;
               },

@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'learning_question_widgets.dart' show QuizAttemptImages;
-
 import 'dart:io';
 
 import 'package:flutter/rendering.dart'
@@ -28,7 +26,7 @@ import '../../domain/rules/search_terms.dart';
 import '../../domain/rules/time_format.dart' show sourceTime;
 import '../shared/failure_feedback.dart';
 import '../shared/format.dart';
-import '../shared/image_preview.dart' show CachedImageFile;
+import '../shared/image_preview.dart' show CachedImageFile, showImagePreview;
 import '../shared/live_view.dart';
 import '../shared/refine_notice.dart';
 import 'discussion_message.dart' show CitationStrip;
@@ -1148,6 +1146,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final isMarkdownSource =
         isPdf ||
         material.sourceKind == MaterialSourceKind.markdown ||
+        material.sourceKind == MaterialSourceKind.image ||
         material.sourceKind == MaterialSourceKind.manual;
     final localPdfPath = isPdf ? _localPdfPath : null;
     final hasLocalPdf = localPdfPath != null;
@@ -1330,21 +1329,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 _openPdfFullscreen(material, localPdfPath, pageNo, total),
           ),
         ] else ...[
-          if (material.sourceKind == MaterialSourceKind.manual &&
-              page != null &&
-              page.imageHashes.isNotEmpty)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
-              child: QuizAttemptImages(
-                hashes: page.imageHashes,
-                label: '查看笔记图片',
-              ),
-            )
-          else if (imageHash.isNotEmpty)
-            Padding(
-              padding: EdgeInsets.only(top: theme.space.md),
-              child: _pageImage(context, theme, pageNo, imageHash),
-            ),
           if (hasContent) ...[
             SizedBox(height: theme.space.md),
             if (isMarkdownSource && (!needsSpans || useHighlightedMarkdown))
@@ -1396,6 +1380,24 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               ),
             ],
           ],
+          if (page != null && page.imageHashes.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: theme.space.md),
+              child: Wrap(
+                spacing: theme.space.sm,
+                runSpacing: theme.space.sm,
+                children: [
+                  for (final hash in page.imageHashes)
+                    _pageImage(
+                      context,
+                      theme,
+                      pageNo,
+                      hash,
+                      compact: hasContent,
+                    ),
+                ],
+              ),
+            ),
         ],
         if (isPdf && assessment != null && assessment.isNormal) ...[
           SizedBox(height: theme.space.xl),
@@ -1583,27 +1585,33 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     BuildContext context,
     ZhixinTheme theme,
     int pageNo,
-    String hash,
-  ) {
+    String hash, {
+    required bool compact,
+  }) {
     final path = AppScope.of(context).paths.resolveAsset(hash);
     return Semantics(
       image: true,
       label: '第 $pageNo 页的图片',
-      child: ClipRSuperellipse(
-        borderRadius: theme.radius.control,
-        child: CachedImageFile(
-          path: path,
-          builder: (context, revision) => Image.file(
-            File(path),
-            key: ValueKey('$path#$revision'),
-            width: double.infinity,
-            fit: BoxFit.fitWidth,
-            errorBuilder: (context, error, stack) => Padding(
-              padding: EdgeInsets.symmetric(vertical: theme.space.sm),
-              child: Text(
-                '这一页的图片没有保存到本机。',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
+      button: true,
+      child: GestureDetector(
+        onTap: () => showImagePreview(context, path),
+        child: ClipRSuperellipse(
+          borderRadius: theme.radius.control,
+          child: CachedImageFile(
+            path: path,
+            builder: (context, revision) => Image.file(
+              File(path),
+              key: ValueKey('$path#$revision'),
+              width: compact ? 92 : double.infinity,
+              height: compact ? 92 : null,
+              fit: compact ? BoxFit.contain : BoxFit.fitWidth,
+              errorBuilder: (context, error, stack) => Padding(
+                padding: EdgeInsets.symmetric(vertical: theme.space.sm),
+                child: Text(
+                  '这一页的图片没有保存到本机。',
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),

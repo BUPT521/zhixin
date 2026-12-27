@@ -84,7 +84,7 @@ class StudySurface(private val activity: MainActivity) {
                         } else {
                             explainPermission(
                                 "允许知新使用相机？",
-                                "知新用相机拍摄题目或作答，拍完可以框选需要的部分。即使不允许，也可以从相册选择图片。",
+                                "知新用相机拍摄题目、材料或作答，拍完可以框选需要的部分。即使不允许，也可以从相册选择图片。",
                                 "从相册选择",
                                 onAlternative = { result.success("gallery") },
                                 onCancel = { result.success(null) },

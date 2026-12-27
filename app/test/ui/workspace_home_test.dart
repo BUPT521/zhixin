@@ -112,6 +112,8 @@ void main() {
       '求条件概率',
     );
     await settle(tester);
+    await tester.tap(find.text('标题、出处和参考解法'));
+    await settle(tester);
     expect(find.text('出处（可选）'), findsOneWidget);
     final filled = tester.widget<forui.FButton>(
       find.widgetWithText(forui.FButton, '保存'),

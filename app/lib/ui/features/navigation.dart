@@ -409,14 +409,14 @@ Future<QuestionCropResult?> openQuestionCrop(
   required String sourcePath,
   required String outputDir,
   bool allowRetake = false,
-  bool forAnswer = false,
+  CropSubject subject = CropSubject.question,
 }) => _push<QuestionCropResult>(
   context,
   (_) => QuestionCropPage(
     sourcePath: sourcePath,
     outputDir: outputDir,
     allowRetake: allowRetake,
-    forAnswer: forAnswer,
+    subject: subject,
   ),
   fullscreenDialog: true,
 );

@@ -54,6 +54,7 @@ type CloudWrite struct {
 
 var cloudWrites = map[string]CloudWrite{
 	"POST /v1/materials/pdf/estimate": {RequireVerified: true},
+	"POST /v1/materials/image/parse":  {RequireVerified: true},
 	"POST /v1/materials/pdf/parse":    {RequireVerified: true},
 	"POST /v1/backups":                {Upload: true, RequireVerified: true, Spool: BackupSpool},
 	"PUT /v1/blobs/{sha256}":          {Upload: true, RequireVerified: true, Spool: AttachmentSpool},

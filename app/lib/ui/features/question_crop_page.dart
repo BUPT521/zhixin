@@ -21,7 +21,9 @@ import '../shared/workspace_widgets.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_toast.dart';
 
-/// 题图默认框出一道题，作答照片可以直接保留整页。
+enum CropSubject { question, answer, material }
+
+/// 题图默认框出一道题，作答和材料默认保留整页。
 ///
 /// 系统图片选择器只提供预览，不能往里加框选；这一步放在取图之后、存图之前，
 /// 首页提问、讨论页与「贴一道题」共用同一个页面。框选交互使用
@@ -33,7 +35,7 @@ class QuestionCropPage extends StatefulWidget {
     required this.sourcePath,
     required this.outputDir,
     this.allowRetake = false,
-    this.forAnswer = false,
+    this.subject = CropSubject.question,
   });
 
   /// 系统选择器返回的原图路径。
@@ -46,7 +48,7 @@ class QuestionCropPage extends StatefulWidget {
   final bool allowRetake;
 
   /// 作答过程可能写满纸面，默认保留四边，调整后才裁剪。
-  final bool forAnswer;
+  final CropSubject subject;
 
   @override
   State<QuestionCropPage> createState() => _QuestionCropPageState();
@@ -134,7 +136,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   /// 初始框选范围保留原图自然比例并内缩一小圈，避免像包默认那样强行切成
   /// 1:1 正方形或让四角拖拽柄紧贴画布边缘。
   Rect _initialCropRect(Rect viewportRect, Rect imageRect) {
-    if (widget.forAnswer) return imageRect;
+    if (widget.subject != CropSubject.question) return imageRect;
     final dx = (imageRect.width * 0.06).clamp(
       0.0,
       math.min(20.0, imageRect.width * 0.15),
@@ -197,7 +199,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
     if (bytes == null || _saving) return;
     ZhixinHaptics.light();
     setState(() => _saving = true);
-    if (widget.forAnswer && !_hasAdjusted) {
+    if (widget.subject != CropSubject.question && !_hasAdjusted) {
       await _saveImage(bytes);
       return;
     }
@@ -245,7 +247,9 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
       debugPrint('图片保存失败：$error');
       showToast(
         context,
-        widget.forAnswer ? '图片保存失败，可以再试一次或者取消' : '裁剪失败，可以再试一次或者取消',
+        widget.subject != CropSubject.question
+            ? '图片保存失败，可以再试一次或者取消'
+            : '裁剪失败，可以再试一次或者取消',
       );
     }
   }
@@ -269,7 +273,11 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
     return DetailScaffold(
       safeBottom: false,
       header: ZhixinHeader(
-        title: Text(widget.forAnswer ? '框选作答' : '框选题目'),
+        title: Text(switch (widget.subject) {
+          CropSubject.question => '框选题目',
+          CropSubject.answer => '框选作答',
+          CropSubject.material => '框选材料',
+        }),
         prefixes: [
           ZhixinHeaderAction(
             key: const ValueKey('question-crop-cancel'),
@@ -318,7 +326,9 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
   }
 
   Widget _hintStrip(ZhixinTheme theme) {
-    final label = widget.forAnswer
+    final label = widget.subject == CropSubject.material
+        ? '默认保留整页，拖动四角可裁剪。'
+        : widget.subject == CropSubject.answer
         ? '默认保留整页，拖动四角可只保留作答部分。'
         : widget.allowRetake
         ? '拖动四角框住一道题，拍糊了可点重拍。'
@@ -791,6 +801,17 @@ class _CropGridPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CropGridPainter oldDelegate) =>
       oldDelegate.opacity != opacity;
+}
+
+/// 系统分享的图片没有经过框选。小图保持原字节，过大的照片另做发送副本。
+Future<Uint8List?> resizeSharedPhoto(Uint8List source) async {
+  final size = await _encodedSize(source);
+  if (size.width <= 2048 &&
+      size.height <= 2048 &&
+      source.length <= 4 * 1024 * 1024) {
+    return null;
+  }
+  return shrinkCaptureImage(source, maxSide: 1600, quality: 88);
 }
 
 /// 把相机原图压到长边 [maxSide] 以内，作为框选页的输入。

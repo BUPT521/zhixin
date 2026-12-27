@@ -1608,6 +1608,37 @@ paths:
         "502": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
+  /v1/materials/image/parse:
+    post:
+      tags: [llm]
+      summary: 将本次上传的图片作为一页精细解析
+      description: |
+        仅接受应用门的账号会话。图片最多 4 MiB，服务端校验后生成单页 PDF，不另存到账号附件。
+        自动复用当前解析配置下的相同页面。任务、消费授权、计费和响应沿用 PDF 精细解析，
+        只对新识别且正文非空的页面收费。正文的页码为 1。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: byte, description: 图片字节的 Base64 编码 }
+      responses:
+        "200":
+          description: 单页识别结果与实际积分
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PdfParseResult" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/materials/pdf/parse:
     post:
       tags: [llm]

@@ -19,8 +19,9 @@ import '../../domain/models/material.dart' show MaterialSourceKind;
 import '../../domain/rules/byte_size.dart';
 import '../../domain/rules/text.dart';
 import '../../platform/share_intake_channel.dart';
-import 'capture_entry.dart' show kCaptureLimit;
+import 'capture_entry.dart' show kCaptureLimit, sharedUploadPath;
 import 'docx_review_dialog.dart';
+import 'image_material_dialog.dart';
 import '../shared/copy.dart'
     show materialFileImportNotice, materialFileSyncNotice;
 import '../shared/failure_feedback.dart';
@@ -124,15 +125,28 @@ Future<bool> handleIncomingShare(
   }
   switch (outcome) {
     case _ShareToDiscussion(:final text, :final imagePaths):
-      await cleanupSharePayloadFiles(payload, keepImages: true);
-      if (!context.mounted) return false;
+      final uploads = <XFile>[];
+      for (final path in imagePaths) {
+        uploads.add(XFile(await sharedUploadPath(path)));
+      }
+      final kept = uploads.map((image) => image.path).toSet();
+      for (final path in payload.imagePaths) {
+        if (!kept.contains(path)) await _deleteTempFile(path);
+      }
+      if (!context.mounted ||
+          scope.library.material.dataEpoch != expectedEpoch) {
+        for (final path in kept) {
+          await _deleteTempFile(path);
+        }
+        return false;
+      }
       // 打开新讨论页之后立即结束本次接收，不能等用户从新页面返回才释放占用；
       // 否则停留在分享打开的材料或讨论页时，下一次分享会被一直排队。
       unawaited(
         openNewDiscussion(
           context,
           initialText: text,
-          initialImages: [for (final path in imagePaths) XFile(path)],
+          initialImages: uploads,
           autoSend: false,
         ),
       );
@@ -522,7 +536,25 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
   }
 
   Future<void> _saveMaterial() async {
-    if (_saving || !_hasTextContent) return;
+    if (_saving) return;
+    if (widget.payload.imagePaths.isNotEmpty) {
+      final id = await showZhixinDialog<String>(
+        context: context,
+        builder: (_) => ImageMaterialDialog(
+          goals: widget.goals,
+          initialPhotos: widget.payload.imagePaths.map(XFile.new).toList(),
+          initialText: _fullText,
+          initialTitle: _title.text,
+          expectedEpoch: widget.expectedEpoch,
+          sourceRef: widget.payload.isDrag ? '分屏拖拽' : '系统分享',
+        ),
+      );
+      if (id != null && mounted) {
+        Navigator.of(context).pop(_ShareToMaterial(id));
+      }
+      return;
+    }
+    if (!_hasTextContent) return;
     final title = _title.text.trim();
     if (title.isEmpty) {
       setState(() {
@@ -728,7 +760,7 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
           prefix: const Icon(FLucideIcons.messageSquarePlus),
           child: const Text('带入新讨论'),
         ),
-        if (_hasTextContent) ...[
+        if (_hasTextContent || images.isNotEmpty) ...[
           SizedBox(height: theme.space.sm),
           forui.FButton(
             variant: forui.FButtonVariant.secondary,

@@ -1166,21 +1166,88 @@ class MaterialService {
     );
   }
 
+  Future<String> _storeImage(WriteTransaction txn, String path) async {
+    final file = File(path);
+    if (await file.length() == 0) throw const UserFailure('图片为空，请重新选择');
+    final hash = await AssetStore.hashFile(file);
+    await (assets ?? AssetStore(filesDir: runtime.filesDir)).putFile(
+      txn.executor,
+      hash,
+      file,
+    );
+    return hash;
+  }
+
+  /// 每张图片单独成页。识别失败时仍可只保留原图，移除图片后也可只留更正过的正文。
+  Future<String> importImagePages({
+    required List<({String? path, String content})> pages,
+    required int expectedEpoch,
+    required String title,
+    required bool note,
+    String? sourceRef,
+    String? goalId,
+  }) {
+    return transactions.run((txn) async {
+      void checkSpace() {
+        if (dataEpoch != expectedEpoch) {
+          throw const UserFailure('数据版本已变更，请重新导入材料');
+        }
+      }
+
+      checkSpace();
+      final drafts = <MaterialPageDraft>[];
+      for (final page in pages) {
+        if (page.path == null && page.content.trim().isEmpty) continue;
+        drafts.add((
+          pageNo: drafts.length + 1,
+          content: page.content.trim(),
+          label: null,
+          imageHash: page.path == null
+              ? null
+              : await _storeImage(txn, page.path!),
+          semanticBlocks: null,
+        ));
+      }
+      checkSpace();
+      if (drafts.isEmpty) throw const UserFailure('请添加图片或填写正文');
+      final hasImage = drafts.any((p) => p.imageHash != null);
+      return materials.createWithPages(
+        title: title,
+        kind: note
+            ? MaterialSourceKind.manual
+            : hasImage
+            ? MaterialSourceKind.image
+            : MaterialSourceKind.text,
+        sourceRef: sourceRef,
+        goalId: goalId,
+        totalPages: drafts.length,
+        pages: drafts,
+        transaction: txn,
+      );
+    });
+  }
+
   Future<String> addPage({
     required String materialId,
     required int pageNo,
     required String content,
     String? label,
+    String? imagePath,
+    int? expectedEpoch,
   }) {
-    return transactions.run(
-      (txn) => materials.addPage(
+    return transactions.run((txn) async {
+      if (expectedEpoch != null && dataEpoch != expectedEpoch) {
+        throw const UserFailure('数据版本已变更，请重新添加这一页');
+      }
+      return materials.addPage(
         materialId: materialId,
         pageNo: pageNo,
         content: content,
         label: label,
+        imageHash: imagePath == null ? null : await _storeImage(txn, imagePath),
         transaction: txn,
-      ),
-    );
+      );
+    });
   }
 
   Future<WriteResult> setGoal(String materialId, String? goalId) =>
