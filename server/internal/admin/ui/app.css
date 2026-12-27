@@ -1316,9 +1316,20 @@ button:disabled {
   transition: transform var(--t-fast) var(--ease-move), background-color var(--t-std) var(--ease-move);
 }
 
-.kpi-card.is-interactive {
-  cursor: pointer;
+.kpi-card.is-interactive { position: relative; }
+.kpi-card button.kpi-trigger {
+  position: static;
+  padding: 0;
+  min-height: 0;
+  height: auto;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
 }
+.kpi-trigger::after { position: absolute; inset: 0; content: ""; cursor: pointer; }
+.kpi-card:has(.kpi-trigger:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .kpi-card.is-interactive:hover {
   background: var(--selected-surface);
@@ -2168,7 +2179,7 @@ dialog > form {
 .route-grid-top,
 .route-grid-bottom {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   align-items: start;
 }
@@ -2177,8 +2188,14 @@ dialog > form {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.route-limits { min-width: 0; }
+.route-limits summary { font-size: 13px; font-weight: 600; cursor: pointer; padding-block: 6px; }
+.route-limits summary .hint { margin-inline-start: 8px; font-weight: 400; }
+.route-limits .route-grid-bottom { margin-top: 8px; }
 .route-field {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   font-size: 12px;
   font-weight: 600;
@@ -2186,6 +2203,8 @@ dialog > form {
 
 .route-field input,
 .route-field select {
+  width: 100%;
+  min-width: 0;
   height: 38px;
   border-radius: 12px;
   background: var(--card);
@@ -2197,6 +2216,7 @@ dialog > form {
   gap: 6px;
 }
 
+.input-with-action button { flex-shrink: 0; }
 .input-with-action input {
   flex: 1;
   min-width: 0;
@@ -2564,7 +2584,6 @@ dialog.sheet[open] {
 @media (max-width: 1020px) {
   .kpi-grid.kpi-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .model-meta-grid,
-  .route-grid-top,
   .route-grid-bottom {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -3100,6 +3119,7 @@ table.key-usage-table :is(td, th) { padding-inline: 10px; }
 table.key-usage-table .numeric, table.key-usage-table th:not(:first-child) { text-align: right; }
 .key-identity .inline-copy { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .key-identity strong { overflow-wrap: anywhere; }
+.key-identity .key-account { max-width: 11ch; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; display: block; }
 table.key-usage-table .key-trend { text-align: right; }
 .key-spark-svg { max-width: 134px; height: auto; }
 .spark-selected { fill: var(--att); }

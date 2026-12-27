@@ -185,11 +185,14 @@ function formatCostYuan(microYuan) {
 
 function kpiCard({ label, value, subs = [], tone = '', onClick = null }) {
   const cls = 'kpi-card' + (onClick ? ' is-interactive' : '');
-  const attrs = onClick ? { class: cls, role: 'button', tabindex: '0', onclick: onClick, onkeydown: (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); }
-  } } : { class: cls };
-  return el('div', attrs,
-    el('dt', {}, label),
+  const heading = onClick
+    ? el('button', {
+      type: 'button', class: 'kpi-trigger', onclick: onClick,
+      'aria-label': [label, value, ...subs].filter(Boolean).join('，'),
+    }, label)
+    : label;
+  return el('div', { class: cls },
+    el('dt', {}, heading),
     el('dd', { class: 'kpi-value' + (tone ? ' tone-' + tone : '') }, value),
     subs.filter(Boolean).map((sub) => el('dd', { class: 'kpi-sub' }, sub)),
   );

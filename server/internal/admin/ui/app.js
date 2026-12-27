@@ -84,6 +84,7 @@ function updateAppearanceTrigger() {
     el('span', { class: 'appearance-swatch-dot', 'aria-hidden': 'true' }),
   );
   appearanceTrigger.dataset.mode = safeMode;
+  appearanceTrigger.setAttribute('aria-label', '外观设置，当前为' + meta.label);
 }
 
 function applyTheme(mode) {

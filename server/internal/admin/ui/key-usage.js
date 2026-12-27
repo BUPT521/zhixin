@@ -151,7 +151,6 @@ function keyUsageRow({ key, counts, chat }, dates, peak) {
     : !key.key_present ? null : key.revoked
       ? el('span', { class: 'badge warn' }, '已撤销')
       : el('span', { class: 'badge ok' }, '在用');
-  const shortID = key.user_id.length <= 12 ? key.user_id : key.user_id.slice(0, 8) + '…';
   const cell = (label, ...children) => el('td', { class: 'numeric', 'data-label': label }, ...children);
   const cache = chat.input_tokens > 0 ?
     el('div', { class: 'sub' }, `命中 ${percent.format(chat.cached_tokens / chat.input_tokens)}`) : null;
@@ -161,10 +160,10 @@ function keyUsageRow({ key, counts, chat }, dates, peak) {
       !tokenRow && el('div', { class: 'sub mono' }, key.prefix || key.key_id),
       el('div', { class: 'inline-copy' },
         el('button', {
-          type: 'button', class: 'link mono', title: key.user_id,
+          type: 'button', class: 'link mono key-account', title: key.user_id,
           'aria-label': `在账号管理中查找 ${key.user_id}`,
           onclick: () => openTab('accounts', key.user_id),
-        }, shortID),
+        }, key.user_id),
         copyChip(key.user_id, ''),
       )),
     cell('合计积分', el('strong', {}, asPoints(counts.total))),

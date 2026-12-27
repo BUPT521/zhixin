@@ -632,6 +632,7 @@ function renderModels() {
         modelFilter.attention = !modelFilter.attention;
         $('#model-attention').checked = modelFilter.attention;
         renderModels();
+        $('#model-kpis .kpi-trigger')?.focus({ preventScroll: true });
       } : null,
     }),
   );
@@ -690,7 +691,7 @@ function renderModels() {
           ),
         ),
         el('div', { class: 'model-card-actions' },
-          el('button', { type: 'button', class: 'ghost sm', 'aria-label': '预览 ' + m.name + ' 的调度', onclick: () => previewModel(m) }, '调度预览'),
+          el('button', { type: 'button', class: 'ghost sm', 'aria-label': '调度预览 ' + m.name, onclick: () => previewModel(m) }, '调度预览'),
           el('button', { type: 'button', class: 'ghost sm', 'aria-label': `编辑模型 ${m.name}`, onclick: () => editModel(m) }, '编辑'),
           modelActions(m),
         ),
@@ -1038,7 +1039,7 @@ function addRouteRow(route, group) {
     spellcheck: 'false',
     'aria-label': '来源侧模型名',
   });
-  const discover = el('button', { type: 'button', class: 'ghost sm', 'aria-label': '读取这个来源的模型列表' }, '读取列表');
+  const discover = el('button', { type: 'button', class: 'ghost sm', title: '从当前来源读取模型列表' }, '读取列表');
   const refreshSuggestions = () => {
     discover.hidden = state.providers.find((p) => p.id === select.value)?.protocol === 'dashscope';
     datalist.replaceChildren(...(state.upstreamNames.get(select.value) || []).map((name) => el('option', { value: name })));
@@ -1114,15 +1115,18 @@ function addRouteRow(route, group) {
         el('span', { class: 'weight-input' }, weight, el('span', { class: 'field-hint route-config-share', 'aria-hidden': 'true' })),
       ),
     ),
-    el('div', { class: 'route-grid-bottom' },
-      el('label', { class: 'route-field' }, '路由限额组', el('input', {
-        name: 'limit_group', maxlength: 32, pattern: '[a-z0-9][a-z0-9_\\-]{0,31}', value: route.limit_group || '', placeholder: '单独计量',
-      })),
-      numberField('max_concurrent', '最大并发', 10000),
-      numberField('rpm', '每分钟请求数', 10000000),
-      numberField('tpm', '每分钟 Token 数', 1000000000000),
-      numberField('context_window', '上下文上限', 100000000),
-      batchField,
+    el('details', { class: 'route-limits' },
+      el('summary', {}, '限额与上下文', el('span', { class: 'hint' })),
+      el('div', { class: 'route-grid-bottom' },
+        el('label', { class: 'route-field' }, '路由限额组', el('input', {
+          name: 'limit_group', maxlength: 32, pattern: '[a-z0-9][a-z0-9_\\-]{0,31}', value: route.limit_group || '', placeholder: '单独计量',
+        })),
+        numberField('max_concurrent', '最大并发', 10000),
+        numberField('rpm', '每分钟请求数', 10000000),
+        numberField('tpm', '每分钟 Token 数', 1000000000000),
+        numberField('context_window', '上下文上限', 100000000),
+        batchField,
+      ),
     ),
     el('label', { class: 'check route-alias', hidden: true }, verified, '已核对该别名对应统一模型版本'),
     el('div', { class: 'route-footer-row' },
@@ -1140,6 +1144,8 @@ function addRouteRow(route, group) {
       }, '移除'),
     ),
   );
+  const limits = row.querySelector('.route-limits');
+  limits.addEventListener('invalid', () => { limits.open = true; }, true);
   group.querySelector('.route-edit-members').append(row);
   return row;
 }
@@ -1237,6 +1243,8 @@ function renderRoutePreview() {
     const total = routeWeight(routes.filter((route) => route.enabled));
     for (const [i, route] of routes.entries()) {
       updateAliasCheck(rows[i], route.upstream_model, version);
+      const configured = [route.limit_group, route.max_concurrent, route.rpm, route.tpm, route.context_window, route.max_batch].filter(Boolean);
+      rows[i].querySelector('.route-limits .hint').textContent = configured.length ? '已设置 ' + configured.length + ' 项' : '未单独设置';
       rows[i].querySelector('.route-config-share').textContent = route.enabled && total > 0
         ? `占比 ${routeShare(route.weight / total)}` : '';
     }
