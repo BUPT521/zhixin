@@ -68,7 +68,7 @@ class StudySurface(private val activity: MainActivity) {
         channel = MethodChannel(messenger, "com.zhixin.app/study").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "cameraSettings" -> {
+                    "cameraSettings", "appSettings" -> {
                         val details = Intent(
                             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.fromParts("package", activity.packageName, null),

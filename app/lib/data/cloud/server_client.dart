@@ -105,6 +105,14 @@ class ServerClient {
   final _uploadTuning = _TransferTuning();
   final _downloadTuning = _TransferTuning();
 
+  /// 首次申请麦克风权限前确认当前实例已开通、当前账号有权使用。
+  Future<void> checkSpeech(String token) => _send(
+    'HEAD',
+    '/v1/llm/speech',
+    accessToken: token,
+    timeout: const Duration(seconds: 5),
+  );
+
   /// 语音只用登录会话。保留服务地址的部署子路径，令牌不放在 URL 里。
   Future<WebSocket> openSpeech(String token) async {
     final base = Uri.parse('$baseUrl/v1/llm/speech');

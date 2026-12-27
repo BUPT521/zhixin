@@ -16,8 +16,17 @@ void main() {
       );
       addTearDown(client.dispose);
       addTearDown(() => server.close(force: true));
-      final served = server.take(2).asyncMap((request) async {
+      final served = server.take(4).asyncMap((request) async {
         expect(request.uri.toString(), '/api/v1/llm/speech');
+        if (request.method == 'HEAD') {
+          expect(request.headers.value('upgrade'), isNull);
+          request.response.statusCode =
+              request.headers.value('authorization') == 'Bearer active'
+              ? 204
+              : 503;
+          await request.response.close();
+          return;
+        }
         if (request.headers.value('authorization') == 'Bearer expired') {
           request.response.statusCode = 401;
           await request.response.close();
@@ -29,6 +38,11 @@ void main() {
         expect(await socket.first, [1, 2]);
         await socket.close();
       }).drain<void>();
+      await expectLater(
+        client.checkSpeech('disabled'),
+        throwsA(isA<ServerProblem>().having((e) => e.status, 'status', 503)),
+      );
+      await client.checkSpeech('active');
       await expectLater(
         client.openSpeech('expired'),
         throwsA(

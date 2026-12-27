@@ -1202,6 +1202,19 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Problem' }
   /v1/llm/speech:
+    head:
+      tags: [llm]
+      summary: 申请麦克风权限前检查账号和语音服务配置
+      description: 不连接识别服务，不采集音频，不占用录音次数。实际连接仍需通过鉴权和限流。
+      responses:
+        "204":
+          description: 当前账号可以发起语音连接
+        "401":
+          description: 需要登录
+        "403":
+          description: 需要验证联系方式
+        "503":
+          description: 实例未配置语音服务
     get:
       tags: [llm]
       summary: 语音输入，使用账号会话升级到 WebSocket
