@@ -144,7 +144,7 @@ function problemText(p, status) {
   const fallback = {
     429: '请求过于频繁，请稍后重试',
     500: '服务处理请求时出错，请稍后重试',
-    502: '上游服务暂时没有响应',
+    502: (p.code === 'upstream_failed' && p.detail) || '上游服务暂时没有响应',
     503: '服务暂时不可用',
     504: '等待服务响应超时',
   };

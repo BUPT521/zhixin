@@ -32,6 +32,13 @@ function issueState(issue) {
   return '未解决';
 }
 
+// 上报中的问题和事件会移到前一页。保留原来的顺序，已有记录只更新内容。
+function mergePage(existing, incoming) {
+  const rows = new Map(existing.map(row => [row.id, row]));
+  for (const row of incoming || []) rows.set(row.id, row);
+  return [...rows.values()];
+}
+
 function targets(resolved) {
   return state.issues.filter(issue => state.selected.has(issue.id) && !!issue.resolved !== resolved);
 }
@@ -187,9 +194,7 @@ async function loadErrors(append = false) {
   try {
     const data = await api('GET', '/errors/issues?' + params, null, current.signal);
     if (state.request !== current) return;
-    const issues = new Map(state.issues.map(issue => [issue.id, issue]));
-    for (const issue of data.issues || []) issues.set(issue.id, issue);
-    state.issues = [...issues.values()];
+    state.issues = mergePage(state.issues, data.issues);
     state.nextCursor = data.next_cursor || '';
     state.total = data.total || 0;
     renderErrors();
@@ -243,7 +248,7 @@ $('#error-toggle-status').addEventListener('click', async () => {
     toast(updated.resolved ? '问题已标记为已解决。' : '问题已重新打开。');
     await loadErrors(false);
   } catch (err) {
-    if (!$('#app').hidden) toast('更新问题状态失败：' + err.message, { error: true });
+    if (err.name !== 'AbortError' && !$('#app').hidden) toast('更新问题状态失败：' + err.message, { error: true });
   } finally {
     button.disabled = false;
   }
@@ -277,6 +282,7 @@ function renderEvents() {
       list.append(el('button', {
         type: 'button',
         class: 'error-event-row' + (active ? ' is-active' : ''),
+        'data-event-id': event.id,
         'aria-pressed': String(active),
         onclick: () => selectEvent(event),
       },
@@ -290,6 +296,7 @@ function renderEvents() {
     ? `共 ${number.format(total)} 条事件，最新在前`
     : '';
   $('#error-events-more').hidden = !state.eventsNextCursor;
+  $('#error-events-more').textContent = '加载更多事件';
 }
 
 async function loadEvents(append = false) {
@@ -298,12 +305,16 @@ async function loadEvents(append = false) {
   const current = new AbortController();
   state.eventsRequest = current;
   const id = state.issue.id;
+  const more = $('#error-events-more');
+  more.disabled = true;
+  clearBanner('error-events-banner');
   if (!append) {
     state.events = [];
     state.eventsNextCursor = '';
     state.eventsTotal = 0;
     state.selectedEventId = '';
-    renderEvents();
+    $('#error-event-list').replaceChildren();
+    more.hidden = true;
     $('#error-event-detail').replaceChildren(el('p', { class: 'sub' }, '正在读取事件…'));
   }
   const params = new URLSearchParams({ limit: '20' });
@@ -311,27 +322,36 @@ async function loadEvents(append = false) {
   try {
     const data = await api('GET', `/errors/issues/${encodeURIComponent(id)}/events?${params}`, null, current.signal);
     if (state.eventsRequest !== current || state.issue?.id !== id) return;
-    state.events = append ? [...state.events, ...(data.events || [])] : (data.events || []);
+    state.events = mergePage(state.events, data.events);
     state.eventsNextCursor = data.next_cursor || '';
     state.eventsTotal = data.total || 0;
     renderEvents();
-    clearBanner('error-detail-banner');
-    if (!append && state.events.length) await selectEvent(state.events[0]);
+    if (!append && state.events.length) selectEvent(state.events[0]);
     else if (!state.events.length) {
       $('#error-event-detail').replaceChildren(el('p', { class: 'empty' }, '这个问题还没有可查看的事件。'));
     }
   } catch (err) {
     if (err.name === 'AbortError' || state.eventsRequest !== current) return;
-    setBanner('error-detail-banner', '读取事件列表失败：' + err.message, { tone: 'error' });
+    setBanner('error-events-banner', '读取事件列表失败：' + err.message, { tone: 'error' });
+    if (!append) $('#error-event-detail').replaceChildren();
+    more.textContent = append ? '重试加载更多事件' : '重新读取事件';
+    more.hidden = false;
   } finally {
-    if (state.eventsRequest === current) state.eventsRequest = null;
+    if (state.eventsRequest === current) {
+      more.disabled = false;
+      state.eventsRequest = null;
+    }
   }
 }
 
 async function selectEvent(event) {
   if (!state.issue) return;
   state.selectedEventId = event.id;
-  renderEvents();
+  for (const row of $('#error-event-list').children) {
+    const active = row.dataset.eventId === event.id;
+    row.classList.toggle('is-active', active);
+    row.setAttribute('aria-pressed', String(active));
+  }
   state.eventRequest?.abort();
   const current = new AbortController();
   state.eventRequest = current;
@@ -366,7 +386,7 @@ function renderEventDetail(detail) {
     box.append(el('p', { class: 'empty' }, '该事件没有可展示的堆栈帧。'));
     return;
   }
-  const frames = el('div', { class: 'stack-frames', 'aria-label': '堆栈帧' });
+  const frames = el('div', { class: 'stack-frames', role: 'group', 'aria-label': '堆栈帧' });
   const ordered = [...detail.frames].reverse();
   ordered.forEach((frame, index) => {
     const fn = frame.function || '（匿名函数）';
@@ -420,7 +440,7 @@ async function openIssue(issue) {
 $('#errors-status').addEventListener('change', () => loadErrors(false));
 $('#refresh-errors').addEventListener('click', () => loadErrors(false));
 $('#errors-more').addEventListener('click', () => loadErrors(true));
-$('#error-events-more').addEventListener('click', () => loadEvents(true));
+$('#error-events-more').addEventListener('click', () => loadEvents(!!state.eventsNextCursor));
 
 function clearIssue() {
   state.detailRequest?.abort();
@@ -439,6 +459,7 @@ function clearIssue() {
   }
   $('#error-external-link').removeAttribute('href');
   $('#error-events-summary').textContent = '';
+  clearBanner('error-events-banner');
 }
 
 $('#error-detail-dialog').addEventListener('close', () => {

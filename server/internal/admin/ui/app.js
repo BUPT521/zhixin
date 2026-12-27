@@ -262,7 +262,7 @@ function showApp(on) {
   $('#session').hidden = !on;
   $('#instance').hidden = !on;
   $('.skip-link').hidden = !on;
-  $('#header-health').hidden = !on;
+  updateGlobalHealth();
   $('#sign-in').hidden = on;
   if (on) requestAnimationFrame(positionMobilePill);
 }

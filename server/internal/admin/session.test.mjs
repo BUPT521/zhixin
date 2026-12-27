@@ -40,6 +40,10 @@ test('代理错误页和中断的写入不能报告成功，后台错误保留�
   await assert.rejects(api('PUT', '/settings', {}), /未能确认操作结果/);
   globalThis.fetch = async () => Response.json({ request_id: 'trace-example' }, { status: 500 });
   await assert.rejects(api('GET', '/catalog'), /trace-example/);
+  globalThis.fetch = async () => Response.json({
+    code: 'upstream_failed', detail: '请核对 event:write 权限', request_id: 'trace-issue',
+  }, { status: 502 });
+  await assert.rejects(api('PUT', '/errors/issues/1', {}), /event:write.*trace-issue/);
 });
 
 test('修改和撤回编辑均按实际内容判断，表单值不写入页面属性', () => {

@@ -2667,7 +2667,7 @@ dialog.sheet[open] {
   .bottom-bar-btn:active { transform: scale(0.94); }
 
   .bottom-bar-btn.is-active {
-    color: var(--accent);
+    color: var(--accent-hover);
   }
 
   .bottom-bar-label {
@@ -2939,15 +2939,51 @@ dialog.sheet[open] {
 #errors-all:indeterminate {
   background: linear-gradient(currentColor, currentColor) center / 10px 2px no-repeat;
 }
-.error-issue-cell { min-width: 240px; }
-.error-issue-link {
+#errors-report { container-type: inline-size; }
+.error-issue-cell { min-width: 210px; overflow-wrap: anywhere; }
+button.error-issue-link {
   padding: 0;
+  white-space: normal;
   text-align: left;
   font-weight: 600;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 .error-status-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+#error-detail-dialog .dialog-heading, #error-detail-dialog .feedback-facts dd { min-width: 0; overflow-wrap: anywhere; }
+#error-issue-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+table.grid.errors-table tbody tr:hover { background: var(--card); }
+@container (max-width: 965px) {
+  .errors-table { display: block; }
+  .errors-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .errors-table tbody { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 12px; }
+  .errors-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "summary summary" "events status" "first last" "select view";
+    align-items: start;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    border-radius: 12px;
+  }
+  table.grid.errors-table td { padding: 0; border: none; min-width: 0; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+  .errors-table .error-issue-cell, .errors-table td.empty { grid-area: summary; }
+  .errors-table td:first-child:not(.empty) { grid-area: select; align-self: center; }
+  .errors-table td:nth-child(3) { grid-area: events; }
+  .errors-table td:nth-child(4) { grid-area: first; }
+  .errors-table td:nth-child(5) { grid-area: last; }
+  .errors-table td:nth-child(6) { grid-area: status; }
+  .errors-table td.ops { grid-area: view; }
+  .errors-table td:nth-child(n+3):nth-child(-n+5)::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .errors-table .check::after { content: '选择'; }
+}
 .error-event-list {
   display: grid;
   gap: 8px;

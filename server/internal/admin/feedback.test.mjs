@@ -1,35 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-
-class Element extends EventTarget {
-  value = '';
-  classList = { toggle() {}, remove() {} };
-  setAttribute(name, value) {
-    if (name === 'aria-label') elements.set(value, this);
-  }
-  children = [];
-  replaceChildren(...nodes) { this.children = nodes; }
-  append(...nodes) { this.children.push(...nodes); }
-  showModal() { this.open = true; }
-}
-
-const elements = new Map();
-function select(selector) {
-  if (!elements.has(selector)) elements.set(selector, new Element());
-  return elements.get(selector);
-}
-globalThis.Node = Element;
-globalThis.ResizeObserver = class {};
-globalThis.sessionStorage = { getItem: () => null };
-globalThis.document = Object.assign(new EventTarget(), {
-  querySelector: select,
-  getElementById: id => select('#' + id),
-  querySelectorAll: () => [],
-  createElement: () => new Element(),
-  createElementNS: () => new Element(),
-  createTextNode: String,
-});
+import { elements, select } from './list-dom.mjs';
 
 test('反馈翻页后旧详情不再弹窗，新一页仍能查看详情', async () => {
   const { loadFeedback } = await import('./ui/feedback.js');

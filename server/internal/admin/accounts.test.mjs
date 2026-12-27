@@ -1,33 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { elements, select } from './list-dom.mjs';
 
-// 只模拟列表使用的 DOM 和接口，搜索、翻页与渲染都走后台自己的事件处理器。
-class Element extends EventTarget {
-  classList = { toggle() {}, remove() {} };
-  setAttribute(name, value) {
-    if (name === 'aria-label') elements.set(value, this);
-  }
-  replaceChildren() {}
-  append() {}
-}
-
-const elements = new Map();
-function select(selector) {
-  if (!elements.has(selector)) elements.set(selector, new Element());
-  return elements.get(selector);
-}
-select('#quota-form').elements = { daily_points: new Element() };
-globalThis.Node = Element;
-globalThis.ResizeObserver = class {};
-globalThis.sessionStorage = { getItem: () => null };
-globalThis.document = Object.assign(new EventTarget(), {
-  querySelector: select,
-  querySelectorAll: () => [],
-  createElement: () => new Element(),
-  createElementNS: () => new Element(),
-  createTextNode: String,
-});
+select('#quota-form').elements = { daily_points: select('#daily-points') };
 
 test('搜索结果减少后刷新末页，保留筛选词并返回最后一个有效页', async () => {
   const { openAccountSearch } = await import('./ui/accounts.js');
