@@ -1,18 +1,25 @@
 import 'dart:io';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/ai/buddy_prompt.dart';
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/ai/llm_config.dart';
+import 'package:zhixin/application/user_failure.dart';
+import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/domain/models/action_receipt.dart' show ReceiptState;
+import 'package:zhixin/domain/models/answer_draft.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/result.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 
+import '../support/fake_server.dart';
 import 'workspace_support.dart';
 
 /// 按顺序返回预设回答的模型替身；记下每次收到的上下文。
@@ -23,6 +30,7 @@ class _ScriptedAi implements BuddyAi {
   List<BuddyReply> replies = const [];
   final contexts = <BuddyContext>[];
   int _index = 0;
+  Future<void> Function()? beforeReply;
 
   @override
   Future<Result<LlmConfig?>> config() async => Success(modelConfig);
@@ -39,6 +47,7 @@ class _ScriptedAi implements BuddyAi {
     LlmConfigSnapshot? configSnapshot,
   }) async {
     contexts.add(context);
+    await beforeReply?.call();
     final reply = replies[_index.clamp(0, replies.length - 1)];
     _index++;
     return reply;
@@ -47,6 +56,22 @@ class _ScriptedAi implements BuddyAi {
 
 void main() {
   registerWorkspaceTests();
+
+  Future<void> openQuestion(WidgetTester tester, String id) async {
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(builder: (_) => LearningPage(questionId: id)),
+        );
+    await settle(tester);
+  }
+
+  Future<void> tapVisible(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
 
   testWidgets('独立题保存回答、引文和记忆回执，后一次求助进专属线程', (tester) async {
     final ai = _ScriptedAi();
@@ -160,6 +185,10 @@ void main() {
     final (questionId, attemptId) = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(stem: '批改对象');
       final attempt = await scope!.chat.learning.openAttempt(id);
+      await scope!.chat.learning.saveDraft(
+        attemptId: attempt.id,
+        draftText: '作答内容',
+      );
       return (id, attempt.id);
     }))!;
     ai.replies = [
@@ -204,8 +233,9 @@ void main() {
       final submittedAttempt = submitted.attempts.single;
       expect(submittedAttempt.isCorrect, isNull);
       expect(submittedAttempt.modelResult, AttemptModelResult.wrong);
-      expect(submitted.question.mastery, QuestionMastery.unmastered);
-      expect(submitted.question.intervalDays, 1);
+      expect(submitted.question.mastery, QuestionMastery.unrated);
+      expect(submitted.question.intervalDays, 0);
+      expect(submitted.question.nextReviewAt, isNull);
       // 提交之后再次批改，仍然针对同一条已提交作答。
       await scope!.chat.learning.help(
         questionId: questionId,
@@ -226,7 +256,7 @@ void main() {
     expect(checked.$2, 1);
     expect(checked.$3, isNull, reason: '模型批改不写入用户改判字段');
     expect(checked.$4, AttemptModelResult.wrong);
-    expect(checked.$5, QuestionMastery.unmastered);
+    expect(checked.$5, QuestionMastery.unrated);
   });
 
   testWidgets('正式批改只拿到正文时不写模型结论，也不留批改回执', (tester) async {
@@ -259,7 +289,7 @@ void main() {
     expect(checked.$3, isNull);
     expect(checked.$4, isFalse);
     expect(checked.$5, isEmpty);
-    expect(checked.$6, QuestionMastery.unmastered);
+    expect(checked.$6, QuestionMastery.unrated);
   });
 
   testWidgets('纯图题在题图未发送时不计提示，也不写批改结论', (tester) async {
@@ -377,6 +407,331 @@ void main() {
     expect(checked.$4, isEmpty);
   });
 
+  testWidgets('另一次作答求助后，仍能从同一入口选择并打开改答案前的批改', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final ai = _ScriptedAi();
+    await openApp(tester, ai: ai, size: const Size(340, 790));
+    final (id, oldThread) = (await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await learning.capture(stem: '展开平方公式');
+      final draft = await learning.openAttempt(id);
+      await learning.saveDraft(attemptId: draft.id, draftText: '原式');
+      ai.replies = [
+        BuddyReply(
+          text: '第一次的批改。',
+          gradeResult: GradeAttemptDraft(
+            attemptId: draft.id,
+            modelResult: AttemptModelResult.wrong,
+            feedback: '末项少了平方。',
+          ),
+        ),
+        const BuddyReply(text: '另一次做题时的提示。'),
+      ];
+      await learning.help(questionId: id, mode: BuddyMode.grade);
+      final thread = (await learning.loadQuestion(id)).helpThreadId!;
+      await learning.submit(
+        attemptId: draft.id,
+        answerText: '修改后的式子',
+        isCorrect: true,
+      );
+      await learning.help(questionId: id, mode: BuddyMode.hint);
+      return (id, thread);
+    }))!;
+    await openQuestion(tester, id);
+    final entry = find.byKey(const ValueKey('learning-help-thread'));
+    expect(entry, findsOneWidget);
+    await tapVisible(tester, entry);
+    final old = find.byKey(ValueKey('learning-help-$oldThread'));
+    expect(old, findsOneWidget);
+    expect(find.text('第一次的批改。 末项少了平方。'), findsOneWidget);
+    expect(find.textContaining('正式批改'), findsOneWidget);
+    // 先取消一次，不应打开任何讨论。
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(DiscussionPage), findsNothing);
+    await tapVisible(tester, entry);
+    await tapVisible(tester, old);
+    await settle(tester);
+    expect(
+      tester.widget<DiscussionPage>(find.byType(DiscussionPage)).conversationId,
+      oldThread,
+    );
+    expect(find.textContaining('末项少了平方。', findRichText: true), findsOneWidget);
+    expect(ai.contexts, hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('批改后继续编辑，自动保存清除旧建议，直接记录新答案保留原求助反馈', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final server = FakeServer();
+    final ai = _ScriptedAi();
+    await openApp(
+      tester,
+      ai: ai,
+      size: const Size(390, 1500),
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: server.client),
+    );
+    await tester.runAsync(() async {
+      final account = scope!.accountServices.account;
+      await account.setServerBaseUrl('http://server.test');
+      await account.register(
+        identifier: 'quiz@example.test',
+        password: 'password123',
+        code: '123456',
+      );
+      expect(await scope!.modelReady(), isTrue);
+    });
+    final learning = scope!.chat.learning;
+    final (id, attemptId) = (await tester.runAsync(() async {
+      final id = await learning.capture(stem: '计算 2 + 3');
+      final draft = await learning.openAttempt(id);
+      return (id, draft.id);
+    }))!;
+    ai.replies = [
+      BuddyReply(
+        text: '请核对原算式。',
+        gradeResult: GradeAttemptDraft(
+          attemptId: attemptId,
+          modelResult: AttemptModelResult.wrong,
+          modelBasis: '算成乘法了',
+          firstErrorPoint: '最后一步有误',
+          feedback: '注意原题中的加号。',
+          suggestedTags: const ['加法'],
+          suggestedMastery: QuestionMastery.vague,
+        ),
+      ),
+    ];
+    await openQuestion(tester, id);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-answer-toggle')),
+    );
+    final field = find
+        .descendant(of: find.byType(LearningPage), matching: editableFields())
+        .first;
+    await tester.enterText(field, '结果是 6');
+    await settle(tester);
+    await tester.tap(find.text('请 AI 批改'));
+    await settle(tester);
+    expect(find.text('有误'), findsOneWidget);
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-continue-editing')),
+    );
+    await settle(tester);
+    final graded = (await tester.runAsync(() => learning.loadQuestion(id)))!;
+    final suggestion = graded.tagProposals.single;
+    expect(graded.openAttempt!.feedback, '注意原题中的加号。');
+
+    final proposal = find.byKey(
+      const ValueKey('learning-tag-proposal-dismiss'),
+    );
+    expect(proposal, findsOneWidget);
+    await tester.enterText(field, '结果是 5');
+    await tester.pump();
+    expect(proposal, findsNothing);
+    // 尚未写回就撤销输入时，仍是原来的作答。
+    await tester.enterText(field, '结果是 6');
+    await tester.pump();
+    expect(proposal, findsOneWidget);
+    await tester.enterText(field, '结果是 5');
+    await tester.pump(const Duration(milliseconds: 700));
+    await settle(tester);
+    final edited = (await tester.runAsync(() => learning.loadQuestion(id)))!;
+    expect(edited.openAttempt!.answerText, '结果是 5');
+    expect(edited.openAttempt!.grading, isNull);
+    expect(edited.openAttempt!.feedback, isEmpty);
+    expect(edited.tagProposals, isEmpty);
+    await tester.runAsync(() async {
+      await expectLater(
+        learning.acceptSuggestedTags(
+          questionId: id,
+          messageId: suggestion.messageId,
+          proposalId: suggestion.proposalId,
+          tags: suggestion.tags,
+        ),
+        throwsA(isA<UserFailure>()),
+      );
+    });
+    await tester.tap(find.byKey(const ValueKey('learning-verdict-correct')));
+    await settle(tester);
+    final submitted = (await tester.runAsync(() => learning.loadQuestion(id)))!;
+    expect(submitted.attempts.single.isCorrect, isTrue);
+    expect(submitted.attempts.single.grading, isNull);
+    expect(submitted.attempts.single.feedback, isEmpty);
+    expect(submitted.question.mastery, QuestionMastery.unrated);
+    expect(submitted.helpThreadId, graded.helpThreadId);
+    expect(
+      submitted.recentMessages.single.content,
+      '请核对原算式。\n\n注意原题中的加号。\n\n最后一步有误\n\n算成乘法了',
+    );
+    expect(ai.contexts, hasLength(1));
+  });
+
+  testWidgets('两份离线草稿按修改时间选择，较早的内容可读，直接判定只提交当前作答', (tester) async {
+    await openApp(tester, size: const Size(390, 1500));
+    final learning = scope!.chat.learning;
+    final (id, currentId) = (await tester.runAsync(() async {
+      final id = await learning.capture(stem: '计算矩形的面积');
+      final draft = await learning.openAttempt(id);
+      await learning.saveDraft(attemptId: draft.id, draftText: '最后修改的答案');
+      // 先建的作答最后修改，另一份草稿创建较晚，但没有继续改动。
+      await scope!.testing.db.execute(
+        'UPDATE attempt SET created_at = ?, updated_at = ? WHERE id = ?',
+        ['2024-01-01T00:00:00.000Z', '2024-01-03T00:00:00.000Z', draft.id],
+      );
+      await insertRow(scope!.testing.db, 'attempt', {
+        'id': 'other-draft',
+        'question_id': id,
+        'answer_text': '另一份草稿的原文',
+        'created_at': '2024-01-02T00:00:00.000Z',
+        'updated_at': '2024-01-02T00:00:00.000Z',
+      });
+      final view = await learning.loadQuestion(id);
+      expect(view.openAttempt!.id, draft.id);
+      expect(view.otherDrafts.single.id, 'other-draft');
+      expect((await learning.openAttempt(id)).id, draft.id);
+      expect(
+        (await scope!.testing.attempts.openByQuestion([id]))[id]!.id,
+        draft.id,
+      );
+      return (id, draft.id);
+    }))!;
+    await openQuestion(tester, id);
+    expect(find.text('最后修改的答案'), findsOneWidget);
+    expect(find.text('历次作答'), findsNothing);
+    await tester.tap(find.text('其他草稿'));
+    await settle(tester);
+    expect(find.text('另一份草稿的原文'), findsOneWidget);
+    expect(find.text('未提交'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('learning-verdict-correct')));
+    await settle(tester);
+    final submitted = (await tester.runAsync(() => learning.loadQuestion(id)))!;
+    final recorded = submitted.attempts.singleWhere((item) => item.submitted);
+    expect(recorded.id, currentId);
+    expect(recorded.answerText, '最后修改的答案');
+    expect(recorded.isCorrect, isTrue);
+    expect(submitted.openAttempt!.answerText, '另一份草稿的原文');
+  });
+
+  testWidgets('批改期间出现另一份更新的草稿，原反馈留在求助记录，不改动或提交两份草稿', (tester) async {
+    final ai = _ScriptedAi();
+    await openApp(tester, ai: ai);
+    await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await learning.capture(stem: '核对计算结果');
+      final attempt = await learning.openAttempt(id);
+      await learning.saveDraft(attemptId: attempt.id, draftText: '答案 5');
+      final expected = (
+        id: attempt.id,
+        draft: const AnswerDraft(answer: '答案 5'),
+      );
+      ai.replies = [
+        BuddyReply(
+          text: '请复核。',
+          gradeResult: GradeAttemptDraft(
+            attemptId: attempt.id,
+            modelResult: AttemptModelResult.wrong,
+            feedback: '旧作答中的加号有误。',
+            suggestedTags: const ['计算'],
+          ),
+        ),
+      ];
+      ai.beforeReply = () async {
+        await scope!.testing.db.execute(
+          'UPDATE attempt SET updated_at = ? WHERE id = ?',
+          ['2024-01-01T00:00:00.000Z', attempt.id],
+        );
+        await insertRow(scope!.testing.db, 'attempt', {
+          'id': 'newer-draft',
+          'question_id': id,
+          'answer_text': '答案 5',
+          'created_at': '2024-01-02T00:00:00.000Z',
+          'updated_at': '2024-01-02T00:00:00.000Z',
+        });
+      };
+      final result = await learning.help(
+        questionId: id,
+        mode: BuddyMode.grade,
+        expectedGrade: expected,
+      );
+      expect(result.gradeResult, isNull);
+      expect(result.attempt.id, 'newer-draft');
+      final stale = await learning.submit(
+        attemptId: attempt.id,
+        answerText: '答案 5',
+        expectedDraft: expected.draft,
+        isCorrect: true,
+      );
+      expect(stale.changed, isFalse);
+      final direct = await learning.submit(
+        attemptId: attempt.id,
+        answerText: '直接提交旧答案',
+        isCorrect: true,
+      );
+      expect(direct.changed, isFalse);
+      final view = await learning.loadQuestion(id);
+      expect(view.openAttempt!.id, 'newer-draft');
+      expect(view.otherDrafts.single.id, attempt.id);
+      expect(view.attempts.every((a) => a.grading == null && a.isOpen), isTrue);
+      expect(view.tagProposals, isEmpty);
+      expect(view.recentMessages.single.attemptId, attempt.id);
+      expect(view.recentMessages.single.content, '请复核。\n\n旧作答中的加号有误。');
+      expect(view.recentMessages.single.payload!.operations, isEmpty);
+    });
+  });
+
+  testWidgets('批改期间同步了同一作答的新内容，旧结论不落库，再次批改前先核对', (tester) async {
+    final ai = _ScriptedAi();
+    await openApp(tester, ai: ai);
+    await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final id = await learning.capture(stem: '核对更新过的答案');
+      final attempt = await learning.openAttempt(id);
+      await learning.saveDraft(attemptId: attempt.id, draftText: '批改前的答案');
+      final expected = (
+        id: attempt.id,
+        draft: const AnswerDraft(answer: '批改前的答案'),
+      );
+      ai.replies = [
+        BuddyReply(
+          text: '原作答的反馈',
+          gradeResult: GradeAttemptDraft(
+            attemptId: attempt.id,
+            modelResult: AttemptModelResult.wrong,
+            modelBasis: '原作答缺少中间步骤',
+          ),
+        ),
+      ];
+      ai.beforeReply = () async {
+        await learning.saveDraft(attemptId: attempt.id, draftText: '新补充的中间步骤');
+      };
+      final result = await learning.help(
+        questionId: id,
+        mode: BuddyMode.grade,
+        expectedGrade: expected,
+      );
+      expect(result.gradeResult, isNull);
+      final view = await learning.loadQuestion(id);
+      expect(view.openAttempt!.answerText, '新补充的中间步骤');
+      expect(view.openAttempt!.modelResult, isNull);
+      expect(view.openAttempt!.modelBasis, isNull);
+      expect(view.recentMessages.single.content, '原作答的反馈\n\n原作答缺少中间步骤');
+      expect(view.recentMessages.single.payload!.operations, isEmpty);
+      await expectLater(
+        learning.help(
+          questionId: id,
+          mode: BuddyMode.grade,
+          expectedGrade: expected,
+        ),
+        throwsA(isA<UserFailure>()),
+      );
+      expect(ai.contexts, hasLength(1));
+    });
+  });
+
   testWidgets('重新开始作答不隐藏参考解法与上次作答，提示照常请求', (tester) async {
     final ai = _ScriptedAi()..replies = const [BuddyReply(text: '先看题目里的条件')];
     await openApp(tester, ai: ai, size: const Size(390, 1400));
@@ -407,7 +762,7 @@ void main() {
     expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('上次作答：答对'), findsOneWidget);
 
-    // 从学习库“重做”进入：只清掉本次草稿，参考解法与上次作答摘要照常显示。
+    // 从学习库“重做”进入，参考解法与上次作答摘要照常显示。
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await settle(tester);
     navigator.push(

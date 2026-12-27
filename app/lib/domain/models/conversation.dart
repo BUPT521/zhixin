@@ -3,6 +3,7 @@ library;
 
 import '../rules/search_terms.dart';
 import '../rules/text.dart';
+import 'chat_message.dart';
 import 'study.dart' show Tag, orderedTags;
 
 /// 一次连续讨论工作区（01 `conversation`）。
@@ -12,6 +13,7 @@ class ConversationRecord {
     this.goalId,
     this.tags = const [],
     this.materialId,
+    this.pageNo,
     this.attemptId,
     this.title = '',
     this.createdAt,
@@ -33,6 +35,9 @@ class ConversationRecord {
   /// 讨论上的全部标签（01 `link.kind = tag`，清单 B5）。
   final List<Tag> tags;
   final String? materialId;
+
+  /// 用户为讨论选中的材料页。只关联整份材料的讨论没有指定页码。
+  final int? pageNo;
 
   /// 非空时表示该次作答的专属求助线程，为空时表示自由讨论（ADR-0155）。
   final String? attemptId;
@@ -73,23 +78,25 @@ class ConversationRecord {
     return '未命名学习';
   }
 
-  ConversationRecord copyWith({List<Tag>? tags}) => ConversationRecord(
-    id: id,
-    goalId: goalId,
-    tags: tags ?? this.tags,
-    materialId: materialId,
-    attemptId: attemptId,
-    title: title,
-    createdAt: createdAt,
-    updatedAt: updatedAt,
-    deletedAt: deletedAt,
-    materialTitle: materialTitle,
-    messageCount: messageCount,
-    questionCount: questionCount,
-    preview: preview,
-    lastUserMessage: lastUserMessage,
-    lastMessageAt: lastMessageAt,
-  );
+  ConversationRecord copyWith({List<Tag>? tags, int? pageNo}) =>
+      ConversationRecord(
+        id: id,
+        goalId: goalId,
+        tags: tags ?? this.tags,
+        materialId: materialId,
+        pageNo: pageNo ?? this.pageNo,
+        attemptId: attemptId,
+        title: title,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        deletedAt: deletedAt,
+        materialTitle: materialTitle,
+        messageCount: messageCount,
+        questionCount: questionCount,
+        preview: preview,
+        lastUserMessage: lastUserMessage,
+        lastMessageAt: lastMessageAt,
+      );
 }
 
 /// 检索到的一条较早讨论或记录片段；只用于带入上下文，不改变原记录。
@@ -97,6 +104,8 @@ class RelatedRecord {
   const RelatedRecord({
     required this.conversationId,
     required this.content,
+    this.messageId,
+    this.messageRole,
     this.title,
     this.createdAt,
     this.snippetText,
@@ -104,6 +113,8 @@ class RelatedRecord {
 
   final String conversationId;
   final String content;
+  final String? messageId;
+  final MessageRole? messageRole;
   final String? title;
   final DateTime? createdAt;
   final String? snippetText;

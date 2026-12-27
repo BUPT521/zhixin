@@ -128,6 +128,15 @@ void main() {
     final question = await learning.capture(stem: '求 1 + 1');
     final draft = await learning.openAttempt(question);
     await learning.saveDraft(attemptId: draft.id, draftText: '相加\n2');
+    await expectLater(
+      learning.help(
+        questionId: question,
+        mode: BuddyMode.grade,
+        draftInput: '旧内容',
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(rig.ai.calls, 0);
     await rig.db.db.execute(
       'UPDATE attempt SET grading_json = ? WHERE id = ?',
       ['{"extension":42}', draft.id],
@@ -138,6 +147,7 @@ void main() {
         attemptId: draft.id,
         modelResult: AttemptModelResult.wrong,
         modelBasis: '加法结果错误',
+        feedback: '第二行有误。',
         firstErrorPoint: '相加',
         errorLine: 2,
         suggestedMastery: QuestionMastery.unmastered,
@@ -147,6 +157,7 @@ void main() {
     await learning.help(questionId: question, mode: BuddyMode.grade);
     final original = await learning.loadQuestion(question);
     expect(original.tagProposals.single.tags, ['加法']);
+    expect(original.recentMessages.single.content, '第二行有误。\n\n相加\n\n加法结果错误');
     rig.ai.reply = BuddyReply(
       text: '重新核对后答案正确。',
       gradeResult: GradeAttemptDraft(
@@ -235,12 +246,92 @@ void main() {
     ]);
   });
 
-  test('提交作答按答错、未判定与手动掌握度分别推进调度', () async {
+  test('直接提交换图后的作答不沿用旧批改，撤销同时还原原图和批改', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final learning = rig.learning;
+    final question = await learning.capture(stem: '核对图片中的列式');
+    final draft = await learning.openAttempt(question);
+    final old = 'a' * 64, next = 'b' * 64;
+    await learning.saveDraft(
+      attemptId: draft.id,
+      draftText: '我的列式',
+      imageHashes: [old],
+    );
+    await rig.attempts.setModelAssessment(
+      draft.id,
+      result: AttemptModelResult.wrong,
+      errorLine: 2,
+      feedback: '原图中第二项的符号有误',
+      suggestedMastery: QuestionMastery.unmastered,
+    );
+    final result = await learning.submit(
+      attemptId: draft.id,
+      answerText: '我的列式',
+      imageHashes: [next],
+      isCorrect: null,
+    );
+    final submitted = (await rig.attempts.byId(draft.id))!;
+    expect(submitted.submitted, isTrue);
+    expect(submitted.grading, isNull);
+    expect(submitted.feedback, isEmpty);
+    expect(submitted.imageHashes, [next]);
+    final undo = UndoService(
+      receipts: learning.receipts,
+      transactions: rig.db.transactions,
+    );
+    await undo.undoReceipt(result.receiptId!);
+    final restored = (await rig.attempts.openFor(question))!;
+    expect(restored.imageHashes, [old]);
+    expect(restored.modelResult, AttemptModelResult.wrong);
+    expect(restored.feedback, '原图中第二项的符号有误');
+  });
+
+  test('同步先收到题目删除时，不再修改残留草稿、发起批改或另建草稿', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final learning = rig.learning;
+    final id = await learning.capture(stem: '即将删除的题');
+    final attempt = await learning.openAttempt(id);
+    await learning.saveDraft(attemptId: attempt.id, draftText: '原作答');
+    await rig.db.db.execute(
+      'UPDATE question SET deleted_at = updated_at WHERE id = ?',
+      [id],
+    );
+    expect(await rig.attempts.openFor(id), isNull);
+    expect(await rig.attempts.openByQuestion([id]), isEmpty);
+    await expectLater(
+      learning.saveDraft(attemptId: attempt.id, draftText: '来自旧页面的输入'),
+      throwsA(isA<UserFailure>()),
+    );
+    await expectLater(
+      learning.help(questionId: id, mode: BuddyMode.grade),
+      throwsA(isA<UserFailure>()),
+    );
+    await expectLater(
+      learning.submit(attemptId: attempt.id, answerText: '提交', isCorrect: true),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(rig.ai.calls, 0);
+    expect(
+      (await selectRows(rig.db.db, 'attempt')).single['answer_text'],
+      '原作答',
+    );
+    await rig.attempts.delete(attempt.id);
+    await expectLater(learning.openAttempt(id), throwsStateError);
+    await expectLater(learning.openAttempt(id, fresh: true), throwsStateError);
+    expect(
+      (await selectRows(rig.db.db, 'attempt')).single['deleted_at'],
+      isNotNull,
+    );
+  });
+
+  test('提交作答区分保留原有建议和主动调整掌握度', () async {
     final rig = await _buildRig();
     addTearDown(rig.close);
     final learning = rig.learning;
 
-    // 答错：已掌握降一档为模糊，次日重新到期。
+    // 已掌握时，后续作答不改写用户的评价，也不重新加入自动复习。
     final mastered = await rig.questions.create(
       stem: '已经掌握的题',
       mastery: QuestionMastery.mastered,
@@ -253,15 +344,17 @@ void main() {
       isCorrect: false,
     );
     var question = (await rig.questions.load(mastered))!;
-    expect(question.mastery, QuestionMastery.vague);
-    expect(question.intervalDays, 1);
-    expect(question.nextReviewAt, isNotNull);
+    expect(question.mastery, QuestionMastery.mastered);
+    expect(question.intervalDays, 10);
+    expect(question.nextReviewAt, isNull);
 
-    // 未判定：保持当前档位，按原间隔进入下一次复习，同时写入传入的标签。
+    // 未判定时保留原复习日期，额外传入的标签仍然生效。
+    final due = DateTime.utc(2026, 12, 12);
     final open = await rig.questions.create(
       stem: '还没对答案的题',
       mastery: QuestionMastery.basic,
       intervalDays: 4,
+      nextReviewAt: due,
     );
     final openAttempt = await rig.attempts.ensureOpen(open);
     await learning.submit(
@@ -273,7 +366,7 @@ void main() {
     question = (await rig.questions.load(open))!;
     expect(question.mastery, QuestionMastery.basic);
     expect(question.intervalDays, 4);
-    expect(question.nextReviewAt, isNotNull);
+    expect(question.nextReviewAt, due);
     expect(question.tagNames, ['新标签']);
 
     // 手动标为已掌握：立刻退出到期队列，回执写明这次结算。
@@ -295,7 +388,7 @@ void main() {
     expect(question.mastery, QuestionMastery.mastered);
     expect(question.nextReviewAt, isNull);
 
-    // 手动选“未知”等同没有指定，走常规判分而不是写一个未知档。
+    // 无效的掌握度建议不影响原有记录。
     final unknownOverride = await rig.questions.create(stem: '手动选未知');
     final unknownAttempt = await rig.attempts.ensureOpen(unknownOverride);
     await learning.submit(
@@ -305,10 +398,10 @@ void main() {
       masteryOverride: QuestionMastery.unknown,
     );
     question = (await rig.questions.load(unknownOverride))!;
-    expect(question.mastery, QuestionMastery.basic);
+    expect(question.mastery, QuestionMastery.unrated);
     expect(question.nextReviewAt, isNotNull);
 
-    // 借助提示答对归入模糊，间隔不超过三天。
+    // 有提示记录时保留未评价状态，复习间隔不超过三天。
     final hinted = await rig.questions.create(stem: '看提示之后答对');
     final hintedAttempt = await rig.attempts.ensureOpen(hinted);
     await rig.attempts.markUsedHint(hintedAttempt.id);
@@ -318,8 +411,116 @@ void main() {
       isCorrect: true,
     );
     question = (await rig.questions.load(hinted))!;
-    expect(question.mastery, QuestionMastery.vague);
+    expect(question.mastery, QuestionMastery.unrated);
     expect(question.intervalDays, lessThanOrEqualTo(3));
+  });
+
+  test('只记对错不追问掌握度，手动评价及清除均可撤销', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final service = rig.learning;
+    final undo = UndoService(
+      receipts: service.receipts,
+      transactions: rig.db.transactions,
+    );
+    final id = await service.capture(stem: '纸上核对的题');
+    Future<Question> read() async => (await rig.questions.load(id))!;
+    expect((await read()).mastery, QuestionMastery.unrated);
+    final attempt = await service.openAttempt(id);
+    final saved = await service.submit(
+      attemptId: attempt.id,
+      answerText: '',
+      isCorrect: false,
+    );
+    expect((await read()).mastery, QuestionMastery.unrated);
+    expect((await _receipt(rig.db, saved.receiptId!))['summary'], '记录作答（做错了）');
+    expect(rig.ai.calls, 0);
+    final rated = await service.setMastery(id, QuestionMastery.basic);
+    final beforeClear = await read();
+    expect(beforeClear.mastery, QuestionMastery.basic);
+    final cleared = await service.setMastery(id, QuestionMastery.unrated);
+    final afterClear = await read();
+    expect(afterClear.mastery, QuestionMastery.unrated);
+    expect(afterClear.nextReviewAt, beforeClear.nextReviewAt);
+    expect(afterClear.intervalDays, beforeClear.intervalDays);
+    expect(
+      (await service.setMastery(id, QuestionMastery.unrated)).changed,
+      isFalse,
+    );
+    expect(rated.changed, isTrue);
+    await undo.undoReceipt(cleared.receiptId!);
+    expect((await read()).mastery, QuestionMastery.basic);
+    final later = await service.openAttempt(id);
+    final regraded = await service.submit(
+      attemptId: later.id,
+      answerText: '',
+      isCorrect: false,
+    );
+    expect((await read()).mastery, QuestionMastery.basic);
+    expect((await read()).intervalDays, 1);
+    await undo.undoReceipt(regraded.receiptId!);
+    expect((await read()).mastery, QuestionMastery.basic);
+    expect((await read()).nextReviewAt, beforeClear.nextReviewAt);
+    expect((await rig.attempts.byId(later.id))!.submitted, isFalse);
+  });
+
+  test('只保存未判定的内容，撤销时不影响随后添加的掌握度', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final id = await rig.learning.capture(stem: '先留下过程的题');
+    final attempt = await rig.learning.openAttempt(id);
+    final result = await rig.learning.submit(
+      attemptId: attempt.id,
+      answerText: '先代换，再计算',
+      isCorrect: null,
+    );
+    final unchanged = (await rig.questions.byId(id))!;
+    expect(unchanged.mastery, QuestionMastery.unrated);
+    expect(unchanged.intervalDays, 0);
+    expect(unchanged.nextReviewAt, isNull);
+    await rig.learning.setMastery(id, QuestionMastery.vague);
+    final rated = (await rig.questions.byId(id))!;
+    await UndoService(
+      receipts: rig.learning.receipts,
+      transactions: rig.db.transactions,
+    ).undoReceipt(result.receiptId!);
+    expect((await rig.attempts.byId(attempt.id))!.submitted, isFalse);
+    final afterUndo = (await rig.questions.byId(id))!;
+    expect(afterUndo.mastery, QuestionMastery.vague);
+    expect(afterUndo.nextReviewAt, rated.nextReviewAt);
+  });
+
+  test('无法识别的原始档位在只记对错后仍保留，统计时合计未知值', () async {
+    final rig = await _buildRig();
+    addTearDown(rig.close);
+    final id = await rig.learning.capture(stem: '已同步的题', tagNames: ['例题']);
+    await rig.db.db.execute('UPDATE question SET mastery = ? WHERE id = ?', [
+      'other',
+      id,
+    ]);
+    final attempt = await rig.learning.openAttempt(id);
+    await rig.learning.submit(
+      attemptId: attempt.id,
+      answerText: '',
+      isCorrect: true,
+    );
+    final row = (await selectRows(
+      rig.db.db,
+      'question',
+      where: 'id = ?',
+      whereArgs: [id],
+    )).single;
+    expect(row['mastery'], 'other');
+    expect(row['interval_days'], 1);
+    expect((await rig.questions.byId(id))!.mastery, QuestionMastery.unknown);
+    final another = await rig.learning.capture(stem: '另一道题', tagNames: ['例题']);
+    await rig.db.db.execute('UPDATE question SET mastery = ? WHERE id = ?', [
+      'another_level',
+      another,
+    ]);
+    expect((await rig.questions.masteryByTag()).values.single, {
+      QuestionMastery.unknown: 2,
+    });
   });
 
   test('停止且没有正文的提示不写入消息，返回结果转发收尾状态', () async {

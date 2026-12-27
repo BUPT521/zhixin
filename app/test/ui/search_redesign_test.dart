@@ -277,10 +277,12 @@ void main() {
     expect(find.text('p.41'), findsNothing);
     expect(find.textContaining('泰勒公式'), findsWidgets);
 
-    // 讨论行：日期、关联题数与最后消息摘要。
-    await pumpUntil(tester, find.text('今天 · 1 道题'));
-    expect(find.text('今天 · 1 道题'), findsOneWidget);
+    // 讨论行显示命中原话的说话人、时间和关联题数。
+    final who = find.textContaining(RegExp(r'^你 · .*\d{2}:\d{2} · 1 道题$'));
+    await pumpUntil(tester, who);
+    expect(who, findsOneWidget);
     expect(find.textContaining('余项写成佩亚诺余项够不够'), findsOneWidget);
+    expect(find.text('泰勒展开的余项为什么要这样写'), findsNothing);
 
     // 记忆行：正文与来源降级说明。
     expect(find.text('泰勒展开到几阶容易拿不准，喜欢先看一个反例'), findsOneWidget);
@@ -429,6 +431,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('按文件名找到改名的材料时能直接打开，不把无关正文带进回答', (tester) async {
+    await openApp(tester);
+    const original = '课前读物-7x.互斥.md';
+    const text = '两个互斥事件不可能同时发生。';
+    await tester.runAsync(() async {
+      final repo = scope!.testing.materials;
+      final id = await repo.create(title: '概率练习', sourceRef: original);
+      await repo.addPage(materialId: id, pageNo: 1, content: text);
+      await repo.addPage(materialId: id, pageNo: 2, content: '课后题。');
+    });
+    await openSearch(tester, initialRange: SearchRange.materials);
+    await searchIn(tester, SearchRange.materials, '“课前读物-7x”');
+    final found = find.textContaining('按文件名找到', findRichText: true);
+    await pumpUntil(tester, found);
+    expect(found, findsOneWidget);
+    expect(find.textContaining(original, findRichText: true), findsOneWidget);
+    expect(find.text(text), findsNothing);
+    expect(find.text('概率练习 · 第 2 页'), findsNothing);
+    Iterable<String> actions() => tester
+        .widget<ZhixinInteractiveRow>(
+          find.ancestor(
+            of: find.text('概率练习 · 第 1 页'),
+            matching: find.byType(ZhixinInteractiveRow),
+          ),
+        )
+        .contextActions
+        .map((action) => action.label);
+    expect(actions(), isNot(contains('加入本次回答')));
+    await tester.tap(found);
+    await pumpUntil(tester, find.textContaining(text, findRichText: true));
+    await tester.pumpAndSettle();
+    expect(scope!.broughtSources.identities, isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await pumpUntil(tester, found);
+    await searchIn(tester, SearchRange.materials, '互斥');
+    await pumpUntil(
+      tester,
+      find.ancestor(
+        of: find.text(text),
+        matching: find.byType(ZhixinInteractiveRow),
+      ),
+    );
+    expect(found, findsNothing);
+    expect(actions(), contains('加入本次回答'));
+    await drainSearch(tester);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('材料标题命中只出一条，逐页正文命中仍按页列出', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
@@ -442,6 +493,7 @@ void main() {
         materialId: material,
         pageNo: 2,
         content: '第一章正文。',
+        label: '向量空间',
       );
       await scope!.testing.materials.addPage(
         materialId: material,
@@ -455,6 +507,13 @@ void main() {
     await pumpUntil(tester, find.text('线性代数讲义 · 第 1 页'));
     expect(find.textContaining('线性代数讲义 · 第'), findsOneWidget);
     expect(find.text('线性代数讲义 · 第 2 页'), findsNothing);
+    expect(find.text('按标题找到'), findsOneWidget);
+    expect(find.text('导言。'), findsNothing);
+
+    await searchIn(tester, SearchRange.materials, '向量空间');
+    await pumpUntil(tester, find.text('按页标签找到'));
+    expect(find.text('线性代数讲义 · 第 2 页'), findsOneWidget);
+    expect(find.text('第一章正文。'), findsNothing);
 
     // 正文命中仍然逐页返回，不受标题去重影响。
     await searchIn(tester, SearchRange.materials, '正文');

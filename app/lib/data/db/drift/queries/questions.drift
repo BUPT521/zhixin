@@ -122,7 +122,32 @@ SELECT q.*, (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.sour
 WHERE q.deleted_at IS NULL
   AND q.id IN (SELECT value FROM json_each(:questionIds));
 
+questionMaterialSources:
+-- 与 relationsForIds 按相同顺序取可用出处，另区分已删除与尚未到达本机的目标。
+SELECT l.id AS link_id, l.updated_at AS link_updated_at,
+       m.id AS material_id, m.title, m.source_kind, p.id AS page_id, p.page_no, p.label,
+       m.deleted_at AS material_deleted_at, p.deleted_at AS page_deleted_at
+FROM link l
+JOIN question q ON q.id = l.source_id AND q.deleted_at IS NULL
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id
+LEFT JOIN material m ON (l.target_table = 'material' OR p.id IS NOT NULL)
+  AND m.id = COALESCE(p.material_id, l.target_id)
+WHERE l.kind = 'about' AND l.source_table = 'question' AND l.source_id = :questionId AND l.deleted_at IS NULL
+  AND l.target_table IN ('material', 'material_page')
+ORDER BY l.created_at DESC, l.id;
+
+questionsForMaterialPage:
+-- 某一页可以是题目的任意一处出处，不依赖该题默认参考的页面。
+SELECT q.* FROM link l
+JOIN material_page p ON p.id = l.target_id AND p.deleted_at IS NULL
+JOIN material m ON m.id = p.material_id AND m.deleted_at IS NULL
+JOIN question q ON q.id = l.source_id AND q.deleted_at IS NULL
+WHERE l.kind = 'about' AND l.source_table = 'question' AND l.target_table = 'material_page'
+  AND l.target_id = :pageId AND l.deleted_at IS NULL
+ORDER BY q.updated_at DESC, q.id DESC;
+
 scheduleQuestion:
-UPDATE question SET mastery = :mastery, interval_days = :intervalDays,
+-- 客户端读到未知掌握度时不改写原始值，仍可更新复习日期。
+UPDATE question SET mastery = COALESCE(NULLIF(:mastery, ''), mastery), interval_days = :intervalDays,
   next_review_at = :nextReviewAt, updated_at = :stamp
 WHERE id = :id AND deleted_at IS NULL;

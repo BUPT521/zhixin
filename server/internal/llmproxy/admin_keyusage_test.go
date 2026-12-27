@@ -32,10 +32,6 @@ func (q quotaWithoutKeyUsage) Settle(ctx context.Context, userID, day string, ki
 	return q.store.Settle(ctx, userID, day, kind, keyID, reserved, actual, usage, attempt)
 }
 
-func (q quotaWithoutKeyUsage) InstanceUsed(ctx context.Context, day string) (int64, error) {
-	return q.store.InstanceUsed(ctx, day)
-}
-
 // keyUsageFailingStore 提供对账读取但总是失败，用来覆盖后台把存储错误回成 500。
 type keyUsageFailingStore struct {
 	quotaWithoutKeyUsage

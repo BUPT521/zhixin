@@ -25,6 +25,7 @@ import '../../domain/models/question.dart';
 import '../../domain/models/study.dart';
 import '../../domain/rules/text.dart';
 import '../../domain/rules/time_format.dart';
+import '../../platform/picked_file.dart';
 import 'discussion_activity.dart';
 import 'sync_progress.dart';
 import '../shared/copy.dart';
@@ -592,7 +593,7 @@ class _RecordsPageState extends State<RecordsPage>
     }
   }
 
-  /// 从对话页跳到“讨论”“材料”或“题目”：只切页签，常驻内容不重读。
+  /// 切换页签时复用已加载的内容。明确选择导入时，切换后直接显示材料菜单。
   void _onRequestChanged() {
     final request = widget.request.value;
     if (!mounted || request.sequence == _seenRequest) return;
@@ -605,7 +606,9 @@ class _RecordsPageState extends State<RecordsPage>
     });
     if (request.openCreate) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _tab == RecordsTab.materials) {
+        if (mounted &&
+            request.sequence == _seenRequest &&
+            _tab == RecordsTab.materials) {
           unawaited(_showImportMenu());
         }
       });
@@ -683,9 +686,8 @@ class _RecordsPageState extends State<RecordsPage>
                     '暂无题目'
                   else
                     for (final level in QuestionMastery.values)
-                      if (level != QuestionMastery.unknown ||
-                          counts[tag.id]!.containsKey(level))
-                        '${level.label} ${counts[tag.id]![level] ?? 0}',
+                      if (counts[tag.id]?[level] case final count?)
+                        '${level.label} $count',
                 ].join('  '),
                 onPress: () => Navigator.of(sheet).pop(tag.id),
               ),
@@ -940,24 +942,20 @@ class _RecordsPageState extends State<RecordsPage>
     },
   );
 
-  /// 下次复习日期与状态按自然日口径写成一句，放在题目行的辅助行里。
-  (String, Color?) _reviewStatus(Question question, ZhixinTheme theme) {
+  /// 复习时间是系统建议，不表示用户安排了这一天的待办。
+  String? _reviewStatus(Question question) {
     final next = question.nextReviewAt;
-    if (next == null) {
-      return (
-        question.mastery == QuestionMastery.mastered ? '不再自动复习' : '尚未安排复习',
-        null,
-      );
-    }
+    if (next == null) return null;
     final policy = AppScope.of(context).timePolicy;
     final days = policy
         .naturalDate(next)
         .difference(policy.naturalDate(policy.now))
         .inDays;
-    if (days < 0) return ('已逾期', theme.colors.error);
-    if (days == 0) return ('今天复习', theme.colors.primary);
-    if (days == 1) return ('明天复习', null);
-    return ('${monthDay(next)}复习', null);
+    return switch (days) {
+      0 => '建议今天复习',
+      1 => '建议明天复习',
+      _ => '建议${monthDay(next)}复习',
+    };
   }
 
   @override
@@ -1009,7 +1007,7 @@ class _RecordsPageState extends State<RecordsPage>
       final detail = _pane.take();
       if (detail == null) return;
       unawaited(switch (detail.kind) {
-        // 只有右栏尚未来得及执行的重做才转交给整页。重复执行会清空刚写的答案。
+        // 只交接右栏尚未执行的重做，已打开的作答沿用同一份草稿。
         LibraryDetailKind.question
             when detail.freshAttempt && handoff?.freshStarted != true =>
           _openFullFreshAttempt(detail.id),
@@ -1416,11 +1414,11 @@ class _RecordsPageState extends State<RecordsPage>
             draft.imageHashes.isNotEmpty);
     final canRedo = draft == null && question.lastAttempt?.submitted == true;
     final tags = libraryTags(question.tagNames);
-    final (review, reviewColor) = _reviewStatus(question, theme);
+    final review = _reviewStatus(question);
     final muted = planMetaStyle(theme);
     final meta = [
       if (hasDraft) '作答已保存',
-      review,
+      ?review,
       if (tags.isNotEmpty) tags,
     ].join(' · ');
     return _paneSelected(
@@ -1429,7 +1427,7 @@ class _RecordsPageState extends State<RecordsPage>
       ZhixinInteractiveRow(
         rowKey: ValueKey('question-row-${question.id}'),
         previewTitle: question.displayTitle,
-        previewSubtitle: meta,
+        previewSubtitle: meta.isEmpty ? null : meta,
         clipRadius: BorderRadius.zero,
         leadingSwipe: canRedo
             ? ZhixinSwipeAction(
@@ -1484,50 +1482,51 @@ class _RecordsPageState extends State<RecordsPage>
             label: '题目更多操作，${question.displayTitle}',
           ),
           onTap: () => _openLearning(question.id),
-          footer: Wrap(
-            spacing: 10,
-            runSpacing: 5,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  if (hasDraft)
-                    Text(
-                      '作答已保存',
-                      style: muted.copyWith(
-                        color: theme.colors.attention,
-                        fontWeight: FontWeight.w600,
+          footer: meta.isEmpty && !question.mastery.isRated
+              ? null
+              : Wrap(
+                  spacing: 10,
+                  runSpacing: 5,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (meta.isNotEmpty)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          if (hasDraft)
+                            Text(
+                              '作答已保存',
+                              style: muted.copyWith(
+                                color: theme.colors.attention,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          if (review != null) Text(review, style: muted),
+                          if (tags.isNotEmpty)
+                            Text(
+                              tags,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: muted,
+                            ),
+                        ],
                       ),
-                    ),
-                  Text(
-                    review,
-                    style: muted.copyWith(
-                      color: reviewColor,
-                      fontWeight: reviewColor == null ? null : FontWeight.w600,
-                    ),
-                  ),
-                  if (tags.isNotEmpty)
-                    Text(
-                      tags,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: muted,
-                    ),
-                ],
-              ),
-              Wrap(
-                spacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  ZhixinMasteryTicks(mastery: question.mastery, compact: true),
-                  Text(question.mastery.label, style: muted),
-                ],
-              ),
-            ],
-          ),
+                    if (question.mastery.isRated)
+                      Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ZhixinMasteryTicks(
+                            mastery: question.mastery,
+                            compact: true,
+                          ),
+                          Text(question.mastery.label, style: muted),
+                        ],
+                      ),
+                  ],
+                ),
         ),
       ),
     );
@@ -1811,7 +1810,7 @@ class _RecordsPageState extends State<RecordsPage>
 
   /// 导入前读一次标签列表；归属选项只在打开对话框时用得到。
   Future<List<({String id, String title, bool active})>?> _loadGoals() =>
-      loadMaterialGoalChoices(context);
+      loadMaterialGoalChoices(context, pinnedOnly: true);
 
   /// 粘贴原文导入：先填材料名称、类型、出处、标签与第一页原文。
   Future<void> _importPaste() async {
@@ -1837,13 +1836,12 @@ class _RecordsPageState extends State<RecordsPage>
         type: FileType.custom,
         allowedExtensions: const ['docx'],
       );
-      if (file == null || !mounted) return;
-      final document = await DocxImport.read(
-        file.name,
-        file.readAsByteStream(),
-      );
-      if (!mounted) return;
-      final goals = await _loadGoals();
+      final document = await readPickedFile(file, (source) async {
+        if (!mounted) return null;
+        return DocxImport.read(source.name, source.readAsByteStream());
+      });
+      if (document == null || !mounted) return;
+      final goals = await loadMaterialGoalChoices(context);
       if (goals == null || !mounted) return;
       final selection = await showDocxReview(
         context,
@@ -1872,47 +1870,49 @@ class _RecordsPageState extends State<RecordsPage>
   Future<void> _importPdf() async {
     final scope = AppScope.of(context);
     final service = scope.library.material;
+    final expectedEpoch = service.dataEpoch;
     try {
       final picked = await FilePicker.pickFile(
         dialogTitle: '选择 PDF 文件',
         type: FileType.custom,
         allowedExtensions: const ['pdf'],
       );
-      if (picked == null || !mounted) return;
-      final size = await picked.length();
-      if (!mounted) return;
-      if (size != null && size > maxPdfBytes) {
-        showToast(context, 'PDF 文件超过 512 MB 限制');
-        return;
-      }
+      final parsed = await readPickedFile(picked, (source) async {
+        if (!mounted) return null;
+        final size = await source.length();
+        if (!mounted) return null;
+        if (size != null && size > maxPdfBytes) {
+          showToast(context, 'PDF 文件超过 512 MB 限制');
+          return null;
+        }
 
-      if (!mounted) return;
-      final goals = await scope.study.plan.goals();
-      if (!mounted) return;
-      final choice = await showGoalChoice(
-        context,
-        goals: goals,
-        initialGoalId: _goalId,
-        title: '这份 PDF 属于哪个标签',
-        note: '本机提取文字（不上传）；扫描页留空。',
-      );
-      if (choice == null || !mounted) return;
-      final task = PdfImportTask();
-      showActionToast(
-        context,
-        '正在本机解析 PDF…',
-        label: '取消',
-        onPressed: task.cancel,
-      );
-      setState(() => _importingPdf = true);
-      final parsed = await service.importPdf(
-        fileName: picked.name,
-        stream: picked.readAsByteStream(),
-        goalId: choice.goalId,
-        expectedEpoch: service.dataEpoch,
-        task: task,
-      );
-      if (!mounted) return;
+        final goals = await scope.study.plan.allTags();
+        if (!mounted) return null;
+        final choice = await showFileImportSheet(
+          context,
+          goals: goals,
+          title: '导入 PDF 材料',
+          fileName: source.name,
+          summary: '只提取已有文字，扫描页保留页码和空正文。',
+        );
+        if (choice == null || !mounted) return null;
+        final task = PdfImportTask();
+        showActionToast(
+          context,
+          '正在本机解析 PDF…',
+          label: '取消',
+          onPressed: task.cancel,
+        );
+        setState(() => _importingPdf = true);
+        return service.importPdf(
+          fileName: source.name,
+          stream: source.readAsByteStream(),
+          goalId: choice.goalId,
+          expectedEpoch: expectedEpoch,
+          task: task,
+        );
+      });
+      if (parsed == null || !mounted) return;
       showToast(context, '已导入 ${parsed.pageCount} 页 PDF');
       await _openImportedMaterial(
         parsed.materialId,
@@ -1955,29 +1955,29 @@ class _RecordsPageState extends State<RecordsPage>
         type: FileType.custom,
         allowedExtensions: textFileExtensions,
       );
-      if (file == null || !mounted) return;
-      final document = await TextImport.read(
-        file.name,
-        file.readAsByteStream(),
-      );
-      final goals = await scope.study.plan.goals();
+      final document = await readPickedFile(file, (source) async {
+        if (!mounted) return null;
+        return TextImport.read(source.name, source.readAsByteStream());
+      });
+      if (document == null || !mounted) return;
+      final goals = await scope.study.plan.allTags();
       if (!mounted) return;
-      final choice = await showGoalChoice(
+      final choice = await showFileImportSheet(
         context,
         goals: goals,
-        initialGoalId: _goalId,
         title: '导入文本材料',
-        note: '${file.name}，共 ${document.pages.length} 页。',
+        fileName: document.fileName,
+        summary: document.sourceKind == MaterialSourceKind.markdown
+            ? '共 ${document.pages.length} 个片段'
+            : '共 ${document.pages.length} 页',
       );
       if (choice == null || !mounted) return;
-      // 选完文件、确认标签之后才写入，进度只覆盖写入这一段。
+      // 用户确认导入后才写入，进度只覆盖写入这一段。
       setState(() => _importingDocument = true);
       final title = p.basenameWithoutExtension(document.fileName).trim();
-      final id = await service.importMaterial(
+      final id = await service.importTextFile(
+        document: document,
         title: title.isEmpty ? '文本材料' : title,
-        kind: document.sourceKind,
-        sourceRef: document.fileName,
-        pages: document.pages,
         goalId: choice.goalId,
         expectedEpoch: epoch,
       );
@@ -2015,30 +2015,29 @@ class _RecordsPageState extends State<RecordsPage>
         type: FileType.custom,
         allowedExtensions: const ['pptx'],
       );
-      if (file == null || !mounted) return;
-      final size = await file.length();
+      final document = await readPickedFile(file, (source) async {
+        if (!mounted) return null;
+        final size = await source.length();
+        if (!mounted) return null;
+        if (size != null && size > maxPptxBytes) {
+          showToast(context, 'PPTX 文件超过 16 MB 上限');
+          return null;
+        }
+        return PptxImport.read(source.name, source.readAsByteStream());
+      });
+      if (document == null || !mounted) return;
+      final goals = await scope.study.plan.allTags();
       if (!mounted) return;
-      if (size != null && size > maxPptxBytes) {
-        showToast(context, 'PPTX 文件超过 16 MB 上限');
-        return;
-      }
-      final document = await PptxImport.read(
-        file.name,
-        file.readAsByteStream(),
-      );
-      if (!mounted) return;
-      final goals = await scope.study.plan.goals();
-      if (!mounted) return;
-      final choice = await showGoalChoice(
+      final choice = await showFileImportSheet(
         context,
         goals: goals,
-        initialGoalId: _goalId,
-        title: '这份 PPT 属于哪个标签',
-        note: '每张幻灯片算一页，本机提取文字与备注。',
+        title: '导入 PPT 演示文稿',
+        fileName: document.fileName,
+        summary: '共 ${document.pages.length} 页，逐页提取文字与备注。',
       );
       if (choice == null || !mounted) return;
       setState(() => _importingDocument = true);
-      final title = file.name
+      final title = document.fileName
           .replaceAll(RegExp(r'\.pptx$', caseSensitive: false), '')
           .trim();
       final id = await service.importPptx(

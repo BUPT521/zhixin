@@ -188,6 +188,7 @@ void main() {
     // 本机哈希不联网，页面上不再出现发送范围。
     await pickProvider(tester, '本机哈希（不联网，效果有限）');
     expect(find.text('本机哈希不联网，不需要选择发送范围。'), findsOneWidget);
+    expect(find.textContaining('后台更新索引时'), findsNothing);
     expect(find.text('本机全部记录'), findsNothing);
 
     await save(tester);
@@ -212,6 +213,40 @@ void main() {
     await save(tester);
     await waitFor(tester, find.textContaining('知新服务要先登录'), rounds: 200);
     expect(find.textContaining('需要明确选择可发送的原文范围'), findsNothing);
+  });
+
+  testWidgets('缩小发送范围或关闭后，手动更新和测试不会继续沿用旧的在线设置', (tester) async {
+    secrets[EmbeddingConfigStore.storageKey] = jsonEncode(
+      const EmbeddingConfig(
+        enabled: true,
+        provider: 'server',
+        model: 'zhixin-embedding-v2',
+        dim: 4,
+        shareScope: EmbeddingShareScope.all,
+      ).toJson(),
+    );
+    await openPage(tester, signIn: true);
+    await waitFor(tester, find.text('向量维度 4，由服务端给出。'));
+    void expectManualActions(bool enabled) {
+      for (final label in ['更新索引', '测试查询']) {
+        final button = tester.widget<forui.FButton>(
+          find.widgetWithText(forui.FButton, label),
+        );
+        expect(button.onPress != null, enabled, reason: label);
+      }
+    }
+
+    expectManualActions(true);
+    await tester.tap(find.text('不发送原文'));
+    await tester.pumpAndSettle();
+    expectManualActions(false);
+    expect(find.textContaining('后台仍按原设置更新'), findsOneWidget);
+    await tester.tap(find.text('本机全部记录'));
+    await tester.pumpAndSettle();
+    expectManualActions(true);
+    await enableIndex(tester);
+    expectManualActions(false);
+    expect(storedConfig()!['enabled'], isTrue);
   });
 
   testWidgets('服务端没有给出维度时自己填，越界就地说明，填对了才保存', (tester) async {

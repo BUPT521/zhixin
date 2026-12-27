@@ -12,6 +12,7 @@ import '../data/vector/vector_store.dart';
 import '../data/vector/vector_store_isolate.dart';
 import '../domain/models/evidence.dart';
 import '../domain/rules/embedding.dart';
+import '../domain/rules/query_shape.dart';
 import '../domain/rules/search_terms.dart';
 import '../domain/rules/time_format.dart';
 import '../domain/rules/time_policy.dart';
@@ -414,15 +415,21 @@ class SearchIndexService {
   bool _queryCurrent(int generation, IndexCancelToken? token) =>
       !_closed && generation == _generation && token?.cancelled != true;
 
-  /// 在单一混合 collection 上执行全文与可选向量召回，融合后回库核对范围与版本。
+  /// 在同一索引内查全文和可用向量，再回库核对范围与版本。
+  /// 普通查找只使用本机计算。限制本次查询不更换索引，也不改变其他请求的设置。
   Future<IndexResult> search(
     String query, {
     required EvidenceScope scope,
     int limit = 6,
     Duration? timeout,
     IndexCancelToken? cancelToken,
+    bool localOnly = false,
   }) async {
-    if (nativeHybrid && client != null) {
+    final activeClient = client;
+    final embedding = localOnly && activeClient?.usesNetwork == true
+        ? null
+        : activeClient;
+    if (nativeHybrid && embedding != null) {
       return _searchNativeHybrid(
         query,
         scope: scope,
@@ -431,7 +438,6 @@ class SearchIndexService {
         cancelToken: cancelToken,
       );
     }
-    final embedding = client;
     final spec = _activeSpec;
     final generation = _generation;
     final effectiveTimeout = timeout ?? queryTimeout;
@@ -441,7 +447,9 @@ class SearchIndexService {
     }
     if (scope.isAnswerContext &&
         scope.goalId == null &&
+        scope.questionId == null &&
         scope.conversationId == null &&
+        scope.attachedMaterialIds.isEmpty &&
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();
     }
@@ -452,10 +460,14 @@ class SearchIndexService {
     final k = math.min(400, math.max(limit, candidateLimit));
     final indexStarted = Stopwatch()..start();
 
+    // 用户主动按意思找时仍用原问句生成向量，全文和摘要沿用本机查找的实词。
+    final keywords = scope.isUserSearch
+        ? shapeQuery(query).libraryKeywords
+        : query;
     final textFuture = _textCandidates(
       generation: generation,
       spec: spec,
-      query: ftsQuery(query),
+      query: ftsQuery(keywords),
       k: k,
       prefilter: prefilter,
     );
@@ -677,7 +689,7 @@ class SearchIndexService {
         for (final match in vectorCandidates) match.sourceKey,
       };
       return await _finishSearch(
-        query: query,
+        query: keywords,
         cancelToken: cancelToken,
         scope: scope,
         limit: limit,
@@ -740,7 +752,7 @@ class SearchIndexService {
     required IndexFailure vectorFailure,
     required IndexFailure textFailure,
   }) async {
-    final terms = searchTerms(query);
+    final terms = searchTerms(query, maxTerms: scope.isUserSearch ? 16 : null);
     final stubs = <EvidenceHit>[];
     var verifiedOut = 0;
     final seenSources = <String>{};
@@ -774,6 +786,7 @@ class SearchIndexService {
           fresh.text,
           terms,
           limit: 100,
+          preferShared: scope.isUserSearch && !fresh.semantic,
           // 只有长正文缺少字面命中时才需要重新切片定位。
           fallbackAt: chunk == null
               ? null
@@ -826,7 +839,9 @@ class SearchIndexService {
     }
     if (scope.isAnswerContext &&
         scope.goalId == null &&
+        scope.questionId == null &&
         scope.conversationId == null &&
+        scope.attachedMaterialIds.isEmpty &&
         scope.broughtIdentities.isEmpty) {
       return const IndexResult();
     }
@@ -881,13 +896,16 @@ class SearchIndexService {
     var vectorFailure = IndexFailure.none;
     var textFailure = IndexFailure.none;
     var routed = false;
+    final keywords = scope.isUserSearch
+        ? shapeQuery(query).libraryKeywords
+        : query;
     final queryVector = vector;
     if (queryVector != null && embedding != null) {
       try {
         final found = await _hybridCandidates(
           generation: generation,
           spec: spec,
-          text: ftsQuery(query),
+          text: ftsQuery(keywords),
           vector: queryVector,
           k: k,
           prefilter: prefilter,
@@ -940,7 +958,7 @@ class SearchIndexService {
         final text = await _textCandidates(
           generation: generation,
           spec: spec,
-          query: ftsQuery(query),
+          query: ftsQuery(keywords),
           k: k,
           prefilter: prefilter,
         ).timeout(_remainingBudget(total, effectiveTimeout));
@@ -1013,7 +1031,7 @@ class SearchIndexService {
 
     try {
       return await _finishSearch(
-        query: query,
+        query: keywords,
         cancelToken: cancelToken,
         scope: scope,
         limit: limit,

@@ -74,7 +74,7 @@ func TestCloudWritePoliciesMatchContract(t *testing.T) {
 	_, all := specOperations(t)
 	for pattern := range all {
 		method, path, _ := strings.Cut(pattern, " ")
-		cloud := path == "/v1/materials/pdf/parse" || path == "/v1/backups" || strings.HasPrefix(path, "/v1/backups/") ||
+		cloud := path == "/v1/materials/pdf/estimate" || path == "/v1/materials/pdf/parse" || path == "/v1/backups" || strings.HasPrefix(path, "/v1/backups/") ||
 			(strings.HasPrefix(path, "/v1/blobs/") && pattern != "POST /v1/blobs/exists") ||
 			strings.HasPrefix(path, "/v1/sync/") || strings.HasPrefix(path, "/v2/sync/") ||
 			path == "/v1/cloud" || pattern == "DELETE /v1/me"
@@ -97,6 +97,7 @@ func TestCloudWritePoliciesMatchContract(t *testing.T) {
 	}
 	// 联系方式验证门槛覆盖全部云端写入，不只是按上传配额的前两条（S11）。
 	wantVerified := map[string]bool{
+		"POST /v1/materials/pdf/estimate":              true,
 		"POST /v1/materials/pdf/parse":                 true,
 		"POST /v1/backups":                             true,
 		"PUT /v1/blobs/{sha256}":                       true,

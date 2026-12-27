@@ -51,6 +51,10 @@ String materialPosition(int? from, {int? to}) {
   return '第 $position 页';
 }
 
+/// 核对回答引文时，忽略排版空白，保留原文的文字、数字和标点。
+String normalizeCitationText(String text) =>
+    text.replaceAll(RegExp(r'\s+'), '').trim();
+
 /// 一份按页或按节组织的学习材料（01 `material`）。
 class Material {
   const Material({
@@ -115,6 +119,14 @@ class Material {
     updatedAt: updatedAt,
     deletedAt: deletedAt,
   );
+}
+
+/// 讨论指定的页在保存前已失效，不能改为关联整份材料。
+class MaterialPageUnavailable implements Exception {
+  const MaterialPageUnavailable();
+
+  @override
+  String toString() => '找不到所选的材料页，请重新选择';
 }
 
 /// 添加一页时页码已被占用；已有原文不覆盖，改动走更正入口。

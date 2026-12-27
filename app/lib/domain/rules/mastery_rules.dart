@@ -1,14 +1,15 @@
-/// 题目掌握度与 SM-2 自适应复习调度规则（01 §3.1、02 §2.3、ADR-0154）。
+/// 题目掌握度与 SM-2 复习间隔（00 §4 R3、01 §3.1）。
 library;
 
 import 'coded_enum.dart';
 
-/// 题目四档掌握度（01 `question.mastery`）。
+/// `unrated` 表示用户没有评价，`unknown` 仅用于读回本版不认识的值。
 enum QuestionMastery implements CodedEnum {
   unmastered('unmastered', '未掌握'),
   vague('vague', '模糊'),
   basic('basic', '基本掌握'),
   mastered('mastered', '已掌握'),
+  unrated('unrated', '未评价'),
   unknown('', '未知');
 
   const QuestionMastery(this.value, this.label);
@@ -19,14 +20,17 @@ enum QuestionMastery implements CodedEnum {
   @override
   final String label;
 
+  static const rated = [unmastered, vague, basic, mastered];
+
   static QuestionMastery fromValue(String? value) =>
       codedValueOr(QuestionMastery.values, value, unknown: unknown);
+
+  bool get isRated => rated.contains(this);
 }
 
 /// 从已提交的作答重建 SM-2 状态，易度按百分之一存放，避免向上取整误差。
 ///
-/// schema 42 起提示阶梯收敛为布尔 `attempt.used_hint`，评分 q 只区分答错、
-/// 借助提示答对与独立答对三档（ADR-0154 决定 3）。
+/// 评分区分答错、答对且有应用内提示或讲解记录、答对且无此记录。
 class Sm2State {
   const Sm2State({this.successes = 0, this.ease = 250});
 
@@ -58,8 +62,7 @@ class Sm2State {
 /// 一次复习或提交结算后的掌握度与下次复习时间。
 ///
 /// 只要 [mastery] 达到 [QuestionMastery.mastered]，[nextReviewAt] 强制为空，
-/// 使题目立即退出首页“今日待复习”每日队列（ADR-0154）。复习次数不再落列也
-/// 不再传递（清单 B7），调度只看掌握度、间隔与 SM-2 易度。
+/// 使题目退出自动复习。用户单独清除评价时保留原有建议（ADR-0185）。
 class MasteryTransition {
   const MasteryTransition({
     required this.mastery,
@@ -72,103 +75,71 @@ class MasteryTransition {
   final DateTime? nextReviewAt;
 }
 
-/// 根据本次作答结果、是否借助提示与当前调度状态计算下一档掌握度与到期日。
+/// 作答只影响复习建议，用户未选择新档位时保留题目原有的评价。
 MasteryTransition nextMasteryTransition({
   required QuestionMastery currentMastery,
   required int currentIntervalDays,
+  QuestionMastery? masteryOverride,
+  required DateTime? currentNextReviewAt,
   required bool? isCorrect,
   Sm2State memory = const Sm2State(),
   required bool usedHint,
   required DateTime now,
 }) {
-  final utcNow = now.toUtc();
-
-  if (isCorrect == false) {
-    final downgraded = currentMastery == QuestionMastery.mastered
-        ? QuestionMastery.vague
-        : QuestionMastery.unmastered;
+  if (masteryOverride != null &&
+      masteryOverride.isRated &&
+      masteryOverride != currentMastery) {
+    return manualMasteryOverride(
+      targetMastery: masteryOverride,
+      currentIntervalDays: currentIntervalDays,
+      now: now,
+    );
+  }
+  final mastery = masteryOverride == QuestionMastery.unrated
+      ? QuestionMastery.unrated
+      : currentMastery;
+  if (mastery == QuestionMastery.mastered || isCorrect == null) {
     return MasteryTransition(
-      mastery: downgraded,
-      intervalDays: 1,
-      nextReviewAt: utcNow.add(const Duration(days: 1)),
+      mastery: mastery,
+      intervalDays: currentIntervalDays,
+      nextReviewAt: mastery == QuestionMastery.mastered
+          ? null
+          : currentNextReviewAt,
     );
   }
 
-  if (isCorrect == null) {
-    // 尚未判定对错时至少保证未掌握题目进入次日队列，不提前升级掌握度。
-    if (currentMastery == QuestionMastery.mastered) {
-      return MasteryTransition(
-        mastery: QuestionMastery.mastered,
-        intervalDays: currentIntervalDays,
-        nextReviewAt: null,
-      );
-    }
-    final keepDays = currentIntervalDays > 0 ? currentIntervalDays : 1;
-    return MasteryTransition(
-      mastery: currentMastery == QuestionMastery.unknown
-          ? QuestionMastery.unmastered
-          : currentMastery,
-      intervalDays: keepDays,
-      nextReviewAt: utcNow.add(Duration(days: keepDays)),
-    );
-  }
-
-  // 答对路径：借助提示答对归入模糊，不直接升至已掌握，间隔最多 3 天。
-  if (usedHint) {
-    final nextDays = memory.interval(currentIntervalDays).clamp(1, 3);
-    return MasteryTransition(
-      mastery: QuestionMastery.vague,
-      intervalDays: nextDays,
-      nextReviewAt: utcNow.add(Duration(days: nextDays)),
-    );
-  }
-
-  // 至少经历一次按易度计算的长间隔后，独立复习通过才毕业。
-  final nextDays = memory.interval(currentIntervalDays);
-  if (currentMastery == QuestionMastery.mastered ||
-      (currentMastery == QuestionMastery.basic &&
-          memory.successes >= 3 &&
-          currentIntervalDays >= 7)) {
-    return MasteryTransition(
-      mastery: QuestionMastery.mastered,
-      intervalDays: nextDays,
-      nextReviewAt: null,
-    );
-  }
-
+  final nextDays = switch (isCorrect) {
+    false => 1,
+    true when usedHint => memory.interval(currentIntervalDays).clamp(1, 3),
+    true => memory.interval(currentIntervalDays),
+  };
   return MasteryTransition(
-    mastery: QuestionMastery.basic,
+    mastery: mastery,
     intervalDays: nextDays,
-    nextReviewAt: utcNow.add(Duration(days: nextDays)),
+    nextReviewAt: now.toUtc().add(Duration(days: nextDays)),
   );
 }
 
-/// 用户主动覆盖掌握度时同步计算对应调度字段；标定 `mastered` 强制清空到期时间。
+/// 手动清空评价时保留原复习建议，标记为已掌握时退出自动复习。
 MasteryTransition manualMasteryOverride({
   required QuestionMastery targetMastery,
   required int currentIntervalDays,
+  DateTime? currentNextReviewAt,
   required DateTime now,
 }) {
-  final utcNow = now.toUtc();
-  if (targetMastery == QuestionMastery.mastered) {
+  if (!targetMastery.isRated || targetMastery == QuestionMastery.mastered) {
     return MasteryTransition(
-      mastery: QuestionMastery.mastered,
+      mastery: targetMastery,
       intervalDays: currentIntervalDays,
-      nextReviewAt: null,
+      nextReviewAt: targetMastery.isRated ? null : currentNextReviewAt,
     );
   }
-  final interval = switch (targetMastery) {
-    QuestionMastery.basic => currentIntervalDays >= 3 ? currentIntervalDays : 3,
-    QuestionMastery.vague ||
-    QuestionMastery.unmastered ||
-    QuestionMastery.unknown => 1,
-    QuestionMastery.mastered => 0,
-  };
+  final interval = targetMastery == QuestionMastery.basic
+      ? (currentIntervalDays >= 3 ? currentIntervalDays : 3)
+      : 1;
   return MasteryTransition(
-    mastery: targetMastery == QuestionMastery.unknown
-        ? QuestionMastery.unmastered
-        : targetMastery,
+    mastery: targetMastery,
     intervalDays: interval,
-    nextReviewAt: utcNow.add(Duration(days: interval)),
+    nextReviewAt: now.toUtc().add(Duration(days: interval)),
   );
 }

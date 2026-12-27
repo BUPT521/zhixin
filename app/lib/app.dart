@@ -9,6 +9,9 @@ import 'app_scope.dart';
 import 'application/update_check_service.dart';
 import 'data/cloud/server_client.dart' show ServerClient;
 import 'domain/rules/time_policy.dart';
+import 'domain/models/model_usage.dart';
+import 'ui/design/zhixin_dialog.dart';
+import 'ui/shared/quota_text.dart';
 import 'data/diagnostics/crash_log.dart';
 import 'platform/app_paths.dart';
 import 'platform/first_frame.dart';
@@ -89,7 +92,76 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       widget.themeAccent ?? ThemePreferenceController.accent();
   late String _spaceId = widget.spaceId;
   GlobalKey<AppScopeState> _scopeKey = GlobalKey<AppScopeState>();
+  GlobalKey<NavigatorState> _navigator = GlobalKey<NavigatorState>();
+  bool _askingSpend = false;
   var _changingSpace = false;
+
+  Future<bool> _confirmSpend(
+    GlobalKey<AppScopeState> owner,
+    SpendRequest request,
+  ) async {
+    if (!mounted || owner != _scopeKey) return false;
+    final context = _navigator.currentState?.overlay?.context;
+    final account = owner.currentState?.accountServices.account;
+    if (context == null ||
+        _changingSpace ||
+        !_networkAllowed.value ||
+        account == null ||
+        _askingSpend) {
+      return false;
+    }
+    final epoch = account.identityEpoch;
+    _askingSpend = true;
+    try {
+      String balance = '';
+      if (request.needPaid) {
+        try {
+          final quota = await account.quota().timeout(
+            const Duration(seconds: 5),
+          );
+          final free = quota.freeRemaining;
+          final paid = quota.remainingPoints;
+          balance = [
+            if (quota.freePoints <= 0)
+              '免费额度不限。'
+            else if (free != null)
+              '免费剩余 ${pointAmount(free)} 分。',
+            if (paid != null) '购买积分余额 ${pointAmount(paid)} 分。',
+          ].join();
+        } catch (_) {
+          balance = '暂时无法读取余额。';
+        }
+        if (!context.mounted ||
+            !mounted ||
+            owner != _scopeKey ||
+            account.disposed ||
+            account.identityEpoch != epoch ||
+            !_networkAllowed.value ||
+            _changingSpace) {
+          return false;
+        }
+      }
+      final answer = await confirmZhixin(
+        context: context,
+        title: request.needPaid ? '使用购买积分？' : '确认解析范围',
+        content: Text(
+          request.needPaid
+              ? '${usagePurposeLabel(request.purpose)}预计共用 ${pointAmount(request.estimate)} 分，含免费额度。本次最多使用 ${request.ceiling} 分，免费额度不足的部分从购买积分扣除。$balance可在账号页调整消费授权。'
+              : '第 ${request.pageFrom}–${request.pageTo} 页中，已有 ${request.reusedPages} 页可复用，需新解析 ${request.newPages} 页。预计最高 ${pointAmount(request.estimate)} 分，只对新识别成功的页面计费。',
+        ),
+        confirmLabel: request.needPaid ? '仅本次允许' : '确认解析',
+      );
+      return answer &&
+          mounted &&
+          owner == _scopeKey &&
+          !account.disposed &&
+          account.identityEpoch == epoch &&
+          _networkAllowed.value &&
+          !_changingSpace;
+    } finally {
+      _askingSpend = false;
+    }
+  }
 
   /// 当前这一份作用域是不是换空间之后新开的。
   ///
@@ -387,6 +459,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
       _themeAccent = accent;
       _afterSpaceSwitch = true;
       _scopeKey = GlobalKey<AppScopeState>();
+      _navigator = GlobalKey<NavigatorState>();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (oldMode != widget.themeMode) oldMode.dispose();
@@ -396,6 +469,8 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // 旧空间延迟返回的消费请求不能交给新登录的账号确认。
+    final owner = _scopeKey;
     // 只有完整两步会遮住首页：须知改版在首页上补同意，首页照常先显示。
     final showingOnboarding =
         _onboarding != null &&
@@ -458,6 +533,7 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
         }
         return MaterialApp(
           key: ObjectKey(_scopeKey),
+          navigatorKey: _navigator,
           title: '知新',
           debugShowCheckedModeBanner: false,
           scrollBehavior: const ZhixinScrollBehavior(),
@@ -486,7 +562,8 @@ class _ZhixinAppState extends State<ZhixinApp> with WidgetsBindingObserver {
               child: NarrowWindowGuard(
                 child: LandscapeTopInset(
                   child: AppScope(
-                    key: _scopeKey,
+                    key: owner,
+                    confirmSpend: (request) => _confirmSpend(owner, request),
                     spaces: widget.spaces,
                     spaceId: _spaceId,
                     changeSpace: widget.spaces == null ? null : _changeSpace,

@@ -6,6 +6,7 @@ abstract final class ScreenTables {
     'attempt',
     'plan_item',
     'material',
+    'material_page',
     'tag',
     'conversation',
     'message',
@@ -31,6 +32,7 @@ abstract final class ScreenTables {
     'conversation',
     'message',
     'material',
+    'material_page',
     'memory',
     'tag',
     'link',
@@ -66,11 +68,26 @@ abstract final class ScreenTables {
   /// 记忆页：记忆条目。
   static const Set<String> memoryPage = {'memory', 'link'};
 
+  /// 来源单独订阅，删除或恢复原件时只重新核对出处。
+  static const Set<String> noteOrigins = {
+    ...materialPages,
+    'conversation',
+    'message',
+    'question',
+  };
+  static const Set<String> memoryOrigins = {...noteOrigins, 'attempt'};
+
   /// 设置页：拍照方式等设置都在 `app_meta` 里。
   static const Set<String> settings = {'app_meta', 'setting'};
 
   /// 待办事项列表。
-  static const Set<String> planItems = {'plan_item', 'link'};
+  static const Set<String> planItems = {
+    'plan_item',
+    'link',
+    'question',
+    'material',
+    'material_page',
+  };
 
   /// 统计页读取的标签与设置。
   static const Set<String> studyStats = {'tag', 'app_meta', 'link'};

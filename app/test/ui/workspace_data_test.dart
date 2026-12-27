@@ -182,6 +182,13 @@ void main() {
 
     expect(find.textContaining('数据已恢复或清空'), findsOneWidget);
     expect(find.text('恢复之后才回来的提示'), findsNothing);
+    expect(find.byKey(const ValueKey('learning-stop-help')), findsNothing);
+    expect(find.text('重试'), findsNothing);
+    expect(find.text('要提示'), findsNothing);
+    final restoredView = await tester.runAsync(
+      () => scope!.chat.learning.loadQuestion(questionId),
+    );
+    expect(restoredView!.recentMessages, isEmpty);
     final attempt = await tester.runAsync(
       () => scope!.testing.attempts
           .byId(attemptId)
@@ -210,7 +217,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('备份包未加密，请妥善保存'), findsOneWidget);
+    expect(find.text('备份和阅读副本均未加密，请妥善保存'), findsOneWidget);
     expect(find.text('导出本地备份'), findsOneWidget);
     expect(find.text('导出加密备份'), findsNothing);
     expect(tester.takeException(), isNull);

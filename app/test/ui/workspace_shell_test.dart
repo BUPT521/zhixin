@@ -204,7 +204,7 @@ void main() {
     tester.testTextInput.hide();
     await settle(tester);
 
-    // 空库首屏的“导入一份讲义”走学习库的材料页签。
+    // 空库首屏的“导入材料”走学习库的材料页签。
     await tester.tap(find.byKey(const ValueKey('now-start-import')));
     await settle(tester);
     expect(find.byType(RecordsPage), findsOneWidget);
@@ -216,6 +216,9 @@ void main() {
           .selected,
       RecordsTab.materials,
     );
+    expect(find.byKey(const ValueKey('material-import-paste')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
     expect(find.text(emptyMaterials), findsOneWidget);
 
     await tester.tap(bottomTab(tabDialogue));
@@ -498,9 +501,16 @@ void main() {
       find.byKey(const ValueKey('records-filter-mastery-unmastered')),
     );
     await settle(tester);
-    expect(find.text('求极限 lim sin3x/2x，x 趋于 0'), findsWidgets);
+    expect(row, findsNothing, reason: '新题未评价，不能计入未掌握');
+    await tester.tap(find.byKey(const ValueKey('records-filter-mastery')));
+    await settle(tester);
+    await tester.tap(
+      find.byKey(const ValueKey('records-filter-mastery-unrated')),
+    );
+    await settle(tester);
+    expect(row, findsWidgets);
 
-    await tester.tap(find.text('求极限 lim sin3x/2x，x 趋于 0').first);
+    await tester.tap(row.first);
     await settle(tester);
     expect(find.byType(LearningPage), findsOneWidget);
     expect(find.text('添加作答'), findsOneWidget);

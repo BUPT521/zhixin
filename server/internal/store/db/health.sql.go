@@ -34,7 +34,7 @@ func (q *Queries) HealthClock(ctx context.Context) (pgtype.Timestamptz, error) {
 }
 
 const lockLLMHealth = `-- name: LockLLMHealth :many
-SELECT scope_key, failures, cooling_until, probe_until, generation, last_error, last_error_at, last_success_at FROM llm_health WHERE scope_key = ANY($1::text[])
+SELECT scope_key, failures, cooling_until, probe_until, recovered_at, capacity, generation, last_error, last_error_at, last_success_at FROM llm_health WHERE scope_key = ANY($1::text[])
 ORDER BY scope_key FOR UPDATE
 `
 
@@ -52,6 +52,8 @@ func (q *Queries) LockLLMHealth(ctx context.Context, dollar_1 []string) ([]LlmHe
 			&i.Failures,
 			&i.CoolingUntil,
 			&i.ProbeUntil,
+			&i.RecoveredAt,
+			&i.Capacity,
 			&i.Generation,
 			&i.LastError,
 			&i.LastErrorAt,
@@ -68,7 +70,7 @@ func (q *Queries) LockLLMHealth(ctx context.Context, dollar_1 []string) ([]LlmHe
 }
 
 const readLLMHealth = `-- name: ReadLLMHealth :many
-SELECT scope_key, failures, cooling_until, probe_until, generation, last_error, last_error_at, last_success_at FROM llm_health WHERE scope_key = ANY($1::text[])
+SELECT scope_key, failures, cooling_until, probe_until, recovered_at, capacity, generation, last_error, last_error_at, last_success_at FROM llm_health WHERE scope_key = ANY($1::text[])
 `
 
 func (q *Queries) ReadLLMHealth(ctx context.Context, dollar_1 []string) ([]LlmHealth, error) {
@@ -85,6 +87,8 @@ func (q *Queries) ReadLLMHealth(ctx context.Context, dollar_1 []string) ([]LlmHe
 			&i.Failures,
 			&i.CoolingUntil,
 			&i.ProbeUntil,
+			&i.RecoveredAt,
+			&i.Capacity,
 			&i.Generation,
 			&i.LastError,
 			&i.LastErrorAt,
@@ -102,7 +106,7 @@ func (q *Queries) ReadLLMHealth(ctx context.Context, dollar_1 []string) ([]LlmHe
 
 const saveLLMHealth = `-- name: SaveLLMHealth :exec
 UPDATE llm_health SET failures = $2, cooling_until = $3, probe_until = $4,
-generation = $5, last_error = $6, last_error_at = $7, last_success_at = $8
+recovered_at = $5, capacity = $6, generation = $7, last_error = $8, last_error_at = $9, last_success_at = $10
 WHERE scope_key = $1
 `
 
@@ -111,6 +115,8 @@ type SaveLLMHealthParams struct {
 	Failures      int32
 	CoolingUntil  pgtype.Timestamptz
 	ProbeUntil    pgtype.Timestamptz
+	RecoveredAt   pgtype.Timestamptz
+	Capacity      string
 	Generation    int64
 	LastError     string
 	LastErrorAt   pgtype.Timestamptz
@@ -123,6 +129,8 @@ func (q *Queries) SaveLLMHealth(ctx context.Context, arg SaveLLMHealthParams) er
 		arg.Failures,
 		arg.CoolingUntil,
 		arg.ProbeUntil,
+		arg.RecoveredAt,
+		arg.Capacity,
 		arg.Generation,
 		arg.LastError,
 		arg.LastErrorAt,

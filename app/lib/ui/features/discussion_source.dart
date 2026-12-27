@@ -23,7 +23,8 @@ Future<void> showDiscussionSourceSheet(
 }) async {
   final materialId = current.materialId;
   if (materialId == null) return;
-  final page0 = pageNo != null && pageNo > 0 ? pageNo : 1;
+  final selected = pageNo ?? current.pageNo;
+  final page0 = selected != null && selected > 0 ? selected : 1;
   try {
     final library = AppScope.of(context).library.material;
     // 来源材料后来被删除时退化说明，不再打开一个空白的原文弹窗。
@@ -37,7 +38,7 @@ Future<void> showDiscussionSourceSheet(
     if (!context.mounted) return;
     await showTaskPage<void>(
       context: context,
-      title: pageNo == null
+      title: selected == null
           ? current.materialLabel
           : '${current.materialLabel} · 第 $page0 页',
       builder: (sheetContext) {
@@ -45,7 +46,7 @@ Future<void> showDiscussionSourceSheet(
         final content = page?.content ?? '';
         void openFull() {
           Navigator.of(sheetContext).pop();
-          openMaterial(context, materialId, pageNo: pageNo);
+          openMaterial(context, materialId, pageNo: selected);
         }
 
         return SingleChildScrollView(

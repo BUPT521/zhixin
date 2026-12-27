@@ -24,12 +24,14 @@ class MaterialSelection {
   const MaterialSelection({
     required this.materialId,
     required this.materialTitle,
+    required this.pageId,
     required this.pageNo,
     required this.position,
   });
 
   final String materialId;
   final String materialTitle;
+  final String pageId;
   final int pageNo;
 
   /// 这一处在材料里的写法：普通材料是“第 N 页”，Word 材料是“第 N 个片段”。
@@ -144,6 +146,7 @@ Future<MaterialSelection?> showMaterialPicker(
   BuildContext context, {
   String? initialMaterialId,
   int? initialPageNo,
+  String? selectionHint,
 }) async {
   final scope = AppScope.of(context);
   final List<Material> materials;
@@ -187,6 +190,7 @@ Future<MaterialSelection?> showMaterialPicker(
   }
   final page = await showTaskPage<MaterialPage>(
     context: context,
+    subtitle: selectionHint,
     title:
         '《${material.title}》的${material.sourceKind == MaterialSourceKind.docx ? '哪一个片段' : '哪一页'}',
     builder: (context) => ListView.builder(
@@ -217,6 +221,7 @@ Future<MaterialSelection?> showMaterialPicker(
   return MaterialSelection(
     materialId: material.id,
     materialTitle: material.title,
+    pageId: page.id,
     pageNo: page.pageNo,
     position: material.position(page.pageNo),
   );

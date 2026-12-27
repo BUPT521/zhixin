@@ -20,6 +20,7 @@ import android.view.DragAndDropPermissions
 import android.view.DragEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -92,7 +93,14 @@ class MainActivity : FlutterFragmentActivity() {
     // 从 API 30 起已弃用，只有 ComponentActivity 才能注册这个回调。
     private val createDocument =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-            val export = pendingExport ?: return@registerForActivityResult
+            val export = pendingExport
+            if (export == null) {
+                // 选择位置期间活动重建，先前的引擎与授权上下文已经失效。
+                if (uri != null) {
+                    Toast.makeText(this, "保存已中断，请回到原空间重新导出", Toast.LENGTH_LONG).show()
+                }
+                return@registerForActivityResult
+            }
             pendingExport = null
             if (uri == null) {
                 export.result.success(null)
@@ -792,7 +800,7 @@ class MainActivity : FlutterFragmentActivity() {
             lower.endsWith(".markdown") ||
             lower.endsWith(".pdf")
         ) {
-            return if (lower.endsWith(".markdown")) "${trimmed.dropLast(9)}.md" else trimmed
+            return trimmed
         }
         return if (trimmed.isEmpty()) "分享的文档$preferredExtension" else "$trimmed$preferredExtension"
     }

@@ -72,7 +72,7 @@ class CorpusIds {
     required this.conversationLinear,
     required this.conversationUnassigned,
     required this.attemptHelped,
-    required this.attemptIndependent,
+    required this.attemptLater,
     required this.attemptWrong,
   });
 
@@ -86,7 +86,7 @@ class CorpusIds {
   final String conversationLinear;
   final String conversationUnassigned;
   final String attemptHelped;
-  final String attemptIndependent;
+  final String attemptLater;
   final String attemptWrong;
 
   String page(String materialId, int pageNo) =>
@@ -183,18 +183,18 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     stem: '例 3-2 求条件概率 P(A|B)',
   );
 
-  final helped = await attempts.ensureOpen(questionProbability);
+  const helpedAnswer = 'P(A|B)=P(AB)/P(B)，答案 0.4。';
+  final helped = await attempts.ensureOpen(
+    questionProbability,
+    draftText: helpedAnswer,
+  );
   await attempts.markUsedHint(helped.id);
   await attempts.setModelAssessment(
     helped.id,
     result: AttemptModelResult.correct,
     feedback: '看过提示之后才写对。',
   );
-  await attempts.submit(
-    helped.id,
-    answerText: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
-    isCorrect: true,
-  );
+  await attempts.submit(helped.id, answerText: helpedAnswer, isCorrect: true);
   await conversations.append(
     conversationQuestion,
     role: MessageRole.assistant,
@@ -240,9 +240,9 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     whereArgs: [wrong.id],
   );
 
-  final independent = await attempts.ensureOpen(questionProbability);
+  final later = await attempts.ensureOpen(questionProbability);
   await attempts.submit(
-    independent.id,
+    later.id,
     answerText: 'P(A|B)=P(AB)/P(B)，答案 0.4。',
     isCorrect: true,
   );
@@ -255,7 +255,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
       'updated_at': _stamp(2026, 10, 3, 20, 0, 0),
     },
     where: 'id = ?',
-    whereArgs: [independent.id],
+    whereArgs: [later.id],
   );
 
   final conversationEntropy = await conversations.create(
@@ -340,7 +340,7 @@ Future<CorpusIds> _seed(RawDatabase db) async {
     conversationLinear: conversationLinear,
     conversationUnassigned: conversationUnassigned,
     attemptHelped: helped.id,
-    attemptIndependent: independent.id,
+    attemptLater: later.id,
     attemptWrong: wrong.id,
   );
 }
@@ -397,9 +397,9 @@ final List<LongMemCase> _cases = [
     scope: (ids) => EvidenceScope.answer(goalId: ids.goalProbability),
     requiredEvidence: (ids) => [
       ids.answer(ids.attemptHelped),
-      ids.answer(ids.attemptIndependent),
+      ids.answer(ids.attemptLater),
     ],
-    expectedHelp: '同时引用帮助条件与后来的独立表现',
+    expectedHelp: '对照两次作答的帮助记录和判定，说明仅凭这些记录无法确认是否独立完成',
   ),
   LongMemCase(
     id: 'correction-1',
@@ -433,8 +433,8 @@ final List<LongMemCase> _cases = [
     query: '0.4 是哪一次作答的答案',
     queryTime: _queryTime,
     scope: (ids) => EvidenceScope.answer(goalId: ids.goalProbability),
-    requiredEvidence: (ids) => [ids.answer(ids.attemptIndependent)],
-    expectedHelp: '引用那次独立作答，并说明它发生在什么时候',
+    requiredEvidence: (ids) => [ids.answer(ids.attemptLater)],
+    expectedHelp: '引用后来答对的记录，并说明提交时间',
   ),
 ];
 

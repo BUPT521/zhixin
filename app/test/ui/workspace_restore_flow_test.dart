@@ -8,6 +8,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+// 用实际插件的路径结果走本地预检，文件均由本例创建。
+// ignore: depend_on_referenced_packages
+import 'package:android_file_picker/android_file_picker.dart';
 import 'package:archive/archive.dart';
 // cross_file 由 file_picker 带入：用例要实现 PlatformFile 才需要 XFile 这个类型。
 // ignore: depend_on_referenced_packages
@@ -516,6 +519,39 @@ void main() {
 
     expect(probe.result, '恢复失败，已退回原来的数据，请重试。');
     expect(await materialTitles(tester), ['恢复前保留的材料']);
+  });
+
+  testWidgets('选错本地备份再重选，取消时保留原文件与当前库', (tester) async {
+    await pumpRestoreHost(tester);
+    final broken = File(p.join(directory.path, '试读.zhixin.zip'));
+    final original = File(p.join(directory.path, '课程备份.zhixin.zip'));
+    await tester.runAsync(() async {
+      await broken.writeAsString('失效的包');
+      await scope!.library.material.create(title: '原有课程');
+      await scope!.data.exportPackageTo(original.path);
+      await scope!.library.material.create(title: '后来增加');
+    });
+    final picker = _ScriptedFilePicker([
+      for (final file in [broken, original])
+        AndroidPlatformFile.fromMap({
+          'path': file.path,
+          'name': p.basename(file.path),
+          'size': file.lengthSync(),
+        }),
+    ]);
+    FilePickerPlatform.instance = picker;
+    await tester.tap(find.text('开始恢复'));
+    await pumpUntil(tester, find.text('数据包不能恢复'));
+    await tester.tap(find.widgetWithText(forui.FButton, '重新选择'));
+    await pumpUntil(tester, find.text('确认整库恢复？'));
+    expect(find.text('来源：课程备份.zhixin.zip'), findsOneWidget);
+    await tester.tap(find.widgetWithText(forui.FButton, '取消'));
+    await pumpUntilFinished(tester);
+    expect(picker.calls, 2);
+    expect(probe.result, isNull);
+    expect(broken.readAsStringSync(), '失效的包');
+    expect(original.existsSync(), isTrue);
+    expect(await materialTitles(tester), unorderedEquals(['原有课程', '后来增加']));
   });
 
   testWidgets('选择器给不出本地路径时按流复制到临时包再预检', (tester) async {

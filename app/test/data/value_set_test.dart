@@ -84,7 +84,13 @@ void main() {
       'image',
       'note',
     ]);
-    expect(questionMasteries, ['unmastered', 'vague', 'basic', 'mastered']);
+    expect(questionMasteries, [
+      'unmastered',
+      'vague',
+      'basic',
+      'mastered',
+      'unrated',
+    ]);
     expect(messageRoles, ['user', 'assistant']);
     expect(messageHelpKinds, ['hint', 'explain', 'grade']);
     expect(planItemStatuses, ['todo', 'done']);

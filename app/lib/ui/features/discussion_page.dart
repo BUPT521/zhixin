@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'discussion_chat.dart';
+import 'discussion_draft.dart';
 
 /// 从“记录”打开的讨论：同一条记录，可以继续发消息。
 ///
@@ -11,6 +12,8 @@ class DiscussionPage extends StatelessWidget {
   const DiscussionPage({
     super.key,
     this.conversationId,
+    this.initialMessageId,
+    this.initialSearchQuery,
     this.planItemId,
     this.startNew = false,
     this.initialText = '',
@@ -20,9 +23,12 @@ class DiscussionPage extends StatelessWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
+    this.homeDraft,
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
+  final String? initialMessageId;
+  final String? initialSearchQuery;
   final String? planItemId;
   final bool startNew;
 
@@ -39,11 +45,14 @@ class DiscussionPage extends StatelessWidget {
 
   /// 首条消息写进记录之后回调，首页用它清空已经转进讨论的草稿。
   final VoidCallback? onSubmitted;
+  final HomeDraftHandoff? homeDraft;
 
   @override
   Widget build(BuildContext context) {
     return DiscussionChat(
       conversationId: conversationId,
+      initialMessageId: initialMessageId,
+      initialSearchQuery: initialSearchQuery,
       planItemId: planItemId,
       startNew: startNew,
       initialText: initialText,
@@ -53,6 +62,7 @@ class DiscussionPage extends StatelessWidget {
       initialMaterialId: initialMaterialId,
       initialPageNo: initialPageNo,
       onSubmitted: onSubmitted,
+      homeDraft: homeDraft,
     );
   }
 }

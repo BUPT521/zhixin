@@ -41,22 +41,35 @@ WHERE conversation_id = :conversationId AND deleted_at IS NULL
 ORDER BY created_at DESC, id DESC
 LIMIT :rowLimit;
 
+-- 从查找结果打开讨论时，读到命中的原消息并保留连续的后文。
+messageDepth:
+SELECT COUNT(*) AS depth
+FROM message anchor JOIN message newer
+  ON newer.conversation_id = anchor.conversation_id
+  AND (newer.created_at, newer.id) >= (anchor.created_at, anchor.id)
+WHERE anchor.conversation_id = :conversationId AND anchor.id = :messageId
+  AND anchor.deleted_at IS NULL AND newer.deleted_at IS NULL;
+
 -- 一道题各次作答专属求助线程里的消息：求助线程经 conversation.attempt_id 显式
 -- 关联作答（ADR-0155），不再从消息行上猜题目。
 messagesForQuestionHelpThreads:
 SELECT m.* FROM message m
 JOIN conversation c ON c.id = m.conversation_id
 JOIN attempt a ON a.id = c.attempt_id
-WHERE a.question_id = :questionId AND m.deleted_at IS NULL
+JOIN question q ON q.id = a.question_id
+WHERE a.question_id = :questionId AND q.deleted_at IS NULL
+  AND a.deleted_at IS NULL AND c.deleted_at IS NULL AND m.deleted_at IS NULL
 ORDER BY m.created_at ASC, m.id ASC;
 
--- 某几次作答各自收到的帮助消息档位：回答里区分“独立做对”与“提示下做对”时
--- 按作答编号分组读取，只取带 help_kind 的消息，不读正文。
+-- 按作答编号分组读取应用内求助记录，只取带 help_kind 的消息，不读正文。
 helpMessagesForAttempts(REQUIRED :attemptIds AS TEXT):
 SELECT c.attempt_id AS attempt_id, m.id, m.help_kind, m.created_at
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id
+JOIN attempt a ON a.id = c.attempt_id
+JOIN question q ON q.id = a.question_id
 WHERE c.attempt_id IN (SELECT value FROM json_each(:attemptIds))
+  AND q.deleted_at IS NULL AND a.deleted_at IS NULL AND c.deleted_at IS NULL
   AND m.deleted_at IS NULL
   AND m.help_kind IS NOT NULL
 ORDER BY m.created_at ASC, m.id ASC;
@@ -106,7 +119,7 @@ WHERE m.id = :messageId AND m.deleted_at IS NULL AND c.deleted_at IS NULL
 LIMIT 1;
 
 evidenceMessagesCurrent:
-SELECT m.id, m.content, m.created_at, c.id AS conversation_id,
+SELECT m.id, m.role, m.content, m.created_at, c.id AS conversation_id, c.title,
   (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id, (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id
 FROM message m
 JOIN conversation c ON c.id = m.conversation_id

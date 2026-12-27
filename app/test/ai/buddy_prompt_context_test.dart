@@ -5,9 +5,10 @@ import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/models/memory.dart';
 import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
+import 'package:zhixin/domain/rules/time_format.dart';
 
 /// 提示词里随上下文变化的段落：标签截止日期、较早记录、题目的标签与参考解法、
-/// 本次作答与卡点备注、记忆有效期，以及同题提交的帮助档位。
+/// 本次作答与批改反馈、记忆有效期，以及同题提交的求助记录。
 void main() {
   BuddyPrompt promptFor(BuddyContext context) => buildBuddyPrompt(context);
 
@@ -100,7 +101,7 @@ void main() {
     expect(prompt.turn, isNot(contains('  用等价无穷小')));
   });
 
-  test('本次作答合并旧思路，保留卡点备注与判定', () {
+  test('本次作答合并旧思路，分开标明用户判定和搭子反馈', () {
     final prompt = promptFor(
       BuddyContext(
         now: DateTime(2026, 11, 6, 9),
@@ -117,10 +118,27 @@ void main() {
       ),
     );
     expect(prompt.turn, contains('本次作答（attempt_id=attempt-1，已提交）'));
-    expect(prompt.turn, contains('，作答内容：x = 1\n先通分再求极限'));
+    expect(prompt.turn, contains('，用户作答内容：x = 1\n先通分再求极限'));
     expect(prompt.turn, isNot(contains('作答图')));
-    expect(prompt.turn, contains('，判定：有误'));
-    expect(prompt.turn, contains('，卡点备注：第一步符号写反'));
+    expect(prompt.turn, contains('，用户判定：有误'));
+    expect(prompt.turn, contains('，当时的搭子批改反馈：第一步符号写反'));
+  });
+
+  test('已删除或属于其他题目的作答不能进入本题提示词和批改工具', () {
+    final now = DateTime(2026, 11, 6);
+    for (final attempt in [
+      const Attempt(id: 'other', questionId: 'q2', answerText: '邻题作答'),
+      Attempt(id: 'old', questionId: 'q', answerText: '原作答', deletedAt: now),
+    ]) {
+      final context = BuddyContext(
+        now: now,
+        mode: BuddyMode.grade,
+        question: const Question(id: 'q', stem: '求极限'),
+        attempt: attempt,
+      );
+      expect(context.attempt, isNull);
+      expect(promptFor(context).turn, isNot(contains(attempt.answerText)));
+    }
   });
 
   test('旧思路单独存在或已并入作答时都只读一次', () {
@@ -155,7 +173,24 @@ void main() {
     expect(prompt.instructions, contains('uncertain'));
   });
 
-  test('记忆带有效期时写明有效至哪天，不带时只写长期有效', () {
+  test('只有明确的四档掌握度进入题目信息，其他状态不当成用户评价', () {
+    for (final level in QuestionMastery.values) {
+      final prompt = promptFor(
+        BuddyContext(
+          now: DateTime(2026, 11, 6),
+          question: Question(id: 'q', stem: '题干', mastery: level),
+        ),
+      );
+      if (QuestionMastery.rated.contains(level)) {
+        expect(prompt.turn, contains('，掌握度：${level.label}'));
+      } else {
+        expect(prompt.turn, contains('当前题目（question_id=q）：题干'));
+        expect(prompt.turn, isNot(contains('，掌握度：')));
+      }
+    }
+  });
+
+  test('有期限的记忆写明具体时刻，未设置期限时不添加截止日期', () {
     final prompt = promptFor(
       BuddyContext(
         now: DateTime(2026, 11, 6, 9),
@@ -169,7 +204,8 @@ void main() {
         ],
       ),
     );
-    expect(prompt.turn, contains('- [m1]（普通）目前只练选择题（有效至 2026-11-20）'));
+    final until = formatDateTime(DateTime(2026, 11, 20));
+    expect(prompt.turn, contains('- [m1]（普通）目前只练选择题（有效至 $until）'));
     expect(prompt.turn, endsWith('- [m2]（常驻）习惯先看例子'));
   });
 
@@ -216,9 +252,92 @@ void main() {
       ),
     );
     expect(prompt.turn, contains('同题近期提交记录（只读）：'));
-    expect(prompt.turn, contains('；应用内求助记录：提示 2 次、分步讲解 1 次'));
-    expect(prompt.turn, contains('；卡在：符号'));
+    expect(prompt.turn, contains('答对；应用内求助记录：提示 2 次、分步讲解 1 次'));
+    expect(prompt.turn, contains('，当时的搭子批改反馈：符号'));
     expect(prompt.turn, contains('；应用内有提示或讲解记录（类型未记录）'));
-    expect(prompt.turn, contains('判断收敛：答对；应用内无提示或讲解记录'));
+    expect(prompt.turn, contains('判断收敛，用户判定：答对；应用内无提示或讲解记录'));
+    expect(prompt.turn, isNot(contains('独立做对')));
+    expect(prompt.turn, isNot(contains('提示下做对')));
+  });
+
+  test('同一讨论里用户的原话和搭子的纠正各保留说话人、时间和出处', () {
+    final first = RelatedRecord(
+      conversationId: 'c',
+      messageId: 'u',
+      messageRole: MessageRole.user,
+      content: '我当时认为两边总能同除。',
+      createdAt: DateTime.utc(2026, 12, 1, 9),
+    );
+    final later = RelatedRecord(
+      conversationId: 'c',
+      messageId: 'a',
+      messageRole: MessageRole.assistant,
+      content: '要先排除除数为零的情形。',
+      createdAt: DateTime.utc(2026, 12, 3, 11),
+    );
+    final prompt = promptFor(
+      BuddyContext(
+        now: DateTime.utc(2026, 12, 20),
+        relatedRecords: [first, later, first],
+      ),
+    );
+    expect(
+      prompt.turn,
+      contains('用户，2026-12-01T09:00:00.000Z，message/u）：${first.content}'),
+    );
+    expect(
+      prompt.turn,
+      contains('搭子，2026-12-03T11:00:00.000Z，message/a）：${later.content}'),
+    );
+    expect(first.content.allMatches(prompt.turn), hasLength(1));
+  });
+
+  test('仅可见的同题已提交记录出现在往次作答段落', () {
+    final now = DateTime.utc(2026, 12, 20);
+    const question = Question(id: 'q', stem: '求极限');
+    final prompt = promptFor(
+      BuddyContext(
+        now: now,
+        question: question,
+        recentAttempts: [
+          AttemptWithQuestion(
+            attempt: Attempt(
+              id: 'a',
+              questionId: 'q',
+              submittedAt: now,
+              feedback: '本题记录',
+            ),
+            question: question,
+          ),
+          const AttemptWithQuestion(
+            attempt: Attempt(id: 'draft', questionId: 'q', feedback: '草稿记录'),
+            question: question,
+          ),
+          AttemptWithQuestion(
+            attempt: Attempt(
+              id: 'deleted',
+              questionId: 'q',
+              submittedAt: now,
+              deletedAt: now,
+              feedback: '删除记录',
+            ),
+            question: question,
+          ),
+          AttemptWithQuestion(
+            attempt: Attempt(
+              id: 'other',
+              questionId: 'q2',
+              submittedAt: now,
+              feedback: '其他题记录',
+            ),
+            question: const Question(id: 'q2', stem: '邻题'),
+          ),
+        ],
+      ),
+    );
+    expect(prompt.turn, contains('本题记录'));
+    for (final hidden in ['草稿记录', '删除记录', '其他题记录']) {
+      expect(prompt.turn, isNot(contains(hidden)));
+    }
   });
 }

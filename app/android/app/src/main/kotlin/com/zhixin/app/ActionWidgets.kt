@@ -81,35 +81,35 @@ class AskWidget : ActionWidget(
     mapOf(R.id.widget_ask to "new", R.id.widget_primary_action to "camera"),
 )
 
-// 2×2 今日卡片：先显示到期的复习题，没有时显示待办，都没有时可以直接提问。
+// 2×2 今日卡片：优先显示用户的待办，其次是复习建议，都没有时可以直接提问。
 class TodayWidget : ActionWidget(R.layout.today_widget, emptyMap()) {
     override fun bind(context: Context, views: RemoteViews) {
         val counts = DeskCounts.load(context)
         val due = counts?.due ?: 0
         val todo = counts?.todo ?: 0
-        val number = if (due > 0) due else todo
+        val number = if (todo > 0) todo else due
         val (label, button) = when {
             counts == null -> "打开知新后显示" to "打开知新"
-            due > 0 && todo > 0 -> "道题待复习，另有 $todo 项待办" to "开始复习"
-            due > 0 -> "道题待复习" to "开始复习"
-            todo > 0 -> "项待办" to "去完成"
-            else -> "今天都做完了" to "问个问题"
+            todo > 0 && due > 0 -> "项待办，建议复习 $due 道题" to "查看待办"
+            todo > 0 -> "项待办" to "查看待办"
+            due > 0 -> "道题建议复习" to "看题目"
+            else -> "随时可以提问" to "问个问题"
         }
         views.setTextViewText(R.id.widget_count, if (number > 99) "99+" else "$number")
         views.setViewVisibility(R.id.widget_count, if (number > 0) View.VISIBLE else View.GONE)
         views.setTextViewText(R.id.widget_label, label)
         views.setTextViewText(R.id.widget_primary_action, button)
         val action = when {
+            todo > 0 -> "todo"
             due > 0 -> "review"
-            counts != null && number == 0 -> "new"
-            else -> "next"
+            else -> "new"
         }
         views.setOnClickPendingIntent(android.R.id.background, ActionWidget.pending(context, action))
         views.setOnClickPendingIntent(R.id.widget_primary_action, ActionWidget.pending(context, action))
     }
 }
 
-// 4×2 快捷入口：拍题、新讨论、最近讨论与接下来，顶部写待复习与待办数。
+// 4×2 快捷入口：拍题、新讨论、最近讨论与接下来，顶部先写待办，再写建议复习的题数。
 class QuickWidget : ActionWidget(
     R.layout.quick_widget,
     mapOf(
@@ -122,10 +122,10 @@ class QuickWidget : ActionWidget(
     override fun bind(context: Context, views: RemoteViews) {
         val counts = DeskCounts.load(context)
         val parts = listOfNotNull(
-            counts?.due?.takeIf { it > 0 }?.let { "$it 道待复习" },
             counts?.todo?.takeIf { it > 0 }?.let { "$it 项待办" },
+            counts?.due?.takeIf { it > 0 }?.let { "建议复习 $it 道题" },
         )
-        val text = if (counts != null && parts.isEmpty()) "今天都做完了" else parts.joinToString(" · ")
-        views.setTextViewText(R.id.widget_label, text)
+        views.setTextViewText(R.id.widget_label, parts.joinToString(" · "))
+        views.setViewVisibility(R.id.widget_label, if (parts.isEmpty()) View.GONE else View.VISIBLE)
     }
 }

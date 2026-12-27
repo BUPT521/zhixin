@@ -1,5 +1,5 @@
 import {
-  $, el, api, toast, copyText, copyChip, number, moment, formatCostYuan,
+  $, el, api, toast, copyText, copyChip, number, moment,
   openTab, askConfirm, markClean, requestClose, showError, clearError, setBanner, clearBanner, syncSearchField, runSave,
 } from './shared.js';
 
@@ -187,7 +187,7 @@ function renderAccountPoints(points) {
     body.append(el('tr', {},
       el('td', { class: 'nowrap' }, moment(charge.created_at) || charge.day),
       el('td', { class: 'numeric' }, number.format(charge.points)),
-      el('td', { class: 'numeric' }, number.format(charge.cost_micro_yuan)),
+      el('td', { class: 'numeric' }, String(charge.cost_micro_yuan / 2000)),
       el('td', {}, el('span', { class: 'badge ' + tone }, label)),
     ));
   }
@@ -234,10 +234,10 @@ async function openQuota(account) {
     const chatMicro = detail.usage?.chat_micro_yuan || 0;
     const embMicro = detail.usage?.embedding_micro_yuan || 0;
     const pdfMicro = detail.usage?.pdf_micro_yuan || 0;
-    $('#quota-chat-used').textContent = `${number.format(chatMicro)} 微元（${formatCostYuan(chatMicro)}）`;
-    $('#quota-embedding-used').textContent = `${number.format(embMicro)} 微元（${formatCostYuan(embMicro)}）`;
+    $('#quota-chat-used').textContent = `${chatMicro / 2000} 分`;
+    $('#quota-embedding-used').textContent = `${embMicro / 2000} 分`;
     if ($('#quota-pdf-used')) {
-      $('#quota-pdf-used').textContent = `${number.format(pdfMicro)} 微元（${formatCostYuan(pdfMicro)}）`;
+      $('#quota-pdf-used').textContent = `${pdfMicro / 2000} 分`;
     }
     $('#quota-daily-default').textContent = accountLimitText(detail.quota.default_daily_points);
     $('#quota-updated').textContent = detail.quota.updated_at ? '最近保存 ' + moment(detail.quota.updated_at) : '';

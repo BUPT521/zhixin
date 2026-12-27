@@ -23,6 +23,46 @@ class ConversationRepository {
   final RawDatabase _db;
   final Clock _clock;
 
+  Future<bool> messagesCurrentForAnswer(
+    Iterable<ChatMessage> selected, {
+    String? userMessageId,
+    String? goalId,
+    String? materialId,
+    int? linkedPageNo,
+  }) async {
+    final expected = {for (final item in selected) item.id: item};
+    if (expected.isEmpty) return true;
+    final rows = await _db.selectGenerated(
+      (db) =>
+          db.evidenceMessagesCurrent(jsonEncode(expected.keys.toList())).get(),
+    );
+    if (rows.length != expected.length) return false;
+    for (final row in rows) {
+      final item = expected[row.id]!;
+      if (item.conversationId != row.conversationId ||
+          item.role.value != row.role ||
+          item.content != row.content) {
+        return false;
+      }
+      // 本轮引用的标签或材料可能仍在学习库，但用户已解除与讨论的关联。
+      if (item.id == userMessageId &&
+          ((goalId != null && goalId != row.goalId) ||
+              (materialId != null && materialId != row.materialId))) {
+        return false;
+      }
+      // 同一份材料的另一页不能延续原页的授权。按打开讨论时的关联顺序核对。
+      if (item.id == userMessageId && materialId != null) {
+        final id = item.conversationId;
+        final related = await links.relations(_db, 'conversation', [id]);
+        final source = related[id]?.materials
+            .where((entry) => entry.$1 == materialId)
+            .firstOrNull;
+        if (source != (materialId, linkedPageNo)) return false;
+      }
+    }
+    return true;
+  }
+
   late final WriteTransactions _tx = WriteTransactions(_db, clock: _clock);
 
   Future<T> _scope<T>(
@@ -91,30 +131,42 @@ class ConversationRepository {
     String id, {
     WriteTransaction? transaction,
   }) async {
-    final executor = writeExecutor(transaction, _db);
-    final row = await executor.selectGenerated(
-      (db) => db.conversationById(id).getSingleOrNull(),
-    );
-    if (row == null) return null;
-    final record = ConversationRecord(
-      id: row.id,
-      goalId: row.goalId,
-      materialId: row.materialId,
-      attemptId: row.attemptId,
-      title: row.title,
-      createdAt: optionalDateTime(row.createdAt),
-      updatedAt: optionalDateTime(row.updatedAt),
-      deletedAt: optionalDateTime(row.deletedAt),
-      materialTitle: row.materialTitle,
-      messageCount: row.messageCount,
-      questionCount: row.questionCount,
-      preview: row.firstUserMessage,
-    );
-    final hydrated = await _withTags([record], transaction: transaction);
+    final records = await summariesByIds([id], transaction: transaction);
+    if (records.isEmpty) return null;
+    final hydrated = await _withTags(records, transaction: transaction);
     return hydrated.single;
   }
 
-  /// 给一批讨论补上全部标签（清单 B5）。
+  /// 查找页只读当前一页讨论的标题与关联题数，不加载最近讨论或逐条查标签。
+  Future<List<ConversationRecord>> summariesByIds(
+    Iterable<String> ids, {
+    WriteTransaction? transaction,
+  }) async {
+    if (ids.isEmpty) return const [];
+    final executor = writeExecutor(transaction, _db);
+    final rows = await executor.selectGenerated(
+      (db) => db.conversationsByIds(jsonEncode(ids.toList())).get(),
+    );
+    return [
+      for (final row in rows)
+        ConversationRecord(
+          id: row.id,
+          goalId: row.goalId,
+          materialId: row.materialId,
+          attemptId: row.attemptId,
+          title: row.title,
+          createdAt: optionalDateTime(row.createdAt),
+          updatedAt: optionalDateTime(row.updatedAt),
+          deletedAt: optionalDateTime(row.deletedAt),
+          materialTitle: row.materialTitle,
+          messageCount: row.messageCount,
+          questionCount: row.questionCount,
+          preview: row.firstUserMessage,
+        ),
+    ];
+  }
+
+  /// 一次读取讨论的标签与材料关联，只有明确关联到材料页时才恢复页码。
   Future<List<ConversationRecord>> _withTags(
     List<ConversationRecord> items, {
     WriteTransaction? transaction,
@@ -128,20 +180,17 @@ class ConversationRepository {
     );
     return [
       for (final item in items)
-        item.copyWith(tags: related[item.id]?.tagItems ?? const []),
+        item.copyWith(
+          tags: related[item.id]?.tagItems ?? const [],
+          pageNo: related[item.id]?.materials
+              .where((entry) => entry.$1 == item.materialId)
+              .firstOrNull
+              ?.$2,
+        ),
     ];
   }
 
-  /// 沿调用方给出的作答顺序，返回首个仍可访问的求助线程编号。
-  Future<String?> firstHelpThreadId(Iterable<String> attemptIds) async {
-    final ids = attemptIds.toList(growable: false);
-    if (ids.isEmpty) return null;
-    return _db.selectGenerated(
-      (db) => db.firstHelpThreadId(jsonEncode(ids)).getSingleOrNull(),
-    );
-  }
-
-  /// 某次作答的专属求助线程；还没有时为 `null`。
+  /// 某次作答最早一条未删除的求助线程；还没有时为 `null`。
   Future<ConversationRecord?> byAttempt(
     String attemptId, {
     WriteTransaction? transaction,
@@ -234,6 +283,7 @@ class ConversationRepository {
     String? goalId,
     List<Tag> tags = const [],
     String? materialId,
+    int? pageNo,
     String? attemptId,
     WriteTransaction? transaction,
   }) async {
@@ -253,7 +303,7 @@ class ConversationRepository {
       if (tags.isNotEmpty) {
         await links.replaceTagLinks(txn, 'conversation', id, tags);
       }
-      await links.setMaterial(txn, 'conversation', id, materialId, null);
+      await links.setMaterial(txn, 'conversation', id, materialId, pageNo);
     });
     return id;
   }
@@ -313,9 +363,10 @@ class ConversationRepository {
   Future<void> setMaterial(
     String id, {
     required String? materialId,
+    int? pageNo,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
-    await links.setMaterial(txn, 'conversation', id, materialId, null);
+    await links.setMaterial(txn, 'conversation', id, materialId, pageNo);
     await txn.writeSynced(
       'conversation',
       id,
@@ -419,8 +470,18 @@ class ConversationRepository {
   Future<({List<ChatMessage> messages, bool hasOlder})> historyPage(
     String conversationId, {
     String? beforeMessageId,
+    String? throughMessageId,
+    bool includeContext = true,
     int limit = 50,
   }) async {
+    // 查找命中的原话向前多读两条。已展开的较早一页从原有起点读起。
+    if (throughMessageId != null && beforeMessageId == null) {
+      final depth = await _db.selectGenerated(
+        (db) => db.messageDepth(conversationId, throughMessageId).getSingle(),
+      );
+      final requested = depth + (includeContext ? 2 : 0);
+      if (depth > 0 && requested > limit) limit = requested;
+    }
     final rows = await _db.selectGenerated(
       (db) => db.messagesPage(conversationId, beforeMessageId, limit + 1).get(),
     );
@@ -521,10 +582,8 @@ class ConversationRepository {
     ];
   }
 
-  /// 几次作答各自收到的帮助消息档位，按作答编号分组、按时间先后排列。
-  ///
-  /// 回答里判断“后来有没有独立做对”时要看那次求助是提示、讲解还是批改；
-  /// 这里只读档位，既不读正文，也不用按作答逐条查线程。
+  /// 按作答编号分组读取应用内提示、讲解和批改记录，只取类型与时间。
+  /// 没有提示或讲解记录时，不能据此认定用户独立完成了这次作答。
   Future<Map<String, List<MessageHelpKind>>> helpKindsForAttempts(
     Iterable<String> attemptIds,
   ) async {
@@ -567,8 +626,7 @@ class ConversationRepository {
       throw ArgumentError('消息不能为空');
     }
     final id = newUuidV7();
-    final now = _clock();
-    await _scope(transaction, (txn) async {
+    final createdAt = await _scope(transaction, (txn) async {
       await txn.writeSynced(
         'message',
         id,
@@ -588,6 +646,7 @@ class ConversationRepository {
         conversationId,
         (db) => db.touchConversation(txn.stamp, conversationId),
       );
+      return requiredDateTime(txn.stamp);
     });
     return ChatMessage(
       id: id,
@@ -598,7 +657,7 @@ class ConversationRepository {
       attemptId: attemptId,
       imageHashes: hashes,
       payload: stored.isEmpty ? null : stored,
-      createdAt: now,
+      createdAt: createdAt,
     );
   }
 
@@ -620,6 +679,20 @@ class ConversationRepository {
       );
       return current.copyWith(payload: next);
     });
+  }
+
+  /// 仅复核既有来源，不从同一讨论的其他历史消息补图。
+  Future<List<String>> followupImageHashes({
+    required String conversationId,
+    required String currentId,
+    required String sourceId,
+  }) async {
+    final hashes = await _db.selectGenerated(
+      (db) => db
+          .followupImageHashes(conversationId, currentId, sourceId)
+          .getSingleOrNull(),
+    );
+    return ChatMessage.decodeHashes(hashes);
   }
 
   Future<void> deleteMessage(

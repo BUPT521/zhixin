@@ -28,6 +28,7 @@ import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/action_receipt.dart' show ReceiptState;
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
+import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/zhixin_link.dart';
 import 'package:zhixin/application/attachment_service.dart';
@@ -227,13 +228,13 @@ void main() {
     expect('- 《概率论讲义》第 7 页'.allMatches(content), hasLength(1));
   });
 
-  test('复习确认按历史易度排期，撤销后重算，第四次独立答对退出队列', () async {
+  test('复习按历史易度排期，撤销后重算，连续答对也不自动评为已掌握', () async {
     final h = _Harness();
     await h.open();
     addTearDown(h.db.close);
     final learning = h.learning;
     final id = await learning.capture(stem: '独立复习');
-    for (final days in [1, 6, 17]) {
+    for (final days in [1, 6, 17, 48]) {
       final attempt = await learning.openAttempt(id);
       final result = await learning.submit(
         attemptId: attempt.id,
@@ -251,15 +252,11 @@ void main() {
       }
       final current = (await h.questions.byId(id))!;
       expect(current.intervalDays, days);
+      expect(current.mastery, QuestionMastery.unrated);
       h.now = h.now.add(Duration(days: days));
       expect(current.nextReviewAt, h.now.toUtc());
     }
-    final last = await learning.openAttempt(id);
-    await learning.submit(
-      attemptId: last.id,
-      answerText: '答案',
-      isCorrect: true,
-    );
+    await learning.setMastery(id, QuestionMastery.mastered);
     expect((await h.questions.byId(id))!.nextReviewAt, isNull);
   });
 
@@ -395,7 +392,7 @@ void main() {
     expect(restored.questionProposals.last.acceptedQuestionId, isNull);
   });
 
-  test('收编题目时来源材料页读不到就退回讨论材料', () async {
+  test('收编题目时若原出处已失效，不借用讨论后来关联的材料', () async {
     final h = _Harness();
     await h.open();
     addTearDown(h.db.close);
@@ -424,7 +421,11 @@ void main() {
       return (question.materialId, question.pageNo);
     }
 
-    // 讨论自身没有材料：模型给的来源读不到时整组退回，不落一个不存在的页码。
+    await h.service.setMaterial(
+      message.conversationId,
+      materialId: material,
+      pageNo: 1,
+    );
     expect(await accept('q1'), (null, null));
     expect(await accept('q2'), (null, null));
   });
@@ -1474,7 +1475,13 @@ void main() {
     expect(accepted.applied, isTrue);
     final saved = (await h.memories.list()).single;
     expect(saved.content, '放缩方向不确定');
-    expect(saved.link?.kind, ZhixinLinkKind.conversation);
+    expect(
+      saved.link,
+      ZhixinLink.conversation(
+        conversationId,
+        messageId: result.assistantMessage.id,
+      ),
+    );
 
     items = await h.service.memoryItemsFromMessages(
       await h.service.history(conversationId),
@@ -1619,15 +1626,159 @@ void main() {
       messageId: items.single.messageId!,
       itemId: items.single.itemId,
       editedContent: '本周晚上只有半小时，周末多练题',
-      mergeTargetId: existingId,
+      mergeTarget: items.single.similarMemories.single,
     );
     expect(merged.applied, isTrue);
     expect(await h.memories.list(), hasLength(1));
     expect((await h.memories.byId(existingId))!.content, '本周晚上只有半小时，周末多练题');
     expect((await h.memories.byId(existingId))!.isPinned, isTrue);
+    expect((await h.memories.byId(existingId))!.link, isNull);
 
     await h.undo.undoReceipt(merged.change!.receiptId);
     expect((await h.memories.byId(existingId))!.content, '本周晚上只有半小时，周末照旧');
+  });
+
+  test('确认修改与撤销都保留第一次记忆建议的出处和当时的原话', () async {
+    final h = _Harness(
+      reply: const BuddyReply(
+        text: '这是最初的回答。',
+        memories: [MemoryDraft(content: '概率题先说明定义')],
+      ),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final first = await h.service.reply(text: '做概率题先提醒我看定义。');
+    final original = ZhixinLink.conversation(
+      first.assistantMessage.conversationId,
+      messageId: first.assistantMessage.id,
+    );
+    final created = await h.service.acceptMemoryItem(
+      conversationId: original.id,
+      messageId: first.assistantMessage.id,
+      itemId: first.assistantMessage.payload!.memoryItems.single.id,
+    );
+    final saved = (await h.memories.byId(created.change!.memoryId!))!;
+    h.ai.reply = BuddyReply(
+      text: '可以调整讲法。',
+      memories: [
+        MemoryDraft(
+          action: MemoryCardAction.update,
+          targetId: saved.id,
+          content: '先画图',
+          previous: MemoryDraftSnapshot.of(saved),
+        ),
+      ],
+    );
+    final second = await h.service.reply(text: '以后概率题先画图。');
+    final edited = await h.service.acceptMemoryItem(
+      conversationId: second.assistantMessage.conversationId,
+      messageId: second.assistantMessage.id,
+      itemId: second.assistantMessage.payload!.memoryItems.single.id,
+      editedContent: '条件概率题先画图',
+    );
+    final changed = (await h.memories.byId(saved.id))!;
+    expect(changed.content, '条件概率题先画图');
+    expect(changed.link, original);
+    final source = (await h.conversations.messageById(original.messageId!))!;
+    expect(source.content, '这是最初的回答。');
+    expect(source.payload!.memoryItems.single.content, saved.content);
+    await h.undo.undoReceipt(edited.change!.receiptId);
+    final restored = (await h.memories.byId(saved.id))!;
+    expect(restored.content, saved.content);
+    expect(restored.link, original);
+  });
+
+  test('合并前原记忆已有变化时保留最新记录和待确认建议，拒绝后不再写入', () async {
+    final h = _Harness(
+      reply: const BuddyReply(
+        text: '建议记下',
+        memories: [MemoryDraft(content: '考试期间先练选择题')],
+      ),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final id = await h.memories.create(content: '考试期间先练选择题，再做大题');
+    final result = await h.service.reply(text: '考试期间先练选择题。');
+    final conversationId = result.assistantMessage.conversationId;
+    final item = (await h.service.memoryItemsFromMessages(
+      await h.service.history(conversationId),
+    )).single;
+    final preview = item.similarMemories.single;
+    await h.memories.updateContent(id, content: '考试期间先练选择题，时间充足时再做大题');
+    await expectLater(
+      h.service.acceptMemoryItem(
+        conversationId: conversationId,
+        messageId: item.messageId!,
+        itemId: item.itemId,
+        editedContent: '考试期间只练选择题',
+        mergeTarget: preview,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    final current = (await h.service.memoryItemsFromMessages(
+      await h.service.history(conversationId),
+    )).single;
+    expect(current.pending, isTrue);
+    expect(current.receiptId, isNull);
+    expect(current.similarMemories.single.content, '考试期间先练选择题，时间充足时再做大题');
+    await h.service.dismissMemoryItem(
+      conversationId: conversationId,
+      messageId: item.messageId!,
+      itemId: item.itemId,
+    );
+    await expectLater(
+      h.service.acceptMemoryItem(
+        conversationId: conversationId,
+        messageId: item.messageId!,
+        itemId: item.itemId,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect((await h.memories.list()).single.content, '考试期间先练选择题，时间充足时再做大题');
+  });
+
+  test('待确认期间到期的新增、修改和删除建议均不写入或生成回执', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final until = h.now.add(const Duration(minutes: 10));
+    final id = await h.memories.create(content: '今天复习线性代数', validUntil: until);
+    final existing = (await h.memories.byId(id))!;
+    h.ai.reply = BuddyReply(
+      text: '建议已列出。',
+      memories: [
+        MemoryDraft(content: '这次先看定义', validUntil: until),
+        for (final action in [MemoryCardAction.update, MemoryCardAction.delete])
+          MemoryDraft(
+            action: action,
+            targetId: id,
+            content: '本周复习线性代数',
+            previous: MemoryDraftSnapshot.of(existing),
+          ),
+      ],
+    );
+    final result = await h.service.reply(text: '核对一下最近的安排');
+    final message = result.assistantMessage;
+    h.now = until;
+    expect(message.payload!.memoryItems, hasLength(3));
+    for (final draft in message.payload!.memoryItems) {
+      final expired = await h.service.acceptMemoryItem(
+        conversationId: message.conversationId,
+        messageId: message.id,
+        itemId: draft.id,
+      );
+      expect(expired.applied, isFalse);
+      expect(expired.skip?.reason, MemorySkipReason.expired);
+    }
+    final saved = (await h.memories.list()).single;
+    expect(saved.content, existing.content);
+    expect(saved.validUntil, existing.validUntil);
+    expect(await h.memories.activeForContext(now: until), isEmpty);
+    final after = (await h.conversations.messageById(message.id))!;
+    for (final draft in after.payload!.memoryItems) {
+      expect(draft.receiptId, isNull);
+      expect(draft.status, MemoryCardStatus.dismissed);
+    }
   });
 
   test('记忆写入失败时回答照常保存，确认失败后卡片留作待确认', () async {
@@ -1865,6 +2016,196 @@ void main() {
     final noGoalId = noGoal.userMessage.conversationId;
     expect((await h.service.byId(noGoalId))!.goalId, isNull);
     expect(await h.tasks.items(), isEmpty);
+  });
+
+  test('原作答讨论未指定材料或只关联整份材料，重试不带入后来新增的题目页', () async {
+    final h = _Harness(
+      config: const LlmConfig(apiKey: 'test'),
+      reply: const BuddyReply(text: '先画出事件的范围'),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final book = await h.materials.create(title: '课堂例题');
+    final page = await h.materials.addPage(
+      materialId: book,
+      pageNo: 3,
+      content: '后来才选的原文',
+    );
+    for (final original in <String?>[null, book]) {
+      final id = await h.questions.create(stem: '事件是否独立');
+      final attempt = await h.attempts.ensureOpen(id);
+      final thread = await h.conversations.create(
+        title: '原来讨论',
+        attemptId: attempt.id,
+        materialId: original,
+      );
+      await h.service.reply(conversationId: thread, text: '能再解释一下吗？');
+      await h.learning.addQuestionMaterialPage(
+        id,
+        materialId: book,
+        pageNo: 3,
+        pageId: page,
+      );
+      await h.service.reply(conversationId: thread, repeatLast: true);
+      expect(h.ai.lastContext!.material?.id, original);
+      expect(h.ai.lastContext!.materialPage, isNull);
+    }
+  });
+
+  test('题目求助只带标明的页，原作答讨论继续读当时的页', () async {
+    final h = _Harness(
+      config: const LlmConfig(apiKey: 'test'),
+      reply: const BuddyReply(text: '核对原文的定义'),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final book = await h.materials.create(title: '课堂例题');
+    await h.materials.addPage(materialId: book, pageNo: 1, content: '原讨论的依据');
+    final page = await h.materials.addPage(
+      materialId: book,
+      pageNo: 2,
+      content: '新关联页',
+    );
+    final id = await h.questions.create(
+      stem: '事件是否独立',
+      materialId: book,
+      pageNo: 1,
+    );
+    final answer = await h.learning.help(questionId: id, mode: BuddyMode.hint);
+    expect(h.ai.lastContext!.materialPage?.pageNo, 1);
+    final thread = (await h.conversations.byAttempt(answer.attempt.id))!;
+    expect(thread.pageNo, 1);
+    h.now = h.now.add(const Duration(seconds: 1));
+    await h.learning.addQuestionMaterialPage(
+      id,
+      materialId: book,
+      pageNo: 2,
+      pageId: page,
+    );
+    await h.service.reply(conversationId: thread.id, text: '请继续');
+    expect(h.ai.lastContext!.materialPage?.pageNo, 1);
+    await h.service.reply(conversationId: thread.id, repeatLast: true);
+    expect(h.ai.lastContext!.materialPage?.pageNo, 1);
+    await h.learning.help(questionId: id, mode: BuddyMode.explain);
+    expect(h.ai.lastContext!.materialPage?.pageNo, 2);
+    expect((await h.conversations.byAttempt(answer.attempt.id))!.pageNo, 1);
+  });
+
+  test('点击后同步来的题目出处不会随本轮发送，迟到的回答不挂新页', () async {
+    final h = _Harness(
+      config: const LlmConfig(apiKey: 'test'),
+      reply: const BuddyReply(text: '先画出事件的范围'),
+    );
+    await h.open();
+    addTearDown(h.db.close);
+    final id = await h.questions.create(stem: '事件是否独立');
+    final before = await h.learning.loadQuestion(id);
+    final book = await h.materials.create(title: '课堂例题');
+    final first = await h.materials.addPage(
+      materialId: book,
+      pageNo: 1,
+      content: '原文',
+    );
+    final second = await h.materials.addPage(
+      materialId: book,
+      pageNo: 2,
+      content: '后来新增',
+    );
+    await h.learning.addQuestionMaterialPage(
+      id,
+      materialId: book,
+      pageNo: 1,
+      pageId: first,
+    );
+    await expectLater(
+      h.learning.help(
+        questionId: id,
+        mode: BuddyMode.hint,
+        expectedSource: before.helpSource,
+      ),
+      throwsA(isA<UserFailure>()),
+    );
+    expect(h.ai.calls, 0);
+    expect(await h.attempts.forQuestion(id), isEmpty);
+    final view = await h.learning.loadQuestion(id);
+    h.ai.entered = Completer<void>();
+    h.ai.resume = Completer<void>();
+    final waiting = h.learning.help(
+      questionId: id,
+      mode: BuddyMode.hint,
+      expectedSource: view.helpSource,
+    );
+    await h.ai.entered!.future;
+    expect(h.ai.lastContext!.materialPage?.id, first);
+    h.now = h.now.add(const Duration(seconds: 1));
+    await h.learning.addQuestionMaterialPage(
+      id,
+      materialId: book,
+      pageNo: 2,
+      pageId: second,
+    );
+    await h.learning.removeQuestionMaterialSource(
+      id,
+      view.materialSources.available.single,
+    );
+    h.ai.resume!.complete();
+    final answered = await waiting;
+    final stored = (await h.conversations.byAttempt(answered.attempt.id))!;
+    expect(stored.materialId, isNull);
+    expect(stored.pageNo, isNull);
+    expect((await h.service.history(stored.id)).last.content, '先画出事件的范围');
+    expect((await h.learning.loadQuestion(id)).helpSource.pageId, second);
+  });
+
+  test('从材料页发起的讨论保留页码，切换同一材料中的页后按新选择继续', () async {
+    final h = _Harness(reply: const BuddyReply(text: '先看这一页'));
+    await h.open();
+    addTearDown(h.db.close);
+    final material = await h.materials.create(title: '讲义', totalPages: 3);
+    for (final page in [1, 2, 3]) {
+      await h.materials.addPage(
+        materialId: material,
+        pageNo: page,
+        content: '这里是第 $page 页的证明',
+      );
+    }
+    final result = await h.service.reply(
+      text: '为什么要用这个条件？',
+      materialId: material,
+      pageNo: 2,
+    );
+    final id = result.userMessage.conversationId;
+    expect((await h.service.byId(id))?.pageNo, 2);
+    expect((await h.service.records(materialId: material)).single.pageNo, 2);
+    await h.service.reply(conversationId: id, text: '可以再解释一下吗？');
+    expect(h.ai.lastContext?.materialPage?.pageNo, 2);
+    await h.service.setMaterial(id, materialId: material, pageNo: 3);
+    expect((await h.service.byId(id))?.pageNo, 3);
+    await h.service.reply(conversationId: id, text: '这一页又用了什么条件？');
+    expect(h.ai.lastContext?.materialPage?.pageNo, 3);
+    await h.service.setMaterial(id, materialId: material);
+    expect((await h.service.byId(id))?.pageNo, isNull);
+    expect((await h.service.byId(id))?.materialId, material);
+  });
+
+  test('指定页已不存在时不改为关联整份材料，也不生成空讨论或覆盖已有选择', () async {
+    final h = _Harness();
+    await h.open();
+    addTearDown(h.db.close);
+    final material = await h.materials.create(title: '原文');
+    await h.materials.addPage(materialId: material, pageNo: 1, content: '首页');
+    await expectLater(
+      h.service.reply(text: '只看这一页', materialId: material, pageNo: 2),
+      throwsA(isA<MaterialPageUnavailable>()),
+    );
+    expect(await h.service.records(), isEmpty);
+    expect(h.ai.lastContext, isNull);
+    final id = await h.conversations.create(materialId: material, pageNo: 1);
+    await expectLater(
+      h.service.setMaterial(id, materialId: material, pageNo: 2),
+      throwsA(isA<MaterialPageUnavailable>()),
+    );
+    expect((await h.service.byId(id))?.pageNo, 1);
   });
 
   test('V3：按页码带入材料，引用逐字核对后才算已核实', () async {

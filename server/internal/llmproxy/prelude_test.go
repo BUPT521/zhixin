@@ -57,6 +57,8 @@ func streamReply(text string) http.Handler {
 	})
 }
 
+// chatBody 的统一计量输入为 49，测试价目对每个输入和输出单位分别收取 1 和 2。
+// 用户只支付交付的回答，来源上报的用量单独核对。
 func checkChatPoints(t *testing.T, env *testEnv, token string, want int64) {
 	t.Helper()
 	var quota struct {
@@ -120,7 +122,7 @@ func TestStreamSwitchesAfterOpeningEvents(t *testing.T) {
 	if strings.Contains(string(body), "response.created") {
 		t.Fatalf("首条候选的开场事件不应转给客户端，得到 %q", body)
 	}
-	checkChatPoints(t, env, token, 5)
+	checkChatPoints(t, env, token, 49+1*2)
 	if primaryHits.Load() != 1 || backupHits.Load() != 1 {
 		t.Fatalf("每个来源应各尝试一次，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
 	}
@@ -129,7 +131,7 @@ func TestStreamSwitchesAfterOpeningEvents(t *testing.T) {
 func TestStreamSwitchesBeforeCompleteOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name, ending string
-		used         int64
+		reported     int64
 	}{
 		{"unfinished tool", sseEvent(`{"type":"response.function_call_arguments.delta","delta":"{"}`), 0},
 		{"failed", sseEvent(`{"type":"response.failed","response":{"usage":{"total_tokens":7}}}`), 7},
@@ -151,8 +153,8 @@ func TestStreamSwitchesBeforeCompleteOutput(t *testing.T) {
 			if primaryHits.Load() != 1 || backupHits.Load() != 1 {
 				t.Fatalf("每条来源应尝试一次，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
 			}
-			checkChatPoints(t, env, token, tc.used+5)
-			if tc.used > 0 {
+			checkChatPoints(t, env, token, 49+4*2)
+			if tc.reported > 0 {
 				records := env.log.routeUsage(t)
 				if len(records) != 2 {
 					t.Fatalf("应保存两次尝试的用量，得到 %+v", records)
@@ -160,13 +162,13 @@ func TestStreamSwitchesBeforeCompleteOutput(t *testing.T) {
 				for _, record := range records {
 					switch usageString(t, record, "provider_id") {
 					case "primary":
-						if usageInt(t, record, "tokens") != tc.used ||
+						if usageInt(t, record, "tokens") != tc.reported ||
 							!usageBool(t, record, "first_attempt") ||
 							usageString(t, record, "outcome") == "success" {
 							t.Fatalf("首发应按上游实际用量记为失败，得到 %+v", record)
 						}
 					case "backup":
-						if usageBool(t, record, "first_attempt") ||
+						if usageInt(t, record, "tokens") != 5 || usageBool(t, record, "first_attempt") ||
 							usageString(t, record, "outcome") != "success" {
 							t.Fatalf("备用尝试应记为切换成功，得到 %+v", record)
 						}
@@ -257,7 +259,7 @@ func TestStreamPreludeTimeoutSwitches(t *testing.T) {
 	if backupHits.Load() != 1 {
 		t.Fatalf("备用来源应被调用一次，实际 %d 次", backupHits.Load())
 	}
-	checkChatPoints(t, env, token, 5)
+	checkChatPoints(t, env, token, 49+1*2)
 }
 
 // TestCandidatesExhaustedProblem 核对没有任何来源交付有效输出时的返回：502

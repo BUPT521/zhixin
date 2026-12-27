@@ -67,20 +67,28 @@ func hasNonZeroPrice(kind Kind, rt Route) bool {
 // 应用门用量，Key 是模型代理密钥发起的开放门用量。两扇门的口径不同：每日免费
 // 额度只冲抵 App 这一份，Key 这一份整额由购买积分承担，也不进实例的免费成本
 // 预算（llm_instance_usage），见 ADR-0156 决定 4。
-type SplitCost struct{ App, Key int64 }
+type SplitCost struct {
+	App, Key int64
+	// 已有明细的应用请求按预留和结算时的分配保留免费、购买两部分。
+	// 反序结算期间，同一份免费额度可能暂时同时出现在预留和回执中。
+	AppFree, AppPaid int64
+}
 
 // Total 返回两份之和。
 func (s SplitCost) Total() int64 { return s.App + s.Key }
 
-// Chargeable 返回应当由购买积分承担的成本微元：先让免费额度冲抵应用门的用量，
-// 剩下的应用门用量与开放门用量相加。limited 为假表示这个实例没有配置免费额度，
-// 应用门用量不产生扣费，只剩开放门的用量。
+// FreeRemaining 从当天额度中减去已经占用的免费量。调高额度后，已付费的
+// 请求不占新增额度；尚无分项明细的旧用量仍按原来的合计口径计算。
+func (s SplitCost) FreeRemaining(limit int64) int64 {
+	return FreeRemaining(limit, max(s.AppFree, s.App-s.AppPaid))
+}
+
+// Chargeable 对有明细的请求保留原分配，调低额度也不向已获免费授权的请求追扣。
+// 剩余的未分配量可能来自旧用量或尚待调回的并发预留，仍按当天额度判断。
 func (s SplitCost) Chargeable(limit int64, limited bool) int64 {
-	app := s.App
+	app := s.AppPaid
 	if limited {
-		app = max(0, app-limit)
-	} else {
-		app = 0
+		app = max(app, s.App-max(limit, s.AppFree))
 	}
 	return app + s.Key
 }
@@ -127,7 +135,7 @@ func costFromTerms(terms ...[2]int64) int64 {
 	return total.Int64()
 }
 
-// PointsToMicroYuan 把积分折成成本微元，perPoint 是积分面值；面值没有配置（测试与
+// PointsToMicroYuan 沿用旧库字段名称，返回最小积分单位数，perPoint 为每积分的单位数；面值没有配置（测试与
 // 内存联调）时按 1 计。调用方保证积分不超过 config.MaxDailyFreePoints 这一量级，
 // 乘积不会溢出。
 func PointsToMicroYuan(points, perPoint int64) int64 {

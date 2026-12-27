@@ -20,7 +20,7 @@ class MemoryRecallService {
     String query = '',
     int limit = defaultLimit,
   }) async {
-    final candidates = await _loadCandidates(now);
+    final candidates = await repository.list();
     return rank(candidates: candidates, now: now, query: query, limit: limit);
   }
 
@@ -33,7 +33,7 @@ class MemoryRecallService {
   }) async {
     final text = query.trim();
     if (text.isEmpty || limit <= 0) return const [];
-    final candidates = await _loadCandidates(now);
+    final candidates = _available(await repository.list(), now);
     if (candidates.isEmpty) return const [];
     final relevance = _MemoryRelevance(text);
     final scored = <(int, Memory)>[];
@@ -55,13 +55,10 @@ class MemoryRecallService {
     return [for (final entry in scored.take(limit)) entry.$2];
   }
 
-  Future<List<Memory>> _loadCandidates(DateTime now) async {
-    final active = await repository.list();
-    return [
-      for (final memory in active)
-        if (memory.isValidAt(now)) memory,
-    ];
-  }
+  static List<Memory> _available(Iterable<Memory> candidates, DateTime now) => [
+    for (final memory in candidates)
+      if (memory.isValidAt(now) && memory.content.trim().isNotEmpty) memory,
+  ];
 
   /// 把候选分成常驻与相关两层并排出先后；预算截断后放不下的一条跳过、保留后面更短条目。
   Future<MemoryRecallResult> rank({
@@ -73,8 +70,9 @@ class MemoryRecallService {
     if (candidates.isEmpty || limit <= 0) {
       return const MemoryRecallResult.empty();
     }
+    final available = _available(candidates, now);
     final residentCandidates = [
-      for (final memory in candidates)
+      for (final memory in available)
         if (memory.resident) memory,
     ]..sort(_byUpdatedDesc);
 
@@ -90,7 +88,7 @@ class MemoryRecallService {
 
     final residentIds = {for (final memory in resident) memory.id};
     final relatedCandidates = [
-      for (final memory in candidates)
+      for (final memory in available)
         if (!residentIds.contains(memory.id)) memory,
     ];
 

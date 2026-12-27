@@ -11,6 +11,7 @@ import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
+import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
 
@@ -190,7 +191,9 @@ void main() {
 
     await tester.tap(find.text('精细解析这一页'));
     await pumpUntil(tester, find.text('开始精细解析'));
-    expect(find.textContaining('将上传原 PDF'), findsOneWidget);
+    expect(find.textContaining('没有原件时会上传整份 PDF'), findsOneWidget);
+    expect(find.textContaining('复用已有结果不扣积分'), findsOneWidget);
+    expect(find.textContaining('替换本页正文，可在“更正记录”中撤销'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await finishTransition(tester);
     expect(find.byType(forui.FDialog), findsNothing);
@@ -318,17 +321,25 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('笔记详情列出来源，点来源回到原讨论', (tester) async {
+  testWidgets('笔记详情区分原话和解释，点来源回到原讨论中的那条消息', (tester) async {
     final navigator = await pumpShell(tester);
     late String noteId;
+    late String messageId;
+    late String conversationId;
     await tester.runAsync(() async {
-      final conversationId = await scope!.chat.discussion.createConversation(
+      conversationId = await scope!.chat.discussion.createConversation(
         title: '来源讨论',
       );
       final message = await scope!.testing.conversations.append(
         conversationId,
         role: MessageRole.user,
-        content: '这条回答要转存成笔记。',
+        content: '我以为零向量有方向。',
+      );
+      messageId = message.id;
+      final reply = await scope!.testing.conversations.append(
+        conversationId,
+        role: MessageRole.assistant,
+        content: '零向量没有确定的方向。',
       );
       final note = await scope!.library.material.writeNote(
         title: '带来源的笔记',
@@ -338,15 +349,64 @@ void main() {
         summary: '存为笔记：带来源的笔记',
       );
       noteId = note.materialId;
+      await scope!.library.material.appendToNote(
+        materialId: noteId,
+        content: '笔记正文第二段。',
+        originTable: 'message',
+        originId: reply.id,
+      );
     });
+    final reader = _NoteOriginReader(scope!.library.material);
+    _replaceLibrary(material: reader);
     await pushDetail(tester, navigator, noteId);
     await pumpUntil(tester, find.text('来源'));
-    expect(find.text('讨论《来源讨论》里的一条回答'), findsOneWidget);
-    expect(find.text('这条回答转存进这份笔记'), findsOneWidget);
+    expect(reader.subscriptions, 1);
+    expect(find.text('你的原话 · 来源讨论'), findsOneWidget);
+    expect(find.text('我以为零向量有方向。'), findsOneWidget);
+    expect(find.text('搭子的回答 · 来源讨论'), findsOneWidget);
+    expect(find.text('零向量没有确定的方向。'), findsOneWidget);
 
-    // 点来源回到它所在的讨论，笔记页留在下一层。
-    await tester.tap(find.text('讨论《来源讨论》里的一条回答'));
-    await pumpUntil(tester, find.byType(DiscussionPage));
+    // 两条来源共用一次订阅。读取失败和重试期间不泄露删除前的摘录。
+    reader.fail = true;
+    await tester.runAsync(
+      () => scope!.testing.conversations.delete(conversationId),
+    );
+    await pumpUntil(tester, find.textContaining('读取这份笔记的来源没有完成'));
+    await finishTransition(tester);
+    expect(find.text('我以为零向量有方向。'), findsNothing);
+    expect(find.text('零向量没有确定的方向。'), findsNothing);
+    expect(find.textContaining('来源讨论'), findsNothing);
+    expect(find.textContaining('笔记正文第一段。'), findsOneWidget);
+    reader.fail = false;
+    await tester.tap(find.widgetWithText(forui.FButton, '重试'));
+    await tester.pump();
+    expect(find.text('我以为零向量有方向。'), findsNothing);
+    await pumpUntil(tester, find.text('来源已删除'));
+    expect(find.text('来源已删除'), findsNWidgets(2));
+    expect(reader.subscriptions, 2);
+    await tester.runAsync(
+      () => scope!.testing.conversations.restore(conversationId),
+    );
+    await pumpUntil(tester, find.text('我以为零向量有方向。'));
+    expect(find.text('零向量没有确定的方向。'), findsOneWidget);
+    expect(find.text('来源已删除'), findsNothing);
+    expect(reader.subscriptions, 2);
+
+    scope!.dataVersion.value++;
+    await tester.pump();
+    expect(find.textContaining('来源讨论'), findsNothing);
+    await pumpUntil(tester, find.text('你的原话 · 来源讨论'));
+    await tester.tap(find.text('你的原话 · 来源讨论'));
+    await pumpUntil(
+      tester,
+      find.byWidgetPredicate(
+        (w) =>
+            w is DiscussionMessage &&
+            w.highlighted &&
+            w.message.id == messageId,
+      ),
+    );
+    expect(find.byType(DiscussionPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -354,12 +414,10 @@ void main() {
     final navigator = await pumpShell(tester);
     late String noteId;
     await tester.runAsync(() async {
-      final conversationId = await scope!.chat.discussion.createConversation(
-        title: '多页来源讨论',
-      );
+      final conversationId = await scope!.testing.conversations.create();
       final message = await scope!.testing.conversations.append(
         conversationId,
-        role: MessageRole.user,
+        role: MessageRole.assistant,
         content: '这条回答要转存成多页笔记。',
       );
       final note = await scope!.library.material.writeNote(
@@ -387,7 +445,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await pumpUntil(tester, find.text('第二页正文。'));
     await pumpUntil(tester, find.text('来源'));
-    expect(find.text('讨论《多页来源讨论》里的一条回答'), findsOneWidget);
+    expect(find.text('搭子的回答'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -589,6 +647,33 @@ void _replaceLibrary({required MaterialService material}) {
       account: current.account,
     ),
   );
+}
+
+class _NoteOriginReader extends MaterialService {
+  _NoteOriginReader(MaterialService inner)
+    : super(
+        materials: inner.materials,
+        transactions: inner.transactions,
+        runtime: inner.runtime,
+        receipts: inner.receipts,
+        account: inner.account,
+        assets: inner.assets,
+      );
+
+  int subscriptions = 0;
+  bool fail = false;
+
+  @override
+  Stream<List<NoteOrigin>> watchNoteOrigins(String materialId) {
+    subscriptions++;
+    return super.watchNoteOrigins(materialId);
+  }
+
+  @override
+  Future<List<NoteOrigin>> noteOrigins(String materialId) async {
+    if (fail) throw StateError('测试注入：来源读取失败');
+    return super.noteOrigins(materialId);
+  }
 }
 
 /// 材料服务替身：材料订阅按失败返回，用来走读不到这份材料的那一支。

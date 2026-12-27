@@ -11,6 +11,12 @@ import 'service_runtime.dart';
 import 'todo_merge.dart';
 import 'user_failure.dart';
 
+/// 用户编辑的同一项内容已在别处修改，供表单保留输入并列出最新值。
+final class PlanItemConflict implements Exception {
+  const PlanItemConflict(this.current);
+  final PlanItem current;
+}
+
 /// 极简待办事项与标签管理（ADR-0121、ADR-0154）。
 class PlanService {
   PlanService({
@@ -145,6 +151,10 @@ class PlanService {
       transactions.run((txn) async {
         final current = await tasks.byId(id, transaction: txn);
         if (current == null) return const WriteResult.skipped('这条待办已不存在');
+        if (current.status == PlanItemStatus.unknown ||
+            status == PlanItemStatus.unknown) {
+          return const WriteResult.skipped('当前版本无法修改这条待办的状态');
+        }
         if (current.status == status) {
           return const WriteResult.skipped('待办已经是这个状态');
         }
@@ -165,28 +175,49 @@ class PlanService {
     required String title,
     String? questionId,
     DateTime? startAt,
+    PlanItem? initial,
   }) {
     return transactions.run((txn) async {
       final current = await tasks.byId(id, transaction: txn);
-      if (current == null) return const WriteResult.skipped('这条待办已不存在');
+      if (current == null) {
+        if (initial != null) throw const UserFailure('这条待办已不存在，请保留需要的内容');
+        return const WriteResult.skipped('这条待办已不存在');
+      }
+      // 只应用表单中真正编辑的字段。不同字段可以合并，同一字段交给用户选择。
+      final name = title.trim();
+      final nextTitle = initial != null && initial.title == name
+          ? current.title
+          : name;
+      final nextStart = initial != null && initial.startAt == startAt
+          ? current.startAt
+          : startAt;
+      final editTitle = current.title != nextTitle;
+      final editStart = current.startAt != nextStart;
+      if (initial != null &&
+          ((editTitle && current.title != initial.title) ||
+              (editStart && current.startAt != initial.startAt))) {
+        throw PlanItemConflict(current);
+      }
       final target = questionId == current.questionId ? null : questionId;
-      if (current.title == title.trim() &&
-          current.startAt == startAt &&
-          target == null) {
+      if (!editTitle && !editStart && target == null) {
         return const WriteResult.skipped('待办没有变化');
       }
       final undo = UndoChanges(txn);
-      await undo.capture('plan_item', id, only: {'title', 'start_at'});
+      await undo.capture(
+        'plan_item',
+        id,
+        only: {if (editTitle) 'title', if (editStart) 'start_at'},
+      );
       await tasks.updateItem(
         id,
-        title: title,
+        title: nextTitle,
         questionId: target,
-        startAt: startAt,
+        startAt: nextStart,
         transaction: txn,
       );
       await receipts?.create(
         actionKind: 'edit_plan_item',
-        summary: '修改待办：${title.trim()}',
+        summary: '修改待办：$nextTitle',
         undoPayloadJson: await undo.encode(),
         transaction: txn,
       );
@@ -275,13 +306,17 @@ class PlanService {
       transactions.run((txn) async {
         final current = await tasks.byId(itemId, transaction: txn);
         if (current == null) throw const UserFailure('这条待办已不存在');
-        final nextQuestion = questionId ?? current.questionId;
-        if (nextQuestion == current.questionId) {
+        if (questionId == null ||
+            current.targets.any(
+              (target) => target.isQuestion && target.id == questionId,
+            )) {
           return const WriteResult.skipped('已经关联过这一条内容');
         }
+        if (!current.open) throw const UserFailure('待办状态已变化，未关联新题目');
+        if (current.hasLinks) throw const UserFailure('待办已有其他关联，原来的关联已保留');
         final undo = UndoChanges(txn);
         await undo.capture('plan_item', itemId, only: {'updated_at'});
-        await tasks.linkQuestion(txn, itemId, nextQuestion);
+        await tasks.linkQuestion(txn, itemId, questionId);
         final receiptId = await receipts?.create(
           actionKind: 'link_plan_target',
           summary: '关联待办：${current.title}',

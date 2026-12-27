@@ -50,11 +50,12 @@ func (a *Admin) fresh(w http.ResponseWriter, r *http.Request) (*snapshot, bool) 
 }
 
 func (a *Admin) providerView(p *liveProvider) api.AdminProvider {
-	health := adminHealthView(a.router().health.view(healthKey{provider: p.ID}))
+	health := adminHealthView(a.router().health.view(healthKey{provider: p.ID}, p.healthGroups(nil)...))
 	if p.KeyBroken {
 		health.State = api.AdminHealthStateKeyError
 	}
 	v := api.AdminProvider{
+		LimitGroup: p.LimitGroup, MaxConcurrent: p.MaxConcurrent, Rpm: p.RPM, Tpm: p.TPM,
 		Id: p.ID, Name: p.Name, BaseUrl: p.BaseURL, Protocol: api.ProviderProtocol(p.Protocol),
 		Enabled: p.Enabled,
 		HasKey:  p.APIKeySealed != "" || p.APIKey != "", Note: p.Note,
@@ -99,7 +100,8 @@ func adminHealthView(h healthView) api.AdminHealth {
 
 func (a *Admin) modelView(snap *snapshot, m *liveModel) api.AdminModel {
 	v := api.AdminModel{
-		Name: m.Name, Kind: api.ModelKind(m.Kind), Enabled: m.Enabled, Note: m.Note,
+		ModelVersion: m.ModelVersion,
+		Name:         m.Name, Kind: api.ModelKind(m.Kind), Enabled: m.Enabled, Note: m.Note,
 		Routes: make([]api.AdminRoute, 0, len(m.Routes)),
 	}
 	if m.Dimensions > 0 {
@@ -138,6 +140,7 @@ func (a *Admin) modelView(snap *snapshot, m *liveModel) api.AdminModel {
 		}
 		v.Available = v.Available || state == api.AdminRouteStateReady || state == api.AdminRouteStateProbeReady
 		v.Routes = append(v.Routes, api.AdminRoute{
+			LimitGroup: rt.LimitGroup, MaxConcurrent: rt.MaxConcurrent, Rpm: rt.RPM, Tpm: rt.TPM, ContextWindow: rt.ContextWindow,
 			ProviderId: rt.ProviderID, UpstreamModel: rt.UpstreamModel,
 			Priority: rt.Priority, Weight: rt.Weight, MaxBatch: rt.MaxBatch, Enabled: rt.Enabled,
 			SupportsTools: rt.SupportsTools, SupportsImages: rt.SupportsImages,
@@ -285,6 +288,15 @@ func (a *Admin) saveProvider(w http.ResponseWriter, r *http.Request, id string, 
 		}
 	}
 	rec.Protocol = protocol
+	rec.Limits = Limits{
+		LimitGroup:    strings.TrimSpace(httpx.Deref(in.LimitGroup, rec.LimitGroup)),
+		MaxConcurrent: httpx.Deref(in.MaxConcurrent, rec.MaxConcurrent),
+		RPM:           httpx.Deref(in.Rpm, rec.RPM), TPM: httpx.Deref(in.Tpm, rec.TPM),
+	}
+	if !rec.Limits.valid() {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "来源的共享限额组、并发、RPM 或 TPM 无效")
+		return
+	}
 	rec.Name = strings.TrimSpace(httpx.Deref(in.Name, ""))
 	if rec.Name == "" {
 		rec.Name = id
@@ -610,6 +622,18 @@ func (a *Admin) saveModel(w http.ResponseWriter, r *http.Request, name string, s
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, detail)
 		return
 	}
+	for i, rt := range rec.Routes {
+		version := strings.TrimSpace(httpx.Deref(in.Routes[i].VerifiedVersion, rt.UpstreamModel))
+		if version != rec.ModelVersion {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "来源别名须逐条核对为同一模型版本，verified_version 必须与 model_version 一致")
+			return
+		}
+	}
+	if prev, ok := snap.model(name); ok && prev.Kind == KindEmbedding &&
+		(rec.Kind != prev.Kind || prev.Dimensions != rec.Dimensions || prev.ModelVersion != "" && prev.ModelVersion != rec.ModelVersion) {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "切换向量空间或维度须新建对外模型并重建索引")
+		return
+	}
 	if err := a.catalog.PutModel(r.Context(), rec); err != nil {
 		if errors.Is(err, ErrUnknownProvider) {
 			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "routes: provider_id does not exist")
@@ -700,9 +724,16 @@ func modelRecord(name string, in api.AdminModelInput, now time.Time) (ModelRecor
 		return rec, "routes: 1 to 16"
 	}
 	const maxRoutePriceMicroYuan int64 = 1_000_000_000
+	rec.ModelVersion = strings.TrimSpace(httpx.Deref(in.ModelVersion, in.Routes[0].UpstreamModel))
+	if strings.ContainsFunc(rec.ModelVersion, unicode.IsControl) || in.ModelVersion != nil && (rec.ModelVersion == "" || utf8.RuneCountInString(rec.ModelVersion) > 128) {
+		return rec, "model_version: 1 to 128 characters"
+	}
+	groups := map[int]Route{}
 	seen := map[[2]string]bool{}
 	for _, ri := range in.Routes {
 		rt := Route{
+			Limits:           Limits{LimitGroup: strings.TrimSpace(httpx.Deref(ri.LimitGroup, "")), MaxConcurrent: httpx.Deref(ri.MaxConcurrent, 0), RPM: httpx.Deref(ri.Rpm, 0), TPM: httpx.Deref(ri.Tpm, 0)},
+			ContextWindow:    httpx.Deref(ri.ContextWindow, 0),
 			ProviderID:       strings.TrimSpace(ri.ProviderId),
 			UpstreamModel:    strings.TrimSpace(ri.UpstreamModel),
 			Priority:         httpx.Deref(ri.Priority, 0),
@@ -716,6 +747,8 @@ func modelRecord(name string, in api.AdminModelInput, now time.Time) (ModelRecor
 			OutputPrice:      cloneInt64(ri.OutputPrice),
 		}
 		switch {
+		case !rt.Limits.valid() || rt.ContextWindow < 0 || rt.ContextWindow > 100_000_000:
+			return rec, "路由的共享限额组、并发、RPM、TPM 或上下文上限无效"
 		case rt.UpstreamModel == "" || utf8.RuneCountInString(rt.UpstreamModel) > 128:
 			return rec, "routes: upstream_model is required, at most 128 characters"
 		case rt.Priority < 0 || rt.Priority > 100:
@@ -744,6 +777,10 @@ func modelRecord(name string, in api.AdminModelInput, now time.Time) (ModelRecor
 			return rec, "routes: duplicate provider_id and upstream_model"
 		}
 		seen[[2]string{rt.ProviderID, rt.UpstreamModel}] = true
+		if peer, ok := groups[rt.Priority]; ok && !rt.SameProcurementPrice(peer) {
+			return rec, "同一优先级的路由采购报价必须相同"
+		}
+		groups[rt.Priority] = rt
 		rec.Routes = append(rec.Routes, rt)
 	}
 	return rec, ""
@@ -801,6 +838,14 @@ func (a *Admin) TestModel(w http.ResponseWriter, r *http.Request, name string, p
 	m, found := snap.model(name)
 	if !found {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+		return
+	}
+	if httpx.Deref(params.Preview, false) {
+		if targeted {
+			httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "预览不能指定探测来源")
+			return
+		}
+		a.previewRoutes(w, r, m, params)
 		return
 	}
 	trace := make([]api.AdminProbeAttempt, 0)

@@ -25,6 +25,7 @@ import 'cloud_backup_page.dart';
 import 'transfer_page.dart';
 import 'developer_page.dart';
 import 'discussion_page.dart';
+import 'discussion_draft.dart';
 import 'embedding_settings_page.dart';
 import 'feedback_page.dart';
 import 'learning_page.dart';
@@ -34,6 +35,7 @@ import 'materials_page.dart';
 import 'memory_page.dart';
 import '../shared/search_page_frame.dart';
 import 'model_api_keys_page.dart';
+import 'model_usage_page.dart';
 import 'search_page.dart';
 import 'question_crop_page.dart';
 import 'settings_page.dart';
@@ -159,6 +161,7 @@ Future<T?> _pushConversation<T>(BuildContext context, WidgetBuilder builder) {
 Future<void> openLearning(
   BuildContext context,
   String questionId, {
+  String? sourcePageId,
   String? planItemId,
   bool fromDiscussion = false,
   QuestionPaneHandoff? paneHandoff,
@@ -166,6 +169,7 @@ Future<void> openLearning(
   context,
   (_) => LearningPage(
     questionId: questionId,
+    sourcePageId: sourcePageId,
     planItemId: planItemId,
     fromDiscussion: fromDiscussion,
     paneHandoff: paneHandoff,
@@ -191,9 +195,16 @@ Future<void> openDiscussion(
   BuildContext context,
   String conversationId, {
   String? planItemId,
+  String? initialMessageId,
+  String? initialSearchQuery,
 }) => _pushConversation(
   context,
-  (_) => DiscussionPage(conversationId: conversationId, planItemId: planItemId),
+  (_) => DiscussionPage(
+    conversationId: conversationId,
+    planItemId: planItemId,
+    initialMessageId: initialMessageId,
+    initialSearchQuery: initialSearchQuery,
+  ),
 );
 
 /// 从首页或外部入口带着文字与图片开一条新讨论；首条消息写进记录后回调调用方清草稿。
@@ -207,6 +218,7 @@ Future<void> openNewDiscussion(
   int? pageNo,
   String? planItemId,
   VoidCallback? onSubmitted,
+  HomeDraftHandoff? homeDraft,
 }) => _pushConversation(
   context,
   (_) => DiscussionPage(
@@ -219,6 +231,7 @@ Future<void> openNewDiscussion(
     initialMaterialId: materialId,
     initialPageNo: pageNo,
     onSubmitted: onSubmitted,
+    homeDraft: homeDraft,
   ),
 );
 
@@ -230,6 +243,7 @@ Future<void> openMaterial(
   int? pageFrom,
   int? pageTo,
   String? stepTitle,
+  String? searchText,
   String? planItemId,
   String? citationQuote,
   bool? citationVerified,
@@ -240,6 +254,7 @@ Future<void> openMaterial(
     pageFrom: pageFrom ?? pageNo,
     pageTo: pageTo ?? pageNo,
     stepTitle: stepTitle,
+    searchText: searchText,
     planItemId: planItemId,
     citationQuote: citationQuote,
     citationVerified: citationVerified,
@@ -293,6 +308,9 @@ Future<void> openSettings(BuildContext context) =>
 /// 打开开发者模式；入口在“关于”页连点版本号七次解锁之后才出现在设置页。
 Future<void> openDeveloperSettings(BuildContext context) =>
     _push<void>(context, (_) => const DeveloperPage());
+
+Future<void> openModelUsage(BuildContext context) =>
+    _push<void>(context, (_) => const ModelUsagePage());
 
 Future<void> openModelApiKeys(BuildContext context) =>
     _push<void>(context, (_) => const ModelApiKeysPage());
@@ -374,6 +392,12 @@ Future<void> openSearchPage(
     initialGoal: initialGoal,
     onOpenLearning: onOpenLearning ?? (id) => openLearning(route, id),
     onOpenDiscussion: onOpenDiscussion ?? (id) => openDiscussion(route, id),
+    onOpenMessage: (id, messageId, query) => openDiscussion(
+      route,
+      id,
+      initialMessageId: messageId,
+      initialSearchQuery: query,
+    ),
     onOpenFreshAttempt:
         onOpenFreshAttempt ?? (id) => openFreshAttempt(route, id),
   ),

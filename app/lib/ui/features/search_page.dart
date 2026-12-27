@@ -29,6 +29,7 @@ class SearchPage extends StatefulWidget {
     this.initialGoal,
     required this.onOpenLearning,
     required this.onOpenDiscussion,
+    this.onOpenMessage,
     required this.onOpenFreshAttempt,
   });
 
@@ -36,6 +37,7 @@ class SearchPage extends StatefulWidget {
   final Tag? initialGoal;
   final Future<void> Function(String) onOpenLearning;
   final Future<void> Function(String) onOpenDiscussion;
+  final Future<void> Function(String, String, String?)? onOpenMessage;
   final Future<void> Function(String) onOpenFreshAttempt;
   @override
   State<SearchPage> createState() => _SearchPageState();
@@ -64,6 +66,7 @@ class _SearchPageState extends State<SearchPage> {
   final _debounce = Debouncer();
   String _query = '';
   bool _telemetryRecorded = false;
+  ValueNotifier<int>? _dataVersion;
 
   @override
   void initState() {
@@ -85,14 +88,29 @@ class _SearchPageState extends State<SearchPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final scope = AppScope.of(context);
+    if (_dataVersion != scope.dataVersion) {
+      _dataVersion?.removeListener(_onDataReplaced);
+      _dataVersion = scope.dataVersion..addListener(_onDataReplaced);
+    }
     if (!_telemetryRecorded) {
       _telemetryRecorded = true;
-      AppScope.of(context).recordTelemetryFeature('search');
+      scope.recordTelemetryFeature('search');
     }
+  }
+
+  // 整库替换后，同一个 ID 可能已经指向另一条记录。丢弃上次的摘录和标签。
+  void _onDataReplaced() {
+    _range = SearchRange.all;
+    _recordScopeLabel = '';
+    _clearQuery();
+    _recordScope.value = const EvidenceScope.userAll();
+    _memoryFilter.value = (onlyPinned: false, onlyDeleted: false);
   }
 
   @override
   void dispose() {
+    _dataVersion?.removeListener(_onDataReplaced);
     for (final status in _previewStatus.values) {
       status.removeListener(_onPreviewChanged);
       status.dispose();
@@ -222,10 +240,13 @@ class _SearchPageState extends State<SearchPage> {
         input: input,
         preview: preview,
         scope: _recordScope,
-        initialGoal: widget.initialGoal,
+        initialGoal: _recordScope.value.goalId == widget.initialGoal?.id
+            ? widget.initialGoal
+            : null,
         onScopeLabelChanged: (label) => _recordScopeLabel = label,
         onOpenLearning: widget.onOpenLearning,
         onOpenDiscussion: widget.onOpenDiscussion,
+        onOpenMessage: widget.onOpenMessage,
         onOpenFreshAttempt: widget.onOpenFreshAttempt,
       ),
       SearchRange.memory => MemorySearchPanel(

@@ -10,6 +10,7 @@ import '../shared/copy.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/live_view.dart';
 import 'memory_actions.dart';
+import 'memory_origins.dart';
 import '../shared/search_page_frame.dart';
 import 'navigation.dart';
 import '../shared/workspace_widgets.dart';
@@ -33,9 +34,6 @@ class _MemoryPageState extends State<MemoryPage>
   ///
   /// 保存、删除与撤销之后的重新读取都由数据层完成，页面不再自己重读。
   Stream<List<Memory>>? _stream;
-
-  /// 一级界面切进来时已经读好的首屏；有它就先显示内容，不再摆骨架。
-  List<Memory>? _initial;
 
   /// 读取失败时就地说明；有内容时仍显示上一份结果。
   String? _notice;
@@ -81,7 +79,12 @@ class _MemoryPageState extends State<MemoryPage>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: AppScope.of(context).dataVersion,
+    builder: (context, version, _) => _memoryPage(context, version),
+  );
+
+  Widget _memoryPage(BuildContext context, int version) {
     final theme = context.zhixin;
     return DetailScaffold(
       primaryScrollController: _scroll,
@@ -102,33 +105,45 @@ class _MemoryPageState extends State<MemoryPage>
         ],
       ),
       child: LiveView<List<Memory>>(
+        key: ValueKey(version),
         stream: _stream,
-        initial: _initial,
         onError: _onReadError,
         onData: (_) => _clearNotice(),
-        builder: (context, memories, loading) {
-          final entries = loading
-              ? <Widget Function(BuildContext)>[
-                  if (_notice == null) (_) => const DelayedListSkeleton(),
-                ]
-              : _entries(theme, memories!, AppScope.of(context).timePolicy.now);
-          final itemCount = (_notice != null ? 1 : 0) + entries.length;
-          return ListView.builder(
-            controller: _scroll,
-            padding: theme.space.scrollInsets(context),
-            itemCount: itemCount,
-            itemBuilder: (context, index) {
-              var cursor = index;
-              if (_notice != null) {
-                if (cursor == 0) {
-                  return InlineNotice(message: _notice!, onRetry: _reload);
+        builder: (context, memories, loading) => MemoryOriginsView(
+          memories: memories ?? const [],
+          builder: (source, sourceNotice, retrySources) {
+            final entries = loading
+                ? <Widget Function(BuildContext)>[
+                    if (_notice == null) (_) => const DelayedListSkeleton(),
+                  ]
+                : _entries(
+                    theme,
+                    memories!,
+                    AppScope.of(context).timePolicy.now,
+                    source,
+                  );
+            final notice = _notice ?? sourceNotice;
+            final itemCount = (notice != null ? 1 : 0) + entries.length;
+            return ListView.builder(
+              controller: _scroll,
+              padding: theme.space.scrollInsets(context),
+              itemCount: itemCount,
+              itemBuilder: (context, index) {
+                var cursor = index;
+                if (notice != null) {
+                  if (cursor == 0) {
+                    return InlineNotice(
+                      message: notice,
+                      onRetry: _notice != null ? _reload : retrySources,
+                    );
+                  }
+                  cursor--;
                 }
-                cursor--;
-              }
-              return entries[cursor](context);
-            },
-          );
-        },
+                return entries[cursor](context);
+              },
+            );
+          },
+        ),
       ),
     );
   }
@@ -138,6 +153,7 @@ class _MemoryPageState extends State<MemoryPage>
     ZhixinTheme theme,
     List<Memory> memories,
     DateTime now,
+    MemorySourceLine source,
   ) {
     final active = memories.where((memory) => memory.active).toList();
     if (active.isEmpty) {
@@ -176,7 +192,8 @@ class _MemoryPageState extends State<MemoryPage>
         builders.add(
           (context) => GroupCard(
             children: [
-              for (final memory in ordered) memoryRow(context, memory),
+              for (final memory in ordered)
+                memoryRow(context, memory, sourceLine: source(memory)),
             ],
           ),
         );
@@ -189,7 +206,7 @@ class _MemoryPageState extends State<MemoryPage>
             (context) => GroupCardSlice(
               index: sliceIndex,
               count: sliceCount,
-              child: memoryRow(context, memory),
+              child: memoryRow(context, memory, sourceLine: source(memory)),
             ),
           );
         }

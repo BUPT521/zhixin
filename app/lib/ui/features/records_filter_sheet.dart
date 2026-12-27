@@ -15,9 +15,14 @@ Future<void> showRecordsMasterySheet(
   bool editing = false,
   required ValueChanged<QuestionMastery?> onSelected,
 }) async {
+  final canClear = selected?.isRated == true;
   final picked = await showZhixinSheet<({QuestionMastery? value})>(
     context: context,
-    title: editing ? '调整掌握度' : '掌握度',
+    title: !editing
+        ? '掌握度'
+        : canClear
+        ? '调整掌握度'
+        : '添加掌握度',
     subtitle: editing ? '已掌握的题目不再自动复习。' : null,
     builder: (sheet) => ZhixinSheetList(
       children: [
@@ -30,15 +35,15 @@ Future<void> showRecordsMasterySheet(
                 selected: selected == null,
                 onPress: () => Navigator.of(sheet).pop((value: null)),
               ),
-            for (final mastery in const [
-              QuestionMastery.unmastered,
-              QuestionMastery.vague,
-              QuestionMastery.basic,
-              QuestionMastery.mastered,
+            for (final mastery in [
+              ...QuestionMastery.rated,
+              if (!editing || canClear) QuestionMastery.unrated,
             ])
               ZhixinSheetOption(
                 key: ValueKey('records-filter-mastery-${mastery.value}'),
-                title: mastery.label,
+                title: editing && mastery == QuestionMastery.unrated
+                    ? '清除掌握度'
+                    : mastery.label,
                 selected: selected == mastery,
                 onPress: () => Navigator.of(sheet).pop((value: mastery)),
               ),

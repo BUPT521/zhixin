@@ -1,6 +1,6 @@
 import 'dart:convert' show jsonEncode;
 
-import 'package:drift/drift.dart' show Variable;
+import 'package:drift/drift.dart' show Constant, Variable;
 
 import '../db/raw_executor.dart';
 import '../db/drift/app_database.dart';
@@ -9,6 +9,8 @@ import 'answer_text.dart';
 import 'attempt_mapping.dart';
 import 'literal_match.dart';
 
+import '../../domain/models/chat_message.dart';
+import '../../domain/models/conversation.dart';
 import '../../domain/models/evidence.dart';
 import '../../domain/models/evidence_id.dart';
 import '../../domain/models/material.dart';
@@ -17,6 +19,7 @@ import '../../domain/models/score.dart';
 import '../../domain/models/zhixin_link.dart';
 import '../../domain/rules/content_identity.dart';
 import '../../domain/rules/embedding.dart';
+import '../../domain/rules/question_search.dart';
 import '../../domain/rules/search_terms.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/score_weights.dart';
@@ -533,7 +536,9 @@ class EvidenceRepository {
     return EvidenceHit(
       kind: EvidenceKind.message,
       identity: hit.identity,
-      title: hit.title,
+      title: row.title.trim().isEmpty ? hit.title : row.title,
+      conversationTitle: row.title,
+      messageRole: MessageRole.fromValue(row.role),
       snippet: hit.snippet,
       matchedText: hit.matchedText,
       literal: hit.literal,
@@ -560,6 +565,7 @@ class EvidenceRepository {
       kind: EvidenceKind.question,
       identity: hit.identity,
       title: _questionTitle(row.stem, row.imageHashesJson),
+      questionFields: questionFields(row.stem, row.referenceSolution),
       snippet: hit.snippet,
       matchedText: hit.matchedText,
       literal: hit.literal,
@@ -589,6 +595,7 @@ class EvidenceRepository {
       kind: EvidenceKind.answer,
       identity: hit.identity,
       title: _answerTitle(row.id),
+      questionFields: answerFields(row.answerText, row.approach, row.feedback),
       snippet: hit.snippet,
       text: text,
       matchedText: hit.matchedText,
@@ -1557,7 +1564,12 @@ class EvidenceRepository {
       'mp.content',
       "COALESCE(mp.label, '')",
     ], text);
-    final titleMatch = literalMatchAny(['m.title'], text);
+    // 旧记录的来源栏还可能是路径或分享说明，文件名仅供用户本机查找。
+    final fileName = scope.isUserSearch ? _localFileName : 'NULL';
+    final titleMatch = literalMatchAny([
+      'm.title',
+      if (scope.isUserSearch) fileName,
+    ], text);
     final rows = await _db.selectGenerated((db) async {
       final materials = db.alias(db.materials, 'm');
       final pages = db.alias(db.materialPages, 'mp');
@@ -1568,7 +1580,7 @@ class EvidenceRepository {
       final where = [
         ...before,
         if (scopeSql != null) '(${scopeSql.sql})',
-        // 书名命中只落在这份材料的第一页，避免一本 120 页的书变成 120 条命中；
+        // 书名或文件名命中只落在这份材料的第一页，避免一本书变成几十条命中。
         // 正文或页标签命中的页仍各占一行。
         '(${pageMatch.sql} OR (${titleMatch.sql} AND mp.page_no = ('
             'SELECT MIN(mp2.page_no) FROM material_page mp2 '
@@ -1583,7 +1595,7 @@ class EvidenceRepository {
       return db
           .customSelect(
             'SELECT mp.id, mp.material_id, mp.page_no, mp.label, mp.content, '
-            'mp.updated_at, m.title AS material_title, m.source_file_name '
+            'mp.updated_at, m.title AS material_title, $fileName AS file_name '
             'FROM material_page mp JOIN material m ON m.id = mp.material_id '
             'WHERE ${where.join(' AND ')} '
             'ORDER BY $_materialPageOrder '
@@ -1606,15 +1618,24 @@ class EvidenceRepository {
       final materialTitle = row.read<String>('material_title');
       final updatedAt = row.readNullable<String>('updated_at');
       final offset = _literalOffset(content, label, text);
+      // 页内原文、页标签和标题优先。仅文件名命中时，不借用第一页的内容作摘录。
+      final source = offset == 0 && literalMatchIndex(materialTitle, text) < 0
+          ? row.readNullable<String>('file_name')
+          : null;
       keys.add((materialId: materialId, pageNo: pageNo));
       hits.add(
         EvidenceHit(
           kind: EvidenceKind.materialPage,
           identity: EvidenceId.page(pageId).value,
           title: '《$materialTitle》${materialPosition(pageNo)}',
-          snippet: searchSnippet(content, [text], literal: true),
-          text: content,
-          matchedText: _matchedText(content, text, offset),
+          sourceRef: source,
+          snippet: source == null
+              ? searchSnippet(content, [text], literal: true)
+              : '',
+          text: source == null ? content : '',
+          matchedText: source == null
+              ? _matchedText(content, text, offset)
+              : '',
           literal: true,
           score: literalMatchScore(offset: offset, textLength: content.length),
           location: EvidenceLocation(
@@ -1629,6 +1650,33 @@ class EvidenceRepository {
       );
     }
     return (hits: hits, keys: keys);
+  }
+
+  /// 只有标题命中时可以打开整条讨论，但不能用一条无关的消息代替用户原话。
+  Future<List<ConversationRecord>> discussionTitles(
+    String text, {
+    required EvidenceScope scope,
+    required int limit,
+  }) async {
+    if (!scope.isUserSearch || text.trim().isEmpty) return const [];
+    final rows = await _db.selectGenerated((db) {
+      final rule = EvidenceScopeRule(db, scope);
+      return db
+          .evidenceDiscussionTitles(
+            literalGlobPattern(text),
+            (c, m) => rule.message(c, m) ?? const Constant(false),
+            limit,
+          )
+          .get();
+    });
+    return [
+      for (final row in rows)
+        ConversationRecord(
+          id: row.id,
+          title: row.title,
+          updatedAt: optionalDateTime(row.updatedAt),
+        ),
+    ];
   }
 
   Future<({List<EvidenceHit> hits, List<String> keys})> _messages(
@@ -1672,7 +1720,7 @@ class EvidenceRepository {
       ];
       return db
           .customSelect(
-            'SELECT m.id, m.conversation_id, m.content, m.created_at, c.title '
+            'SELECT m.id, m.conversation_id, m.role, m.content, m.created_at, c.title '
             'FROM message m JOIN conversation c ON c.id = m.conversation_id '
             'WHERE ${where.join(' AND ')} '
             'ORDER BY $_messageOrder LIMIT ?',
@@ -1696,7 +1744,9 @@ class EvidenceRepository {
         EvidenceHit(
           kind: EvidenceKind.message,
           identity: EvidenceId.message(messageId).value,
+          messageRole: MessageRole.fromValue(row.read<String>('role')),
           title: row.readNullable<String>('title') ?? '一次讨论',
+          conversationTitle: row.readNullable<String>('title'),
           snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),
@@ -1781,6 +1831,7 @@ class EvidenceRepository {
           kind: EvidenceKind.question,
           identity: EvidenceId.question(id).value,
           title: _questionTitle(stem, imageHashesJson),
+          questionFields: questionFields(stem, solution),
           snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),
@@ -1881,11 +1932,10 @@ class EvidenceRepository {
     final hits = <EvidenceHit>[];
     final keys = <AnswerSortKey>[];
     for (final row in rows) {
-      final content = answerText(
-        row.read<String>('answer_text'),
-        row.read<String>('approach'),
-        row.read<String>('feedback'),
-      );
+      final answer = row.read<String>('answer_text');
+      final approach = row.read<String>('approach');
+      final feedback = row.read<String>('feedback');
+      final content = answerText(answer, approach, feedback);
       final offset = _literalOffset(content, null, text);
       final attemptId = row.read<String>('id');
       final submittedAtText = row.read<String>('submitted_at');
@@ -1896,6 +1946,7 @@ class EvidenceRepository {
           kind: EvidenceKind.answer,
           identity: EvidenceId.attempt(attemptId).value,
           title: _answerTitle(attemptId),
+          questionFields: answerFields(answer, approach, feedback),
           snippet: searchSnippet(content, [text], literal: true),
           text: content,
           matchedText: _matchedText(content, text, offset),
@@ -1946,6 +1997,14 @@ class EvidenceRepository {
     return label == null ? 0 : literalMatchIndex(label, text) + 1;
   }
 }
+
+/// 只接受有扩展名且不带目录、盘符或控制字符的文件名。SQLite 的 GLOB
+/// 遇到 NUL 会停止检查，因此单独排除 NUL。
+const _localFileName = r'''
+CASE WHEN m.source_file_name GLOB '?*.?*'
+  AND instr(m.source_file_name, char(0)) = 0
+  AND m.source_file_name NOT GLOB ('*[' || char(1) || '-' || char(31, 127) || ':/\]*')
+  THEN m.source_file_name END''';
 
 /// 材料页的排序键：`(material_id DESC, page_no ASC)`。
 const String _materialPageOrder = 'mp.material_id DESC, mp.page_no';

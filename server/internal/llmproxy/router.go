@@ -21,7 +21,9 @@ import (
 // liveProvider 是快照里的来源，key 已经解密。
 type liveProvider struct {
 	ProviderRecord
-	APIKey string
+	credentialScope string
+	effective       Limits
+	APIKey          string
 	// KeyBroken 表示保存的 key 无法用当前 ZHIXIN_SECRET_KEY 解密，这个来源
 	// 不参与路由，管理后台显示为 key_error。
 	KeyBroken bool
@@ -29,7 +31,11 @@ type liveProvider struct {
 
 type liveRoute struct {
 	Route
-	Provider *liveProvider
+	Provider        *liveProvider
+	SelectionReason string
+	ModelUpdatedAt  time.Time
+	effective       Limits
+	ramp            float64
 }
 
 func (r liveRoute) usable() bool {
@@ -70,10 +76,12 @@ func (s *snapshot) model(name string) (*liveModel, bool) {
 
 // Router 持有当前路由表与来源、路由的健康状态。
 type Router struct {
-	catalog Catalog
-	box     *config.Box
-	log     *slog.Logger
-	health  *healthBook
+	timingMu sync.Mutex
+	timings  map[healthKey]routeTiming
+	catalog  Catalog
+	box      *config.Box
+	log      *slog.Logger
+	health   *healthBook
 
 	snap     atomic.Pointer[snapshot]
 	reloadMu sync.Mutex
@@ -199,14 +207,39 @@ func (r *Router) build(providers []ProviderRecord, models []ModelRecord) *snapsh
 		s.byID[rec.ID] = p
 	}
 
+	// 多个来源使用同一凭据时，401 按共享凭据隔离。健康标识不含密钥原文。
+	counts := map[string]int{}
+	for _, p := range s.providers {
+		if p.APIKey != "" {
+			counts[p.APIKey]++
+		}
+	}
+	providerLimits, routeLimits := map[string]Limits{}, map[string]Limits{}
+	for _, p := range s.providers {
+		if counts[p.APIKey] > 1 {
+			p.credentialScope = fmt.Sprintf("#credential/%x", sha256.Sum256([]byte(p.APIKey)))
+		}
+		providerLimits[p.LimitGroup] = mergeLimits(providerLimits[p.LimitGroup], p.Limits)
+	}
+	for _, p := range s.providers {
+		p.effective = effectiveLimits(p.Limits, providerLimits)
+	}
+	for _, rec := range models {
+		for _, rt := range rec.Routes {
+			routeLimits[rt.LimitGroup] = mergeLimits(routeLimits[rt.LimitGroup], rt.Limits)
+		}
+	}
 	for _, rec := range models {
 		m := &liveModel{ModelRecord: rec}
+		if m.ModelVersion == "" && len(rec.Routes) > 0 {
+			m.ModelVersion = rec.Routes[0].UpstreamModel
+		}
 		for _, route := range rec.Routes {
 			p, ok := s.byID[route.ProviderID]
 			if !ok {
 				continue // 外键保证存在；防御性跳过
 			}
-			m.Live = append(m.Live, liveRoute{Route: route, Provider: p})
+			m.Live = append(m.Live, liveRoute{Route: route, Provider: p, effective: effectiveLimits(route.Limits, routeLimits), ModelUpdatedAt: rec.UpdatedAt})
 		}
 		s.byName[rec.Name] = m
 	}
@@ -241,6 +274,8 @@ func (r *Router) candidates(m *liveModel, session string, need capabilities) []l
 		if need.images && !rt.SupportsImages {
 			continue
 		}
+		rt.ramp = recoveryShare(states[i].recoveredAt(), r.health.now())
+		rt.SelectionReason = "primary"
 		usable = append(usable, rt)
 	}
 	sort.SliceStable(usable, func(i, j int) bool { return usable[i].Priority < usable[j].Priority })
@@ -257,11 +292,23 @@ func (r *Router) candidates(m *liveModel, session string, need capabilities) []l
 		start = end
 	}
 	r.preferSticky(stickySession{session: session, model: m.Name, kind: m.Kind}, usable)
+	if len(usable) > 0 && usable[0].SelectionReason != "sticky" {
+		for i, rt := range m.Live {
+			if rt.Priority >= usable[0].Priority || !rt.usable() {
+				continue
+			}
+			if !states[i].phase().eligible() {
+				usable[0].SelectionReason = "health"
+			} else {
+				usable[0].SelectionReason = "capability"
+			}
+			break
+		}
+	}
 	return usable
 }
 
-// rememberTakeover 记下这条讨论由哪条路由接手。只在首次尝试失败、后续尝试成功时
-// 调用：按会话顺序本来就该落到的来源不需要再记。
+// rememberTakeover 记下最后成功的来源，恢复期间权重波动不影响已分配的讨论。
 func (r *Router) rememberTakeover(session string, key healthKey) {
 	if session == "" {
 		return
@@ -280,7 +327,7 @@ func (r *Router) rememberTakeover(session string, key healthKey) {
 // preferSticky 把这条讨论接手的路由提到候选最前面。健康状态、启用状态与本次需要
 // 的能力在进入候选时已经筛过，接手的路由不可用就仍按原顺序落到下一条。
 func (r *Router) preferSticky(session stickySession, usable []liveRoute) {
-	if session.session == "" || len(usable) < 2 {
+	if session.session == "" || len(usable) == 0 {
 		return
 	}
 	r.stickyMu.Lock()
@@ -298,6 +345,7 @@ func (r *Router) preferSticky(session stickySession, usable []liveRoute) {
 			continue
 		}
 		copy(usable[1:i+1], usable[:i])
+		rt.SelectionReason = "sticky"
 		usable[0] = rt
 		return
 	}
@@ -325,7 +373,7 @@ func weightedShuffle(rs []liveRoute) {
 	}
 	keys := make([]float64, len(rs))
 	for i, rt := range rs {
-		w := float64(max(rt.Weight, 1))
+		w := rt.effectiveWeight()
 		// u^(1/w) 越大越靠前；u 取 (0,1]。
 		keys[i] = math.Pow(1-rand.Float64(), 1/w)
 	}
@@ -342,7 +390,7 @@ func sessionOrder(rs []liveRoute, session string) {
 	}
 	keys := make([]float64, len(rs))
 	for i, rt := range rs {
-		keys[i] = math.Pow(sessionUnit(session, rt), 1/float64(max(rt.Weight, 1)))
+		keys[i] = math.Pow(sessionUnit(session, rt), 1/rt.effectiveWeight())
 	}
 	sortByKey(rs, keys)
 }

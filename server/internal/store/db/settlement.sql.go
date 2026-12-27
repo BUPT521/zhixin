@@ -33,7 +33,7 @@ type AddSettlementFailureParams struct {
 // ADR-0086）。结算事务失败时记一行，之后在同一个事务里退掉这笔预留并删掉这一行；
 // 没有这份记录，这笔预留会一直占着当天的额度。
 // 记一条结算失败：reserved_micro_yuan 是没能退回的预留，cost_micro_yuan 是这次
-// 没有记进已结算用量的成本微元，只用于日志与人工核对，不参与退预留。
+// 没有记进已结算用量的积分子单位，只用于日志与人工核对，不参与退预留。
 func (q *Queries) AddSettlementFailure(ctx context.Context, arg AddSettlementFailureParams) error {
 	_, err := q.db.Exec(ctx, addSettlementFailure,
 		arg.UserID,
@@ -47,7 +47,10 @@ func (q *Queries) AddSettlementFailure(ctx context.Context, arg AddSettlementFai
 }
 
 const clearReservationsBefore = `-- name: ClearReservationsBefore :execrows
-WITH expired AS (
+WITH interrupted AS (
+  UPDATE llm_attempt SET outcome='interrupted', cost_status='unknown', settled_at=now()
+  WHERE day < $1::date AND outcome='pending'
+), expired AS (
   DELETE FROM llm_settlement_failure WHERE day < $1::date
 )
 UPDATE llm_usage
@@ -111,17 +114,18 @@ func (q *Queries) FinishReservation(ctx context.Context, arg FinishReservationPa
 }
 
 const markReservationFailed = `-- name: MarkReservationFailed :execrows
-UPDATE llm_settlement_failure SET in_flight = FALSE, cost_micro_yuan = $2, created_at = now()
+UPDATE llm_settlement_failure SET in_flight = FALSE, cost_micro_yuan = $2, provider_actual = $3, created_at = now()
 WHERE id = $1 AND in_flight
 `
 
 type MarkReservationFailedParams struct {
-	ID            string
-	CostMicroYuan int64
+	ID             string
+	CostMicroYuan  int64
+	ProviderActual int64
 }
 
 func (q *Queries) MarkReservationFailed(ctx context.Context, arg MarkReservationFailedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markReservationFailed, arg.ID, arg.CostMicroYuan)
+	result, err := q.db.Exec(ctx, markReservationFailed, arg.ID, arg.CostMicroYuan, arg.ProviderActual)
 	if err != nil {
 		return 0, err
 	}
@@ -129,7 +133,7 @@ func (q *Queries) MarkReservationFailed(ctx context.Context, arg MarkReservation
 }
 
 const settlementFailuresByUser = `-- name: SettlementFailuresByUser :many
-SELECT in_flight, id, user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan, created_at FROM llm_settlement_failure
+SELECT in_flight, id, user_id, day, kind, api_key_id, reserved_micro_yuan, provider_actual, cost_micro_yuan, created_at FROM llm_settlement_failure
 WHERE NOT in_flight AND user_id = $1
 ORDER BY created_at, id
 LIMIT $2
@@ -159,6 +163,7 @@ func (q *Queries) SettlementFailuresByUser(ctx context.Context, arg SettlementFa
 			&i.Kind,
 			&i.ApiKeyID,
 			&i.ReservedMicroYuan,
+			&i.ProviderActual,
 			&i.CostMicroYuan,
 			&i.CreatedAt,
 		); err != nil {
@@ -173,7 +178,7 @@ func (q *Queries) SettlementFailuresByUser(ctx context.Context, arg SettlementFa
 }
 
 const settlementFailuresDue = `-- name: SettlementFailuresDue :many
-SELECT in_flight, id, user_id, day, kind, api_key_id, reserved_micro_yuan, cost_micro_yuan, created_at FROM llm_settlement_failure
+SELECT in_flight, id, user_id, day, kind, api_key_id, reserved_micro_yuan, provider_actual, cost_micro_yuan, created_at FROM llm_settlement_failure
 WHERE NOT in_flight AND created_at < $1
 ORDER BY created_at, id
 LIMIT $2
@@ -203,6 +208,7 @@ func (q *Queries) SettlementFailuresDue(ctx context.Context, arg SettlementFailu
 			&i.Kind,
 			&i.ApiKeyID,
 			&i.ReservedMicroYuan,
+			&i.ProviderActual,
 			&i.CostMicroYuan,
 			&i.CreatedAt,
 		); err != nil {

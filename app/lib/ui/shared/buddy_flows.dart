@@ -41,7 +41,7 @@ class ModelRecoveryButtons extends StatelessWidget {
   final VoidCallback onPrimary;
   final VoidCallback onSignIn;
 
-  /// 额度用完且购买积分可以继续时，额外给出购买入口；实例预算用完不给。
+  /// 额度用完且购买积分可以继续时，额外给出购买入口；超出消费授权时不给。
   final VoidCallback? onPurchasePoints;
 
   /// 生成中禁用按钮。

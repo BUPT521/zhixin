@@ -10,12 +10,10 @@ import '../../app_scope.dart';
 import '../../application/memory_service.dart';
 import '../../application/paged_result.dart';
 import '../../domain/models/memory.dart';
-import '../../domain/models/zhixin_link.dart';
 import '../shared/copy.dart';
-import '../shared/failure_feedback.dart';
-import '../shared/format.dart';
 import 'memory_actions.dart';
 import 'memory_filter_sheet.dart';
+import 'memory_origins.dart';
 import '../shared/search_page_frame.dart';
 import '../shared/search_panel_shell.dart';
 import '../shared/search_result_widgets.dart';
@@ -53,10 +51,6 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       widget.filter ?? ValueNotifier((onlyPinned: false, onlyDeleted: false));
   bool get _onlyPinned => _filter.value.onlyPinned;
   bool get _onlyDeleted => _filter.value.onlyDeleted;
-
-  /// 只有查找成功且没有对应讨论才是来源已删除。失败的来源下次仍可补读。
-  final Map<String, ({String? title, String? failure})> _sources = {};
-  bool _retryingSources = false;
 
   String? _notice;
   bool _started = false;
@@ -108,60 +102,6 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     unawaited(_search());
   }
 
-  String? _sourceFailure(Memory memory) {
-    final link = memory.link;
-    if (link == null || link.kind != ZhixinLinkKind.conversation) return null;
-    return _sources[link.id]?.failure;
-  }
-
-  Future<void> _retrySources() async {
-    if (_retryingSources) return;
-    setState(() => _retryingSources = true);
-    try {
-      await _loadSourceTitles(
-        _matches.items.where((memory) => _sourceFailure(memory) != null),
-      );
-    } finally {
-      if (mounted) setState(() => _retryingSources = false);
-    }
-  }
-
-  Future<void> _loadSourceTitles(Iterable<Memory> memories) async {
-    final links = <String, ZhixinLink>{};
-    for (final memory in memories) {
-      final link = memory.link;
-      if (link != null &&
-          link.kind == ZhixinLinkKind.conversation &&
-          _sources[link.id]?.title == null) {
-        links[link.id] = link;
-      }
-    }
-    if (links.isEmpty || !mounted) return;
-    final discussion = AppScope.of(context).chat.discussion;
-    for (final entry in links.entries) {
-      try {
-        final record = await discussion.conversationOfLink(entry.value);
-        if (!mounted) return;
-        _sources[entry.key] = (title: record?.displayTitle, failure: null);
-      } catch (error, stack) {
-        if (!mounted) return;
-        if (_sources[entry.key]?.title != null) continue;
-        _sources[entry.key] = (
-          title: null,
-          failure: describeFailure(
-            context,
-            error,
-            stack,
-            action: '读取记忆来源',
-            kind: 'memory_source_read',
-            kept: '记忆正文仍可查看',
-            next: retryInline,
-          ),
-        );
-      }
-    }
-  }
-
   MemorySearchQuery get _queryCondition => MemorySearchQuery(
     text: _query.text,
     onlyPinned: _onlyPinned,
@@ -172,10 +112,8 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
     return (offset) async {
       final loadingMore = _matches.loadingMore;
       try {
-        final page = await AppScope.of(context).memory.edit
+        return await AppScope.of(context).memory.edit
             .search(query, offset: offset, pageSize: _matches.pageSize);
-        if (page.items.isNotEmpty) await _loadSourceTitles(page.items);
-        return page;
       } catch (error, stack) {
         if (mounted && query == _queryCondition) {
           _notice = describeSearchFailure(
@@ -239,103 +177,108 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
   );
 
   @override
-  Widget build(BuildContext context) {
-    final theme = context.zhixin;
-    final query = _queryCondition;
-    final page = _matches.page;
-    final sourceNotice = _matches.items
-        .map(_sourceFailure)
-        .nonNulls
-        .firstOrNull;
-    final retrySources = _retryingSources ? null : _retrySources;
-    final panel = SearchPanelShell<Memory>(
-      range: SearchRange.memory,
-      searchFieldKey: const ValueKey('memory-search-field'),
-      filterButtonKey: const ValueKey('memory-search-filter-entry'),
-      filterLabel: '置顶与状态',
-      input: _input,
-      hint: '搜索记忆正文',
-      scroll: _scroll,
-      state: _matches,
-      preview: widget.preview,
-      notice: _notice ?? sourceNotice,
-      onRetry: _notice != null || sourceNotice == null ? _search : retrySources,
-      onChanged: _onTextChanged,
-      onSubmitted: (_) => _search(),
-      onCleared: _search,
-      filtersActive: _filtersActive,
-      filterSummary: _filterSummary,
-      onOpenFilter: _openFilterSheet,
-      onClearFilter: _clearFilters,
-      loadingPadding: EdgeInsets.zero,
-      entry: const EmptyCard(
-        icon: FLucideIcons.search,
-        title: '输入要查找的文字',
-        description: '按关键词、置顶或状态查找。',
-      ),
-      empty: (context) {
-        final keyword = query.text.trim();
-        if (keyword.isEmpty) {
-          if (query.isDefault) {
-            return EmptyCard(
-              icon: FLucideIcons.brain,
-              title: emptyMemory,
-              description: memoryEmptyDescription,
+  Widget build(BuildContext context) => MemoryOriginsView(
+    memories: _matches.items,
+    builder: (source, sourceNotice, retrySources) {
+      final theme = context.zhixin;
+      final query = _queryCondition;
+      final page = _matches.page;
+      final panel = SearchPanelShell<Memory>(
+        range: SearchRange.memory,
+        searchFieldKey: const ValueKey('memory-search-field'),
+        filterButtonKey: const ValueKey('memory-search-filter-entry'),
+        filterLabel: '置顶与状态',
+        input: _input,
+        hint: '搜索记忆正文',
+        scroll: _scroll,
+        state: _matches,
+        preview: widget.preview,
+        notice: _notice ?? sourceNotice,
+        onRetry: _notice != null || sourceNotice == null
+            ? _search
+            : retrySources,
+        onChanged: _onTextChanged,
+        onSubmitted: (_) => _search(),
+        onCleared: _search,
+        filtersActive: _filtersActive,
+        filterSummary: _filterSummary,
+        onOpenFilter: _openFilterSheet,
+        onClearFilter: _clearFilters,
+        loadingPadding: EdgeInsets.zero,
+        entry: const EmptyCard(
+          icon: FLucideIcons.search,
+          title: '输入要查找的文字',
+          description: '按关键词、置顶或状态查找。',
+        ),
+        empty: (context) {
+          final keyword = query.text.trim();
+          if (keyword.isEmpty) {
+            if (query.isDefault) {
+              return EmptyCard(
+                icon: FLucideIcons.brain,
+                title: emptyMemory,
+                description: memoryEmptyDescription,
+              );
+            }
+            return EmptyCard.filtered(
+              title: '没有找到符合条件的记忆',
+              description: '换个关键词，或清除筛选重试。',
+              onClear: _resetFilters,
             );
           }
-          return EmptyCard.filtered(
-            title: '没有找到符合条件的记忆',
-            description: '换个关键词，或清除筛选重试。',
-            onClear: _resetFilters,
+          return SearchEmptyState(
+            message: '${SearchRange.memory.label}里没有找到‘$keyword’',
+            description: _filtersActive
+                ? '当前筛选：$_filterSummary。可以清除筛选再试。'
+                : '可以换一个关键词再试。',
+            action: _filtersActive
+                ? forui.FButton(
+                    variant: forui.FButtonVariant.secondary,
+                    size: forui.FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _clearFilters,
+                    child: const Text('清除筛选'),
+                  )
+                : null,
           );
-        }
-        return SearchEmptyState(
-          message: '${SearchRange.memory.label}里没有找到‘$keyword’',
-          description: _filtersActive
-              ? '当前筛选：$_filterSummary。可以清除筛选再试。'
-              : '可以换一个关键词再试。',
-          action: _filtersActive
-              ? forui.FButton(
-                  variant: forui.FButtonVariant.secondary,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _clearFilters,
-                  child: const Text('清除筛选'),
-                )
-              : null,
-        );
-      },
-      leading: page == null
-          ? null
-          : Padding(
-              padding: EdgeInsets.only(bottom: theme.space.xs),
-              child: Text(
-                query.isDefault
-                    ? '共 ${page.total ?? page.length} 条'
-                    : '共 ${page.total ?? page.length} 条命中',
-                style: theme.text.bodySmall.copyWith(
-                  color: theme.colors.onSurfaceVariant,
+        },
+        leading: page == null
+            ? null
+            : Padding(
+                padding: EdgeInsets.only(bottom: theme.space.xs),
+                child: Text(
+                  query.isDefault
+                      ? '共 ${page.total ?? page.length} 条'
+                      : '共 ${page.total ?? page.length} 条命中',
+                  style: theme.text.bodySmall.copyWith(
+                    color: theme.colors.onSurfaceVariant,
+                  ),
                 ),
               ),
-            ),
-      itemBuilder: (context, memory, index) =>
-          _memoryTile(context, memory, query: query.text),
-    );
-    // “全部”预览只渲染分组结果，来源的部分失败跟在本组末尾。
-    if (widget.preview == null || sourceNotice == null) return panel;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        panel,
-        InlineNotice(message: sourceNotice, onRetry: retrySources),
-      ],
-    );
-  }
+        itemBuilder: (context, memory, index) => _memoryTile(
+          context,
+          memory,
+          query: query.text,
+          sourceLine: source(memory),
+        ),
+      );
+      // “全部”预览只渲染分组结果，来源的部分失败跟在本组末尾。
+      if (widget.preview == null || sourceNotice == null) return panel;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          panel,
+          InlineNotice(message: sourceNotice, onRetry: retrySources),
+        ],
+      );
+    },
+  );
 
   Widget _memoryTile(
     BuildContext context,
     Memory memory, {
     required String query,
+    required Widget? sourceLine,
   }) => memoryRow(
     context,
     memory,
@@ -344,38 +287,9 @@ class _MemorySearchPanelState extends State<MemorySearchPanel> {
       query: query,
       maxLines: 3,
     ),
-    sourceLine: _sourceText(memory),
+    sourceLine: sourceLine,
     reload: _search,
   );
-
-  String _sourceText(Memory memory) {
-    final date = memory.createdAt ?? memory.updatedAt;
-    final day = date == null ? '' : ' ${monthDay(date)}';
-    final link = memory.link;
-    if (link == null) return '手动整理';
-    switch (link.kind) {
-      case ZhixinLinkKind.conversation:
-        final source = _sources[link.id];
-        if (source == null || source.failure != null) return '来源暂时无法读取';
-        final title = source.title;
-        return title == null ? '来源已删除' : '来自$day $title';
-      case ZhixinLinkKind.question:
-        return '来自$day 题目';
-      case ZhixinLinkKind.attempt:
-        return '来自$day 作答';
-      case ZhixinLinkKind.material:
-      case ZhixinLinkKind.materialPage:
-        return '来自$day 材料';
-      case ZhixinLinkKind.learningGoal:
-        return '来自$day 标签';
-      case ZhixinLinkKind.message:
-        return '来自$day 消息';
-      case ZhixinLinkKind.planItem:
-        return '来自$day 待办';
-      case ZhixinLinkKind.memory:
-        return '来自$day 记忆';
-    }
-  }
 
   String _snippet(String content, String rawQuery) {
     final query = rawQuery.trim();

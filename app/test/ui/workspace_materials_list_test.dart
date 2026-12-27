@@ -14,6 +14,7 @@ import 'package:zhixin/application/pdf_import.dart';
 import 'package:zhixin/application/pptx_import.dart';
 import 'package:zhixin/domain/models/material.dart';
 import 'package:zhixin/domain/models/study.dart' show Tag;
+import 'package:zhixin/domain/rules/content_identity.dart';
 import 'package:zhixin/domain/rules/read_visibility.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
@@ -26,6 +27,7 @@ import 'package:zhixin/ui/shared/workspace_widgets.dart';
 import '../support/app_settle.dart';
 import '../support/docx_fixture.dart';
 import '../support/pptx_fixture.dart';
+import '../support/restore_helpers.dart';
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
@@ -601,20 +603,156 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('首页选文件后先核对名称和原件去向，取消不保存材料或原件', (tester) async {
+      await openApp(tester);
+      final original = utf8.encode('条件概率的分母仍然是整个样本空间吗？');
+      FilePickerPlatform.instance = _FixedFilePicker([
+        _FakePickedFile(name: 'Condition-3-2.txt', bytes: original),
+        _FakePickedFile(name: '概率论讲义.pdf', bytes: Uint8List.fromList([1, 2])),
+      ]);
+      await tester.tap(find.byKey(const ValueKey('now-start-import')));
+      await finishTransition(tester);
+      await tester.tap(find.byKey(const ValueKey('material-import-text')));
+      await pumpUntil(tester, find.text('导入文本材料'));
+      await finishTransition(tester);
+      expect(find.text('Condition-3-2.txt'), findsOneWidget);
+      expect(find.text('共 1 页'), findsOneWidget);
+      expect(find.text('无归属'), findsNothing);
+      expect(find.text('选择标签并导入'), findsNothing);
+      expect(find.text(materialFileImportNotice).hitTestable(), findsOneWidget);
+      expect(find.text('导入材料').hitTestable(), findsOneWidget);
+      expect(
+        await tester.runAsync(() => scope!.library.material.list()),
+        isEmpty,
+      );
+      await preview(tester, 'import-confirm-home');
+      await tester.tap(find.text('取消'));
+      await finishTransition(tester);
+      expect(
+        await tester.runAsync(() => scope!.library.material.list()),
+        isEmpty,
+      );
+      final hasOriginal = await tester.runAsync(() async {
+        final asset = await scope!.testing.materials.fileForHash(
+          contentHash(original),
+        );
+        return asset.exists();
+      });
+      expect(hasOriginal, isFalse);
+
+      // PDF 在确认后才开始解析。系统返回与点取消的结果相同。
+      await tester.tap(find.byKey(const ValueKey('records-add-entry')));
+      await finishTransition(tester);
+      await tester.tap(find.byKey(const ValueKey('material-import-pdf')));
+      await pumpUntil(tester, find.text('导入 PDF 材料'));
+      await finishTransition(tester);
+      expect(find.text('概率论讲义.pdf'), findsOneWidget);
+      expect(find.text(materialFileImportNotice), findsOneWidget);
+      await preview(tester, 'import-confirm-pdf');
+      await tester.binding.handlePopRoute();
+      await finishTransition(tester);
+      expect(
+        await tester.runAsync(() => scope!.library.material.list()),
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('等待 PDF 确认时恢复数据，不把先前选的文件写进恢复后的空间', (tester) async {
+      await openApp(tester);
+      final data = scope!.data;
+      final backup = (await tester.runAsync(data.exportPackage))!;
+      FilePickerPlatform.instance = _FixedFilePicker([
+        _FakePickedFile(name: '先前选择的文件.pdf', bytes: Uint8List.fromList([1, 2])),
+      ]);
+      await tester.tap(find.byKey(const ValueKey('now-start-import')));
+      await finishTransition(tester);
+      await tester.tap(find.byKey(const ValueKey('material-import-pdf')));
+      await pumpUntil(tester, find.text('导入 PDF 材料'));
+      await finishTransition(tester);
+      final restored = await tester.runAsync(
+        () => restoreFromBytes(data, backup),
+      );
+      expect(restored!.isSuccess, isTrue);
+      await tester.tap(find.text('导入材料').hitTestable());
+      await pumpUntil(tester, find.textContaining('数据版本已变更，请重新导入材料'));
+      expect(
+        await tester.runAsync(() => scope!.library.material.list()),
+        isEmpty,
+      );
+      await clearToasts(tester);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final withTag in [false, true]) {
+      testWidgets('已有筛选标签时${withTag ? '点选另一标签并导入' : '直接导入不加标签'}', (
+        tester,
+      ) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.35;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await openApp(tester, size: const Size(360, 800));
+        final filterId = (await tester.runAsync(
+          () => scope!.testing.tasks.createGoal(title: '线性代数'),
+        ))!;
+        final otherId = (await tester.runAsync(
+          () => scope!.testing.tasks.createGoal(title: '概率论', pinned: false),
+        ))!;
+        await openMaterialsTab(tester);
+        final filter = find.byKey(ValueKey('records-goal-chip-$filterId'));
+        await pumpUntil(tester, filter);
+        await tester.tap(filter);
+        await finishTransition(tester);
+        const name = '概率论与数理统计第八章课堂讲义及课后补充习题及参考答案（第二次修订）.md';
+        FilePickerPlatform.instance = _FixedFilePicker([
+          _FakePickedFile(name: name, bytes: utf8.encode('# 条件概率\n先看已知条件。')),
+        ]);
+        await tester.tap(find.byKey(const ValueKey('records-add-entry')));
+        await finishTransition(tester);
+        final textOption = find.byKey(const ValueKey('material-import-text'));
+        await tester.ensureVisible(textOption);
+        await finishTransition(tester);
+        await tester.tap(textOption);
+        await pumpUntil(tester, find.text('导入文本材料'));
+        await finishTransition(tester);
+        expect(find.text(name), findsOneWidget);
+        expect(find.text('共 1 个片段'), findsOneWidget);
+        expect(find.text(materialFileImportNotice), findsOneWidget);
+        expect(find.text('选择标签并导入'), findsOneWidget);
+        expect(find.text('无归属'), findsNothing);
+        expect(find.byIcon(FLucideIcons.check).hitTestable(), findsNothing);
+        if (!withTag) await preview(tester, 'import-confirm-tags');
+        final action = find.text(withTag ? '概率论' : '不加标签导入');
+        await tester.ensureVisible(action);
+        await finishTransition(tester);
+        await tester.tap(action);
+        await pumpUntil(tester, find.byType(MaterialDetailPage));
+        final service = scope!.library.material;
+        final all = (await tester.runAsync(() => service.list()))!;
+        final saved = (await tester.runAsync(
+          () => service.byId(all.single.id),
+        ))!;
+        expect(saved.sourceFileName, name);
+        expect(saved.tags.map((tag) => tag.id), [if (withTag) otherId]);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     for (final extension in ['MD', 'txt']) {
       testWidgets('学习库导入 .$extension 按文件类型入库并显示正文', (tester) async {
         await openApp(tester, size: const Size(390, 1200));
         await openMaterialsTab(tester);
         const content = '# 复习\n**条件概率**的定义';
+        final original = utf8.encode('\uFEFF# 复习\r\n**条件概率**的定义\r\n');
         FilePickerPlatform.instance = _FixedFilePicker([
-          _FakePickedFile(name: '课堂讲义.$extension', bytes: utf8.encode(content)),
+          _FakePickedFile(name: '课堂讲义.$extension', bytes: original),
         ]);
         await tester.tap(find.byKey(const ValueKey('records-add-entry')));
         await finishTransition(tester);
         await tester.tap(find.byKey(const ValueKey('material-import-text')));
         await pumpUntil(tester, find.text('导入文本材料'));
         await finishTransition(tester);
-        await tester.tap(find.text('无归属'));
+        expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
+        await tester.tap(find.text('导入材料').hitTestable());
         final markdown = extension == 'MD';
         final body = markdown
             ? 'material-page-markdown-1'
@@ -624,6 +762,13 @@ void main() {
           () => scope!.library.material.list(),
         );
         expect(materials!.single.title, '课堂讲义');
+        expect(materials.single.sourceFileName, '课堂讲义.$extension');
+        expect(
+          await tester.runAsync(
+            () => scope!.testing.materials.sourceFileBytes(materials.single.id),
+          ),
+          orderedEquals(original),
+        );
         expect(
           materials.single.sourceKind,
           markdown ? MaterialSourceKind.markdown : MaterialSourceKind.text,
@@ -694,6 +839,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('material-import-word')));
       await pumpUntil(tester, find.text('保存材料'));
       await finishTransition(tester);
+      expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
       await tester.tap(find.text('保存材料'));
       await pumpUntil(tester, find.byType(MaterialDetailPage));
       await pumpUntil(tester, find.text('1 / 2 个片段'));
@@ -701,7 +847,7 @@ void main() {
       await finishTransition(tester);
       await pumpUntil(tester, find.text('概率讲义'));
       expect(find.text('Word 文档'), findsOneWidget);
-      expect(find.text('第 1 / 2 个片段'), findsOneWidget);
+      expect(find.text('2 个片段'), findsOneWidget);
 
       await tester.tap(find.byType(ZhixinRowMenuButton).first);
       await finishTransition(tester);
@@ -717,9 +863,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('records-add-entry')));
       await finishTransition(tester);
       await tester.tap(find.byKey(const ValueKey('material-import-pptx')));
-      await pumpUntil(tester, find.text('这份 PPT 属于哪个标签'));
+      await pumpUntil(tester, find.text('导入 PPT 演示文稿'));
       await finishTransition(tester);
-      await tester.tap(find.text('无归属'));
+      expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
+      await tester.tap(find.text('导入材料').hitTestable());
       await pumpUntil(tester, find.byType(MaterialDetailPage));
       await pumpUntil(tester, find.textContaining('页 PPT'));
       await tester.binding.handlePopRoute();
@@ -782,7 +929,17 @@ void main() {
           scaffold: true,
         ),
       );
-      expect(find.text('第 1 / 1 页'), findsOneWidget);
+      expect(find.text('1 页'), findsOneWidget);
+      expect(find.byType(FractionallySizedBox), findsNothing);
+
+      await tester.pumpWidget(
+        pageHost(
+          MaterialProgressRow(material: sample(totalPages: 120), onTap: _noop),
+          scaffold: true,
+        ),
+      );
+      expect(find.text('120 页'), findsOneWidget);
+      expect(find.textContaining('第 1 /'), findsNothing);
       expect(find.byType(FractionallySizedBox), findsNothing);
 
       await tester.pumpWidget(
@@ -790,7 +947,7 @@ void main() {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: MaterialProgressRow(
-              material: sample(lastReadPage: 1, totalPages: 120),
+              material: sample(lastReadPage: 2, totalPages: 240),
               onTap: _noop,
             ),
           ),

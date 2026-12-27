@@ -1,7 +1,7 @@
 -- 结算之后还没有申请核销的用量（internal/store/schema.sql 的 llm_charge_pending，
 -- ADR-0087）。结算事务里写，补查确认收齐之后删。
 
--- 记下这一天该收的成本微元。同一天的多笔结算取较大的那个：用量只增不减，后续
+-- 记下这一天该收的积分子单位。同一天的多笔结算取较大的那个：用量只增不减，后续
 -- 结算的累计量覆盖前面的，早来的那一条不会把数改小。
 -- name: UpsertPendingCharge :exec
 INSERT INTO llm_charge_pending (user_id, day, chargeable_micro_yuan)

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../domain/models/chat_message.dart';
+import '../domain/models/model_usage.dart';
 import '../domain/models/result.dart';
 import '../domain/rules/content_identity.dart';
 import 'agent_loop.dart';
@@ -51,6 +52,7 @@ List<ChatMessage> selectBuddyHistory(
   int charBudget = buddyHistoryCharBudget,
 }) {
   bool usableMessage(ChatMessage message) {
+    if (message.deleted) return false;
     if (message.role != MessageRole.user &&
         message.role != MessageRole.assistant) {
       return false;
@@ -98,11 +100,15 @@ class AiChatService implements BuddyAi {
   AiChatService({
     required this.store,
     this.configSource,
+    this.confirmSpend,
+    this.lookupTask,
     http.Client? httpClient,
   }) : _httpClient = httpClient,
        _ownsHttpClient = httpClient == null;
 
   final LlmConfigStore store;
+  final ConfirmSpend? confirmSpend;
+  final LookupTask? lookupTask;
 
   /// 当前的模型配置；为空时直接读 [store]。
   ///
@@ -158,8 +164,6 @@ class AiChatService implements BuddyAi {
     if (current == null || !current.isConfigured) {
       throw const LlmException(LlmFailure.notConfigured, '还没有登录知新服务');
     }
-    final client = _client(current);
-    final tools = BuddyTurnTools(context, userMessage: text);
     // 稳定前缀进 instructions，本轮的时间、检索、记忆与题目随最后一条用户消息
     // 一起发：同一讨论的 history 与 instructions 因此能和上一轮逐字相同，上游
     // 按前缀复用时只需要重新处理这一轮新增的内容（ADR-0061）。
@@ -167,13 +171,23 @@ class AiChatService implements BuddyAi {
       images,
       (image) => image.id,
     ).toList(growable: false);
+    final attachedImageHashes = [for (final image in attachments) image.id];
+    final tools = BuddyTurnTools(
+      context,
+      userMessage: text,
+      attachedImageHashes: attachedImageHashes,
+    );
     final prompt = buildBuddyPrompt(
       context,
-      attachedImageHashes: [for (final image in attachments) image.id],
+      attachedImageHashes: attachedImageHashes,
     );
     final system = prompt.instructions;
+    final selectedHistory = selectBuddyHistory([
+      for (final message in history)
+        if (message.identity != inputMessageId) message,
+    ]);
     final messages = _messages(
-      history,
+      selectedHistory,
       text,
       attachments,
       inputMessageId,
@@ -185,16 +199,46 @@ class AiChatService implements BuddyAi {
     final budget = LlmRequestBudget.answer(
       cancelToken: cancelToken,
       sessionId: context.conversationId,
+      purpose: context.mode.value,
     );
+    Future<String> validate() async {
+      final check = context.sourcesCurrent;
+      if (check == null) return current.apiKey;
+      try {
+        final latest = _disposed ? null : (await config()).valueOrNull;
+        if (latest != null &&
+            latest.isConfigured &&
+            latest.sameAuthorizationAs(current) &&
+            (attachments.isEmpty || latest.allowImages) &&
+            await check(
+              tools.sources(
+                history: selectedHistory,
+                imageHashes: attachedImageHashes,
+              ),
+            ) &&
+            !_disposed) {
+          return latest.apiKey;
+        }
+      } catch (_) {
+        // 换库或撤销授权时旧连接可能已关闭，不能沿用先前的校验结果。
+      }
+      throw const BuddySourcesChanged();
+    }
+
+    final client = _client(current, beforeSend: validate);
     try {
       final turn = await AgentLoop(client).run(
         system: system,
         messages: messages,
         tools: tools.registry,
+        requiredResult: BuddyCapabilities.of(context.mode).requiresToolResult
+            ? (name: gradeAttemptTool, summary: tools.gradeSummary)
+            : null,
         budget: budget,
         contextBudget: LlmContextBudget(current),
         onText: onText,
       );
+      await validate();
       if (turn.interruption case final error?) {
         if (error.failure == LlmFailure.cancelled) {
           return BuddyReply(text: turn.text, stopped: true);
@@ -225,6 +269,7 @@ class AiChatService implements BuddyAi {
         // 剩余期限与前面几次请求一致（00 第 9 节）。
         budget: budget,
       );
+      await validate();
       final body = plain.text.trim();
       if (body.isEmpty) {
         throw const LlmException(LlmFailure.badResponse, '普通请求没有返回正文');
@@ -247,11 +292,7 @@ class AiChatService implements BuddyAi {
     String? inputMessageId,
     String turn,
   ) => [
-    for (final message in selectBuddyHistory([
-      for (final message in history)
-        if (message.identity != inputMessageId) message,
-    ]))
-      _historyMessage(message),
+    for (final message in history) _historyMessage(message),
     LlmMessage(
       id: inputMessageId ?? 'turn:user',
       role: 'user',
@@ -264,7 +305,9 @@ class AiChatService implements BuddyAi {
   /// 模型读到的顺序与之前把整段放进 instructions 时相同，只是它不再属于稳定前缀。
   String _turnContent(String turn, String text) {
     final body = text.trim().isEmpty ? '[我发了一张图片]' : text.trim();
-    return turn.isEmpty ? body : '$turn\n\n$body';
+    return turn.isEmpty
+        ? body
+        : '$turn\n\n${PromptText.instance['system.request']}\n$body';
   }
 
   /// 讨论历史里的消息只有用户与回答两种正文：工具交换属于当轮进程内的
@@ -282,8 +325,19 @@ class AiChatService implements BuddyAi {
 
   http.Client get _http => _httpClient ??= http.Client();
 
-  HttpLlmClient _client(LlmConfig config, {LlmRequestBudget? budget}) {
-    return HttpLlmClient(config: config, httpClient: _http, budget: budget);
+  HttpLlmClient _client(
+    LlmConfig config, {
+    LlmRequestBudget? budget,
+    Future<String> Function()? beforeSend,
+  }) {
+    return HttpLlmClient(
+      config: config,
+      httpClient: _http,
+      budget: budget,
+      beforeSend: beforeSend,
+      confirmSpend: confirmSpend,
+      lookupTask: lookupTask,
+    );
   }
 
   /// 设置页的连接测试：用同一份配置发一次最小工具请求，确认地址支持工具调用。

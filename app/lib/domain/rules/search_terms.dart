@@ -118,6 +118,44 @@ String ftsQuery(String query) {
   return terms.isEmpty ? query.trim() : terms.join(' ');
 }
 
+/// 范围内的每个词都须出现在同一摘录，公式和题号仍核对词尾边界。
+bool containsSearchTerms(String excerpt, List<String> terms) =>
+    terms.isNotEmpty &&
+    terms.every((term) => literalMatchIndex(excerpt, term) >= 0);
+
+/// 在同一段原文里找出能放下所有实词的第一个窗口。一个词离最右侧的
+/// 命中太远时，只向前移动这个词的起点，不枚举长页上的全部位置组合。
+({int start, int end})? _sharedWindow(
+  String text,
+  Iterable<String> terms,
+  int limit,
+) {
+  final words = terms.map((term) => term.trim().toLowerCase()).toList();
+  if (words.length < 2 || words.any((w) => w.isEmpty || w.length > limit)) {
+    return null;
+  }
+  final lower = text.toLowerCase();
+  if (lower.length != text.length) return null;
+  final offsets = List.filled(words.length, -1);
+  var from = 0;
+  while (from < lower.length) {
+    var start = lower.length;
+    var end = 0;
+    for (final (i, word) in words.indexed) {
+      if (offsets[i] < from) {
+        offsets[i] = _literalFrom(lower, word, from);
+        if (offsets[i] < 0) return null;
+      }
+      if (offsets[i] < start) start = offsets[i];
+      final after = offsets[i] + word.length;
+      if (after > end) end = after;
+    }
+    if (end - start <= limit) return (start: start, end: end);
+    from = end - limit;
+  }
+  return null;
+}
+
 /// 字面查找的摘要遵循与筛选相同的词尾边界，关键词检索仍按词项定位。
 String searchSnippet(
   String content,
@@ -125,20 +163,42 @@ String searchSnippet(
   int limit = 80,
   int Function()? fallbackAt,
   bool literal = false,
+  bool preferShared = false,
 }) {
   final text = content.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (text.length <= limit) return text;
+  bool cutsPair(int offset) =>
+      offset < text.length && (text.codeUnitAt(offset) & 0xfc00) == 0xdc00;
+  String around(int at, {int through = 0}) {
+    // 长原话优先保留命中部分，再向前取上下文。UTF-16 下标落在代理对
+    // 中间时向内收一位，摘录才仍能在原文中逐字核对。
+    final minimum = (through - limit).clamp(0, at);
+    var start = (at - limit ~/ 3).clamp(minimum, text.length);
+    var end = (start + limit).clamp(start, text.length);
+    if (start < end && cutsPair(start)) start++;
+    if (start < end && cutsPair(end)) end--;
+    return '${start > 0 ? '…' : ''}${text.substring(start, end)}'
+        '${end < text.length ? '…' : ''}';
+  }
+
+  if (preferShared && !literal) {
+    final window = _sharedWindow(text, terms, limit);
+    if (window != null) {
+      return around(window.start, through: window.end);
+    }
+  }
   var matchAt = -1;
+  var matchEnd = 0;
   late final lower = text.toLowerCase();
   for (final term in terms) {
     final index = literal
         ? literalMatchIndex(text, term)
         : lower.indexOf(term.toLowerCase());
-    if (index == 0) {
-      matchAt = 0;
-      break;
+    if (index >= 0 && (matchAt < 0 || index < matchAt)) {
+      matchAt = index;
+      matchEnd = index + term.length;
+      if (matchAt == 0) break;
     }
-    if (index >= 0 && (matchAt < 0 || index < matchAt)) matchAt = index;
   }
   if (matchAt < 0) {
     // 没有字面命中时按调用方给的原文位置取窗口：语义一路命中的是长页里的某
@@ -149,16 +209,9 @@ String searchSnippet(
       return truncateCodePoints(text, limit);
     }
     final ratio = (hint / content.length).clamp(0.0, 1.0);
-    final at = (ratio * text.length).round();
-    final start = (at - (limit ~/ 3)).clamp(0, text.length);
-    final end = (start + limit).clamp(0, text.length);
-    return '${start > 0 ? '…' : ''}${text.substring(start, end)}'
-        '${end < text.length ? '…' : ''}';
+    return around((ratio * text.length).round());
   }
-  final start = (matchAt - (limit ~/ 3)).clamp(0, text.length);
-  final end = (start + limit).clamp(0, text.length);
-  return '${start > 0 ? '…' : ''}${text.substring(start, end)}'
-      '${end < text.length ? '…' : ''}';
+  return around(matchAt, through: matchEnd);
 }
 
 /// 字面命中：查询原文出现在 [text] 中，且命中之后不紧接数字、字母或下划线，
@@ -171,14 +224,15 @@ String searchSnippet(
 int literalMatchIndex(String text, String query) {
   final needle = query.trim().toLowerCase();
   if (needle.isEmpty) return -1;
-  final haystack = text.toLowerCase();
-  var from = 0;
+  return _literalFrom(text.toLowerCase(), needle, 0);
+}
+
+int _literalFrom(String haystack, String needle, int from) {
   while (from <= haystack.length - needle.length) {
     final index = haystack.indexOf(needle, from);
     if (index < 0) return -1;
     final after = index + needle.length;
-    if (after >= haystack.length ||
-        !_isWordCodeUnit(haystack.codeUnitAt(after))) {
+    if (hasLiteralBoundary(haystack, after)) {
       return index;
     }
     from = index + 1;
@@ -186,11 +240,35 @@ int literalMatchIndex(String text, String query) {
   return -1;
 }
 
+/// 材料阅读页按原文定位。摘要折叠了空白，比较两项时要恢复中间的换行，
+/// 也不能跳到页首只出现其中一项的位置。
+String? materialSearchPhrase(
+  String content,
+  String snippet,
+  List<String> terms,
+) {
+  final shown = snippet.replaceAll(RegExp(r'^…|…$'), '').trim();
+  if (shown.isEmpty) return null;
+  final shared = _sharedWindow(shown, terms, shown.length);
+  final phrase = shared == null
+      ? shown
+      : shown.substring(shared.start, shared.end);
+  final pattern = phrase.split(RegExp(r'\s+')).map(RegExp.escape).join(r'\s+');
+  for (final match in RegExp(pattern).allMatches(content)) {
+    if (hasLiteralBoundary(content, match.end)) return match.group(0);
+  }
+  return null;
+}
+
 /// 一段正文里与查询逐字相同的全部位置，按先后排列，用于在材料内定位与高亮。
 ///
-/// 与 [literalMatchIndex] 不同，这里不排除近似写法，也不检查边界：用户在
-/// 材料详情里输入的是自己刚想找的词，所有出现过的地方都要能翻到。
-List<int> literalOccurrences(String text, String query) {
+/// 材料内查找可以翻到所有包含查询的地方。从全库查找进入时，[requireBoundary]
+/// 让高亮与 [literalMatchIndex] 一致，避免把“例 3-20”也标为“例 3-2”。
+List<int> literalOccurrences(
+  String text,
+  String query, {
+  bool requireBoundary = false,
+}) {
   final needle = query.trim().toLowerCase();
   if (needle.isEmpty) return const [];
   final haystack = text.toLowerCase();
@@ -199,13 +277,21 @@ List<int> literalOccurrences(String text, String query) {
   while (from <= haystack.length - needle.length) {
     final index = haystack.indexOf(needle, from);
     if (index < 0) break;
+    if (requireBoundary &&
+        !hasLiteralBoundary(haystack, index + needle.length)) {
+      from = index + 1;
+      continue;
+    }
     positions.add(index);
     from = index + needle.length;
   }
   return positions;
 }
 
-/// 数字、ASCII 字母与下划线：字面命中之后紧接这些字符时按近似写法处理。
+/// 数字、ASCII 字母与下划线紧跟在查询词后面时，仍是同一个题号或符号。
+bool hasLiteralBoundary(String text, int end) =>
+    end >= text.length || !_isWordCodeUnit(text.codeUnitAt(end));
+
 bool _isWordCodeUnit(int code) =>
     (code >= 0x30 && code <= 0x39) ||
     (code >= 0x41 && code <= 0x5a) ||

@@ -12,6 +12,9 @@ SELECT * FROM tag
 WHERE id = :id AND deleted_at IS NULL
 LIMIT 1;
 
+tagsForAnswer:
+SELECT * FROM tag WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(:ids));
+
 insertLearningGoal:
 INSERT INTO tag
   (id, name, target_date, is_pinned, created_at, updated_at, deleted_at)

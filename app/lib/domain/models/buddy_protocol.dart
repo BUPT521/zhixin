@@ -1,4 +1,6 @@
 import '../rules/content_identity.dart' as identity;
+import '../rules/text.dart' show personaTextLimit, truncateCodePoints;
+import 'chat_message.dart';
 import 'conversation.dart';
 import 'evidence.dart';
 import 'material.dart';
@@ -47,6 +49,23 @@ class BuddyPersona {
 
   final String name;
   final String text;
+
+  String get promptText => truncateCodePoints(text, personaTextLimit);
+}
+
+/// 本轮实际选入历史、提示与工具结果的内容。重发原请求时仍须核对这些来源。
+typedef BuddyRequestSources = ({
+  Iterable<Memory> memories,
+  Iterable<MaterialHit> pages,
+  Iterable<EvidenceHit> hits,
+  Iterable<Attempt> attempts,
+  List<ChatMessage> history,
+  List<String> imageHashes,
+});
+
+/// 授权或来源已经变化，整轮停止。不能当成网络中断保存半截回答或重试。
+final class BuddySourcesChanged implements Exception {
+  const BuddySourcesChanged();
 }
 
 /// 生成回答所需的最小上下文（支持单流对话、提示、讲解与批改，01 §3.1/3.3）。
@@ -57,18 +76,21 @@ class BuddyContext {
     this.goal,
     this.goals = const [],
     this.availableTags = const [],
-    this.openItems = const [],
+    this.openItems,
+    this.planWindow,
     this.recentAttempts = const [],
     this.memories = const [],
     this.question,
-    this.attempt,
+    this._attempt,
     this.mode = BuddyMode.chat,
     this.material,
     this.materialPage,
+    this.attachedMaterials = const [],
     this.materialHits = const [],
     this.relatedRecords = const [],
     this.evidence = const [],
     this.sourceSearch,
+    this.sourcesCurrent,
     this.memorySearch,
     this.memoryLookup,
     this.materialPageLookup,
@@ -79,6 +101,7 @@ class BuddyContext {
   });
 
   final DateTime now;
+  final Future<bool> Function(BuddyRequestSources sources)? sourcesCurrent;
   final BuddyPersona? persona;
   final Tag? goal;
   final List<Tag> goals;
@@ -87,6 +110,7 @@ class BuddyContext {
   /// 未完成的待办；为 null 表示这一轮没有读取，与“读取后没有待办”的
   /// 空列表区分开，提示词不会在没读的时候写成“没有”。
   final List<PlanItem>? openItems;
+  final ({DateTime start, DateTime endExclusive})? planWindow;
   final List<AttemptWithQuestion> recentAttempts;
   final List<Memory> memories;
 
@@ -94,6 +118,7 @@ class BuddyContext {
   Iterable<Memory> get promptMemories sync* {
     var remaining = memoryPromptBudgetChars;
     for (final memory in identity.uniqueById(memories, (memory) => memory.id)) {
+      if (!memory.isValidAt(now)) continue;
       final length = memory.content.trim().runes.length;
       if (length == 0) continue;
       if (length > remaining) break;
@@ -103,11 +128,22 @@ class BuddyContext {
   }
 
   final Question? question;
-  final Attempt? attempt;
+  final Attempt? _attempt;
+
+  /// 提示词和批改工具只能引用仍在当前题目下的作答。
+  Attempt? get attempt {
+    final value = _attempt;
+    if (value == null || value.deleted) return null;
+    if (question != null && value.questionId != question!.id) return null;
+    return value;
+  }
 
   final BuddyMode mode;
   final Material? material;
   final MaterialPage? materialPage;
+
+  /// 本轮显式附入的文件。附上一页或命中某页不会获得同等读取范围。
+  final List<Material> attachedMaterials;
   final List<MaterialHit> materialHits;
   final List<RelatedRecord> relatedRecords;
   final List<EvidenceHit> evidence;
@@ -115,15 +151,24 @@ class BuddyContext {
   final MemorySearch? memorySearch;
   final MemoryLookup? memoryLookup;
 
-  /// 按材料与页码读取本轮已授权材料的邻页；调用方负责校验软删与标签范围。
+  /// 按页读取本轮显式附入的文件，或补读命中页的邻页；调用方复核权限与软删。
   final MaterialPageLookup? materialPageLookup;
   final MemoryRead? onMemoryRead;
   final QuestionAttemptsLookup? questionAttemptsLookup;
   final String? conversationId;
 
   /// 本轮用户消息自带的图片哈希列表（按消息顶层 `image_hashes_json` 顺序）。
-  /// 供 `propose_question` 按 `image_indices` 索引归属到具体题目。
+  /// 供 `propose_questions` 按 `image_indices` 索引归属到具体题目。
   final List<String> currentTurnImageHashes;
+
+  /// 图片可能缺失或被去重，提案和提示词共用模型实际收到的图片顺序。
+  /// 追问时随请求重发的旧图不属于本轮消息。
+  List<String> visibleTurnImages(List<String>? attachedImageHashes) =>
+      attachedImageHashes == null
+      ? currentTurnImageHashes
+      : attachedImageHashes
+            .where(currentTurnImageHashes.contains)
+            .toList(growable: false);
 
   Iterable<MaterialHit> get additionalMaterialHits sync* {
     final included = <(String, int)>{
@@ -137,7 +182,7 @@ class BuddyContext {
   bool get hasMaterial => materialPage != null;
 }
 
-/// 由 `propose_question` 提取的独立题目提案。
+/// 由 `propose_questions` 提取的独立题目提案。
 class QuestionProposalDraft {
   const QuestionProposalDraft({
     required this.stem,

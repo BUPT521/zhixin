@@ -193,23 +193,30 @@ class _QuestionPickerState extends State<QuestionPicker> {
             ),
       key: ValueKey('question-picker-${question.id}'),
       title: question.displayTitle,
-      subtitleWidget: Row(
-        children: [
-          ZhixinMasteryTicks(
-            mastery: question.mastery,
-            compact: true,
-            width: 8,
-          ),
-          SizedBox(width: theme.space.xs),
-          Flexible(
-            child: Text(
-              [question.mastery.label, if (tags.isNotEmpty) tags].join(' · '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+      subtitleWidget: !question.mastery.isRated && tags.isEmpty
+          ? null
+          : Row(
+              children: [
+                if (question.mastery.isRated) ...[
+                  ZhixinMasteryTicks(
+                    mastery: question.mastery,
+                    compact: true,
+                    width: 8,
+                  ),
+                  SizedBox(width: theme.space.xs),
+                ],
+                Flexible(
+                  child: Text(
+                    [
+                      if (question.mastery.isRated) question.mastery.label,
+                      if (tags.isNotEmpty) tags,
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
       onPress: () => Navigator.of(context).pop(question.id),
     );
   }

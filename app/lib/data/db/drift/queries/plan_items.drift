@@ -10,8 +10,26 @@ WHERE l.source_table = 'plan_item' AND l.kind = 'about'
   AND l.deleted_at IS NULL AND i.deleted_at IS NULL AND i.status = 'todo'
 ORDER BY i.id;
 
+-- 关联和目标可能分批到达。每条有效关联都返回一行，目标暂不可用时保留空的题目与材料编号。
+planTargets:
+SELECT l.source_id, q.id AS question_id, m.id AS material_id, p.page_no AS page_no,
+  substr(q.stem, 1, 240) AS question_text, m.title AS material_title,
+  m.source_kind AS material_kind
+FROM link l
+LEFT JOIN question q ON l.target_table = 'question' AND q.id = l.target_id AND q.deleted_at IS NULL
+LEFT JOIN material_page p ON l.target_table = 'material_page' AND p.id = l.target_id AND p.deleted_at IS NULL
+LEFT JOIN material m ON (l.target_table = 'material' OR p.id IS NOT NULL)
+  AND m.id = COALESCE(p.material_id, l.target_id) AND m.deleted_at IS NULL
+WHERE l.source_table = 'plan_item' AND l.kind = 'about' AND l.deleted_at IS NULL
+  AND l.source_id IN (SELECT value FROM json_each(:itemIds))
+ORDER BY l.created_at DESC, l.id;
+
 itemById:
 SELECT * FROM plan_item WHERE id = :id AND deleted_at IS NULL LIMIT 1;
+
+openItemsForAnswer:
+SELECT * FROM plan_item WHERE deleted_at IS NULL AND status = 'todo'
+  AND id IN (SELECT value FROM json_each(:ids));
 
 items(
   REQUIRED :statusFilter AS TEXT OR NULL,

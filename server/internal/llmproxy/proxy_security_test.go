@@ -92,9 +92,27 @@ func TestPDFCacheAndNewResultsShareByteLimit(t *testing.T) {
 	data := []byte("%PDF-test")
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
 	cache := &pdfPartialFailCache{pdfFakeBlobs: &pdfFakeBlobs{files: map[string][]byte{hash: data}}, cached: map[int]CachedPDFPage{2: {Number: 2, Content: strings.Repeat("x", paddleOCRMaxResultBytes-1)}}}
-	p := newPDFTestProxy(config.LLMConfig{MicroYuanPerPoint: 1000, PDFParserProfile: "v1"}, &pdfFakeQuota{limit: 1000}, cache, nil, &pdfSpanParser{})
+	p := newPDFTestProxy(config.LLMConfig{MicroYuanPerPoint: 1000, PDFParserProfile: "v1"}, &pdfFakeQuota{limit: 2000}, cache, nil, &pdfSpanParser{})
 	rec := callParsePDF(p, api.PdfParseRequest{Sha256: hash, PageFrom: 1, PageTo: 2}, map[string]string{"X-Zhixin-PDF-Reuse": "1"})
 	if rec.Code != http.StatusRequestEntityTooLarge || len(cache.saved) != 0 {
 		t.Fatalf("status=%d saved=%d", rec.Code, len(cache.saved))
+	}
+}
+
+type brokenResponseWriter struct{ *httptest.ResponseRecorder }
+
+func (brokenResponseWriter) Write(p []byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestEmbeddingReleasesChargeOnDownstreamWriteFailure(t *testing.T) {
+	quota := &stubPDFQuota{}
+	p := newEmbedUnitProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[1,2]}],"usage":{"prompt_tokens":3,"total_tokens":3}}`)
+	}, ProviderProtocolOpenAI, 2, 1, 1<<20, quota)
+	req := httptest.NewRequest(http.MethodPost, "/v1/llm/embeddings", strings.NewReader(`{"model":"emb","purpose":"query","input":"hi"}`))
+	req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{UserID: "u1"}))
+	w := brokenResponseWriter{httptest.NewRecorder()}
+	p.Embeddings(w, req, api.PostV1LlmEmbeddingsParams{XZhixinWorkload: "query"})
+	if w.Code != 200 || quota.settled != 0 {
+		t.Fatalf("status=%d charged=%d", w.Code, quota.settled)
 	}
 }

@@ -4,7 +4,7 @@
 
 ## tool.search_sources
 
-首轮摘要不足时，在当前允许的目录/范围及用户带入的来源内检索材料页、题目与学习记录，每次最多返回五条候选。结果中的 excerpt 围绕命中位置截取，offset 与 end_offset 是按 Unicode 字符计数的原文位置；材料页另带 material_id 与 page_no，可传给 read_material_page 从该位置继续向前或向后读。
+首轮摘要不足时，在本轮允许的范围及用户带入的来源内检索材料页、题目与学习记录，每次最多返回五条候选。excerpt 围绕命中位置截取，题目与作答中的出处标记不属于原文。offset 与 end_offset 按原文的 Unicode 字符计数。材料页另带 material_id 与 page_no，可传给 read_material_page 从该位置继续向前或向后读。
 
 ## tool.search_sources.query
 
@@ -12,11 +12,11 @@
 
 ## tool.read_material_page
 
-当材料摘录不足时，按 material_id 与 page_no 分段读取本轮命中的材料页正文；也可补读同一份已授权材料的相邻页（上一页或下一页）。offset 按 Unicode 字符计数。
+当材料摘录不足时，按 material_id 与 page_no 分段读取原文。用户本轮附入的整份文件可按需读取指定页，其他材料限于当前页、检索命中页及其相邻页。offset 按 Unicode 字符计数。
 
 ## tool.get_attempts
 
-读取指定题目最近几次已提交的作答。used_hint 只说明应用内是否交付过提示或讲解，不能判断用户是否独立完成。image_count 仅表示当时的作答图片数量，历史图片不随查询返回。
+读取指定题目最近几次已提交的作答，只返回本轮尚未读过的记录。answer 是用户作答，judgment 是用户确认的判定或未判分状态，model_result、model_basis 和 feedback 分别是当时搭子的建议、依据和批改反馈。used_hint 只表示应用内是否记录过提示或讲解，不能据此推断是否独立完成。image_count 仅表示当时的作答图片数量，历史图片不随查询返回。
 
 ## tool.get_attempts.question_id
 
@@ -113,7 +113,7 @@ items 每项是一道完整大题。纯题干字符串和带 stem 的对象可�
 
 ## tool.update_memory
 
-提议新增（add）、修改（edit）或删除（remove）一条长期记忆；全部操作均生成待确认草案，由用户核对后才落库。记录称呼、语气等风格偏好时忠实转述用户要求，不添加用户没有说过的“优先于其他称呼或人格”等效力。
+提议新增（add）、修改（edit）或删除（remove）一条长期记忆，全部操作均生成待确认草案，由用户核对后才落库。保留事实依据、时间与适用范围，忠实转述用户的要求，不扩展到其他情境或添加用户没有授予的权限。
 
 ## tool.update_memory.op
 

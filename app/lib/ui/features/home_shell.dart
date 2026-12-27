@@ -192,7 +192,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         onOpenFreshAttempt: _openFreshAttempt,
         onOpenDiscussion: _openDiscussion,
         onOpenRecords: () => _openRecords(RecordsTab.questions),
-        onOpenMaterials: () => _openRecords(RecordsTab.materials),
+        onOpenMaterials: _openMaterialImport,
         onOpenDiscussions: () => _openRecords(RecordsTab.discussions),
         onFirstRead: _releasePreload,
       ),
@@ -455,10 +455,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _index.value = index;
   }
 
-  void _openRecords(RecordsTab tab) {
+  void _openMaterialImport() =>
+      _openRecords(RecordsTab.materials, openCreate: true);
+
+  void _openRecords(RecordsTab tab, {bool openCreate = false}) {
     _recordsRequest.value = RecordsRequest(
       tab,
       _recordsRequest.value.sequence + 1,
+      openCreate: openCreate,
     );
     _open(1);
   }
@@ -470,12 +474,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (!mounted || kind == null) return;
     switch (kind) {
       case QuickCreateKind.material:
-        _recordsRequest.value = RecordsRequest(
-          RecordsTab.materials,
-          _recordsRequest.value.sequence + 1,
-          openCreate: true,
-        );
-        _open(1);
+        _openMaterialImport();
       case QuickCreateKind.discussion:
         _open(0);
       case QuickCreateKind.question:

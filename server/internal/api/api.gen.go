@@ -219,6 +219,7 @@ const (
 	ProblemCodeQuotaExceeded         ProblemCode = "quota_exceeded"
 	ProblemCodeRateLimited           ProblemCode = "rate_limited"
 	ProblemCodeStorageFull           ProblemCode = "storage_full"
+	ProblemCodeTaskConflict          ProblemCode = "task_conflict"
 	ProblemCodeUnauthorized          ProblemCode = "unauthorized"
 	ProblemCodeUnavailable           ProblemCode = "unavailable"
 	ProblemCodeUpstreamFailed        ProblemCode = "upstream_failed"
@@ -262,6 +263,8 @@ func (e ProblemCode) Valid() bool {
 	case ProblemCodeRateLimited:
 		return true
 	case ProblemCodeStorageFull:
+		return true
+	case ProblemCodeTaskConflict:
 		return true
 	case ProblemCodeUnauthorized:
 		return true
@@ -379,6 +382,27 @@ func (e ReadyStatus) Valid() bool {
 	}
 }
 
+// Defines values for SpendingPolicyMode.
+const (
+	Ask   SpendingPolicyMode = "ask"
+	Auto  SpendingPolicyMode = "auto"
+	Never SpendingPolicyMode = "never"
+)
+
+// Valid indicates whether the value is a known member of the SpendingPolicyMode enum.
+func (e SpendingPolicyMode) Valid() bool {
+	switch e {
+	case Ask:
+		return true
+	case Auto:
+		return true
+	case Never:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SyncTable.
 const (
 	Attempt      SyncTable = "attempt"
@@ -457,6 +481,28 @@ func (e PutAdminV1ErrorsIssuesIdJSONBodyStatus) Valid() bool {
 	}
 }
 
+// AccountUsage defines model for AccountUsage.
+type AccountUsage struct {
+	FreeRemaining  float64        `json:"free_remaining"`
+	FreeUnlimited  bool           `json:"free_unlimited"`
+	PaidUsedPoints float64        `json:"paid_used_points"`
+	Policy         SpendingPolicy `json:"policy"`
+	Prices         UserTariff     `json:"prices"`
+	ReservedPoints float64        `json:"reserved_points"`
+	Tasks          []struct {
+		CreatedAt  time.Time  `json:"created_at"`
+		DurationMs *int64     `json:"duration_ms,omitempty"`
+		FreePoints float64    `json:"free_points"`
+		IsKey      *bool      `json:"is_key,omitempty"`
+		Outcome    string     `json:"outcome"`
+		PaidPoints float64    `json:"paid_points"`
+		Points     float64    `json:"points"`
+		Purpose    string     `json:"purpose"`
+		SettledAt  *time.Time `json:"settled_at,omitempty"`
+		TaskId     string     `json:"task_id"`
+	} `json:"tasks"`
+}
+
 // AdminAccount defines model for AdminAccount.
 type AdminAccount struct {
 	CreatedAt time.Time `json:"created_at"`
@@ -529,7 +575,7 @@ type AdminAccountPoints struct {
 
 // AdminAccountQuota 一个账号的模型额度：覆盖值与最终生效值。没有覆盖值时覆盖项省略，表示这一项用实例默认值
 type AdminAccountQuota struct {
-	// DailyPoints 聊天与嵌入共用的生效每日免费积分
+	// DailyPoints 聊天、嵌入与 PDF 解析共用的生效每日免费积分
 	DailyPoints int64 `json:"daily_points"`
 
 	// DailyPointsOverride 为这个账号调整的每日免费积分；没有覆盖时省略
@@ -547,16 +593,16 @@ type AdminAccountQuota struct {
 
 // AdminAccountUsage 按服务端时区计算的今日已结算成本，不含在途预留
 type AdminAccountUsage struct {
-	// ChatMicroYuan 聊天当天已结算的成本微元
+	// ChatMicroYuan 聊天当天已结算的最小积分单位数
 	ChatMicroYuan int64 `json:"chat_micro_yuan"`
 
 	// Day 统计自然日
 	Day openapi_types.Date `json:"day"`
 
-	// EmbeddingMicroYuan 嵌入当天已结算的成本微元
+	// EmbeddingMicroYuan 嵌入当天已结算的最小积分单位数
 	EmbeddingMicroYuan int64 `json:"embedding_micro_yuan"`
 
-	// PdfMicroYuan 云端 PDF 解析当天已结算的成本微元
+	// PdfMicroYuan 云端 PDF 解析当天已结算的最小积分单位数
 	PdfMicroYuan int64 `json:"pdf_micro_yuan"`
 }
 
@@ -807,7 +853,7 @@ type AdminKeyUsageCounts struct {
 	// CachedTokens input_tokens 中命中上游缓存的部分
 	CachedTokens int64 `json:"cached_tokens"`
 
-	// CostMicroYuan 已结算成本微元
+	// CostMicroYuan 已结算的最小积分单位数
 	CostMicroYuan int64 `json:"cost_micro_yuan"`
 
 	// Failures attempts 中失败、按 0 结算的次数
@@ -816,7 +862,7 @@ type AdminKeyUsageCounts struct {
 	// InputTokens 上游报告的输入量
 	InputTokens int64 `json:"input_tokens"`
 
-	// ReservedMicroYuan 尚未结算的在途预留成本微元
+	// ReservedMicroYuan 在途预留的最小积分单位数
 	ReservedMicroYuan int64 `json:"reserved_micro_yuan"`
 }
 
@@ -832,7 +878,7 @@ type AdminKeyUsageReport struct {
 	FromDay openapi_types.Date `json:"from_day"`
 	Keys    []AdminKeyUsage    `json:"keys"`
 
-	// MicroYuanPerPoint 一个积分覆盖的成本微元，与核销同一配置
+	// MicroYuanPerPoint 账本每积分的固定细分单位数，独立于采购成本
 	MicroYuanPerPoint int64  `json:"micro_yuan_per_point"`
 	Timezone          string `json:"timezone"`
 
@@ -843,14 +889,17 @@ type AdminKeyUsageReport struct {
 // AdminModel defines model for AdminModel.
 type AdminModel struct {
 	// Available 模型启用且至少一条路由可参与转发，包含冷却中的备用路由
-	Available  bool         `json:"available"`
-	Dimensions *int         `json:"dimensions,omitempty"`
-	Enabled    bool         `json:"enabled"`
-	Kind       ModelKind    `json:"kind"`
-	Name       string       `json:"name"`
-	Note       string       `json:"note"`
-	Routes     []AdminRoute `json:"routes"`
-	UpdatedAt  *time.Time   `json:"updated_at,omitempty"`
+	Available  bool      `json:"available"`
+	Dimensions *int      `json:"dimensions,omitempty"`
+	Enabled    bool      `json:"enabled"`
+	Kind       ModelKind `json:"kind"`
+
+	// ModelVersion 所有路由共同提供的模型版本
+	ModelVersion string       `json:"model_version"`
+	Name         string       `json:"name"`
+	Note         string       `json:"note"`
+	Routes       []AdminRoute `json:"routes"`
+	UpdatedAt    *time.Time   `json:"updated_at,omitempty"`
 }
 
 // AdminModelInput defines model for AdminModelInput.
@@ -859,6 +908,9 @@ type AdminModelInput struct {
 	Dimensions *int      `json:"dimensions,omitempty"`
 	Enabled    *bool     `json:"enabled,omitempty"`
 	Kind       ModelKind `json:"kind"`
+
+	// ModelVersion 固定版本，省略时使用第一条来源的上游模型名。各组采购单价独立，同组路由必须同价
+	ModelVersion *string `json:"model_version,omitempty"`
 
 	// Name 新建时必填；修改时省略，或与路径里的名称一致
 	Name   *string           `json:"name,omitempty"`
@@ -873,7 +925,7 @@ type AdminModelList struct {
 
 // AdminPointCharge 一笔积分核销流水；只读，后台不提供撤销或补扣
 type AdminPointCharge struct {
-	// CostMicroYuan 这次申请对应的成本微元
+	// CostMicroYuan 这次申请对应的最小积分单位数
 	CostMicroYuan int64     `json:"cost_micro_yuan"`
 	CreatedAt     time.Time `json:"created_at"`
 
@@ -905,13 +957,15 @@ type AdminProbe struct {
 	Dimensions *int `json:"dimensions,omitempty"`
 
 	// Error 失败原因，不含 key
-	Error     *string `json:"error,omitempty"`
-	LatencyMs int64   `json:"latency_ms"`
+	Error        *string `json:"error,omitempty"`
+	LatencyMs    int64   `json:"latency_ms"`
+	ModelVersion *string `json:"model_version,omitempty"`
 
 	// Models 来源 /models 返回的模型名，最多 500 个
-	Models     *[]string `json:"models,omitempty"`
-	Ok         bool      `json:"ok"`
-	ProviderId *string   `json:"provider_id,omitempty"`
+	Models     *[]string            `json:"models,omitempty"`
+	Ok         bool                 `json:"ok"`
+	Preview    *[]AdminRoutePreview `json:"preview,omitempty"`
+	ProviderId *string              `json:"provider_id,omitempty"`
 
 	// Status 提供方的 HTTP 状态码，连不上时省略
 	Status        *int    `json:"status,omitempty"`
@@ -941,14 +995,26 @@ type AdminProvider struct {
 
 	// KeyHint key 的末四位
 	KeyHint *string `json:"key_hint,omitempty"`
-	Name    string  `json:"name"`
-	Note    string  `json:"note"`
+
+	// LimitGroup 同层同名组共用限额，留空时独立。多个限额取非零最小值
+	LimitGroup string `json:"limit_group"`
+
+	// MaxConcurrent 最大在途请求数，0 不限
+	MaxConcurrent int    `json:"max_concurrent"`
+	Name          string `json:"name"`
+	Note          string `json:"note"`
 
 	// Protocol `openai` 是 OpenAI 兼容协议，聊天与嵌入路由使用；`dashscope` 是百炼原生文本
 	// 向量协议，只用于嵌入模型，请求会带查询或文档角色。省略时沿用来源原值，新建
 	// 来源时为 `openai`。
-	Protocol  ProviderProtocol `json:"protocol"`
-	UpdatedAt *time.Time       `json:"updated_at,omitempty"`
+	Protocol ProviderProtocol `json:"protocol"`
+
+	// Rpm 每分钟请求上限，0 不限
+	Rpm int `json:"rpm"`
+
+	// Tpm 每分钟 Token 上限，0 不限
+	Tpm       int64      `json:"tpm"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
 
 // AdminProviderInput defines model for AdminProviderInput.
@@ -961,14 +1027,26 @@ type AdminProviderInput struct {
 	Enabled *bool  `json:"enabled,omitempty"`
 
 	// Id 新建时必填；修改时省略，或与路径里的编号一致
-	Id   *string `json:"id,omitempty"`
-	Name *string `json:"name,omitempty"`
-	Note *string `json:"note,omitempty"`
+	Id *string `json:"id,omitempty"`
+
+	// LimitGroup 同层同名组共用限额，留空时独立。多个限额取非零最小值
+	LimitGroup *string `json:"limit_group,omitempty"`
+
+	// MaxConcurrent 最大在途请求数，0 不限
+	MaxConcurrent *int    `json:"max_concurrent,omitempty"`
+	Name          *string `json:"name,omitempty"`
+	Note          *string `json:"note,omitempty"`
 
 	// Protocol `openai` 是 OpenAI 兼容协议，聊天与嵌入路由使用；`dashscope` 是百炼原生文本
 	// 向量协议，只用于嵌入模型，请求会带查询或文档角色。省略时沿用来源原值，新建
 	// 来源时为 `openai`。
 	Protocol *ProviderProtocol `json:"protocol,omitempty"`
+
+	// Rpm 每分钟请求上限，0 不限
+	Rpm *int `json:"rpm,omitempty"`
+
+	// Tpm 每分钟 Token 上限，0 不限
+	Tpm *int64 `json:"tpm,omitempty"`
 }
 
 // AdminProviderList defines model for AdminProviderList.
@@ -978,7 +1056,7 @@ type AdminProviderList struct {
 
 // AdminQuotaInput 整体替换一个账号的额度覆盖值；省略或为 null 的项回到实例默认值
 type AdminQuotaInput struct {
-	// DailyPoints 聊天与嵌入共用的每日免费积分；null 表示用实例默认值
+	// DailyPoints 聊天、嵌入与 PDF 解析共用的每日免费积分；null 表示用实例默认值
 	DailyPoints *int64 `json:"daily_points,omitempty"`
 
 	// Note 备注，例如调整原因
@@ -1057,7 +1135,10 @@ type AdminRetentionValue struct {
 type AdminRoute struct {
 	// CachedInputPrice 命中上下文缓存的输入单价，单位微元每百万 token；只用于聊天路由
 	CachedInputPrice *int64 `json:"cached_input_price,omitempty"`
-	Enabled          bool   `json:"enabled"`
+
+	// ContextWindow 路由能接受的上下文 Token 数，0 为未设置
+	ContextWindow int  `json:"context_window"`
+	Enabled       bool `json:"enabled"`
 
 	// Health 这条路由自身的健康状态
 	Health AdminHealth `json:"health"`
@@ -1065,22 +1146,34 @@ type AdminRoute struct {
 	// InputPrice 未命中缓存的输入单价，单位微元每百万 token
 	InputPrice *int64 `json:"input_price,omitempty"`
 
+	// LimitGroup 同层同名组共用限额，留空时独立。多个限额取非零最小值
+	LimitGroup string `json:"limit_group"`
+
 	// MaxBatch 嵌入一次发给来源的最多条数，0 表示不拆分
 	MaxBatch int `json:"max_batch"`
+
+	// MaxConcurrent 最大在途请求数，0 不限
+	MaxConcurrent int `json:"max_concurrent"`
 
 	// OutputPrice 输出单价，单位微元每百万 token；只用于聊天路由
 	OutputPrice *int64 `json:"output_price,omitempty"`
 
 	// Priority 数字小的先试
-	Priority   int             `json:"priority"`
-	ProviderId string          `json:"provider_id"`
-	State      AdminRouteState `json:"state"`
+	Priority   int    `json:"priority"`
+	ProviderId string `json:"provider_id"`
+
+	// Rpm 每分钟请求上限，0 不限
+	Rpm   int             `json:"rpm"`
+	State AdminRouteState `json:"state"`
 
 	// SupportsImages 按实际调用核对过图片输入；请求带图片时只走这类路由
 	SupportsImages bool `json:"supports_images"`
 
 	// SupportsTools 按实际调用核对过函数调用；请求带 tools 时只走这类路由
 	SupportsTools bool `json:"supports_tools"`
+
+	// Tpm 每分钟 Token 上限，0 不限
+	Tpm int64 `json:"tpm"`
 
 	// UpstreamModel 来源侧的模型名，例如 qwen3.7-text-embedding-flash
 	UpstreamModel string `json:"upstream_model"`
@@ -1096,24 +1189,55 @@ type AdminRouteState string
 type AdminRouteInput struct {
 	// CachedInputPrice 命中上下文缓存的输入单价，单位微元每百万 token；只用于聊天路由
 	CachedInputPrice *int64 `json:"cached_input_price,omitempty"`
+	ContextWindow    *int   `json:"context_window,omitempty"`
 	Enabled          *bool  `json:"enabled,omitempty"`
 
 	// InputPrice 未命中缓存的输入单价，单位微元每百万 token
 	InputPrice *int64 `json:"input_price,omitempty"`
-	MaxBatch   *int   `json:"max_batch,omitempty"`
+
+	// LimitGroup 同层同名组共用限额，留空时独立。多个限额取非零最小值
+	LimitGroup *string `json:"limit_group,omitempty"`
+	MaxBatch   *int    `json:"max_batch,omitempty"`
+
+	// MaxConcurrent 最大在途请求数，0 不限
+	MaxConcurrent *int `json:"max_concurrent,omitempty"`
 
 	// OutputPrice 输出单价，单位微元每百万 token；只用于聊天路由
 	OutputPrice *int64 `json:"output_price,omitempty"`
 	Priority    *int   `json:"priority,omitempty"`
 	ProviderId  string `json:"provider_id"`
 
+	// Rpm 每分钟请求上限，0 不限
+	Rpm *int `json:"rpm,omitempty"`
+
 	// SupportsImages 开启后允许带图片的请求
 	SupportsImages *bool `json:"supports_images,omitempty"`
 
 	// SupportsTools 开启后允许带工具的请求
-	SupportsTools *bool  `json:"supports_tools,omitempty"`
+	SupportsTools *bool `json:"supports_tools,omitempty"`
+
+	// Tpm 每分钟 Token 上限，0 不限
+	Tpm           *int64 `json:"tpm,omitempty"`
 	UpstreamModel string `json:"upstream_model"`
-	Weight        *int   `json:"weight,omitempty"`
+
+	// VerifiedVersion 来源模型名与模型版本不同时应明确填写经核验的相同模型版本
+	VerifiedVersion *string `json:"verified_version,omitempty"`
+	Weight          *int    `json:"weight,omitempty"`
+}
+
+// AdminRoutePreview defines model for AdminRoutePreview.
+type AdminRoutePreview struct {
+	FirstOutputMs int64  `json:"first_output_ms"`
+	InFlight      int    `json:"in_flight"`
+	Priority      int    `json:"priority"`
+	ProviderId    string `json:"provider_id"`
+
+	// Rank 1 为首选，0 为排除
+	Rank          int    `json:"rank"`
+	Reason        string `json:"reason"`
+	Requests      int    `json:"requests"`
+	Tokens        int64  `json:"tokens"`
+	UpstreamModel string `json:"upstream_model"`
 }
 
 // AdminSettings defines model for AdminSettings.
@@ -1375,7 +1499,9 @@ type LLMQuota struct {
 	EmbeddingUsedPoints float64 `json:"embedding_used_points"`
 
 	// FreePoints 聊天、嵌入和云端 PDF 解析共用的每日免费积分，按账号调整过时是调整后的值；0 表示不限
-	FreePoints int64 `json:"free_points"`
+	FreePoints     int64    `json:"free_points"`
+	FreeRemaining  *float64 `json:"free_remaining,omitempty"`
+	PaidUsedPoints *float64 `json:"paid_used_points,omitempty"`
 
 	// PdfUsedPoints 云端 PDF 解析当天已结算用量折成的积分，保留一位小数
 	PdfUsedPoints float64 `json:"pdf_used_points"`
@@ -1383,9 +1509,10 @@ type LLMQuota struct {
 	// RemainingPoints 余额中尚未占用的整积分。服务端先按流水调整余额副本，再扣除当天已结算用量和在途
 	// 预留中仍需由余额覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款
 	// 或还没有余额副本时为 null，见 ADR-0073。
-	RemainingPoints *int64 `json:"remaining_points,omitempty"`
+	RemainingPoints *int64   `json:"remaining_points,omitempty"`
+	ReservedPoints  *float64 `json:"reserved_points,omitempty"`
 
-	// UsedPoints 聊天、嵌入和云端 PDF 解析当天已结算用量的合计折成积分，向上取整；不含在途预留
+	// UsedPoints 聊天、嵌入和云端 PDF 解析当天已结算用量的积分合计，向上取整；不含在途预留
 	UsedPoints int64 `json:"used_points"`
 }
 
@@ -1687,6 +1814,18 @@ type ServiceField struct {
 	Value      string `json:"value"`
 }
 
+// SpendingPolicy defines model for SpendingPolicy.
+type SpendingPolicy struct {
+	BackgroundPaid    bool               `json:"background_paid"`
+	DailyPaidLimit    int64              `json:"daily_paid_limit"`
+	ForegroundReserve int64              `json:"foreground_reserve"`
+	KeyLimits         map[string]int64   `json:"key_limits"`
+	Mode              SpendingPolicyMode `json:"mode"`
+}
+
+// SpendingPolicyMode defines model for SpendingPolicy.Mode.
+type SpendingPolicyMode string
+
 // SyncDevice 账号设备名册里的一台设备（ADR-0048）
 type SyncDevice struct {
 	// Alias 用户设置的别名，空串表示未命名
@@ -1877,6 +2016,18 @@ type Tokens struct {
 // TokensTokenType defines model for Tokens.TokenType.
 type TokensTokenType string
 
+// UserTariff defines model for UserTariff.
+type UserTariff struct {
+	EmbeddingPoints int64 `json:"embedding_points"`
+
+	// ImageTokens 每张图固定计量单位，当前为 2048
+	ImageTokens   int64   `json:"image_tokens"`
+	InputPoints   int64   `json:"input_points"`
+	OutputPoints  int64   `json:"output_points"`
+	PdfPagePoints float64 `json:"pdf_page_points"`
+	Version       string  `json:"version"`
+}
+
 // RateLimited defines model for RateLimited.
 type RateLimited = Problem
 
@@ -1934,6 +2085,12 @@ type GetAdminV1KeyUsageParams struct {
 
 // PostAdminV1ModelsNameTestParams defines parameters for PostAdminV1ModelsNameTest.
 type PostAdminV1ModelsNameTestParams struct {
+	Preview       *bool   `form:"preview,omitempty" json:"preview,omitempty"`
+	Tools         *bool   `form:"tools,omitempty" json:"tools,omitempty"`
+	Images        *bool   `form:"images,omitempty" json:"images,omitempty"`
+	Tokens        *int    `form:"tokens,omitempty" json:"tokens,omitempty"`
+	WaitMs        *int    `form:"wait_ms,omitempty" json:"wait_ms,omitempty"`
+	Session       *string `form:"session,omitempty" json:"session,omitempty"`
 	ProviderId    *string `form:"provider_id,omitempty" json:"provider_id,omitempty"`
 	UpstreamModel *string `form:"upstream_model,omitempty" json:"upstream_model,omitempty"`
 }
@@ -1942,6 +2099,14 @@ type PostAdminV1ModelsNameTestParams struct {
 type GetAdminV1RetentionParams struct {
 	// Days 包含今天，按服务端时区计算；匿名活跃最多保留 180 天
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
+}
+
+// GetAdminV1StatisticsParams defines parameters for GetAdminV1Statistics.
+type GetAdminV1StatisticsParams struct {
+	Days     *int    `form:"days,omitempty" json:"days,omitempty"`
+	Purpose  *string `form:"purpose,omitempty" json:"purpose,omitempty"`
+	Gate     *string `form:"gate,omitempty" json:"gate,omitempty"`
+	Workload *string `form:"workload,omitempty" json:"workload,omitempty"`
 }
 
 // PostV1AuthLoginVerificationJSONBody defines body for PostV1AuthLoginVerification for application/json ContentType.
@@ -2078,6 +2243,11 @@ type PostV1LlmResponsesJSONBodyInput1 = string
 // PostV1LlmResponsesJSONBody_Input defines model for PostV1LlmResponsesJSONBody.Input.
 type PostV1LlmResponsesJSONBody_Input struct {
 	union json.RawMessage
+}
+
+// GetV1LlmUsageParams defines parameters for GetV1LlmUsage.
+type GetV1LlmUsageParams struct {
+	TaskId *string `form:"task_id,omitempty" json:"task_id,omitempty"`
 }
 
 // DeleteV1MeJSONBody defines body for DeleteV1Me for application/json ContentType.
@@ -2239,6 +2409,9 @@ type PutAdminV1SettingsJSONRequestBody = AdminSettingsInput
 // PutAdminV1SettingsServiceJSONRequestBody defines body for PutAdminV1SettingsService for application/json ContentType.
 type PutAdminV1SettingsServiceJSONRequestBody = ServiceChanges
 
+// PutAdminV1TariffJSONRequestBody defines body for PutAdminV1Tariff for application/json ContentType.
+type PutAdminV1TariffJSONRequestBody = UserTariff
+
 // PostV1AuthLoginJSONRequestBody defines body for PostV1AuthLogin for application/json ContentType.
 type PostV1AuthLoginJSONRequestBody = Credentials
 
@@ -2287,8 +2460,14 @@ type PostV1FeedbackJSONRequestBody = Feedback
 // PostV1LlmEmbeddingsJSONRequestBody defines body for PostV1LlmEmbeddings for application/json ContentType.
 type PostV1LlmEmbeddingsJSONRequestBody = EmbeddingRequest
 
+// PutV1LlmPolicyJSONRequestBody defines body for PutV1LlmPolicy for application/json ContentType.
+type PutV1LlmPolicyJSONRequestBody = SpendingPolicy
+
 // PostV1LlmResponsesJSONRequestBody defines body for PostV1LlmResponses for application/json ContentType.
 type PostV1LlmResponsesJSONRequestBody PostV1LlmResponsesJSONBody
+
+// PostV1MaterialsPdfEstimateJSONRequestBody defines body for PostV1MaterialsPdfEstimate for application/json ContentType.
+type PostV1MaterialsPdfEstimateJSONRequestBody = PdfParseRequest
 
 // PostV1MaterialsPdfParseJSONRequestBody defines body for PostV1MaterialsPdfParse for application/json ContentType.
 type PostV1MaterialsPdfParseJSONRequestBody = PdfParseRequest
@@ -2870,7 +3049,7 @@ type ServerInterface interface {
 	// GetAdminV1FeedbackId 读取一条反馈与诊断摘要
 	// (GET /admin/v1/feedback/{id})
 	GetAdminV1FeedbackId(w http.ResponseWriter, r *http.Request, id string)
-	// GetAdminV1KeyUsage 按接入密钥汇总的托管用量与折算积分
+	// GetAdminV1KeyUsage 按接入密钥汇总的托管用量与积分
 	// (GET /admin/v1/key-usage)
 	GetAdminV1KeyUsage(w http.ResponseWriter, r *http.Request, params GetAdminV1KeyUsageParams)
 	// GetAdminV1Models 列出对外模型与各自的路由
@@ -2918,6 +3097,12 @@ type ServerInterface interface {
 	// PutAdminV1SettingsService 更新指定配置，空字符串清除凭据，reset 恢复部署值
 	// (PUT /admin/v1/settings/service)
 	PutAdminV1SettingsService(w http.ResponseWriter, r *http.Request)
+	// GetAdminV1Statistics 任务、路由、积分、采购和异常对账
+	// (GET /admin/v1/statistics)
+	GetAdminV1Statistics(w http.ResponseWriter, r *http.Request, params GetAdminV1StatisticsParams)
+	// PutAdminV1Tariff 按当前版本发布用户积分价目，不更改路由采购价
+	// (PUT /admin/v1/tariff)
+	PutAdminV1Tariff(w http.ResponseWriter, r *http.Request)
 	// GetAdminV1TransferStats 读取本实例传输耗时、流量与恢复次数，不含账号和文件信息
 	// (GET /admin/v1/transfer-stats)
 	GetAdminV1TransferStats(w http.ResponseWriter, r *http.Request)
@@ -3011,12 +3196,21 @@ type ServerInterface interface {
 	// GetV1LlmModels 当前可用的模型，OpenAI 列表格式
 	// (GET /v1/llm/models)
 	GetV1LlmModels(w http.ResponseWriter, r *http.Request)
+	// PutV1LlmPolicy 更新本账号消费权限，限额 0 表示不另设上限
+	// (PUT /v1/llm/policy)
+	PutV1LlmPolicy(w http.ResponseWriter, r *http.Request)
 	// GetV1LlmQuota 今日用量与额度
 	// (GET /v1/llm/quota)
 	GetV1LlmQuota(w http.ResponseWriter, r *http.Request)
 	// PostV1LlmResponses OpenAI Responses 代理
 	// (POST /v1/llm/responses)
 	PostV1LlmResponses(w http.ResponseWriter, r *http.Request, params PostV1LlmResponsesParams)
+	// GetV1LlmUsage 消费授权、统一价目、可用额度和任务回执
+	// (GET /v1/llm/usage)
+	GetV1LlmUsage(w http.ResponseWriter, r *http.Request, params GetV1LlmUsageParams)
+	// PostV1MaterialsPdfEstimate 核验账号原件与可复用页，估计积分，不调用解析服务
+	// (POST /v1/materials/pdf/estimate)
+	PostV1MaterialsPdfEstimate(w http.ResponseWriter, r *http.Request)
 	// PostV1MaterialsPdfParse 按页精细解析已上传的 PDF 材料并计入共享积分
 	// (POST /v1/materials/pdf/parse)
 	PostV1MaterialsPdfParse(w http.ResponseWriter, r *http.Request)
@@ -3751,6 +3945,84 @@ func (siw *ServerInterfaceWrapper) PostAdminV1ModelsNameTest(w http.ResponseWrit
 	// Parameter object where we will unmarshal all parameters from the context
 	var params PostAdminV1ModelsNameTestParams
 
+	// ------------- Optional query parameter "preview" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "preview", r.URL.Query(), &params.Preview, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "preview"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "preview", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tools" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tools", r.URL.Query(), &params.Tools, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tools"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tools", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "images" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "images", r.URL.Query(), &params.Images, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "images"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "images", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tokens" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tokens", r.URL.Query(), &params.Tokens, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tokens"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tokens", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "wait_ms" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "wait_ms", r.URL.Query(), &params.WaitMs, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "wait_ms"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "wait_ms", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "session" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "session", r.URL.Query(), &params.Session, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "session"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "provider_id" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "provider_id", r.URL.Query(), &params.ProviderId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -3974,6 +4246,92 @@ func (siw *ServerInterfaceWrapper) PutAdminV1SettingsService(w http.ResponseWrit
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutAdminV1SettingsService(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAdminV1Statistics operation middleware
+func (siw *ServerInterfaceWrapper) GetAdminV1Statistics(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAdminV1StatisticsParams
+
+	// ------------- Optional query parameter "days" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "days", r.URL.Query(), &params.Days, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "days"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "days", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "purpose" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "purpose", r.URL.Query(), &params.Purpose, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "purpose"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "purpose", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "gate" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "gate", r.URL.Query(), &params.Gate, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "gate"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "gate", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "workload" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "workload", r.URL.Query(), &params.Workload, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "workload"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "workload", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAdminV1Statistics(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAdminV1Tariff operation middleware
+func (siw *ServerInterfaceWrapper) PutAdminV1Tariff(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAdminV1Tariff(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4782,6 +5140,20 @@ func (siw *ServerInterfaceWrapper) GetV1LlmModels(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// PutV1LlmPolicy operation middleware
+func (siw *ServerInterfaceWrapper) PutV1LlmPolicy(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutV1LlmPolicy(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetV1LlmQuota operation middleware
 func (siw *ServerInterfaceWrapper) GetV1LlmQuota(w http.ResponseWriter, r *http.Request) {
 
@@ -4847,6 +5219,53 @@ func (siw *ServerInterfaceWrapper) PostV1LlmResponses(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PostV1LlmResponses(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetV1LlmUsage operation middleware
+func (siw *ServerInterfaceWrapper) GetV1LlmUsage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetV1LlmUsageParams
+
+	// ------------- Optional query parameter "task_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "task_id", r.URL.Query(), &params.TaskId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "task_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetV1LlmUsage(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1MaterialsPdfEstimate operation middleware
+func (siw *ServerInterfaceWrapper) PostV1MaterialsPdfEstimate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1MaterialsPdfEstimate(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5886,6 +6305,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/me/model-quota-purchases", wrapper.PostV1MeModelQuotaPurchases)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/me/model-quota-purchases/quota", wrapper.GetV1MeModelQuotaPurchasesQuota)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/llm/models", wrapper.GetV1LlmModels)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/llm/usage", wrapper.GetV1LlmUsage)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/llm/policy", wrapper.PutV1LlmPolicy)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/pdf/estimate", wrapper.PostV1MaterialsPdfEstimate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/llm/quota", wrapper.GetV1LlmQuota)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/responses", wrapper.PostV1LlmResponses)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings", wrapper.PostV1LlmEmbeddings)
@@ -5903,6 +6325,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/providers/{id}", wrapper.DeleteAdminV1ProvidersId)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/providers/{id}", wrapper.PutAdminV1ProvidersId)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/providers/{id}/test", wrapper.PostAdminV1ProvidersIdTest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/statistics", wrapper.GetAdminV1Statistics)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/tariff", wrapper.PutAdminV1Tariff)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/key-usage", wrapper.GetAdminV1KeyUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/retention", wrapper.GetAdminV1Retention)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/errors/issues", wrapper.GetAdminV1ErrorsIssues)

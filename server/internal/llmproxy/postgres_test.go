@@ -1,6 +1,7 @@
 package llmproxy
 
 import (
+	"context"
 	"testing"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
@@ -13,6 +14,8 @@ type TestStore struct {
 }
 
 type TestBackend interface {
+	InstanceUsed(context.Context, string) (int64, error)
+	SetProviderBudget(int64)
 	auth.Store
 	Catalog
 	QuotaStore

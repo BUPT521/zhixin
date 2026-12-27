@@ -3,7 +3,7 @@ import 'package:zhixin/domain/rules/mastery_rules.dart';
 import 'package:zhixin/domain/rules/time_format.dart';
 
 void main() {
-  test('SM-2 按答错、借助提示答对与独立答对三档评分，未判定不影响易度', () {
+  test('SM-2 区分对错与应用内的提示记录，未判定不影响易度', () {
     const initial = Sm2State();
     final once = initial.record(true, false);
     final twice = once.record(true, false);
@@ -36,66 +36,55 @@ void main() {
     expect(requiredDateTime('2026-12-15T22:05:09.042Z'), utc);
   });
 
-  test('间隔重复与掌握度跃迁：mastered 强制清空 nextReviewAt，提示归入模糊', () {
+  test('改判、提示和连续答对只影响复习建议，不替用户选择掌握度', () {
     final now = DateTime.utc(2026, 12, 15, 10);
+    final due = now.subtract(const Duration(days: 2));
+    for (final level in QuestionMastery.values) {
+      for (final (verdict, hint, days) in const [
+        (true, false, 48),
+        (true, true, 3),
+        (false, false, 1),
+        (false, true, 1),
+        (null, false, 17),
+        (null, true, 17),
+      ]) {
+        final result = nextMasteryTransition(
+          currentMastery: level,
+          currentIntervalDays: 17,
+          currentNextReviewAt: due,
+          memory: const Sm2State(successes: 3, ease: 280),
+          isCorrect: verdict,
+          usedHint: hint,
+          now: now,
+        );
+        expect(result.mastery, level);
+        if (level == QuestionMastery.mastered) {
+          expect(result.intervalDays, 17);
+          expect(result.nextReviewAt, isNull);
+        } else {
+          expect(result.intervalDays, days);
+          expect(
+            result.nextReviewAt,
+            verdict == null ? due : now.add(Duration(days: days)),
+          );
+        }
+      }
+    }
+  });
 
-    // 独立答对（初始 -> basic, 1天）
-    final step1 = nextMasteryTransition(
-      currentMastery: QuestionMastery.unmastered,
-      currentIntervalDays: 0,
-      isCorrect: true,
-      usedHint: false,
-      now: now,
-    );
-    expect(step1.mastery, QuestionMastery.basic);
-    expect(step1.intervalDays, 1);
-    expect(step1.nextReviewAt, now.add(const Duration(days: 1)));
-
-    // 复习在 interval >= 7 且 basic 时再次独立答对 -> mastered 且 nextReviewAt == null
-    final stepMastered = nextMasteryTransition(
-      currentMastery: QuestionMastery.basic,
-      currentIntervalDays: 17,
-      memory: const Sm2State(successes: 3, ease: 280),
-      isCorrect: true,
-      usedHint: false,
-      now: now,
-    );
-    expect(stepMastered.mastery, QuestionMastery.mastered);
-    expect(stepMastered.nextReviewAt, isNull);
-
-    // 借助提示答对 -> 模糊，间隔最多 3 天，不直接升到已掌握
-    final hinted = nextMasteryTransition(
-      currentMastery: QuestionMastery.unmastered,
-      currentIntervalDays: 0,
-      isCorrect: true,
-      usedHint: true,
-      now: now,
-    );
-    expect(hinted.mastery, QuestionMastery.vague);
-    expect(hinted.intervalDays, lessThanOrEqualTo(3));
-    expect(hinted.nextReviewAt, isNotNull);
-
-    // 标定答错 -> 重置 1 天，mastered 降为 vague，其余降为 unmastered
-    final wrongFromMastered = nextMasteryTransition(
-      currentMastery: QuestionMastery.mastered,
-      currentIntervalDays: 15,
-      isCorrect: false,
-      usedHint: false,
-      now: now,
-    );
-    expect(wrongFromMastered.mastery, QuestionMastery.vague);
-    expect(wrongFromMastered.intervalDays, 1);
-
-    // 未判定对错时保留当前掌握度，不提前升级
-    final undecided = nextMasteryTransition(
-      currentMastery: QuestionMastery.basic,
-      currentIntervalDays: 6,
-      isCorrect: null,
-      usedHint: false,
-      now: now,
-    );
-    expect(undecided.mastery, QuestionMastery.basic);
-    expect(undecided.nextReviewAt, isNotNull);
+  test('清除掌握度保留已有复习时间，没有复习时间时也不主动添加', () {
+    final now = DateTime.utc(2026, 12, 15, 10);
+    for (final due in [null, now.add(const Duration(days: 2))]) {
+      final result = manualMasteryOverride(
+        targetMastery: QuestionMastery.unrated,
+        currentIntervalDays: 6,
+        currentNextReviewAt: due,
+        now: now,
+      );
+      expect(result.mastery, QuestionMastery.unrated);
+      expect(result.intervalDays, 6);
+      expect(result.nextReviewAt, due);
+    }
   });
 
   test('手动覆盖掌握度：标定已掌握清空到期时间，其余档位给出至少一天间隔', () {

@@ -20,6 +20,7 @@ import 'package:zhixin/ui/features/share_intake_sheet.dart';
 import 'package:zhixin/ui/shared/goal_picker.dart';
 
 import '../support/app_settle.dart';
+import '../support/pptx_fixture.dart';
 import '../support/ui_harness.dart';
 import 'workspace_support.dart';
 
@@ -413,6 +414,29 @@ void main() {
     expect(await materialCount(tester), 0);
   });
 
+  testWidgets('取消分享的 PPT 不写材料，也不保留临时文件', (tester) async {
+    final ppt = tempFile('课堂演示.pptx', pptxFixture());
+    await pumpShareHost(
+      tester,
+      SharePayload(
+        source: ShareIntakeSource.share,
+        deliveryId: 'presentation-cancel',
+        file: ShareDocument(path: ppt.path, name: '课堂演示.pptx'),
+      ),
+    );
+    await receive(tester);
+    await pumpUntil(tester, find.text('导入 PPT 演示文稿'));
+    expect(find.text('课堂演示.pptx'), findsOneWidget);
+    expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
+    expect(find.text('导入材料'), findsOneWidget);
+    expect(await materialCount(tester), 0);
+    await tester.tap(find.text('取消'));
+    await pumpUntilFinished(tester);
+    expect(probe.result, isFalse);
+    expect(await materialCount(tester), 0);
+    expect(ppt.existsSync(), isFalse);
+  });
+
   testWidgets('损坏的 PPT 文件给出解析原因，不写半份材料', (tester) async {
     final pptx = tempFile('坏掉的课件.pptx', [0x50, 0x4B, 9, 9, 9]);
     await pumpShareHost(
@@ -493,7 +517,8 @@ void main() {
     await receive(tester);
     await pumpUntil(tester, find.text('导入 PDF 材料'));
     expect(find.text('公式手册.pdf'), findsOneWidget);
-    expect(find.text('本机解析，不上传、不消耗积分。'), findsOneWidget);
+    expect(find.textContaining('文件在本机解析，不消耗积分'), findsOneWidget);
+    expect(find.textContaining('同步账号数据时一并上传'), findsOneWidget);
     expect(
       find.byType(ZhixinSelect<GoalChoice>),
       findsOneWidget,

@@ -23,6 +23,7 @@ class ChatMessagePayload {
     this.questionProposals = const [],
     this.operations = const [],
     this.usedPages = const [],
+    this.followupImageSourceId,
     this.noteMaterialId,
     this.noteReceiptId,
   });
@@ -41,6 +42,9 @@ class ChatMessagePayload {
   final List<ChatOperationReceipt> operations;
   final List<ChatUsedPage> usedPages;
 
+  /// 本次回答实际使用的题图所属的用户消息。追问或重答时仍须复核来源。
+  final String? followupImageSourceId;
+
   /// 这条消息转存成的笔记（材料）主键；为空表示还没有转存。
   ///
   /// 与 [noteReceiptId] 一起记在消息载荷里，重开讨论后仍能认出“已转存”，
@@ -58,6 +62,7 @@ class ChatMessagePayload {
       !modelFailed &&
       failureName == null &&
       quotaReason == null &&
+      followupImageSourceId == null &&
       noteMaterialId == null &&
       noteReceiptId == null &&
       notices.isEmpty &&
@@ -278,6 +283,7 @@ class ChatMessagePayload {
       questionProposals: questionProposals ?? this.questionProposals,
       operations: operations ?? this.operations,
       usedPages: usedPages,
+      followupImageSourceId: followupImageSourceId,
       noteMaterialId: noteMaterialId ?? this.noteMaterialId,
       noteReceiptId: noteReceiptId ?? this.noteReceiptId,
     );
@@ -446,6 +452,8 @@ class ChatMessagePayload {
         ],
       if (usedPages.isNotEmpty)
         'used_pages': [for (final page in usedPages) _page(page.toJson())],
+      if (followupImageSourceId != null)
+        'followup_image_source_id': followupImageSourceId,
     };
   }
 
@@ -565,10 +573,15 @@ class ChatMessagePayload {
         'dismissed_ids',
         'operations',
         'used_pages',
+        'followup_image_source_id',
         'note_material_id',
         'note_receipt_id',
       }),
       fromModel: map['model'] is bool ? map['model'] as bool : null,
+      followupImageSourceId: switch (map['followup_image_source_id']) {
+        final String id when id.trim().isNotEmpty => id.trim(),
+        _ => null,
+      },
       stopped: map['stopped'] == true,
       interrupted: map['interrupted'] == true,
       modelFailed: map['model_failed'] == true,

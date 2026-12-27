@@ -28,6 +28,12 @@ const recordsTabQuestions = '题目';
 const recordsTabMaterials = '材料';
 const recordsTabDiscussions = '讨论';
 
+/// 用户在选取或确认保存文件前就能看到原件的去向。
+const materialFileSyncNotice = '原件保存在本机，同步账号数据时一并上传，云端备份也包含原件。';
+
+/// 本机解析和账号同步是两次不同的操作。只有导入文件才会保留原件。
+const materialFileImportNotice = '文件在本机解析，不消耗积分。$materialFileSyncNotice';
+
 /// 实体与筛选口径的界面叫法：底层表名不动，只在字符串层统一。
 ///
 /// 目标改称标签、学习主题改称讨论（ADR-0154 决定 1）。
@@ -37,15 +43,14 @@ const noteName = '笔记';
 
 /// 空态标题的句式：写“还没有 X”，不写“暂无 X”，说明里再给下一步。
 ///
-/// 学习库的三个页签、对话首屏的待办与记忆页都用这一组，句式一致。
+/// 学习库的三个页签与记忆页都用这一组，句式一致。
 const emptyQuestions = '还没有题目';
 const emptyDiscussions = '还没有讨论';
 const emptyMaterials = '还没有材料';
-const emptyTodo = '还没有待办';
 const emptyMemory = '还没有学习记忆';
 
 /// 记忆空态的说明：记忆页与记忆查找页共用这一句。
-const memoryEmptyDescription = '搭子会记住你的学习偏好与习惯，例如“先给提示再给解答”。';
+const memoryEmptyDescription = '你可以写下希望搭子记住的事。搭子提出的记忆，经过你确认才会保存。';
 
 /// 匿名使用统计上报的内容：首次说明、同意对话框与设置页开关都从这里取。
 const telemetryCollected = '匿名活跃信息（版本、平台与用到的功能名，不含学习内容，不关联账号）';

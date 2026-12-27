@@ -1,6 +1,7 @@
 import '../data/repository/evidence_repository.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/evidence_id.dart';
+import '../domain/models/question.dart';
 import '../domain/models/time_values.dart';
 import '../domain/rules/score_weights.dart';
 import '../domain/rules/text.dart';
@@ -21,6 +22,7 @@ class CrossSessionSummary {
 
 class _ThreadTier {
   const _ThreadTier({
+    this.questionId,
     this.conversationId,
     this.stem,
     this.materialId,
@@ -29,6 +31,7 @@ class _ThreadTier {
     this.includeUnassigned = false,
   });
 
+  final String? questionId;
   final String? conversationId;
   final String? stem;
   final String? materialId;
@@ -57,7 +60,9 @@ class CrossSessionService {
     if (condition == null && !cue) return const CrossSessionSummary();
 
     final questionTiers = <_ThreadTier>[
-      if (scope.conversationId != null)
+      if (scope.questionId != null)
+        _ThreadTier(questionId: scope.questionId)
+      else if (scope.conversationId != null)
         _ThreadTier(conversationId: scope.conversationId),
       if (!scope.restrictsToCurrentRecord &&
           stem != null &&
@@ -82,6 +87,7 @@ class CrossSessionService {
     final collected = <String, ThreadAttempt>{};
     for (final tier in tiers) {
       final found = await repository.threadAttempts(
+        questionId: tier.questionId,
         conversationId: tier.conversationId,
         stem: tier.stem,
         materialId: tier.materialId,
@@ -158,7 +164,7 @@ class CrossSessionService {
     return [for (final index in chosen) attempts[index]];
   }
 
-  /// 最近一次无提示做对，以及它之前最近一次需要分级提示的作答。
+  /// 最近一次没有应用内提示记录的正确作答，以及此前最近一次求助或答错的记录。
   static ({int at, int later})? _laterPair(List<ThreadAttempt> attempts) {
     int? later;
     for (var index = attempts.length - 1; index >= 0; index--) {
@@ -178,27 +184,36 @@ class CrossSessionService {
     return null;
   }
 
-  EvidenceHit _hitFor(ThreadAttempt entry, int index) {
-    final attempt = entry.attempt;
+  static String _when(Attempt attempt) {
     final at = attempt.submittedAt;
-    final when = at == null
+    return at == null
         ? '时间未记录'
         : '${at.month} 月 ${at.day} 日 ${ClockTime(at.hour, at.minute).format()}';
+  }
+
+  static String snippet(Attempt attempt) {
     final answer = attempt.answerText.replaceAll(RegExp(r'\s+'), ' ');
     final shortAnswer = truncateCodePoints(answer, 60);
     final parts = <String>[
-      '$when 提交',
-      attempt.judgmentLabel,
-      if (answer.isNotEmpty) '答案：$shortAnswer',
-      if (attempt.feedback.trim().isNotEmpty) '批改反馈：${attempt.feedback.trim()}',
+      '${_when(attempt)} 提交',
+      '用户判定：${attempt.judgmentLabel}',
+      if (answer.isNotEmpty) '用户作答：$shortAnswer',
+      if (attempt.feedback.trim().isNotEmpty)
+        '搭子批改反馈：${attempt.feedback.trim()}',
       if (attempt.hintUsed) '有提示或讲解记录',
     ];
+    return parts.join('；');
+  }
+
+  EvidenceHit _hitFor(ThreadAttempt entry, int index) {
+    final attempt = entry.attempt;
+    final text = snippet(attempt);
     return EvidenceHit(
       kind: EvidenceKind.answer,
       identity: EvidenceId.attempt(attempt.id).value,
-      title: '一次已提交作答 · $when',
-      snippet: parts.join('；'),
-      matchedText: answer,
+      title: '一次已提交作答 · ${_when(attempt)}',
+      snippet: text,
+      matchedText: attempt.answerText.replaceAll(RegExp(r'\s+'), ' '),
       literal: false,
       score: crossSessionScore(index),
       location: EvidenceLocation(
@@ -208,8 +223,8 @@ class CrossSessionService {
         materialId: entry.materialId,
         pageNo: entry.pageNo,
       ),
-      createdAt: at,
-      text: parts.join('；'),
+      createdAt: attempt.submittedAt,
+      text: text,
     );
   }
 }

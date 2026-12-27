@@ -1,6 +1,7 @@
 import '../data/repository/evidence_repository.dart';
 import '../data/vector/embedding_config_store.dart';
 import '../domain/models/embedding_config.dart';
+import '../domain/models/model_usage.dart';
 import '../domain/rules/embedding.dart';
 import 'embedding_client.dart';
 import 'search_index_service.dart';
@@ -19,6 +20,8 @@ import 'search_index_service.dart';
 embeddingRuntime(
   EmbeddingConfig? config, {
   Future<EmbeddingEndpoint> Function()? serverEndpoint,
+  ConfirmSpend? confirmSpend,
+  LookupTask? lookupTask,
 }) {
   if (config == null || !config.usable) {
     return (client: null, canSend: null);
@@ -35,6 +38,8 @@ embeddingRuntime(
   final client = RemoteEmbeddingClient(
     spec: config.spec,
     credentials: serverEndpoint,
+    confirmSpend: confirmSpend,
+    lookupTask: lookupTask,
   );
   final scope = config.shareScope;
   final allowed = config.materialIds.toSet();
@@ -71,9 +76,13 @@ class EmbeddingSettingsService {
     required this.store,
     required this.index,
     this.serverEndpoint,
+    this.confirmSpend,
+    this.lookupTask,
   });
 
   final EmbeddingConfigStore store;
+  final ConfirmSpend? confirmSpend;
+  final LookupTask? lookupTask;
   final SearchIndexService index;
 
   /// 选择知新服务时每次嵌入请求前取服务地址与当前访问令牌；应用根传入账号
@@ -124,7 +133,12 @@ class EmbeddingSettingsService {
   /// 应用一套配置，不写入存储；启动恢复与测试装配走这里。
   void apply(EmbeddingConfig? config) {
     _current = config;
-    final runtime = embeddingRuntime(config, serverEndpoint: serverEndpoint);
+    final runtime = embeddingRuntime(
+      config,
+      serverEndpoint: serverEndpoint,
+      confirmSpend: confirmSpend,
+      lookupTask: lookupTask,
+    );
     index.configure(client: runtime.client, canSend: runtime.canSend);
   }
 }

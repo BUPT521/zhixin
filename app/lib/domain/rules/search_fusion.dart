@@ -22,8 +22,9 @@ String searchEntryKey(EvidenceHit hit) {
 /// 再按记录标识。
 List<SearchEntry> fuseSearch(
   List<SearchEntry> local,
-  List<EvidenceHit> semantic,
-) {
+  List<EvidenceHit> semantic, {
+  String Function(EvidenceHit) keyOf = searchEntryKey,
+}) {
   final byKey = <String, SearchEntry>{};
   for (var index = 0; index < local.length; index++) {
     final entry = local[index];
@@ -35,10 +36,19 @@ List<SearchEntry> fuseSearch(
   var rank = 0;
   for (final hit in semantic) {
     rank++;
-    final key = searchEntryKey(hit);
+    final key = keyOf(hit);
     final existing = byKey[key];
     if (existing == null) {
       byKey[key] = SearchEntry(key: key, hits: [hit], semanticRank: rank);
+      continue;
+    }
+    if (existing.hits.length == 1 && hit.hasTextForFile(existing.hits.first)) {
+      byKey[key] = SearchEntry(
+        key: key,
+        hits: [hit],
+        localRank: existing.localRank,
+        semanticRank: existing.semanticRank ?? rank,
+      );
       continue;
     }
     // 同一来源的多个片段命中时只记最好的一次；后面的片段不覆盖已记名次。

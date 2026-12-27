@@ -142,6 +142,107 @@ void main() {
     );
   });
 
+  test('录题期间待办已完成或关联已经变化，保存新题不能改写原关联', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final service = _service(rig);
+    final tasks = TaskRepository(rig.db);
+    final questions = QuestionRepository(rig.db);
+    final question = await questions.create(stem: '新题');
+    final linked = await tasks.createItem(title: '查阅');
+    await rig.transactions.run((txn) async {
+      await putLink(
+        txn,
+        'about',
+        'plan_item',
+        linked,
+        'material',
+        'unavailable',
+      );
+    });
+    await expectLater(
+      service.linkTarget(linked, questionId: question),
+      throwsA(
+        isA<UserFailure>().having(
+          (e) => e.message,
+          'message',
+          contains('已有其他关联'),
+        ),
+      ),
+    );
+    final retained = (await tasks.byId(linked))!;
+    expect(retained.hasUnavailableTargets, isTrue);
+    expect(retained.targets, isEmpty);
+
+    final done = await tasks.createItem(
+      title: '已完成',
+      status: PlanItemStatus.done,
+    );
+    await expectLater(
+      service.linkTarget(done, questionId: question),
+      throwsA(
+        isA<UserFailure>().having(
+          (e) => e.message,
+          'message',
+          contains('状态已变化'),
+        ),
+      ),
+    );
+    expect((await tasks.byId(done))!.hasLinks, isFalse);
+  });
+
+  test('编辑时合并不同字段，同一字段有新值则保留两个版本供用户核对', () async {
+    final rig = await openTestRig();
+    addTearDown(rig.close);
+    final service = _service(rig);
+    final tasks = TaskRepository(rig.db);
+    final first = DateTime(2026, 12, 21);
+    final second = DateTime.utc(2026, 12, 26, 4, 31, 59, 999);
+    final id = await tasks.createItem(title: '原待办', startAt: first);
+    final original = (await tasks.byId(id))!;
+    await tasks.updateItem(id, title: original.title, startAt: second);
+    await service.updateItem(
+      id: id,
+      initial: original,
+      title: '新标题',
+      startAt: first,
+    );
+    final merged = (await tasks.byId(id))!;
+    expect(merged.startAt, second);
+    expect(merged.title, '新标题');
+    await expectLater(
+      service.updateItem(
+        id: id,
+        initial: original,
+        title: original.title,
+        startAt: null,
+      ),
+      throwsA(
+        isA<PlanItemConflict>().having(
+          (e) => e.current.startAt,
+          'current',
+          second,
+        ),
+      ),
+    );
+    expect((await tasks.byId(id))!.startAt, second);
+    await tasks.updateItem(id, title: '来自别处的标题', startAt: second);
+    await service.updateItem(
+      id: id,
+      initial: merged,
+      title: merged.title,
+      startAt: null,
+    );
+    final cleared = (await tasks.byId(id))!;
+    expect(cleared.startAt, isNull);
+    expect(cleared.title, '来自别处的标题');
+    await tasks.deleteItem(id);
+    await expectLater(
+      service.updateItem(id: id, initial: cleared, title: '再次修改'),
+      throwsA(isA<UserFailure>()),
+    );
+  });
+
   test('事项状态、标题与删除在记录不存在时都只给一句说明', () async {
     final rig = await openTestRig();
     addTearDown(rig.close);

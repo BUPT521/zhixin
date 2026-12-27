@@ -11,10 +11,7 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 )
 
-// paidOpenQuota 让开放门的预留按购买积分放行：完整装配的用例没有开通即刻收，
-// 这个替身假装余额充足；结算仍交给真实存储，开放门的用量照常落库，实例的免费
-// 成本预算也照常判断。免费额度与积分余额的判定本身由 internal/store/pg 的用例
-// 覆盖（ADR-0156 决定 4）。
+// paidOpenQuota 模拟购买积分充足，按密钥统计仍走真实存储。
 type paidOpenQuota struct{ llmproxy.QuotaStore }
 
 func (q paidOpenQuota) Reserve(ctx context.Context, userID, day string, kind llmproxy.Kind, keyID string, want int64) (int64, error) {
@@ -25,13 +22,21 @@ func (q paidOpenQuota) Reserve(ctx context.Context, userID, day string, kind llm
 	return q.QuotaStore.Reserve(ctx, userID, day, kind, keyID, want)
 }
 
+// 开放门替身未登记在途预留，结算时也不绑定该编号。真实的预留与回执在 pg 集成用例核对。
+func (q paidOpenQuota) Settle(ctx context.Context, userID, day string, kind llmproxy.Kind, keyID string, reserved, actual int64, usage llmproxy.Usage, attempt llmproxy.SettleAttempt) error {
+	if keyID != "" {
+		ctx = context.Background()
+	}
+	return q.QuotaStore.Settle(ctx, userID, day, kind, keyID, reserved, actual, usage, attempt)
+}
+
 // SetQuotaLimits 把装配时注入的额度上限转给真实存储：接口类型的嵌入不会把未导出
-// 接口要求的方法带进来，漏掉它会让免费额度与实例预算停在 0，等于不限制。
-func (q paidOpenQuota) SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuanPerPoint int64) {
+// 接口要求的方法带进来，漏掉它会让免费额度停在 0，等于不限制。
+func (q paidOpenQuota) SetQuotaLimits(dailyMicroYuan, _, microYuanPerPoint int64) {
 	if setter, ok := q.QuotaStore.(interface {
 		SetQuotaLimits(int64, int64, int64)
 	}); ok {
-		setter.SetQuotaLimits(dailyMicroYuan, instanceDailyMicroYuan, microYuanPerPoint)
+		setter.SetQuotaLimits(dailyMicroYuan, 0, microYuanPerPoint)
 	}
 }
 
@@ -67,75 +72,47 @@ func quotaDay(t *testing.T, h *harness, token string) string {
 	return q.Day
 }
 
-// TestOpenGateUsesPurchasedPointsOnly 在完整装配下核对开放门的计费口径：不享每日
-// 免费积分、不占实例的免费成本预算（llm_instance_usage），用量按密钥落库；应用门
-// 的免费额度只由自己的用量消耗（ADR-0156 决定 4）。
+// TestOpenGateUsesPurchasedPointsOnly 在完整装配下核对购买积分与每日免费额度分别计量。
 func TestOpenGateUsesPurchasedPointsOnly(t *testing.T) {
-	provider, _ := fakeProvider(t)
-	// 面值设为 1 微元一分，额度接口按积分报的用量与结算的成本微元相同，便于逐微元核对。
-	// 免费额度 100 分（100 微元）；一次聊天按 total_tokens=3 结算 3 微元，请求把输出
-	// 上限压到 16，预留是输入 32 加输出 16 共 48 微元，免费额度因此够放行十来次。
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"r","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
+	}))
+	defer provider.Close()
 	h := newPaidOpenHarness(t, map[string]string{
 		"ZHIXIN_ADMIN_TOKEN":           testAdminToken,
-		"ZHIXIN_MICRO_YUAN_PER_POINT":  "1",
-		"ZHIXIN_LLM_DAILY_FREE_POINTS": "100",
+		"ZHIXIN_LLM_DAILY_FREE_POINTS": "1",
 	})
 	h.configureModel(provider.URL+"/v1", "zhixin-chat")
-	token, _ := h.seedAccount("open-paid@b.cn", true)
+	token, userID := h.seedAccount("open-paid@b.cn", true)
 	keyRecord, key := issueKey(t, h, token, "脚本")
 	chat := map[string]any{"model": "zhixin-chat", "input": []any{}, "max_output_tokens": 16}
-
+	day := quotaDay(t, h, token)
 	quotaUsed := func() int64 {
 		t.Helper()
-		var q struct {
-			Used int64 `json:"used_points"`
-		}
-		if code := h.json("GET", "/v1/llm/quota", token, nil, &q); code != http.StatusOK {
-			t.Fatalf("quota: %d", code)
-		}
-		return q.Used
-	}
-	day := quotaDay(t, h, token)
-	instanceUsed := func() int64 {
-		t.Helper()
-		used, err := h.stores.Quota.InstanceUsed(t.Context(), day)
+		used, err := h.stores.Quota.Used(t.Context(), userID, day, "")
 		if err != nil {
-			t.Fatalf("instance used: %v", err)
+			t.Fatal(err)
 		}
 		return used
 	}
-
-	// 应用门一次 3 微元，开放门两次 6 微元：账号合计 9，免费额度（100）只被应用门
-	// 的 3 微元占用。
 	if code := h.json("POST", "/v1/llm/responses", token, chat, nil); code != http.StatusOK {
 		t.Fatalf("app chat: %d", code)
+	}
+	appUnits := quotaUsed()
+	if appUnits <= 0 {
+		t.Fatal("应按交付的回答收取积分")
 	}
 	for range 2 {
 		if code := h.json("POST", "/v1/open/responses", key, chat, nil); code != http.StatusOK {
 			t.Fatalf("open chat: %d", code)
 		}
 	}
-	if got := quotaUsed(); got != 9 {
-		t.Fatalf("账号当天用量应为 3+3+3=9，得到 %d", got)
+	if got := quotaUsed(); got != 3*appUnits {
+		t.Fatalf("同一回答在两种入口的单价应当一致，应用用量 %d，总用量 %d", appUnits, got)
 	}
-
-	// 实例的免费成本预算只累计应用门免费额度内的部分：开放门的 6 微元不进这本账。
-	if instance := instanceUsed(); instance != 3 {
-		t.Fatalf("实例账本只应记应用门的 3 微元，得到 %d", instance)
-	}
-
-	// 应用门自己还能用到 54 微元（18 次），免费额度还剩 46 微元、够下一次 48 微元的
-	// 预留；如果开放门的 6 微元也算进免费额度，第 18 次就只有 43 微元可用，会被回 429。
-	for range 17 {
-		if code := h.json("POST", "/v1/llm/responses", token, chat, nil); code != http.StatusOK {
-			t.Fatalf("app chat within free allowance: %d", code)
-		}
-	}
-	if got := quotaUsed(); got != 60 {
-		t.Fatalf("账号当天用量应为 18×3+2×3=60，得到 %d", got)
-	}
-	// 应用门自己的用量到 54，下一次预留要 48 微元而免费额度只剩 46，要动购买积分；
-	// 没有开通收款也没有积分副本，回 429。
+	// 预留超过 1 积分，应用门不能无授权使用购买积分。
+	chat["max_output_tokens"] = 1200
 	var p problem
 	if code := h.json("POST", "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests {
 		t.Fatalf("应用门超出免费额度应回 429（开放门用量不占免费额度），得到 %d", code)
@@ -155,17 +132,13 @@ func TestOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 			openRow = &report.Keys[i]
 		}
 	}
-	if openRow == nil || openRow.Chat.Attempts != 2 || openRow.Chat.CostMicroYuan != 6 {
-		t.Fatalf("开放门应记两次、6 微元，得到 %+v", report.Keys)
+	if openRow == nil || openRow.Chat.Attempts != 2 || openRow.Chat.CostMicroYuan != 2*appUnits {
+		t.Fatalf("开放门应记两次，合计 %d 个积分单位，得到 %+v", 2*appUnits, report.Keys)
 	}
 
 	// 开放门只看购买积分：同一个账号在应用门被免费额度挡住时，开放门照常放行。
 	if code := h.json("POST", "/v1/open/responses", key, chat, nil); code != http.StatusOK {
 		t.Fatalf("开放门只按购买积分放行，得到 %d", code)
-	}
-	// 开放门的用量与结算都不动实例的免费成本预算：实例账本停在应用门自己的 54 微元。
-	if instance := instanceUsed(); instance != 54 {
-		t.Fatalf("实例账本只应记应用门的 54 微元，得到 %d", instance)
 	}
 }
 

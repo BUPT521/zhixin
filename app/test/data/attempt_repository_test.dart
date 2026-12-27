@@ -68,6 +68,7 @@ void main() {
     final attempts = AttemptRepository(db);
     final questionId = await _createQuestion(questions, attempts, stem: '求导数');
     final attempt = await attempts.ensureOpen(questionId);
+    await attempts.saveDraft(attempt.id, draftText: '我的推导');
 
     await attempts.setModelAssessment(
       attempt.id,
@@ -86,6 +87,54 @@ void main() {
     expect(current.isCorrect, isFalse);
     expect(current.modelResult, AttemptModelResult.partial);
     expect(current.feedback, '链式求导漏项');
+  });
+
+  test('旧版两栏合并与图片规范化保留批改，图片更换后不再沿用', () async {
+    final db = await openTestDb();
+    addTearDown(db.close);
+    final attempts = AttemptRepository(db);
+    final id = await QuestionRepository(db).create(stem: '图文订正');
+    final first = 'a' * 64, second = 'b' * 64;
+    final draft = await attempts.ensureOpen(
+      id,
+      draftText: '第一步',
+      approach: '第二步',
+      imageHashes: [first, second],
+    );
+    await attempts.markUsedHint(draft.id);
+    await db.execute('UPDATE attempt SET grading_json = ? WHERE id = ?', [
+      '{"extension":{"version":2}}',
+      draft.id,
+    ]);
+    await attempts.setModelAssessment(
+      draft.id,
+      result: AttemptModelResult.wrong,
+      firstErrorPoint: '第二步',
+      feedback: '旧图片中的符号错误',
+      suggestedTags: ['符号'],
+      suggestedMastery: QuestionMastery.vague,
+    );
+    await attempts.saveDraft(
+      draft.id,
+      draftText: ' 第一步\n第二步 ',
+      imageHashes: [first, first, second],
+    );
+    final same = (await attempts.byId(draft.id))!;
+    expect(same.modelResult, AttemptModelResult.wrong);
+    expect(same.feedback, '旧图片中的符号错误');
+    expect(same.grading!.suggestedTags, ['符号']);
+    await attempts.saveDraft(
+      draft.id,
+      draftText: same.answerText,
+      imageHashes: [second, first],
+    );
+    final changed = (await attempts.byId(draft.id))!;
+    expect(changed.imageHashes, [second, first]);
+    expect(changed.feedback, isEmpty);
+    expect(changed.usedHint, isTrue);
+    expect(changed.grading!.toJson(), {
+      'extension': {'version': 2},
+    });
   });
 
   test('保存草稿写入内容并可清空', () async {

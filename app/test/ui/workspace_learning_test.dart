@@ -269,7 +269,7 @@ void main() {
     expect(reused.single.content, '第 2 页原文');
   });
 
-  testWidgets('学习库重做入口会先清掉旧草稿再开始新作答', (tester) async {
+  testWidgets('没有草稿时重做建立空白作答，同一草稿后来保存的文字仍会显示', (tester) async {
     await openApp(tester);
     final questionId = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(
@@ -288,7 +288,7 @@ void main() {
     expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('上次作答：答对'), findsOneWidget);
 
-    // 学习库“重做（先不看上次）”的入口直接带着 startFreshAttempt 打开学习页。
+    // 学习库的重做入口直接带着 startFreshAttempt 打开学习页。
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     await pushLearning(
@@ -297,16 +297,31 @@ void main() {
     );
     await settle(tester);
 
-    // 重新开始只清空本次草稿，不防剧透也不隐藏参考解法与历次作答。
+    // 新作答保留查看参考解法与历次作答的入口。
     expect(find.text('参考解法'), findsOneWidget);
     expect(find.textContaining('参考：先换元再代入'), findsNothing);
     expect(find.textContaining('上次作答：答对'), findsOneWidget);
     expect(find.textContaining('旧的答案'), findsNothing);
     expect(find.text('添加作答'), findsOneWidget);
+    final draft = (await tester.runAsync(
+      () => scope!.testing.attempts.openFor(questionId),
+    ))!;
+    expect(draft.answerText, isEmpty);
+    await tester.runAsync(
+      () => scope!.chat.learning.saveDraft(
+        attemptId: draft.id,
+        draftText: '同步来的计算步骤',
+      ),
+    );
+    await waitFor(tester, find.text('同步来的计算步骤'));
+    expect(
+      tester.widget<EditableText>(draftField()).controller.text,
+      '同步来的计算步骤',
+    );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('已有开放草稿时重新开始会真正清掉草稿并结算', (tester) async {
+  testWidgets('已有草稿时重做继续原文，修改后提交仍沿用这次作答', (tester) async {
     final now = DateTime.utc(2026, 12, 17, 4, 30);
     await openApp(tester, clock: () => now, size: const Size(390, 1400));
     final (questionId, firstId, draftId) = (await tester.runAsync(() async {
@@ -334,14 +349,12 @@ void main() {
       tester,
       LearningPage(questionId: questionId, startFreshAttempt: true),
     );
-    await waitFor(tester, find.text('添加作答'));
-    await settle(tester);
-
+    await waitFor(tester, draftField());
     expect(find.textContaining('参考：原来的做法'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
-    await settle(tester);
-    expect(tester.widget<EditableText>(draftField()).controller.text, isEmpty);
-    expect(find.textContaining('还没写完的旧草稿'), findsNothing);
+    expect(
+      tester.widget<EditableText>(draftField()).controller.text,
+      '还没写完的旧草稿',
+    );
     var attempts = (await tester.runAsync(
       () => scope!.testing.attempts.forQuestion(questionId),
     ))!;
@@ -353,7 +366,7 @@ void main() {
     );
     final open = attempts.firstWhere((attempt) => !attempt.submitted);
     expect(open.id, draftId);
-    expect(open.answerText, isEmpty);
+    expect(open.answerText, '还没写完的旧草稿');
     expect(open.isCorrect, isNull);
     expect(open.usedHint, isFalse);
     expect(open.approach, isEmpty);
@@ -389,17 +402,17 @@ void main() {
     final question = (await tester.runAsync(
       () => scope!.testing.questions.byId(questionId),
     ))!;
-    expect(question.mastery, QuestionMastery.basic);
+    expect(question.mastery, QuestionMastery.unrated);
     expect(question.intervalDays, 6);
     expect(question.nextReviewAt, now.add(const Duration(days: 6)));
     expect(find.text('完成'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('记录页重做遇到已有草稿也会清掉草稿进入独立重做', (tester) async {
-    await openApp(tester);
-    final (questionId, firstId, draftId) = (await tester.runAsync(() async {
-      final learning = scope!.chat.learning;
+  testWidgets('学习库展开重做菜单后保存的草稿、照片与批改仍在', (tester) async {
+    await openApp(tester, size: const Size(390, 1400));
+    final learning = scope!.chat.learning;
+    final questionId = (await tester.runAsync(() async {
       final id = await learning.capture(stem: '重做遇到草稿');
       final first = await learning.openAttempt(id);
       await learning.submit(
@@ -407,39 +420,68 @@ void main() {
         answerText: '上次的答案',
         isCorrect: false,
       );
-      final draft = await learning.openAttempt(id);
-      await learning.saveDraft(attemptId: draft.id, draftText: '旧草稿还会显示');
-      return (id, first.id, draft.id);
+      return id;
     }))!;
-    await pushLearning(
-      tester,
-      LearningPage(questionId: questionId, startFreshAttempt: true),
-    );
+    await tester.tap(find.text(tabLearning).last);
+    await settle(tester);
+    await tester.tap(find.text(recordsTabQuestions));
+    final row = find.byKey(ValueKey('question-row-$questionId'));
+    await settle(tester);
+    await waitFor(tester, row.hitTestable());
+    await tester.longPress(row);
+    await settle(tester);
+    expect(find.text('重做'), findsOneWidget);
 
-    Attempt? redoOpen;
-    for (var i = 0; i < 120; i++) {
-      final rows = (await tester.runAsync(
-        () => scope!.testing.attempts.forQuestion(questionId),
-      ))!;
-      redoOpen = rows.where((attempt) => !attempt.submitted).firstOrNull;
-      if (redoOpen != null && redoOpen.answerText.isEmpty) break;
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    // 菜单根据打开时的记录提供“重做”，用户点击前已有其他来源保存了作答。
+    final (draftId, hashes) = (await tester.runAsync(() async {
+      final photo = File('${directory.path}/redo-answer.jpg')
+        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 8)));
+      final hashes = await learning.storeAnswerImages([photo.path]);
+      final draft = await learning.openAttempt(questionId);
+      await learning.saveDraft(
+        attemptId: draft.id,
+        draftText: '新保存的答案',
+        approach: '新保存的思路',
+        imageHashes: hashes,
       );
-    }
+      await scope!.testing.attempts.markUsedHint(draft.id);
+      await scope!.testing.attempts.setModelAssessment(
+        draft.id,
+        result: AttemptModelResult.wrong,
+        modelBasis: '漏掉条件',
+        feedback: '请核对第二步',
+      );
+      return (draft.id, hashes);
+    }))!;
+    await tester.tap(find.text('重做'));
     await settle(tester);
+    await waitFor(tester, draftField());
 
-    expect(redoOpen, isNotNull);
-    expect(redoOpen!.id, draftId);
-    expect(redoOpen.answerText, isEmpty);
-    expect(redoOpen.usedHint, isFalse);
-    await tester.tap(find.byKey(const ValueKey('learning-answer-toggle')));
-    await settle(tester);
-    expect(tester.widget<EditableText>(draftField()).controller.text, isEmpty);
-    expect(find.textContaining('旧草稿还会显示'), findsNothing);
-    expect(find.text('题目'), findsOneWidget);
-
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).startFreshAttempt,
+      isTrue,
+    );
+    expect(
+      tester.widget<EditableText>(draftField()).controller.text,
+      '新保存的答案\n新保存的思路',
+    );
+    expect(
+      find.byKey(const ValueKey('learning-draft-image-0')),
+      findsOneWidget,
+    );
+    final attempts = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(questionId),
+    ))!;
+    expect(attempts.where((a) => a.submitted).single.answerText, '上次的答案');
+    final open = attempts.where((a) => a.isOpen).single;
+    expect(open.id, draftId);
+    expect(open.answerText, '新保存的答案');
+    expect(open.approach, '新保存的思路');
+    expect(open.imageHashes, hashes);
+    expect(open.usedHint, isTrue);
+    expect(open.modelResult, AttemptModelResult.wrong);
+    expect(open.modelBasis, '漏掉条件');
+    expect(open.feedback, '请核对第二步');
     expect(tester.takeException(), isNull);
   });
 
@@ -634,7 +676,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('重新打开学习页仍保持独立重做', (tester) async {
+  testWidgets('明确放弃草稿后重新打开学习页，从空白作答开始', (tester) async {
     await openApp(tester);
     final questionId = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(stem: '重做状态要留下');
@@ -644,7 +686,14 @@ void main() {
         answerText: '上一次的答案',
         isCorrect: false,
       );
-      await scope!.chat.learning.openAttempt(id, fresh: true);
+      final draft = await scope!.chat.learning.openAttempt(id);
+      await scope!.chat.learning.saveDraft(
+        attemptId: draft.id,
+        draftText: '明确要放弃的内容',
+      );
+      final restarted = await scope!.chat.learning.openAttempt(id, fresh: true);
+      expect(restarted.id, draft.id);
+      expect(restarted.answerText, isEmpty);
       return id;
     }))!;
     await pushLearning(tester, LearningPage(questionId: questionId));
@@ -711,16 +760,16 @@ void main() {
     final questionId = (await tester.runAsync(() async {
       final id = await scope!.chat.learning.capture(stem: '写出条件概率公式');
       final attempt = await scope!.chat.learning.openAttempt(id);
+      await scope!.chat.learning.saveDraft(
+        attemptId: attempt.id,
+        draftText: '',
+        approach: '旧思路',
+      );
       await scope!.testing.attempts.setModelAssessment(
         attempt.id,
         result: AttemptModelResult.wrong,
         modelBasis: '漏掉条件',
         feedback: '模型批改反馈',
-      );
-      await scope!.chat.learning.saveDraft(
-        attemptId: attempt.id,
-        draftText: '',
-        approach: '旧思路',
       );
       return id;
     }))!;
@@ -740,6 +789,8 @@ void main() {
     ))!.openAttempt!;
     expect(draft.answerText, '先写出 P(A|B)=P(AB)/P(B)');
     expect(draft.approach, isEmpty);
+    expect(draft.feedback, isEmpty);
+    expect(draft.grading, isNull);
     expect(draft.submitted, isFalse);
 
     // 草稿里的换行原样保存。
@@ -762,7 +813,7 @@ void main() {
     await settle(tester);
     expect(find.text('我的作答'), findsOneWidget);
     expect(find.text('未启用自动批改，请手动判定。'), findsNothing);
-    expect(find.text('选择对错，或直接确认按未判定记录。'), findsOneWidget);
+    expect(find.text('对错可以留空。'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('learning-confirm-button')),
       findsOneWidget,
@@ -784,8 +835,8 @@ void main() {
     expect(submitted.submitted, isTrue);
     expect(submitted.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
     expect(submitted.isCorrect, isFalse);
-    expect(submitted.feedback, '模型批改反馈');
-    expect(submitted.modelResult, AttemptModelResult.wrong);
+    expect(submitted.feedback, isEmpty);
+    expect(submitted.grading, isNull);
     expect(submitted.approach, isEmpty);
     expect(
       (await tester.runAsync(
@@ -797,7 +848,7 @@ void main() {
     expect(find.text('我的作答'), findsOneWidget);
     expect(find.textContaining('先写出 P(A|B)=P(AB)/P(B)'), findsWidgets);
     expect(find.byKey(const ValueKey('learning-receipt')), findsOneWidget);
-    expect(find.text('已更新掌握度与复习日期'), findsOneWidget);
+    expect(find.text('已记录这次作答'), findsOneWidget);
     expect(find.text('完成'), findsOneWidget);
 
     // 撤销：本次提交撤回，订正表单与开放草稿回来。
@@ -819,7 +870,8 @@ void main() {
     expect(undone.openAttempt, isNotNull);
     expect(undone.openAttempt!.submitted, isFalse);
     expect(undone.openAttempt!.answerText, '先写出 P(A|B)=P(AB)/P(B)\n=P(A)');
-    expect(undone.question.mastery, QuestionMastery.unmastered);
+    expect(undone.openAttempt!.grading, isNull);
+    expect(undone.question.mastery, QuestionMastery.unrated);
     expect(tester.takeException(), isNull);
   });
 
@@ -859,6 +911,7 @@ void main() {
         attemptId: attempt.id,
         answerText: '设 P(A|B)=P(AB)/P(B)',
         isCorrect: true,
+        masteryOverride: QuestionMastery.basic,
       );
       await scope!.testing.attempts.setModelAssessment(
         attempt.id,

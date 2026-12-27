@@ -20,7 +20,21 @@ class LlmReplyReader {
   Future<LlmReply> read(
     List<LlmMessage> messages, {
     required bool allowToolCalls,
+    String? forceTool,
   }) async {
+    budget.beginStep();
+    try {
+      return await _request(messages, allowToolCalls, forceTool);
+    } finally {
+      budget.endStep();
+    }
+  }
+
+  Future<LlmReply> _request(
+    List<LlmMessage> messages,
+    bool allowToolCalls,
+    String? forceTool,
+  ) async {
     final progress = budget.cancelToken?.progress;
     progress?.report(AnswerPhase.thinking);
     if (_streaming) {
@@ -30,6 +44,7 @@ class LlmReplyReader {
           system: system,
           messages: messages,
           tools: tools,
+          forceTool: forceTool,
           allowToolCalls: allowToolCalls,
           budget: budget,
         )) {
@@ -51,6 +66,7 @@ class LlmReplyReader {
       system: system,
       messages: messages,
       tools: tools,
+      forceTool: forceTool,
       allowToolCalls: allowToolCalls,
       budget: budget,
     );

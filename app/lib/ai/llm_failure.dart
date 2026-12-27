@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../domain/models/model_usage.dart';
+
 /// 一次模型调用的失败类型；界面只显示一句人话，不把 key 或响应体带出去。
 enum LlmFailure {
   notConfigured,
@@ -9,9 +11,10 @@ enum LlmFailure {
   auth,
   contactUnverified,
 
-  /// 当天可用的托管额度用完：免费额度、积分或实例预算，具体原因见
+  /// 当天可用的托管额度用完：免费额度、购买积分或消费限额，具体原因见
   /// [LlmException.quotaReason]；与上游短时限流的 [busy] 区分。
   quotaExhausted,
+  taskConflict,
 
   /// 上游或实例短时繁忙，等一会儿重试即可，与当天额度用完不同。
   busy,
@@ -43,13 +46,12 @@ LlmFailure? llmFailureFromName(String? name) {
 /// 额度用完的具体原因；服务端在 problem 的扩展字段里给出，缺失时为空。
 ///
 /// [account] 是账号当天的免费额度用完且没有可用积分，[points] 是积分不足以覆盖
-/// 这一次请求，[instance] 是全站免费预算用完，[provider] 是全站总预算用完，[syncing] 是积分余额副本缺失或
-/// 过期、服务端已经排了查询。前两种可以购买积分继续，[instance]、[provider] 与 [syncing]
-/// 只能稍后再试。
+/// 本次请求。[policy] 与 [consent] 要求用户检查消费授权，[provider] 和 [syncing] 需等待服务恢复。
 enum QuotaExhaustedReason {
   account,
   points,
-  instance,
+  policy,
+  consent,
   provider,
   syncing;
 
@@ -72,6 +74,7 @@ String shortTextOf(LlmFailure failure) => switch (failure) {
   LlmFailure.auth => '登录已失效或没有访问权限',
   LlmFailure.contactUnverified => '还没有确认任何登录方式，托管额度未开放',
   LlmFailure.quotaExhausted => '调用额度不足',
+  LlmFailure.taskConflict => '服务端已有本次请求',
   LlmFailure.busy => '模型服务暂时繁忙',
   LlmFailure.modelNotAllowed => '当前实例未启用所选聊天模型',
   LlmFailure.badResponse => '模型回复格式无法识别',
@@ -91,6 +94,7 @@ class LlmException implements Exception {
     this.detail, {
     this.retryAfter,
     this.quotaReason,
+    this.estimate,
   });
 
   final LlmFailure failure;
@@ -101,6 +105,7 @@ class LlmException implements Exception {
 
   /// 额度用完的具体原因；服务端没有给出扩展字段时为空，界面按通用额度用完处理。
   final QuotaExhaustedReason? quotaReason;
+  final num? estimate;
 
   String get shortText => shortTextOf(failure);
 
@@ -170,13 +175,24 @@ class LlmRequestBudget {
     this.livenessTimeout = defaultLivenessTimeout,
     this.cancelToken,
     this.sessionId,
-  });
+    String purpose = 'chat',
+  }) : usage = UsageTask(purpose);
+
+  final UsageTask usage;
+  String? _heldStep;
+  String nextStep() => _heldStep ?? usage.nextStep();
+
+  /// 流式与普通请求之间的协议回退仍属于同一步。
+  void beginStep() => _heldStep = usage.nextStep();
+  void endStep() => _heldStep = null;
 
   /// 一次讨论回答：整段 90 秒，首字与空闲沿用默认值。
   factory LlmRequestBudget.answer({
     LlmCancelToken? cancelToken,
     String? sessionId,
+    String purpose = 'chat',
   }) => LlmRequestBudget(
+    purpose: purpose,
     timeout: const Duration(seconds: 90),
     cancelToken: cancelToken,
     sessionId: sessionId,
@@ -220,6 +236,7 @@ class LlmRequestBudget {
     livenessTimeout: livenessTimeout,
     cancelToken: cancelToken,
     sessionId: sessionId,
+    purpose: usage.purpose,
   );
 
   Duration get _remaining {

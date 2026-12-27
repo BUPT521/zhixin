@@ -16,6 +16,7 @@ import 'package:zhixin/domain/models/buddy_protocol.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/conversation.dart';
 import 'package:zhixin/domain/models/question.dart';
+import 'package:zhixin/domain/models/source_excerpt.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/domain/models/write_result.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
@@ -139,9 +140,14 @@ class _EdgeDiscussionService extends DiscussionService {
   Future<WriteResult> setMaterial(
     String conversationId, {
     required String? materialId,
+    int? pageNo,
   }) async {
     if (failSetMaterial) throw StateError('测试注入：改材料失败');
-    return super.setMaterial(conversationId, materialId: materialId);
+    return super.setMaterial(
+      conversationId,
+      materialId: materialId,
+      pageNo: pageNo,
+    );
   }
 
   @override
@@ -156,7 +162,8 @@ class _EdgeDiscussionService extends DiscussionService {
     List<Tag> tags = const [],
     String? questionId,
     String? attemptId,
-    Set<String> broughtIdentities = const {},
+    SelectedSources selectedSources = const {},
+    Set<String> attachedMaterialIds = const {},
     void Function(ChatMessage message)? onUserMessage,
     void Function(String text)? onPartial,
     LlmCancelToken? cancelToken,
@@ -173,7 +180,8 @@ class _EdgeDiscussionService extends DiscussionService {
       tags: tags,
       questionId: questionId,
       attemptId: attemptId,
-      broughtIdentities: broughtIdentities,
+      selectedSources: selectedSources,
+      attachedMaterialIds: attachedMaterialIds,
       onUserMessage: onUserMessage,
       onPartial: onPartial,
       cancelToken: cancelToken,
@@ -208,6 +216,8 @@ class _EdgeLearningService extends LearningService {
     String? originMessageId,
     String? materialId,
     int? pageNo,
+    String? expectedPageId,
+    void Function()? onSourceUnavailable,
     String referenceSolution = '',
     List<String> tagNames = const [],
     List<String> imagePaths = const [],
@@ -221,6 +231,8 @@ class _EdgeLearningService extends LearningService {
       originMessageId: originMessageId,
       materialId: materialId,
       pageNo: pageNo,
+      expectedPageId: expectedPageId,
+      onSourceUnavailable: onSourceUnavailable,
       referenceSolution: referenceSolution,
       tagNames: tagNames,
       imagePaths: imagePaths,
@@ -578,10 +590,10 @@ void main() {
       (
         const LlmException(
           LlmFailure.quotaExhausted,
-          '实例限额',
-          quotaReason: QuotaExhaustedReason.instance,
+          '消费授权',
+          quotaReason: QuotaExhaustedReason.policy,
         ),
-        '全站今日免费预算已经用完，请稍后再试',
+        '超出消费授权或限额，可在账号页调整消费设置',
       ),
       (const LlmException(LlmFailure.offline, '断网'), '可以点下方重试'),
       (StateError('意外崩溃'), '重新回答没有完成'),

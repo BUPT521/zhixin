@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
 import '../domain/models/buddy_protocol.dart';
+import '../domain/models/chat_message.dart';
 import '../domain/models/evidence.dart';
 import '../domain/models/material.dart';
 import '../domain/rules/search_terms.dart';
+import '../domain/rules/time_format.dart';
 import 'agent_tools.dart';
+import 'evidence_excerpt.dart';
 import 'llm_client.dart';
 import 'prompt_text.dart';
 
@@ -17,6 +20,7 @@ AgentTool searchSourcesReader(
   required AgentReadBudget budget,
   required List<CitationSource> providedSources,
   required Map<(String, int), MaterialHit> pages,
+  void Function(EvidenceHit hit)? onRead,
   Set<(String, int)>? seedKeys,
 }) {
   final reader = _SourceReader(
@@ -24,6 +28,7 @@ AgentTool searchSourcesReader(
     budget: budget,
     providedSources: providedSources,
     pages: pages,
+    onRead: onRead,
     seedKeys: seedKeys,
   );
   return QueryTool(
@@ -55,6 +60,7 @@ class _SourceReader {
     required this.budget,
     required this.providedSources,
     required this.pages,
+    this.onRead,
     this.seedKeys,
   });
 
@@ -62,6 +68,7 @@ class _SourceReader {
   static const int excerptLength = 200;
 
   final SourceSearch search;
+  final void Function(EvidenceHit hit)? onRead;
   final AgentReadBudget budget;
   final List<CitationSource> providedSources;
 
@@ -97,11 +104,17 @@ class _SourceReader {
         continue;
       }
       if (!budget.take(excerpt.text.runes.length)) break;
+      onRead?.call(hit);
       ranges.add((start: excerpt.start, end: excerpt.end));
       results.add({
         'source': hit.identity,
         'kind': hit.kind.value,
         'title': hit.title,
+        if (hit.kind == EvidenceKind.message &&
+            hit.messageRole != null &&
+            hit.messageRole != MessageRole.unknown)
+          'role': hit.messageRole!.value,
+        if (hit.createdAt case final at?) 'created_at': formatDateTime(at),
         'excerpt': excerpt.text,
         'offset': excerpt.start,
         'end_offset': excerpt.end,
@@ -157,7 +170,11 @@ class _SourceReader {
     final runes = text.runes.toList(growable: false);
     final total = runes.length;
     if (total <= excerptLength) {
-      return _Excerpt(text: text, start: 0, end: total);
+      return _Excerpt(
+        text: evidenceExcerpt(hit, text, runeOffset: 0),
+        start: 0,
+        end: total,
+      );
     }
     final anchor =
         _bestAnchor(runes, query) ??
@@ -167,8 +184,9 @@ class _SourceReader {
     final start = (anchor - excerptLength ~/ 3).clamp(0, total - excerptLength);
     final end = start + excerptLength;
     final body = String.fromCharCodes(runes.sublist(start, end));
+    final shown = evidenceExcerpt(hit, body, runeOffset: start);
     return _Excerpt(
-      text: '${start > 0 ? '…' : ''}$body${end < total ? '…' : ''}',
+      text: '${start > 0 ? '…' : ''}$shown${end < total ? '…' : ''}',
       start: start,
       end: end,
     );

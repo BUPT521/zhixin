@@ -91,14 +91,32 @@ enum PlanItemStatus implements CodedEnum {
       codedValueOr(PlanItemStatus.values, value, unknown: unknown);
 }
 
-/// 极简待办与复习入口（01 `plan_item`，ADR-0154 决定 3）。
-///
-/// 只保留题目关联、标题、两态状态与可选开始日期；首屏待办区块把人工待办与
-/// 依据 `question.next_review_at` 到期的复习题目合并展示，到期复习按题目去重。
+/// 待办关联的题目或材料。题目只取便于辨认的标题或题干，材料保留原来的页码。
+class PlanTarget {
+  const PlanTarget.question(this.id, this.title)
+    : isQuestion = true,
+      isFragment = false,
+      pageNo = null;
+  const PlanTarget.material(
+    this.id,
+    this.title, {
+    this.pageNo,
+    this.isFragment = false,
+  }) : isQuestion = false;
+
+  final String id;
+  final String title;
+  final bool isQuestion;
+  final bool isFragment;
+  final int? pageNo;
+}
+
+/// 待办的标题、状态和开始时间由用户决定，关联内容从现有记录读取（01 plan_item）。
 class PlanItem {
   const PlanItem({
     required this.id,
-    this.questionId,
+    this.targets = const [],
+    this.hasUnavailableTargets = false,
     required this.title,
     this.status = PlanItemStatus.todo,
     this.startAt,
@@ -108,7 +126,19 @@ class PlanItem {
   });
 
   final String id;
-  final String? questionId;
+  final List<PlanTarget> targets;
+
+  /// 有些关联指向暂未同步、已删除或本版本不能显示的内容。仍然允许打开可用的目标。
+  final bool hasUnavailableTargets;
+  bool get hasLinks => targets.isNotEmpty || hasUnavailableTargets;
+
+  /// 只关联一道题时允许直接进入原题，多项关联由用户选择。
+  String? get questionId {
+    if (hasUnavailableTargets) return null;
+    final target = targets.singleOrNull;
+    return target != null && target.isQuestion ? target.id : null;
+  }
+
   final String title;
   final PlanItemStatus status;
 
@@ -121,5 +151,5 @@ class PlanItem {
   bool get open => deletedAt == null && status.open;
   bool get done => status == PlanItemStatus.done;
   bool get deleted => deletedAt != null;
-  bool get isReview => questionId != null;
+  bool get isReview => targets.any((target) => target.isQuestion);
 }

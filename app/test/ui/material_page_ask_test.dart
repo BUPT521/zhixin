@@ -451,6 +451,58 @@ void main() {
     expect(find.text('第二页正文：泰勒公式把函数展开为多项式与余项之和。'), findsOneWidget);
   });
 
+  testWidgets('本页题目按实际出处匹配，左栏保留来处，题卡标明求助用的另一页', (tester) async {
+    await openApp(tester, size: const Size(1200, 900));
+    final id = await seedMaterial(tester);
+    final question = await tester.runAsync(() async {
+      final learning = scope!.chat.learning;
+      final materials = scope!.testing.materials;
+      final notes = await materials.create(title: '课堂笔记');
+      final first = await materials.addPage(
+        materialId: notes,
+        pageNo: 1,
+        content: '新参考页',
+      );
+      final second = await materials.addPage(
+        materialId: notes,
+        pageNo: 2,
+        content: '其他同号页',
+      );
+      final wanted = await learning.capture(
+        stem: '计算余项',
+        materialId: id,
+        pageNo: 2,
+      );
+      await learning.addQuestionMaterialPage(
+        wanted,
+        materialId: notes,
+        pageNo: 1,
+        pageId: first,
+      );
+      final other = await learning.capture(
+        stem: '求导数',
+        materialId: id,
+        pageNo: 1,
+      );
+      await learning.addQuestionMaterialPage(
+        other,
+        materialId: notes,
+        pageNo: 2,
+        pageId: second,
+      );
+      return wanted;
+    });
+    await openPageQuestions(tester, id);
+    await pumpUntil(tester, find.byType(LearningPage));
+    expect(
+      tester.widget<LearningPage>(find.byType(LearningPage)).questionId,
+      question,
+    );
+    await pumpUntil(tester, find.text('2 / 3 页'));
+    expect(find.text('第二页正文：泰勒公式把函数展开为多项式与余项之和。'), findsOneWidget);
+    expect(find.text('题目求助时参考《课堂笔记》第 1 页'), findsOneWidget);
+  });
+
   testWidgets('本页有多道题时仍可从列表选择', (tester) async {
     await openApp(tester);
     final id = await seedMaterial(tester);
@@ -736,6 +788,29 @@ void main() {
     expect(ai.contexts.first.material?.id, materialId);
     expect(ai.contexts.first.materialPage?.pageNo, 2);
     expect(find.text('关于《高等数学讲义》第 2 页'), findsOneWidget);
+
+    // 返回后只凭讨论编号重开，不再由材料阅读页提供页码。
+    final id = (await tester.runAsync(
+      () async => (await scope!.chat.discussion.records()).single.id,
+    ))!;
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await settle(tester);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => DiscussionPage(conversationId: id),
+          ),
+        );
+    await settle(tester);
+    expect(find.text('关于《高等数学讲义》第 2 页'), findsOneWidget);
+    await tester.tap(discussionMoreMenu());
+    await settle(tester);
+    await tester.tap(find.text('查看原文'));
+    await settle(tester);
+    expect(find.text('高等数学讲义 · 第 2 页'), findsOneWidget);
+    expect(find.textContaining('第二页正文'), findsOneWidget);
+    expect(find.textContaining('第一页正文'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

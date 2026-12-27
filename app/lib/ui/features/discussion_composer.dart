@@ -8,6 +8,8 @@ import '../design/theme.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_glass.dart';
 
+import 'selected_sources.dart';
+
 /// 讨论页底部悬浮输入条：实色白胶囊承载输入框，来源说明与待发图片在输入行
 /// 上方展开。首页与讨论页共用同一种输入条表面，打开讨论时输入区不换材质。
 class DiscussionComposer extends StatelessWidget {
@@ -20,6 +22,7 @@ class DiscussionComposer extends StatelessWidget {
     required this.pickingPhotos,
     required this.sending,
     required this.onClearBroughtSources,
+    this.onReviewBroughtSources,
     required this.onPickPhotos,
     required this.onRemovePhoto,
     required this.onSend,
@@ -37,6 +40,7 @@ class DiscussionComposer extends StatelessWidget {
   final bool pickingPhotos;
   final bool sending;
   final VoidCallback onClearBroughtSources;
+  final VoidCallback? onReviewBroughtSources;
   final VoidCallback onPickPhotos;
   final ValueChanged<int> onRemovePhoto;
   final VoidCallback onSend;
@@ -109,22 +113,9 @@ class DiscussionComposer extends StatelessWidget {
                     overflowAlignment: OverflowBarAlignment.end,
                     spacing: theme.space.xs,
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            FLucideIcons.listChecks,
-                            size: 16,
-                            color: colors.primary,
-                          ),
-                          SizedBox(width: theme.space.xs),
-                          Flexible(
-                            child: Text(
-                              '已加入 $broughtSourcesCount 条来源，发送后清除。',
-                              style: theme.text.bodySmall,
-                            ),
-                          ),
-                        ],
+                      SelectedSourcesLabel(
+                        '已加入 $broughtSourcesCount 条来源，发送后清除。',
+                        onReview: onReviewBroughtSources,
                       ),
                       forui.FButton(
                         variant: forui.FButtonVariant.ghost,

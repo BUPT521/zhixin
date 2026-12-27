@@ -373,8 +373,8 @@ void main() {
       expect(find.text('继续作答'), findsNothing);
       expect(find.byType(QuestionCard), findsOneWidget);
       expect(find.text('题目'), findsOneWidget);
-      expect(find.byType(ZhixinMasteryTicks), findsOneWidget);
-      expect(find.text('未掌握'), findsOneWidget);
+      expect(find.byType(ZhixinMasteryTicks), findsNothing);
+      expect(find.text('未掌握'), findsNothing);
       expect(find.text('去作答'), findsOneWidget);
 
       await tester.ensureVisible(find.text('去作答'));
@@ -464,12 +464,13 @@ void main() {
       expect(questions.single.stem, '第 8 题求条件概率');
       expect(questions.single.conversationId, conversationId);
 
-      // 返回讨论：已入库的题以关联题目卡呈现，带掌握度刻度与“去作答”。
+      // 返回讨论时，题目卡没有替用户填写掌握度。
       await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
       await settle(tester);
       expect(find.byType(DiscussionPage), findsOneWidget);
       expect(find.byType(QuestionCard), findsOneWidget);
-      expect(find.text('未掌握'), findsOneWidget);
+      expect(find.text('未掌握'), findsNothing);
+      expect(find.byType(ZhixinMasteryTicks), findsNothing);
       expect(find.text('去作答'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

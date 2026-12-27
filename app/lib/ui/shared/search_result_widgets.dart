@@ -13,6 +13,7 @@ class SearchHighlightText extends StatelessWidget {
     this.text, {
     super.key,
     required this.query,
+    this.literal = false,
     this.style,
     this.maxLines,
     this.overflow = TextOverflow.ellipsis,
@@ -21,6 +22,7 @@ class SearchHighlightText extends StatelessWidget {
 
   final String text;
   final String query;
+  final bool literal;
   final TextStyle? style;
   final int? maxLines;
   final TextOverflow overflow;
@@ -44,7 +46,9 @@ class SearchHighlightText extends StatelessWidget {
 
   List<InlineSpan> _spans(TextStyle highlight) {
     if (text.isEmpty) return [TextSpan(text: text)];
-    final terms = _highlightTerms(query);
+    final terms = literal && query.trim().isNotEmpty
+        ? [query.trim()]
+        : _highlightTerms(query);
     if (terms.isEmpty) return [TextSpan(text: text)];
     final lower = text.toLowerCase();
     // 少数语言转小写会改变长度；这时退回原样显示，不让下标错位切开字符。
@@ -56,7 +60,8 @@ class SearchHighlightText extends StatelessWidget {
     while (index < text.length) {
       String? hit;
       for (final term in terms) {
-        if (lower.startsWith(term.toLowerCase(), index)) {
+        if (lower.startsWith(term.toLowerCase(), index) &&
+            (!literal || hasLiteralBoundary(lower, index + term.length))) {
           hit = term;
           break;
         }

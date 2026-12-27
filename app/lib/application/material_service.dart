@@ -16,7 +16,9 @@ import '../data/db/undo_changes.dart';
 import '../data/repository/action_receipt_repository.dart';
 import '../data/repository/link_repository.dart' show putLink;
 import '../data/repository/material_repository.dart';
+import '../domain/models/chat_message.dart' show MessageRole;
 import '../domain/models/material.dart';
+import '../domain/models/model_usage.dart';
 import '../domain/models/server_models.dart';
 import '../domain/models/study.dart' show Tag;
 import '../domain/models/write_result.dart';
@@ -31,6 +33,7 @@ import 'pdf_parse_cache.dart';
 import 'pptx_import.dart';
 import 'screen_tables.dart';
 import 'service_runtime.dart';
+import 'text_import.dart';
 import 'user_failure.dart';
 
 part 'pdf_range_job.dart';
@@ -79,6 +82,7 @@ class NoteOrigin {
     this.pageNo,
     this.materialId,
     this.conversationId,
+    this.messageRole,
     this.deleted = false,
   });
 
@@ -88,6 +92,7 @@ class NoteOrigin {
   final String id;
   final String title;
   final String detail;
+  final MessageRole? messageRole;
 
   /// `material_page` 来源的页码。
   final int? pageNo;
@@ -110,6 +115,7 @@ class MaterialService {
     this.receipts,
     this.account,
     this.assets,
+    this.confirmSpend,
   });
 
   final MaterialRepository materials;
@@ -118,6 +124,7 @@ class MaterialService {
   final ActionReceiptRepository? receipts;
   final AccountService? account;
   final AssetStore? assets;
+  final ConfirmSpend? confirmSpend;
 
   // 同一数据代次里，同一份 PDF 不并发做两次端侧解析。
   final _importing = <(int, String)>{};
@@ -424,6 +431,11 @@ class MaterialService {
     });
   }
 
+  Stream<List<NoteOrigin>> watchNoteOrigins(String materialId) => runtime.watch(
+    tables: ScreenTables.noteOrigins,
+    read: () => noteOrigins(materialId),
+  );
+
   /// 这份笔记的全部来源，按建立时间从早到晚；已删除的来源标成“来源已删除”。
   ///
   /// 读取只按 `link`、消息、题目、材料页与讨论这几张表取展示需要的字段，不
@@ -441,12 +453,16 @@ class MaterialService {
           final deleted =
               row.messageDeletedAt != null ||
               conversationId == null ||
+              row.messageConversationTitle == null ||
               row.messageConversationDeletedAt != null;
           return NoteOrigin(
             table: table,
             id: id,
             title: title,
-            detail: '讨论里的一条回答',
+            detail: deleted ? '' : trimOriginTitle(row.messageExcerpt ?? ''),
+            messageRole: deleted
+                ? null
+                : MessageRole.fromValue(row.messageRole),
             conversationId: conversationId,
             deleted: deleted,
           );
@@ -456,9 +472,9 @@ class MaterialService {
           return NoteOrigin(
             table: table,
             id: id,
-            title: trimOriginTitle(stem),
+            title: stem.isEmpty ? '题目' : trimOriginTitle(stem),
             detail: '题目',
-            deleted: stem.isEmpty || row.questionDeletedAt != null,
+            deleted: row.questionStem == null || row.questionDeletedAt != null,
           );
         case 'material_page':
           final materialId = row.pageMaterialId;
@@ -485,7 +501,9 @@ class MaterialService {
             title: title,
             detail: '讨论',
             conversationId: id,
-            deleted: title.isEmpty || row.conversationDeletedAt != null,
+            deleted:
+                row.conversationTitle == null ||
+                row.conversationDeletedAt != null,
           );
         default:
           return NoteOrigin(table: table, id: id, deleted: true);
@@ -496,8 +514,8 @@ class MaterialService {
   /// 来源标题：题干按一行显示，过长的部分截断；换行折成空格。
   static String trimOriginTitle(String text) {
     final line = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (line.codeUnits.length <= 40) return line;
-    return '${String.fromCharCodes(line.codeUnits.take(39))}…';
+    if (line.runes.take(41).length <= 40) return line;
+    return '${String.fromCharCodes(line.runes.take(39))}…';
   }
 
   Future<String> importMaterial({
@@ -518,6 +536,33 @@ class MaterialService {
         kind: kind,
         sourceRef: sourceRef,
         goalId: goalId,
+        transaction: txn,
+      );
+    });
+  }
+
+  /// 只有用户选定的文本文件有原件。直接分享的文字仍按普通材料保存。
+  Future<String> importTextFile({
+    required TextImport document,
+    required String title,
+    required int expectedEpoch,
+    String? goalId,
+  }) {
+    return transactions.run((txn) {
+      if (runtime.dataEpoch != expectedEpoch) {
+        throw const UserFailure('数据版本已变更，请重新选择文本文件');
+      }
+      return materials.createWithPages(
+        title: title,
+        kind: document.sourceKind,
+        sourceRef: document.fileName,
+        goalId: goalId,
+        pages: document.pages,
+        sourceFile: (
+          name: document.fileName,
+          hash: document.hash,
+          bytes: document.bytes,
+        ),
         transaction: txn,
       );
     });
@@ -685,10 +730,17 @@ class MaterialService {
     required String materialId,
     required int pageNo,
     int? expectedEpoch,
+    ({String? hash, MaterialPage page})? confirmed,
   }) async {
     if (!_busy.add(materialId)) throw const UserFailure('这份材料正在精细解析');
     try {
-      return await _refine(materialId, pageNo, expectedEpoch, null);
+      return await _refine(
+        materialId,
+        pageNo,
+        expectedEpoch,
+        null,
+        confirmed: confirmed,
+      );
     } finally {
       _busy.remove(materialId);
     }
@@ -698,8 +750,9 @@ class MaterialService {
     String materialId,
     int pageNo,
     int? expectedEpoch,
-    PdfRangeJob? job,
-  ) async {
+    PdfRangeJob? job, {
+    ({String? hash, MaterialPage page})? confirmed,
+  }) async {
     final accountService = account;
     if (accountService == null) {
       throw const UserFailure('精细解析需要登录、联网并消耗积分');
@@ -734,6 +787,13 @@ class MaterialService {
         await materials.page(materialId, pageNo);
     if (page == null) throw const UserFailure('这一页已经不在');
     final hash = material.sourceFileHash;
+    // 确认窗口打开期间，其他设备可能更正了正文或替换了原件。
+    if (confirmed != null &&
+        (confirmed.hash != hash ||
+            confirmed.page.id != page.id ||
+            confirmed.page.content != page.content)) {
+      throw const UserFailure('原件或本页正文已变更，请核对后重新发起精细解析');
+    }
     if (hash == null) {
       throw const UserFailure('原始 PDF 文件不在本机，无法精细解析');
     }
@@ -833,6 +893,51 @@ class MaterialService {
         checkCurrent();
         job?._uploaded = true;
       }
+      final task = job?._usageTask ?? UsageTask('pdf');
+      final confirm = confirmSpend;
+      var ceiling = job?._maxPoints;
+      // 先核对原件与可复用页。整段只报价一次，后续拆批保留原授权。
+      if (confirm != null && ceiling == null) {
+        final end = job?.to ?? last;
+        final estimate = await accountService.call((client, token) {
+          checkCurrent();
+          return client.estimatePdf(
+            token,
+            sha256: hash,
+            pageFrom: pageNo,
+            pageTo: end,
+            taskHeaders: task.headers('estimate'),
+            cancelToken: job?._cancelToken,
+          );
+        });
+        checkCurrent();
+        if (!estimate.maxPoints.isFinite ||
+            estimate.maxPoints > 1000000 ||
+            estimate.maxPoints < 0 ||
+            estimate.missing < 0 ||
+            estimate.reused < 0 ||
+            estimate.missing + estimate.reused != end - pageNo + 1) {
+          throw const UserFailure('未能核对解析页数和积分，请稍后再试');
+        }
+        ceiling = estimate.maxPoints.ceil();
+        if (estimate.missing > 0 &&
+            !await confirm(
+              SpendRequest(
+                purpose: 'pdf',
+                estimate: estimate.maxPoints,
+                newPages: estimate.missing,
+                reusedPages: estimate.reused,
+                pageFrom: pageNo,
+                pageTo: end,
+                needPaid: false,
+              ),
+            )) {
+          throw const ServerProblem.cancelled();
+        }
+        checkCurrent();
+        job?._maxPoints = ceiling;
+      }
+      var step = task.nextStep();
       parsed = await accountService.call<ServerPdfParseResult>((
         client,
         token,
@@ -846,13 +951,31 @@ class MaterialService {
               sha256: hash,
               pageFrom: pageNo,
               pageTo: last,
+              taskHeaders: task.headers(step, ceiling: ceiling),
               cancelToken: job?._cancelToken,
             );
           } on ServerProblem catch (error) {
+            checkCurrent();
+            if (error.code == 'quota_exceeded' &&
+                error.extra['reason'] == 'consent' &&
+                !task.paidAllowed &&
+                ceiling != null &&
+                ceiling > 0 &&
+                await task.authorize(ceiling, confirm)) {
+              continue;
+            }
+            if (error.code == 'task_conflict') {
+              try {
+                await accountService.taskReceipt(task.id);
+              } catch (_) {
+                // 回执尚不可读时同样不能重新解析。
+              }
+            }
             if (error.status == 413 &&
                 error.code == 'payload_too_large' &&
                 last > pageNo) {
               last = (pageNo + last) ~/ 2;
+              step = task.nextStep();
               continue;
             }
             rethrow;

@@ -3,12 +3,20 @@
 import '../tables.dart';
 
 attemptById:
-SELECT * FROM attempt WHERE id = :id AND deleted_at IS NULL LIMIT 1;
+SELECT * FROM attempt WHERE id = :id AND deleted_at IS NULL
+  AND EXISTS (SELECT 1 FROM question q WHERE q.id = attempt.question_id AND q.deleted_at IS NULL)
+LIMIT 1;
 
+attemptsForAnswer:
+SELECT a.* FROM attempt a JOIN question q ON a.question_id = q.id
+WHERE a.deleted_at IS NULL AND q.deleted_at IS NULL AND a.id IN (SELECT value FROM json_each(:ids));
+
+-- 两台设备离线各自新建的草稿可能并存。题目页与列表、批改、继续编辑选同一份。
 attemptsForQuestion:
 SELECT * FROM attempt
 WHERE question_id = :questionId AND deleted_at IS NULL
-ORDER BY COALESCE(submitted_at, created_at) DESC, id DESC;
+  AND EXISTS (SELECT 1 FROM question q WHERE q.id = :questionId AND q.deleted_at IS NULL)
+ORDER BY COALESCE(submitted_at, updated_at) DESC, id DESC;
 
 submittedAttemptsForQuestion(
   REQUIRED :questionId AS TEXT,
@@ -34,6 +42,7 @@ SELECT * FROM attempt
 WHERE question_id = :questionId
   AND deleted_at IS NULL
   AND submitted_at IS NULL
+  AND EXISTS (SELECT 1 FROM question q WHERE q.id = :questionId AND q.deleted_at IS NULL)
 ORDER BY updated_at DESC, id DESC
 LIMIT 1;
 
@@ -65,6 +74,7 @@ openAttemptsForQuestions:
 SELECT * FROM attempt a
 WHERE a.deleted_at IS NULL
   AND a.submitted_at IS NULL
+  AND EXISTS (SELECT 1 FROM question q WHERE q.id = a.question_id AND q.deleted_at IS NULL)
   AND a.question_id IN (SELECT value FROM json_each(:questionIds))
   AND a.id = (
     SELECT b.id FROM attempt b
@@ -83,7 +93,8 @@ INSERT INTO attempt
 SELECT :id, :questionId, :answerText, :imageHashesJson, :approach,
   NULL, 0, '', NULL,
   NULL, :stamp, :stamp, NULL
-WHERE NOT EXISTS (
+WHERE EXISTS (SELECT 1 FROM question q WHERE q.id = :questionId AND q.deleted_at IS NULL)
+AND NOT EXISTS (
   SELECT 1 FROM attempt
   WHERE question_id = :questionId AND deleted_at IS NULL AND submitted_at IS NULL
 );
@@ -93,10 +104,12 @@ UPDATE attempt SET
   answer_text = :answerText,
   image_hashes_json = :imageHashesJson,
   approach = :approach,
+  grading_json = :gradingJson,
+  feedback = :feedback,
   updated_at = :stamp
 WHERE id = :attemptId AND deleted_at IS NULL AND submitted_at IS NULL;
 
--- 求助过提示或讲解的作答标记 used_hint，供掌握度规则区分独立作答与有提示作答。
+-- 已交付提示或讲解时标记 used_hint，供复习间隔计算使用。
 markAttemptUsedHint:
 UPDATE attempt SET
   used_hint = 1,
@@ -115,10 +128,12 @@ UPDATE attempt SET
   answer_text = :answerText,
   image_hashes_json = :imageHashesJson,
   approach = :approach,
+  grading_json = :gradingJson,
+  feedback = :feedback,
   is_correct = :isCorrect,
   submitted_at = :stamp,
   updated_at = :stamp
-WHERE id = :attemptId AND deleted_at IS NULL;
+WHERE id = :attemptId AND deleted_at IS NULL AND submitted_at IS NULL;
 
 softDeleteAttempt:
 UPDATE attempt SET deleted_at = :stamp,

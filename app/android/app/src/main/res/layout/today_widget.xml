@@ -31,7 +31,7 @@
             android:id="@+id/widget_label"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:ellipsize="end" android:includeFontPadding="false"
-            android:maxLines="2" android:text="道题待复习" android:textSize="12sp"
+            android:maxLines="2" android:text="项待办" android:textSize="12sp"
             android:textColor="@color/widget_muted" />
     </LinearLayout>
 
@@ -39,6 +39,6 @@
         android:id="@+id/widget_primary_action"
         android:layout_width="match_parent" android:layout_height="34dp"
         android:background="@drawable/study_primary" android:gravity="center"
-        android:maxLines="1" android:text="开始复习" android:textSize="13sp"
+        android:maxLines="1" android:text="查看待办" android:textSize="13sp"
         android:textStyle="bold" android:textColor="@color/widget_on_primary" />
 </LinearLayout>

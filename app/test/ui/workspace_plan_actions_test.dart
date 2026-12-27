@@ -201,6 +201,41 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('修改同一字段先展示同步后的内容，保留输入，用户可以确认采用自己的内容', (tester) async {
+    await openScope(tester);
+    final id = (await tester.runAsync(
+      () => scope!.testing.tasks.createItem(title: '旧值'),
+    ))!;
+    final base = (await readItem(tester, id))!;
+    await pushHost(tester, {
+      '编辑待办': (context) => TodoActions(context: context).edit(base),
+    });
+    await tester.tap(find.text('编辑待办'));
+    await tester.pumpAndSettle();
+    await tester.enterText(titleField(), '我的新标题');
+    final changedDate = DateTime.utc(2026, 12, 21, 9, 17, 46);
+    await tester.runAsync(
+      () => scope!.testing.tasks.updateItem(
+        id,
+        title: '另一台设备的标题',
+        startAt: changedDate,
+      ),
+    );
+    await tester.tap(find.text('保存'));
+    await settlePlan(tester);
+    expect(find.textContaining('另一台设备的标题'), findsOneWidget);
+    expect(tester.widget<EditableText>(titleField()).controller.text, '我的新标题');
+    expect((await readItem(tester, id))!.title, '另一台设备的标题');
+    await tester.tap(find.text('继续保存'));
+    await settlePlan(tester);
+    final saved = (await readItem(tester, id))!;
+    expect(saved.title, '我的新标题');
+    expect(saved.startAt, changedDate);
+    expect(find.text('已修改待办'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
   testWidgets('修改待办名称保留关联题目和空开始时间，支持撤销', (tester) async {
     await openScope(tester);
     final questionId = (await tester.runAsync(
@@ -542,10 +577,12 @@ class _FailingPlan extends PlanService {
     required String title,
     String? questionId,
     DateTime? startAt,
+    PlanItem? initial,
   }) => failing.contains('update')
       ? _fail()
       : super.updateItem(
           id: id,
+          initial: initial,
           title: title,
           questionId: questionId,
           startAt: startAt,

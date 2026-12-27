@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/application/legal_document_service.dart';
+import 'package:zhixin/platform/onboarding_store.dart';
 import 'package:zhixin/ui/features/legal_document.dart';
 import 'package:zhixin/ui/shared/markdown_text.dart';
 import 'package:zhixin/ui/design/theme.dart';
@@ -49,6 +50,23 @@ Widget _toasterHost(Widget child) => MaterialApp(
 );
 
 void main() {
+  testWidgets('无法联网时正文页标明内置来源和版本，并保留完整内容', (tester) async {
+    final source = LegalDocumentService(
+      minimumVersion: kTermsVersion,
+      serverBaseUrl: () async => '',
+      bundled: (kind) async => '# ${kind.title}\n\n离线也能核对原件传输范围。',
+    );
+    addTearDown(source.dispose);
+    await tester.pumpWidget(
+      pageHost(LegalDocumentPage.privacy(source: source)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('当前显示应用内置的第 $kTermsVersion 版。'), findsOneWidget);
+    final body = tester.widget<MarkdownText>(find.byType(MarkdownText)).text;
+    expect(body, contains('离线也能核对原件传输范围。'));
+    expect(find.text('重新加载'), findsNothing);
+  });
+
   testWidgets('正文读不到时给出重新加载，再试一次成功之后显示正文', (tester) async {
     final source = _FakeSource([
       const LegalDocumentUnavailable('请求超时'),

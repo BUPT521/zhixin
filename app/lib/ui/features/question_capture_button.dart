@@ -56,6 +56,7 @@ Future<void> captureQuestion(
   }
 
   final String id;
+  var sourceUnavailable = false;
   try {
     var reused = false;
     id = await scope.chat.learning.capture(
@@ -63,6 +64,8 @@ Future<void> captureQuestion(
       stem: draft.stem,
       materialId: draft.source?.materialId,
       pageNo: draft.source?.pageNo,
+      expectedPageId: draft.source?.pageId,
+      onSourceUnavailable: () => sourceUnavailable = true,
       referenceSolution: draft.solution,
       imagePaths: paths,
       chooseDuplicate: (matches) async {
@@ -94,6 +97,9 @@ Future<void> captureQuestion(
     return;
   }
   // 题目写入已经提交，待办关联失败不能再清理图片或要求用户重复录入。
+  if (sourceUnavailable && context.mounted) {
+    showToast(context, '题目已保存，所选材料页已失效。可以从题目菜单重新添加出处。');
+  }
   if (planItemId != null) {
     try {
       await scope.study.plan.linkTarget(planItemId, questionId: id);

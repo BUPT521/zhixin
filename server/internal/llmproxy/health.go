@@ -37,6 +37,8 @@ func routeHealthKey(m *liveModel, rt liveRoute) healthKey {
 }
 
 type healthState struct {
+	capacity      string
+	recoveredAt   time.Time
 	failures      int
 	coolingUntil  time.Time
 	lastError     string
@@ -108,16 +110,56 @@ type healthView struct {
 	phase healthPhase
 }
 
-func (h *healthBook) view(key healthKey) healthView {
-	h.refresh([]healthKey{key})
+func (v healthView) with(s healthState, now time.Time) healthView {
+	phase := s.phase(now)
+	if phase > v.phase || phase == v.phase && s.recoveredAt.After(v.recoveredAt) {
+		return healthView{s, phase}
+	}
+	return v
+}
+
+func (h *healthBook) view(key healthKey, groups ...healthKey) healthView {
+	h.refresh(append([]healthKey{key}, groups...))
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	now := h.now()
 	s := h.m[key]
-	return healthView{s, s.phase(h.now())}
+	v := healthView{s, s.phase(now)}
+	for _, group := range groups {
+		v = v.with(h.m[group], now)
+	}
+	return v
 }
 
 type routeHealthView struct {
 	source, route healthView
+}
+
+// 同一个密钥、供应商账户或限额组可能对应多条来源。使用独立健康范围，
+// 避免同账户欠费时逐条尝试，同时保留各路由的模型级故障隔离。
+func (p *liveProvider) healthGroups(keys []healthKey) []healthKey {
+	if p.credentialScope != "" {
+		keys = append(keys, healthKey{provider: p.credentialScope})
+	}
+	if p.LimitGroup != "" {
+		keys = append(keys, healthKey{provider: "#provider/" + p.LimitGroup})
+	}
+	return keys
+}
+
+func healthKeys(m *liveModel, rt liveRoute) []healthKey {
+	keys := rt.Provider.healthGroups([]healthKey{{provider: rt.Provider.ID}, routeHealthKey(m, rt)})
+	if rt.LimitGroup != "" {
+		keys = append(keys, healthKey{provider: "#route/" + rt.LimitGroup})
+	}
+	return keys
+}
+
+func (s routeHealthView) recoveredAt() time.Time {
+	if s.source.recoveredAt.After(s.route.recoveredAt) {
+		return s.source.recoveredAt
+	}
+	return s.route.recoveredAt
 }
 
 func (v routeHealthView) phase() healthPhase { return max(v.source.phase, v.route.phase) }
@@ -126,7 +168,7 @@ func (h *healthBook) modelViews(m *liveModel) []routeHealthView {
 	if h.shared != nil {
 		keys := make([]healthKey, 0, 2*len(m.Live))
 		for _, rt := range m.Live {
-			keys = append(keys, healthKey{provider: rt.Provider.ID}, routeHealthKey(m, rt))
+			keys = append(keys, healthKeys(m, rt)...)
 		}
 		h.refresh(keys)
 	}
@@ -138,6 +180,12 @@ func (h *healthBook) modelViews(m *liveModel) []routeHealthView {
 		source := h.m[healthKey{provider: rt.Provider.ID}]
 		route := h.m[routeHealthKey(m, rt)]
 		out[i] = routeHealthView{healthView{source, source.phase(now)}, healthView{route, route.phase(now)}}
+		for _, k := range rt.Provider.healthGroups(nil) {
+			out[i].source = out[i].source.with(h.m[k], now)
+		}
+		if rt.LimitGroup != "" {
+			out[i].route = out[i].route.with(h.m[healthKey{provider: "#route/" + rt.LimitGroup}], now)
+		}
 	}
 	return out
 }
@@ -150,7 +198,20 @@ type healthLease struct {
 
 type routeLease struct {
 	source, route healthLease
+	groups        []healthLease
 	shared        bool
+}
+
+func (l routeLease) probing() bool {
+	if l.source.probe || l.route.probe {
+		return true
+	}
+	for _, g := range l.groups {
+		if g.probe {
+			return true
+		}
+	}
+	return false
 }
 
 // acquire reserves both scopes under one lock. A targeted admin probe may enter cooling early.
@@ -158,14 +219,25 @@ func (h *healthBook) acquireLocal(m *liveModel, rt liveRoute, targeted bool) (ro
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
-	sourceKey, routeKey := healthKey{provider: rt.Provider.ID}, routeHealthKey(m, rt)
-	source, route := h.m[sourceKey], h.m[routeKey]
-	for _, phase := range []healthPhase{source.phase(now), route.phase(now)} {
+	keys := healthKeys(m, rt)
+	for _, key := range keys {
+		state, known := h.m[key]
+		if h.shared != nil && !known {
+			return routeLease{}, false
+		}
+		phase := state.phase(now)
+		if h.shared != nil && phase == healthProbeReady && !targeted {
+			return routeLease{}, false
+		}
 		if phase == healthProbing || (phase == healthCooling && !targeted) {
 			return routeLease{}, false
 		}
 	}
-	return routeLease{source: h.lease(sourceKey, source), route: h.lease(routeKey, route)}, true
+	l := routeLease{source: h.lease(keys[0], h.m[keys[0]]), route: h.lease(keys[1], h.m[keys[1]])}
+	for _, key := range keys[2:] {
+		l.groups = append(l.groups, h.lease(key, h.m[key]))
+	}
+	return l, true
 }
 
 func (h *healthBook) lease(key healthKey, s healthState) healthLease {
@@ -187,6 +259,7 @@ const (
 )
 
 type healthOutcome struct {
+	sharedFailure string
 	reason        string
 	scope         failureScope
 	sourceReached bool
@@ -198,8 +271,13 @@ func (h *healthBook) completeLocal(lease routeLease, success bool, outcome healt
 	defer h.mu.Unlock()
 	now := h.now()
 	sourceOK := success || (outcome.sourceReached && !lease.source.probe)
-	h.completeScope(lease.source, sourceOK, outcome.scope == sourceFailure, outcome, now)
-	h.completeScope(lease.route, success, outcome.scope == routeFailure, outcome, now)
+	// 共享故障只在命中的范围冷却，否则同一故障会在共享试探成功后再次触发单路试探。
+	local := outcome.sharedFailure == ""
+	h.completeScope(lease.source, sourceOK, local && outcome.scope == sourceFailure, outcome, now)
+	h.completeScope(lease.route, success, local && outcome.scope == routeFailure, outcome, now)
+	for _, g := range lease.groups {
+		h.completeScope(g, success, outcome.sharedFailure == g.key.provider, outcome, now)
+	}
 }
 
 func (h *healthBook) completeScope(lease healthLease, success, failed bool, outcome healthOutcome, now time.Time) {
@@ -240,6 +318,9 @@ func (h *healthBook) completeScope(lease healthLease, success, failed bool, outc
 		}
 	case success:
 		s.failures, s.coolingUntil = 0, time.Time{}
+		if lease.probe {
+			s.recoveredAt = now
+		}
 		s.lastSuccessAt = now
 	case !lease.probe:
 		return

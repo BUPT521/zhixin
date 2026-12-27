@@ -8,10 +8,10 @@ import (
 
 // legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
 // 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
-const legalTextVersion = 10
+const legalTextVersion = 12
 
 // legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
-const legalUpdatedAt = "2026-12-23"
+const legalUpdatedAt = "2026-12-27"
 
 // TestEmbeddedDocuments 守住正文本身：两份文档都编进了可执行文件，标题与开头
 // 一级标题一致，更新日期与版本号是写死的值而不是 Dart 里的变量。
@@ -40,7 +40,8 @@ func TestEmbeddedDocuments(t *testing.T) {
 		t.Fatal("用户须知没有写明 .zhixin.zip 备份包不加密")
 	}
 	// 两扇门的扣费口径：应用门先免费后购买，开放门只用购买积分。
-	if !strings.Contains(terms.Markdown, "应用门的请求先用当天的免费额度") ||
+	if !strings.Contains(terms.Markdown, "同一功能更换服务来源或重试不另加价") ||
+		!strings.Contains(terms.Markdown, "应用门的请求先用当天的免费额度") ||
 		!strings.Contains(terms.Markdown, "开放门只接受个人 API 密钥，只从你购买的积分中扣减，不占用每日免费额度") {
 		t.Fatal("用户须知没有写明应用门与开放门的扣费口径")
 	}
@@ -114,6 +115,28 @@ func TestEmbeddedDocuments(t *testing.T) {
 			t.Errorf("隐私政策缺少 %q", want)
 		}
 	}
+	if !strings.Contains(terms.Markdown, "后台生成检索向量默认只用免费额度") ||
+		!strings.Contains(terms.Markdown, "服务中断而未能完成的回答和无有效判定的批改不扣分") ||
+		!strings.Contains(privacy.Markdown, "不保存问题、材料或回答的正文") ||
+		!strings.Contains(privacy.Markdown, "采购明细会解除账号关联") {
+		t.Fatal("缺少消费授权、未完成任务或计量记录的处理说明")
+	}
+	for _, doc := range []string{terms.Markdown, privacy.Markdown} {
+		for _, want := range []string{"同步或云端备份可以上传整份原件", "临时 PDF", "自建解析服务", "普通查找在本机完成", "阅读副本", "作答草稿", "未加密"} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("缺少数据传输范围说明 %q", want)
+			}
+		}
+		if strings.Contains(doc, "未发起精细解析时，端侧首次导入的 PDF 不会上传") {
+			t.Error("混淆原件同步与精细解析")
+		}
+	}
+
+	if !strings.Contains(terms.Markdown, "副本不能用于恢复数据") ||
+		!strings.Contains(terms.Markdown, "备份格式和数据结构") ||
+		strings.Contains(terms.Markdown, "长期向后兼容期") {
+		t.Fatal("用户须知须说明阅读副本与同版恢复的边界")
+	}
 	// 两份正文的版本号一致，且与 legalTextVersion 同版。
 	wantVersion := fmt.Sprintf("第 %d 版", legalTextVersion)
 	if got := strings.Count(terms.Markdown, wantVersion); got < 2 {
@@ -146,6 +169,8 @@ func TestLegalTextDropsRemovedConcepts(t *testing.T) {
 			"第 7 版",
 			"第 8 版",
 			"第 9 版",
+			"第 10 版",
+			"第 11 版",
 			"7 天内",
 			"级联删除缓存",
 			"PDF 精细解析缓存",

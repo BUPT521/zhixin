@@ -11,8 +11,9 @@ import 'package:zhixin/data/repository/question_repository.dart';
 import 'package:zhixin/data/repository/task_repository.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence_id.dart';
+import 'package:zhixin/domain/models/source_excerpt.dart';
 import 'package:zhixin/domain/models/study.dart';
-import 'package:zhixin/domain/rules/time_format.dart';
+import 'package:zhixin/domain/rules/search_terms.dart';
 import 'package:zhixin/domain/rules/time_policy.dart';
 
 import '../support/service_runtime.dart';
@@ -291,7 +292,7 @@ void main() {
       await conversations.append(
         id,
         role: MessageRole.user,
-        content: '条件概率和独立性有什么区别',
+        content: '${'旧结论不一定成立。' * 28}条件概率和独立性有什么区别',
       );
       return id;
     }
@@ -302,7 +303,7 @@ void main() {
     await materials.addPage(
       materialId: material,
       pageNo: 1,
-      content: '条件概率 P(A|B)=P(AB)/P(B)。',
+      content: '${'先前的章节。' * 28}条件概率 P(A|B)=P(AB)/P(B)。',
     );
     final otherMessage =
         (await selectRows(
@@ -325,24 +326,40 @@ void main() {
 
     // 问题本身不命中带入的来源，这两条仍要进入上下文：用户点“加入本次回答”
     // 之后，来源不靠关键词命中才出现（Issue #22）。
+    final selected = <String, SourceExcerpt>{};
+    for (final id in [
+      EvidenceId.message(otherMessage).value,
+      EvidenceId.materialPage(material, 1).value,
+    ]) {
+      final hit = (await EvidenceRepository(db).currentByIdentity(id))!;
+      final excerpt = searchSnippet(hit.text, ['条件概率'], literal: true);
+      selected[id] = SourceExcerpt.capture(hit, excerpt: excerpt)!;
+    }
     final brought = await service.load(
       ContextRequest(
         query: '矩阵的秩怎么求',
         conversationId: current,
-        broughtIdentities: {
-          EvidenceId.message(otherMessage).value,
-          EvidenceId.materialPage(material, 1).value,
-        },
+        selectedSources: selected,
       ),
     );
-    expect(
-      brought.relatedRecords.map((record) => record.conversationId),
-      contains(other),
+    expect(brought.evidence.map((hit) => hit.identity), selected.keys);
+    expect(brought.evidence.first.location.conversationId, other);
+    expect(brought.evidence.first.snippet, contains('条件概率'));
+    expect(brought.evidence.last.location.materialId, material);
+    expect(brought.evidence.last.location.pageNo, 1);
+    expect(brought.evidence.last.snippet, contains('P(A|B)'));
+    expect(brought.materialHits, isEmpty);
+    expect(await brought.sourceSearch!('条件概率', 5), isEmpty);
+    // 单独指定完整来源时，原有的按页阅读权限仍然有效。
+    final full = await service.load(
+      ContextRequest(
+        query: '矩阵的秩怎么求',
+        conversationId: current,
+        selectedSources: {for (final id in selected.keys) id: null},
+      ),
     );
-    expect(
-      brought.materialHits.map((hit) => (hit.materialId, hit.pageNo)),
-      contains((material, 1)),
-    );
+    expect(full.relatedRecords.single.conversationId, other);
+    expect(full.materialHits.single.pageKey, (material, 1));
 
     // 下一轮没有带入时，只读当前记录。
     final nextTurn = await service.load(
@@ -470,7 +487,7 @@ void main() {
     await tasks.createItem(title: '上周的旧任务', status: PlanItemStatus.done);
 
     final context = await service.load(
-      ContextRequest(mode: BuddyMode.chat, query: '今晚只有二十分钟，先复习什么'),
+      ContextRequest(mode: BuddyMode.chat, query: '我的待办有哪些'),
     );
 
     expect(context.openItems!.map((item) => item.title), [
@@ -481,10 +498,8 @@ void main() {
     final prompt = buildBuddySystemPrompt(context);
     expect(prompt, contains('当前未完成的待办事项'));
     expect(prompt, contains('重做第 8 题'));
-    expect(
-      prompt,
-      contains('开始时间：${formatDateTime(DateTime(2026, 11, 8, 9))}'),
-    );
+    expect(prompt, contains('重做第 8 题；开始时间：2026-11-08 09:00'));
+    expect(prompt, contains('写总结；开始时间：2026-11-07 23:00'));
     expect(prompt, isNot(contains('上周的旧任务')));
   });
 
@@ -587,9 +602,9 @@ void main() {
     await attempts.submit(first.id, answerText: '第一次答错', isCorrect: false);
     clock.advance(const Duration(days: 1));
 
-    // 第二次没有求助，自己答对。
+    // 第二次只记录做对，应用无法判断用户是否看过其他解法。
     final second = await attempts.ensureOpen(questionId);
-    await attempts.submit(second.id, answerText: '第二次独立做对', isCorrect: true);
+    await attempts.submit(second.id, answerText: '', isCorrect: true);
     final question = (await questions.byId(questionId))!;
 
     final context = await service.load(
@@ -609,8 +624,8 @@ void main() {
       MessageHelpKind.hint,
       MessageHelpKind.explain,
     ]);
-    expect(entries['第二次独立做对']!.attempt.usedHint, isFalse);
-    expect(entries['第二次独立做对']!.helpKinds, isEmpty);
+    expect(entries['']!.attempt.usedHint, isFalse);
+    expect(entries['']!.helpKinds, isEmpty);
 
     final prompt = buildBuddySystemPrompt(context);
     expect(prompt, contains('同题近期提交记录（只读）'));
@@ -690,7 +705,7 @@ void main() {
       ContextRequest(
         goalId: goalA,
         question: questionA,
-        broughtIdentities: {EvidenceId.question(qB).value},
+        selectedSources: {EvidenceId.question(qB).value: null},
       ),
     );
     expect(await brought.questionAttemptsLookup!(qB), hasLength(1));
@@ -734,7 +749,7 @@ void main() {
 
     final untaggedChat = await service.load(
       ContextRequest(
-        broughtIdentities: {EvidenceId.materialPage(taggedMat, 1).value},
+        selectedSources: {EvidenceId.materialPage(taggedMat, 1).value: null},
       ),
     );
     expect(await untaggedChat.materialPageLookup!(taggedMat, 2), isNull);

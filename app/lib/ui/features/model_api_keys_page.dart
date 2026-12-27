@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../domain/models/model_api_key.dart';
 import '../shared/format.dart';
+import '../shared/quota_text.dart';
 import '../design/theme.dart';
 import '../shared/workspace_widgets.dart';
 import '../design/zhixin_dialog.dart';
@@ -148,6 +149,35 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
     );
   }
 
+  Future<void> _editLimit(ModelApiKey key) async {
+    if (_busy || key.revoked) return;
+    final account = AppScope.of(context).accountServices.account;
+    final epoch = account.identityEpoch;
+    setState(() => _busy = true);
+    try {
+      final policy = (await account.modelUsage()).policy;
+      if (!mounted || account.identityEpoch != epoch) return;
+      final limit = await showZhixinDialog<int>(
+        context: context,
+        builder: (_) => _KeyLimitDialog(
+          name: key.name,
+          initial: policy.keyLimits[key.id] ?? 0,
+        ),
+      );
+      if (limit == null || !mounted || account.identityEpoch != epoch) return;
+      final latest = (await account.modelUsage()).policy;
+      if (!mounted || account.identityEpoch != epoch) return;
+      await account.saveSpendingPolicy(latest.withKeyLimit(key.id, limit));
+      if (mounted) {
+        showToast(context, limit == 0 ? '已取消这把密钥的每日上限' : '已设置这把密钥的每日上限');
+      }
+    } catch (_) {
+      if (mounted) showToast(context, '未能更新密钥上限，请检查网络后重试');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _revoke([ModelApiKey? key]) async {
     final account = AppScope.of(context).accountServices.account;
     final confirmed = await confirmZhixin(
@@ -268,6 +298,11 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
           ? const []
           : [
               ZhixinContextAction(
+                label: '每日消费上限',
+                icon: FLucideIcons.settings,
+                onSelected: () => _editLimit(key),
+              ),
+              ZhixinContextAction(
                 label: '撤销',
                 icon: FLucideIcons.ban,
                 destructive: true,
@@ -344,6 +379,59 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
       if (mounted) showToast(context, '复制失败，可以长按地址手动复制');
     }
   }
+}
+
+class _KeyLimitDialog extends StatefulWidget {
+  const _KeyLimitDialog({required this.name, required this.initial});
+  final String name;
+  final int initial;
+  @override
+  State<_KeyLimitDialog> createState() => _KeyLimitDialogState();
+}
+
+class _KeyLimitDialogState extends State<_KeyLimitDialog> {
+  late final _controller = TextEditingController(text: '${widget.initial}');
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final limit = parsePointLimit(_controller.text);
+    if (limit == null) {
+      setState(() => _error = pointLimitError);
+      return;
+    }
+    Navigator.of(context).pop(limit);
+  }
+
+  @override
+  Widget build(BuildContext context) => ZhixinDialogLayout(
+    title: const Text('每日消费上限'),
+    content: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('仅适用于“${widget.name}”。填 0 可取消这把密钥的单独限额。'),
+        SizedBox(height: context.zhixin.space.md),
+        forui.FTextField(
+          keyboardType: TextInputType.number,
+          control: .managed(
+            controller: _controller,
+            onChange: (_) => setState(() => _error = null),
+          ),
+          label: ZhixinFieldLabel('每日最多使用的购买积分', error: _error),
+          error: fieldErrorMarker(_error),
+        ),
+      ],
+    ),
+    actions: [
+      cancelZhixinButton(context),
+      confirmZhixinButton(context, label: '保存', onPress: _submit),
+    ],
+  );
 }
 
 class _IssueKeyDialog extends StatefulWidget {

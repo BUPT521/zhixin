@@ -2,7 +2,7 @@
 
 import '../tables.dart';
 
-conversationById:
+conversationsByIds:
 SELECT c.*,
   (SELECT t.id FROM link l JOIN tag t ON t.id=l.target_id WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='tag' AND l.target_table='tag' AND t.deleted_at IS NULL AND t.is_pinned=1 ORDER BY l.created_at DESC,l.id LIMIT 1) AS goal_id,
   (SELECT COALESCE(p.material_id,l.target_id) FROM link l LEFT JOIN material_page p ON l.target_table='material_page' AND p.id=l.target_id AND p.deleted_at IS NULL WHERE l.source_table='conversation' AND l.source_id=c.id AND l.deleted_at IS NULL AND l.kind='about' AND (l.target_table='material' OR p.id IS NOT NULL) ORDER BY l.created_at DESC,l.id LIMIT 1) AS material_id,
@@ -19,8 +19,21 @@ SELECT c.*,
    WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.role = 'user'
    ORDER BY m.created_at, m.id LIMIT 1) AS first_user_message
 FROM conversation c
-WHERE c.id = :conversationId AND c.deleted_at IS NULL
-LIMIT 1;
+WHERE c.id IN (SELECT value FROM json_each(:ids)) AND c.deleted_at IS NULL;
+
+-- 只给用户查找返回标题，不让标题替代原消息成为回答的来源。
+-- 字面匹配边界与 literalMatchSql 一致，范围条件复用 EvidenceScopeRule.message。
+evidenceDiscussionTitles:
+SELECT c.id, c.title, c.updated_at
+FROM conversation c
+WHERE (lower(c.title) GLOB lower(:pattern)
+  OR lower(c.title) GLOB (lower(:pattern) || '[^0-9A-Za-z_]*'))
+  AND EXISTS (
+    SELECT 1 FROM message m
+    WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant') AND $inScope
+  )
+ORDER BY c.updated_at DESC, c.id DESC
+LIMIT :rowLimit;
 
 conversationRecords(
   REQUIRED :goalId AS TEXT OR NULL,
@@ -89,19 +102,11 @@ WHERE c.deleted_at IS NULL
 ORDER BY COALESCE(last_message_at, c.updated_at) DESC, c.id DESC
 LIMIT COALESCE(:limit, -1);
 
--- 某次作答的专属求助线程（conversation.attempt_id 唯一）；自由讨论返回空。
+-- 同一作答可有多条求助线程，继续求助时沿用最早的一条。
 conversationForAttempt:
 SELECT * FROM conversation
 WHERE attempt_id = :attemptId AND deleted_at IS NULL
 ORDER BY created_at, id
-LIMIT 1;
-
-firstHelpThreadId:
-SELECT c.id
-FROM json_each(:ids) AS attempts_in_order
-JOIN conversation c ON c.attempt_id = attempts_in_order.value
-WHERE c.deleted_at IS NULL
-ORDER BY attempts_in_order.key, c.created_at, c.id
 LIMIT 1;
 
 insertConversationRecord:
@@ -136,3 +141,23 @@ SELECT NOT (
   EXISTS(SELECT 1 FROM plan_item WHERE deleted_at IS NULL) OR
   EXISTS(SELECT 1 FROM tag WHERE deleted_at IS NULL AND is_pinned = 1)
 ) AS empty;
+
+-- 只允许紧邻的上一条用户消息提供原图。软删只阻断沿用，不能越过它取更早的图。
+followupImageHashes(
+  REQUIRED :conversationId AS TEXT,
+  REQUIRED :currentId AS TEXT,
+  REQUIRED :sourceId AS TEXT
+):
+SELECT src.image_hashes_json FROM message src
+JOIN conversation c ON c.id = src.conversation_id
+JOIN message current_msg ON current_msg.conversation_id = c.id
+WHERE c.id = :conversationId AND c.deleted_at IS NULL
+  AND current_msg.id = :currentId AND current_msg.role = 'user'
+  AND current_msg.deleted_at IS NULL
+  AND src.id = :sourceId AND src.deleted_at IS NULL
+  AND src.id = (
+    SELECT prior.id FROM message prior
+    WHERE prior.conversation_id = c.id AND prior.role = 'user'
+      AND (prior.created_at, prior.id) < (current_msg.created_at, current_msg.id)
+    ORDER BY prior.created_at DESC, prior.id DESC LIMIT 1
+  );

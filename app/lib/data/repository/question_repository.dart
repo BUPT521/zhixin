@@ -5,6 +5,8 @@ import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
 import 'link_repository.dart' as links;
+import '../../domain/models/material.dart'
+    show MaterialPageUnavailable, MaterialSourceKind;
 import '../../domain/models/question.dart';
 import '../../domain/models/study.dart' show Tag;
 import '../../domain/models/zhixin_link.dart';
@@ -78,7 +80,7 @@ class QuestionRepository {
     );
   }
 
-  /// 今日待复习的到期队列：未掌握且已到下次复习时间，按到期时间升序。
+  /// 今日待复习的到期队列：已到建议复习时间且未标记为已掌握，按到期时间升序。
   Future<List<Question>> due(DateTime now) async {
     final rows = await _db.selectGenerated(
       (db) => db.dueQuestionsQueue(formatDateTime(now)).get(),
@@ -96,8 +98,9 @@ class QuestionRepository {
     );
     final counts = <String, Map<QuestionMastery, int>>{};
     for (final row in rows) {
-      (counts[row.tagId] ??= {})[QuestionMastery.fromValue(row.mastery)] =
-          row.total;
+      final levels = counts[row.tagId] ??= {};
+      final level = QuestionMastery.fromValue(row.mastery);
+      levels[level] = (levels[level] ?? 0) + row.total;
     }
     return counts;
   }
@@ -192,6 +195,107 @@ class QuestionRepository {
   Future<Question?> load(String id, {WriteTransaction? transaction}) =>
       byId(id, transaction: transaction);
 
+  Future<List<Question>> forMaterialPage(String pageId) async {
+    final rows = await _db.selectGenerated(
+      (db) => db.questionsForMaterialPage(pageId).get(),
+    );
+    return relationsFor(rows.map(fromRow).toList(growable: false));
+  }
+
+  /// 与题目的默认材料保持相同顺序。只供详情页读取，无需加载各页的正文。
+  Future<QuestionMaterialSources> materialSources(
+    String id, {
+    WriteTransaction? transaction,
+  }) async {
+    final rows = await writeExecutor(
+      transaction,
+      _db,
+    ).selectGenerated((db) => db.questionMaterialSources(id).get());
+    final available = <QuestionMaterialSource>[];
+    var deleted = false;
+    var unavailable = false;
+    for (final row in rows) {
+      if (row.materialDeletedAt != null || row.pageDeletedAt != null) {
+        deleted = true;
+      } else if (row.materialId == null) {
+        unavailable = true;
+      } else {
+        available.add((
+          linkId: row.linkId,
+          linkUpdatedAt: row.linkUpdatedAt,
+          materialId: row.materialId!,
+          title: row.title!,
+          sourceKind: MaterialSourceKind.fromValue(row.sourceKind),
+          pageId: row.pageId,
+          pageNo: row.pageNo,
+          label: row.label ?? '',
+        ));
+      }
+    }
+    return QuestionMaterialSources(
+      available: available,
+      hasDeleted: deleted,
+      hasUnavailable: unavailable,
+    );
+  }
+
+  /// 只关联用户选中的那一页。同一页码已换成另一页时不能改挂新页或整份材料。
+  Future<void> addMaterialPage(
+    String id, {
+    required String materialId,
+    required int pageNo,
+    required String? pageId,
+    required WriteTransaction transaction,
+  }) async {
+    final active = await transaction.executor.selectGenerated(
+      (db) => db.activePageId(materialId, pageNo).getSingleOrNull(),
+    );
+    if (active == null || (pageId != null && active != pageId)) {
+      throw const MaterialPageUnavailable();
+    }
+    await links.putLink(
+      transaction,
+      'about',
+      'question',
+      id,
+      'material_page',
+      active,
+    );
+  }
+
+  Future<bool> sourceCurrent(
+    String id,
+    QuestionMaterialSource source, {
+    WriteTransaction? transaction,
+  }) async {
+    final current = await materialSources(id, transaction: transaction);
+    return current.available.any(
+      (item) =>
+          item.linkId == source.linkId &&
+          item.materialId == source.materialId &&
+          item.pageNo == source.pageNo &&
+          item.pageId == source.pageId &&
+          sameStoredInstant(item.linkUpdatedAt, source.linkUpdatedAt),
+    );
+  }
+
+  /// 不用整组替换，避免抹掉并发新增或暂在回收站中的其他出处。
+  Future<bool> removeMaterialSource(
+    String id,
+    QuestionMaterialSource source, {
+    required WriteTransaction transaction,
+  }) async {
+    if (!await sourceCurrent(id, source, transaction: transaction)) {
+      return false;
+    }
+    await transaction.writeSynced(
+      'link',
+      source.linkId,
+      (db) => db.softDeleteLink(transaction.stamp, source.linkId),
+    );
+    return true;
+  }
+
   /// 新建一道题；主键由写入方生成，图片以内容哈希保存。
   ///
   /// 来源讨论既可以传 [originLink]，也可以传会话与消息标识；标签按规范化名称
@@ -209,7 +313,7 @@ class QuestionRepository {
     List<String> imageHashes = const [],
     String referenceSolution = '',
     List<String> tags = const [],
-    QuestionMastery mastery = QuestionMastery.unmastered,
+    QuestionMastery mastery = QuestionMastery.unrated,
     int intervalDays = 0,
     DateTime? nextReviewAt,
     WriteTransaction? transaction,
@@ -234,7 +338,9 @@ class QuestionRepository {
           QuestionText.encode(title, stem.trim()),
           jsonEncode(images),
           referenceSolution,
-          mastery.value,
+          mastery == QuestionMastery.unknown
+              ? QuestionMastery.unrated.value
+              : mastery.value,
           intervalDays,
           nextReviewAt == null ? null : formatDateTime(nextReviewAt),
           txn.stamp,
@@ -248,8 +354,8 @@ class QuestionRepository {
     return questionId;
   }
 
-  /// 改写题干、题图、参考解法、常用标签、材料页与来源；掌握度与调度只经
-  /// [applySchedule] 变化。
+  /// 改写题干、题图与参考解法。没有指定要更换的关联时，保留所有关联，
+  /// 包括暂时因材料在回收站里而不可见的出处。
   Future<void> updateContent(
     String id, {
     String title = '',
@@ -274,8 +380,10 @@ class QuestionRepository {
         id,
       ),
     );
-    await links.setPinned(txn, 'question', id, goalId);
-    await links.setMaterial(txn, 'question', id, materialId, pageNo);
+    if (goalId != null) await links.setPinned(txn, 'question', id, goalId);
+    if (materialId != null) {
+      await links.setMaterial(txn, 'question', id, materialId, pageNo);
+    }
     if (tags != null) {
       await links.setTagNames(txn, 'question', id, tags);
     }

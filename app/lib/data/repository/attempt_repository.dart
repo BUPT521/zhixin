@@ -6,6 +6,7 @@ import '../db/raw_executor.dart';
 import '../db/write_transactions.dart';
 
 import 'attempt_mapping.dart';
+import '../../domain/models/answer_draft.dart';
 import '../../domain/models/question.dart';
 import '../../domain/rules/time_format.dart';
 import '../../domain/rules/time_policy.dart';
@@ -50,6 +51,14 @@ class AttemptRepository {
       (db) => db.attemptsForQuestion(questionId).get(),
     );
     return rows.map(fromRow).toList(growable: false);
+  }
+
+  Future<Map<String, Attempt>> currentForAnswer(Iterable<String> ids) async {
+    if (ids.isEmpty) return const {};
+    final rows = await _db.selectGenerated(
+      (db) => db.attemptsForAnswer(jsonEncode(ids.toList())).get(),
+    );
+    return {for (final row in rows) row.id: fromRow(row)};
   }
 
   Future<List<Attempt>> submittedForQuestion(
@@ -166,11 +175,8 @@ class AttemptRepository {
     });
   }
 
-  /// 把这道题当前的开放草稿转成一次新的独立重做。
-  ///
-  /// 同一道题仍只保留一条未提交尝试：已有草稿时在原行上清掉作答、反馈、用户改判
-  /// 的对错与模型批改；没有草稿时新建一条。草稿正文与旧提示消息留在各自的表里，
-  /// 重新开始只从这一行重新来。
+  /// 用户明确放弃当前草稿时，清除这一行的作答、判定、批改和求助标记。
+  /// 已提交的记录和历史提示消息保留。普通重做入口使用 [ensureOpen]。
   Future<Attempt> restartAsRedo(
     String questionId, {
     WriteTransaction? transaction,
@@ -196,6 +202,36 @@ class AttemptRepository {
     return fromRow(updated);
   });
 
+  /// 批改只属于当时的图文。合并旧版的“思路”栏或规范化重复图片不改变内容。
+  /// 未识别的扩展字段继续随作答保存，不参与当前判定和建议。
+  Future<(String?, String)> _assessmentForAnswer(
+    WriteTransaction txn,
+    String id,
+    String text,
+    String approach,
+    List<String> images,
+  ) async {
+    final row = await txn.executor.selectGenerated(
+      (db) => db.attemptById(id).getSingleOrNull(),
+    );
+    if (row == null || row.submittedAt != null) {
+      throw StateError('题目或草稿已不可编辑');
+    }
+    if (row.gradingJson == null && row.feedback.isEmpty) return (null, '');
+    final current = fromRow(row);
+    final next = current.copyWith(
+      answerText: text,
+      approach: approach,
+      imageHashes: images,
+    );
+    if (AnswerDraft.forEditing(current) == AnswerDraft.forEditing(next)) {
+      return (row.gradingJson, row.feedback);
+    }
+    final extra = current.grading?.extra;
+    if (extra == null) return (row.gradingJson, '');
+    return (extra.isEmpty ? null : jsonEncode(extra), '');
+  }
+
   /// 保存整份未提交草稿；空值写回空串，不留下一次已经清掉的内容。
   Future<void> saveDraft(
     String attemptId, {
@@ -204,13 +240,23 @@ class AttemptRepository {
     String approach = '',
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
+    final images = _cleanHashes(imageHashes);
+    final (grading, feedback) = await _assessmentForAnswer(
+      txn,
+      attemptId,
+      draftText,
+      approach,
+      images,
+    );
     await txn.writeSynced(
       'attempt',
       attemptId,
       (db) => db.saveOpenAttemptDraft(
         draftText.trim(),
-        jsonEncode(_cleanHashes(imageHashes)),
+        jsonEncode(images),
         approach.trim(),
+        grading,
+        feedback,
         txn.stamp,
         attemptId,
       ),
@@ -233,6 +279,7 @@ class AttemptRepository {
     final current = await txn.executor.selectGenerated(
       (db) => db.attemptById(attemptId).getSingleOrNull(),
     );
+    if (current == null) throw StateError('题目或作答已不可用');
     // 重批会替换整份模型结论。未返回的错点、行号和建议不能沿用上一轮。
     final grading = AttemptGrading(
       result: result,
@@ -248,7 +295,7 @@ class AttemptRepository {
       ],
       model: model,
       gradedAt: txn.now.toUtc(),
-      extra: AttemptGrading.decode(current?.gradingJson)?.extra ?? const {},
+      extra: AttemptGrading.decode(current.gradingJson)?.extra ?? const {},
     );
     await txn.writeSynced(
       'attempt',
@@ -262,7 +309,7 @@ class AttemptRepository {
     );
   });
 
-  /// 提交这次作答：写最终答案、思路、图片、用户改判的对错与提交时刻，保留模型批改反馈。
+  /// 提交时同样核对最终图文，直接提交不经过自动保存也不能沿用别的答案的批改。
   Future<void> submit(
     String attemptId, {
     required String answerText,
@@ -271,13 +318,23 @@ class AttemptRepository {
     bool? isCorrect,
     WriteTransaction? transaction,
   }) => _scope(transaction, (txn) async {
+    final images = _cleanHashes(imageHashes);
+    final (grading, feedback) = await _assessmentForAnswer(
+      txn,
+      attemptId,
+      answerText,
+      approach,
+      images,
+    );
     await txn.writeSynced(
       'attempt',
       attemptId,
       (db) => db.submitAttempt(
         answerText.trim(),
-        jsonEncode(_cleanHashes(imageHashes)),
+        jsonEncode(images),
         approach.trim(),
+        grading,
+        feedback,
         isCorrect,
         txn.stamp,
         attemptId,

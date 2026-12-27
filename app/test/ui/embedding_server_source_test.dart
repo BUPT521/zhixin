@@ -114,6 +114,8 @@ void main() {
     await waitFor(tester, find.text('zhixin-embedding-v2（4 维）'), rounds: 100);
     expect(find.text('zhixin-chat'), findsNothing, reason: '聊天模型不进嵌入选项');
     expect(find.text('向量维度 4，由服务端给出。'), findsOneWidget);
+    expect(find.textContaining('后台更新索引时'), findsOneWidget);
+    expect(find.textContaining('可能消耗积分'), findsOneWidget);
     await preview(tester, 'embedding-server-signed-in');
 
     await tester.tap(
