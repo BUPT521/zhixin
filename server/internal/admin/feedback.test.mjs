@@ -3,12 +3,14 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 class Element extends EventTarget {
+  value = '';
   classList = { toggle() {}, remove() {} };
   setAttribute(name, value) {
     if (name === 'aria-label') elements.set(value, this);
   }
-  replaceChildren() {}
-  append() {}
+  children = [];
+  replaceChildren(...nodes) { this.children = nodes; }
+  append(...nodes) { this.children.push(...nodes); }
   showModal() { this.open = true; }
 }
 
@@ -57,4 +59,31 @@ test('反馈翻页后旧详情不再弹窗，新一页仍能查看详情', async
   await setImmediate();
   assert.equal(select('#feedback-dialog').open, true);
   assert.equal(select('#feedback-content').textContent, '新反馈');
+});
+
+test('输入法组词不触发请求，失败不显示虚构的空结果，刷新保留搜索条件', async () => {
+  const field = select('#feedback-search');
+  const requests = [];
+  globalThis.fetch = async path => {
+    requests.push(new URL(path, 'https://admin.test').searchParams.get('query'));
+    if (requests.length === 1) return Response.json({}, { status: 503 });
+    return Response.json({ data: [], total: 0 });
+  };
+  field.value = '知新';
+  field.dispatchEvent(Object.assign(new Event('input'), { isComposing: true }));
+  field.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter', isComposing: true }));
+  await setImmediate();
+  assert.deepEqual(requests, []);
+  field.dispatchEvent(new Event('compositionend'));
+  field.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }));
+  await setImmediate();
+  assert.equal(select('#feedback-status').hidden, false);
+  assert.equal(select('#feedback-rows').children.length, 0);
+  assert.equal(select('#feedback-summary').textContent, '');
+  select('#refresh-feedback').dispatchEvent(new Event('click'));
+  await setImmediate();
+  assert.deepEqual(requests, ['知新','知新']);
+  assert.equal(select('#feedback-status').hidden, true);
+  assert.equal(select('#feedback-rows').children.length, 1);
+  assert.equal(select('#feedback-summary').textContent, '搜索“知新”，匹配 0 条反馈');
 });

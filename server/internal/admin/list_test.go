@@ -68,3 +68,11 @@ func TestQueryCountsRunesNotBytes(t *testing.T) {
 }
 
 func intPointer(value int) *int { return &value }
+
+func TestListQueryTrimsBeforeCounting(t *testing.T) {
+	text := "  " + strings.Repeat("知", MaxQuery) + "　"
+	page, err := parseList(&text, nil, nil)
+	if err != nil || page.query != strings.TrimSpace(text) || page.limit != DefaultLimit || page.offset != 0 {
+		t.Fatalf("list parameters: %+v, %v", page, err)
+	}
+}

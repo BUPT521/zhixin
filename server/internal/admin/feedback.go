@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/feedback"
@@ -32,22 +31,12 @@ func NewFeedbackAdmin(store FeedbackStore, log *slog.Logger) *FeedbackAdmin {
 }
 
 func (a *FeedbackAdmin) List(w http.ResponseWriter, r *http.Request, params api.GetAdminV1FeedbackParams) {
-	limit, err := Limit(params.Limit)
+	page, err := parseList(params.Query, params.Limit, params.Offset)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
-	offset, err := Offset(params.Offset)
-	if err != nil {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
-		return
-	}
-	query := strings.TrimSpace(httpx.Deref(params.Query, ""))
-	if err := Query(query); err != nil {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
-		return
-	}
-	items, total, err := a.store.ListFeedback(r.Context(), query, limit, offset)
+	items, total, err := a.store.ListFeedback(r.Context(), page.query, page.limit, page.offset)
 	if err != nil {
 		httpx.WriteInternal(w, r, a.log, err)
 		return
@@ -65,7 +54,7 @@ func (a *FeedbackAdmin) List(w http.ResponseWriter, r *http.Request, params api.
 		})
 	}
 	httpx.WriteJSON(w, http.StatusOK, api.AdminFeedbackList{
-		Data: data, Total: int64(total), Limit: limit, Offset: offset,
+		Data: data, Total: int64(total), Limit: page.limit, Offset: page.offset,
 	})
 }
 

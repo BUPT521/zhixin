@@ -2290,10 +2290,28 @@ dialog > form {
   flex-wrap: wrap;
 }
 
+.quota-deletion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
 .account-line {
   margin: 0;
-  font-weight: 600;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
+#quota-form .account-identities li { flex-wrap: wrap; font-size: 14px; padding: 0; background: none; overflow-wrap: anywhere; }
+#quota-form .detail-box-head { order: 1; }
+#quota-form .mini-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#quota-form .mini-kpis dd { overflow-wrap: anywhere; }
+#quota-form .section-head { gap: 4px; }
+#quota-form .dialog-body { gap: 20px; }
+#quota-form .dialog-actions { gap: 8px; }
 
 .account-identities {
   margin: 0;
@@ -2662,46 +2680,46 @@ dialog.sheet[open] {
     border-radius: 24px 24px 0 0;
   }
 
-  /* 移动端卡片式表格 */
-  table.grid.accounts thead,
-  table.grid.feedback thead {
-    display: none;
-  }
-  table.grid.accounts tbody,
-  table.grid.feedback tbody {
+  #quota-form .mini-kpis { gap: 6px; }
+  #quota-form .mini-kpis > div { padding: 10px; border-radius: 9px; }
+  #quota-form .mini-kpis dd { font-size: 15px; }
+  #quota-form .dialog-body, #quota-form .dialog-head { padding: 16px; }
+  #quota-form .dialog-actions { padding: 10px 14px; gap: 6px; }
+  #quota-form .dialog-actions button { padding-inline: 10px; }
+  #quota-form .foot-note:not(:empty) { flex-basis: 100%; }
+  table.grid:is(.accounts, .feedback) thead { display: none; }
+  table.grid:is(.accounts, .feedback) tbody { display: grid; }
+  table.grid:is(.accounts, .feedback) tr {
     display: grid;
-    gap: 10px;
-    padding: 10px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px 8px;
+    padding: 16px;
   }
-  table.grid.accounts tr,
-  table.grid.feedback tr {
-    display: grid;
-    gap: 8px;
-    padding: 14px;
-    border-radius: 16px;
-    background: var(--field);
-  }
-  table.grid.accounts td,
-  table.grid.feedback td {
+  table.grid:is(.accounts, .feedback) tr + tr { border-top: 1px solid var(--border); }
+  table.grid:is(.accounts, .feedback) td {
     padding: 0;
+    min-width: 0;
     border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
-  table.grid.accounts td[data-label]::before,
-  table.grid.feedback td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    font-size: 11px;
-    color: var(--muted);
-    margin-bottom: 2px;
-  }
-  table.grid.accounts td.ops,
-  table.grid.feedback td.ops {
-    text-align: left;
-  }
-  table.grid.accounts td.ops .row-actions,
-  table.grid.feedback td.ops .row-actions {
-    justify-content: flex-start;
-  }
+  table.grid:is(.accounts, .feedback) td.empty { grid-column: 1 / -1; }
+  table.grid.accounts td:first-child { grid-column: 1 / -1; }
+  table.grid.accounts tr { grid-template-columns: auto minmax(0, 1fr) auto; }
+  table.grid.accounts td:nth-child(2) { grid-column: 1; }
+  table.grid.accounts td:nth-child(3) { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
+  table.grid.accounts td.account-quota { grid-column: 1 / 3; }
+  table.grid.accounts td:nth-child(3)::before { content: "注册于 "; }
+  table.grid.accounts td.account-quota::before { content: "每日免费 "; color: var(--muted); font-size: 12px; }
+  table.grid.accounts td.account-quota > div:first-child { display: inline; }
+  table.grid.feedback td:first-child { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+  table.grid.feedback td.feedback-body { grid-column: 1 / -1; }
+  table.grid.feedback td:nth-child(3):has(.sub) .sub::before { content: "联系邮箱"; }
+  table.grid:is(.accounts, .feedback) .copy-chip { white-space: normal; padding-inline: 0; background: none; }
+  table.grid:is(.accounts, .feedback) .ops { grid-column: -2 / -1; }
+  table.grid:is(.accounts, .feedback) .ops button { min-height: 36px; }
+
 }
 
 /* ---- 上游来源 ---- */

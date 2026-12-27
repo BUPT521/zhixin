@@ -17,6 +17,7 @@ let session = new AbortController();
 
 function endSession() {
   state.token = '';
+  clearToast();
   session.abort();
   session = new AbortController();
 }
@@ -55,16 +56,24 @@ function toast(msg, { error = false } = {}) {
   t.classList.toggle('is-error', error);
   t.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { t.hidden = true; }, error ? 3600 : 2600);
+  toast.timer = setTimeout(clearToast, error ? 3600 : 2600);
+}
+
+function clearToast() {
+  clearTimeout(toast.timer);
+  $('#toast').hidden = true;
+  $('#toast').replaceChildren();
 }
 
 async function copyText(text, label = '已复制') {
+  const { signal } = session;
   try {
     await navigator.clipboard.writeText(text);
+    if (signal.aborted) return false;
     toast(label);
     return true;
   } catch {
-    toast('浏览器禁止剪贴板写入，请手动复制。', { error: true });
+    if (!signal.aborted) toast('浏览器禁止剪贴板写入，请手动复制。', { error: true });
     return false;
   }
 }
@@ -521,6 +530,7 @@ async function requestClose(id) {
   const dialog = document.getElementById(id);
   if (!dialog.open) return;
   const form = dialog.querySelector('form');
+  if (form?.inert) return;
   if (form && isDirty(form)) {
     const discard = await askConfirm({
       title: '放弃未保存的修改？',
@@ -575,6 +585,8 @@ function askConfirm({ title, message, ok = '确定', danger = false }) {
 function settleConfirm(value) {
   const dialog = $('#confirm-dialog');
   if (dialog.open) dialog.close();
+  $('#confirm-title').textContent = '';
+  $('#confirm-message').textContent = '';
   const current = confirmState;
   confirmState = null;
   current?.resolve(value);
@@ -630,10 +642,12 @@ function clearBanner(id) {
 }
 
 async function runSave(button, action, errorID) {
-  if (button.disabled) return;
+  const form = button.form;
+  if (button.disabled || form?.inert) return;
   const label = button.textContent;
   button.disabled = true;
-  button.textContent = '保存中…';
+  if (form) form.inert = true;
+  button.textContent = '提交中…';
   clearError(errorID);
   try {
     await action();
@@ -642,6 +656,7 @@ async function runSave(button, action, errorID) {
   } finally {
     button.disabled = false;
     button.textContent = label;
+    if (form) form.inert = false;
   }
 }
 

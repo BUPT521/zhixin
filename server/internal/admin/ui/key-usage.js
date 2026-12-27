@@ -17,7 +17,13 @@ function openKeyUsage(id) {
 
 function resetKeyUsage() {
   request?.abort();
+  request = null;
   report = null;
+  $('#key-usage-report').hidden = true;
+  for (const name of ['period', 'rows', 'day', 'chat', 'embedding', 'attempts', 'reserved', 'failures']) {
+    $('#key-usage-' + name).replaceChildren();
+  }
+  clearBanner('key-usage-status');
   userID = '';
   selectedDay = '';
   $('#key-usage-user').value = '';

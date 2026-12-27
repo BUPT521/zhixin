@@ -84,22 +84,12 @@ func NewAccountAdmin(accounts AccountStore, quota llmproxy.Quota, quotaAdmin llm
 // List 列出与搜索账号。分页参数越界按 invalid_request 拒绝，而不是悄悄截断：
 // 页面翻页时传错位置应当看得见。
 func (a *AccountAdmin) List(w http.ResponseWriter, r *http.Request, params api.GetAdminV1AccountsParams) {
-	limit, err := Limit(params.Limit)
+	page, err := parseList(params.Query, params.Limit, params.Offset)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
 		return
 	}
-	offset, err := Offset(params.Offset)
-	if err != nil {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
-		return
-	}
-	query := strings.TrimSpace(httpx.Deref(params.Query, ""))
-	if err := Query(query); err != nil {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, err.Error())
-		return
-	}
-	records, total, err := a.accounts.ListAccounts(r.Context(), query, limit, offset)
+	records, total, err := a.accounts.ListAccounts(r.Context(), page.query, page.limit, page.offset)
 	if err != nil {
 		httpx.WriteInternal(w, r, a.log, err)
 		return
@@ -118,7 +108,7 @@ func (a *AccountAdmin) List(w http.ResponseWriter, r *http.Request, params api.G
 		data = append(data, a.accountView(record, overrides[record.User.ID]))
 	}
 	httpx.WriteJSON(w, http.StatusOK, api.AdminAccountList{
-		Data: data, Total: int64(total), Limit: limit, Offset: offset,
+		Data: data, Total: int64(total), Limit: page.limit, Offset: page.offset,
 	})
 }
 

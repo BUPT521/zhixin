@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 const app = new EventTarget();
+const toast = { replaceChildren() { this.text = ''; } };
 globalThis.ResizeObserver = class {};
 globalThis.document = Object.assign(new EventTarget(), {
-  querySelector: () => app,
+  querySelector: selector => selector === '#toast' ? toast : app,
   querySelectorAll: () => [],
 });
 
@@ -18,7 +19,10 @@ test('重新登录同一令牌后，旧请求既不能回填数据也不能结�
     globalThis.fetch = () => delayed.promise;
     state.token = 'same';
     const old = api('GET', '/catalog');
+    toast.text = '上次查询的反馈内容';
     endSession();
+    assert.equal(toast.hidden, true);
+    assert.equal(toast.text, '');
     state.token = 'same';
     delayed.resolve(status === 204 ? new Response(null, { status }) : Response.json({}, { status }));
     await assert.rejects(old, { name: 'AbortError' });

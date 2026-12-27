@@ -434,8 +434,11 @@ function clearIssue() {
   state.selectedEventId = '';
   $('#error-event-list').replaceChildren();
   $('#error-event-detail').replaceChildren();
-  $('#error-issue-title').textContent = '';
-  $('#error-issue-type').textContent = '';
+  for (const name of ['title', 'type', 'id', 'count', 'first', 'last', 'state']) {
+    $('#error-issue-' + name).replaceChildren();
+  }
+  $('#error-external-link').removeAttribute('href');
+  $('#error-events-summary').textContent = '';
 }
 
 $('#error-detail-dialog').addEventListener('close', () => {

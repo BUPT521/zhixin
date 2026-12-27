@@ -250,7 +250,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">账号管理</h1>
-          <p class="hint">按邮箱或账号编号查找账号，核对登录方式、今日已结算用量、积分余额与每日共享额度。</p>
+          <p class="hint">打开账号详情可查看今日用量和余额，或调整免费额度。</p>
           <p id="account-summary" class="summary" aria-live="polite"></p>
         </div>
         <div class="panel-actions"><button id="refresh-accounts" class="ghost" type="button">刷新</button></div>
@@ -261,7 +261,6 @@
           <input id="account-search" type="search" placeholder="搜索邮箱或账号编号…" aria-label="搜索账号" autocomplete="off" spellcheck="false">
           <button type="button" class="search-clear" aria-label="清空搜索" hidden></button>
         </div>
-        <span id="account-filter-count" class="filter-count" aria-live="polite"></span>
       </div>
       <p id="account-status" class="status-banner inline-notice" role="status" hidden></p>
       <div class="list-surface">
@@ -272,7 +271,7 @@
           </table>
         </div>
       </div>
-      <div class="pager">
+      <div class="pager" id="account-pager" hidden>
         <span id="account-page" class="hint"></span>
         <div class="pager-btns">
           <button id="account-prev" class="ghost sm" type="button">上一页</button>
@@ -578,7 +577,7 @@
       <div class="panel-head">
         <div class="panel-intro">
           <h1 class="panel-title">应用反馈</h1>
-          <p class="hint">用户从应用内提交的原话，不绑定账号。打开单条可查看完整正文与诊断摘要；到期记录由每日清理删除。</p>
+          <p class="hint">反馈不绑定账号。打开后可查看全文和随附的诊断摘要。</p>
           <p id="feedback-summary" class="summary" aria-live="polite"></p>
         </div>
         <div class="panel-actions"><button id="refresh-feedback" class="ghost" type="button">刷新</button></div>
@@ -589,7 +588,6 @@
           <input id="feedback-search" type="search" placeholder="搜索编号、正文、联系邮箱、版本或平台…" aria-label="搜索反馈" autocomplete="off" spellcheck="false">
           <button type="button" class="search-clear" aria-label="清空搜索" hidden></button>
         </div>
-        <span id="feedback-filter-count" class="filter-count" aria-live="polite"></span>
       </div>
       <p id="feedback-status" class="status-banner inline-notice" role="status" hidden></p>
       <div class="list-surface">
@@ -600,7 +598,7 @@
           </table>
         </div>
       </div>
-      <div class="pager">
+      <div class="pager" id="feedback-pager" hidden>
         <span id="feedback-page" class="hint"></span>
         <div class="pager-btns">
           <button id="feedback-prev" class="ghost sm" type="button">上一页</button>
@@ -816,14 +814,14 @@
     <header class="dialog-head">
       <div class="dialog-heading">
         <h2 id="quota-title">账号详情</h2>
-        <p id="quota-desc" class="dialog-sub">每日免费额度按积分计算，聊天与嵌入共用，保存后在下一次模型请求生效。</p>
+        <p id="quota-desc" class="dialog-sub">聊天、嵌入和云端 PDF 解析共用每日免费积分。保存后，下一次请求使用新额度。</p>
       </div>
       <button type="button" class="icon-button" data-close="quota-dialog" aria-label="关闭"></button>
     </header>
     <div class="dialog-body">
       <div class="detail-box">
         <div class="detail-box-head">
-          <p id="quota-account" class="account-line"></p>
+          <p id="quota-account" class="account-line mono"></p>
           <button type="button" class="ghost sm" id="quota-copy-id">复制编号</button>
         </div>
         <ul id="quota-identities" class="account-identities" aria-label="登录方式"></ul>
@@ -831,14 +829,26 @@
 
       <section class="form-section">
         <div class="section-head">
-          <h3>今日已结算用量 <span id="quota-usage-day" class="tag"></span></h3>
-          <button type="button" class="link" id="quota-key-usage">查看历史密钥用量 →</button>
+          <h3>今日已结算 <span id="quota-usage-day" class="tag"></span></h3>
+          <button type="button" class="link" id="quota-key-usage">查看密钥用量 →</button>
         </div>
         <dl class="mini-kpis kpi-3">
           <div><dt>聊天</dt><dd id="quota-chat-used"></dd></div>
           <div><dt>嵌入</dt><dd id="quota-embedding-used"></dd></div>
           <div><dt>PDF 解析</dt><dd id="quota-pdf-used"></dd></div>
         </dl>
+      </section>
+
+      <section class="form-section">
+        <h3>额度与备注</h3>
+        <label>每日免费积分
+          <input name="daily_points" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="留空使用实例默认值" autocomplete="off">
+          <span class="field-hint">实例默认 <span id="quota-daily-default"></span>。<span id="quota-daily-preview" aria-live="polite"></span></span>
+        </label>
+        <label>备注
+          <input name="note" maxlength="200" placeholder="例如 内测账号，额度临时提高">
+          <span class="field-hint">可选，只在后台展示</span>
+        </label>
       </section>
 
       <section class="form-section" aria-labelledby="quota-points-title">
@@ -864,25 +874,17 @@
           <p class="hint small-hint" id="quota-points-empty" hidden>最近没有核销流水。</p>
         </div>
       </section>
-
-      <section class="form-section">
-        <h3>每日免费积分覆盖</h3>
-        <label>每日免费积分
-          <input name="daily_points" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="留空使用实例默认值" autocomplete="off">
-          <span class="field-hint">实例默认 <span id="quota-daily-default"></span>；<span id="quota-daily-preview"></span></span>
-        </label>
-        <label>备注
-          <input name="note" maxlength="200" placeholder="例如 内测账号，额度临时提高">
-          <span class="field-hint">可选，只在后台展示</span>
-        </label>
-      </section>
+      <div class="quota-deletion">
+        <span class="hint">注销会永久删除账号及其云端数据。</span>
+        <button type="button" id="quota-delete" class="danger">注销账号…</button>
+      </div>
       <p class="form-error inline-notice is-error" id="quota-error" role="alert" hidden></p>
     </div>
     <footer class="dialog-actions">
       <span id="quota-updated" class="foot-note"></span>
-      <button type="button" id="quota-reset" class="danger">恢复默认</button>
+      <button type="button" id="quota-reset" class="ghost">恢复默认</button>
       <button type="button" class="ghost" data-close="quota-dialog">取消</button>
-      <button type="submit" id="quota-save" class="primary">保存额度</button>
+      <button type="submit" id="quota-save" class="primary" disabled>保存修改</button>
     </footer>
   </form>
 </dialog>

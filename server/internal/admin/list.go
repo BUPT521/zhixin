@@ -56,3 +56,28 @@ func Query(value string) error {
 	}
 	return nil
 }
+
+type listPage struct {
+	query         string
+	limit, offset int
+}
+
+// 账号和反馈共用搜索、分页规则。先去除两端空白，再按字符数校验，越界时明确拒绝。
+func parseList(query *string, limit, offset *int) (listPage, error) {
+	size, err := Limit(limit)
+	if err != nil {
+		return listPage{}, err
+	}
+	start, err := Offset(offset)
+	if err != nil {
+		return listPage{}, err
+	}
+	page := listPage{limit: size, offset: start}
+	if query != nil {
+		page.query = strings.TrimSpace(*query)
+	}
+	if err := Query(page.query); err != nil {
+		return listPage{}, err
+	}
+	return page, nil
+}
