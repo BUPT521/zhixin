@@ -439,7 +439,7 @@ void main() {
       ),
     );
     await expandAnswer(tester);
-    await tester.tap(find.byKey(const ValueKey('learning-draft-gallery')));
+    await tester.tap(find.byKey(const ValueKey('learning-draft-pick-gallery')));
     final image = find.byKey(const ValueKey('learning-draft-image-0'));
     await waitForFinder(tester, image);
     await settle(tester);

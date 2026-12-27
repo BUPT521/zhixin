@@ -14,6 +14,8 @@ import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/capture_entry.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/features/image_material_dialog.dart';
+import 'package:zhixin/ui/features/image_text_controller.dart';
+import 'package:zhixin/ui/features/image_input_bar.dart';
 import 'package:zhixin/ui/features/materials_list.dart' show addMaterialPage;
 import 'package:zhixin/ui/features/question_capture_button.dart';
 import 'package:zhixin/ui/shared/image_preview.dart';
@@ -27,17 +29,33 @@ void main() {
   registerWorkspaceTests();
 
   test('多张图识别到相同段落时不重复填入，补文字不移动输入光标', () {
-    final input = TextEditingController(text: '正在输入')
+    final input = ImageTextController(text: '正在输入')
       ..selection = const TextSelection.collapsed(offset: 2);
     addTearDown(input.dispose);
-    final reader = RecognizedText();
-    reader.append(input, 'a', '图中文字');
-    reader.append(input, 'b', '图中文字');
+    input.append('a', '图中文字');
+    input.append('b', '图中文字');
     expect(input.selection.baseOffset, 2);
-    reader.remove(input, 'a');
+    input.remove('a');
     expect(input.text, '正在输入\n图中文字');
-    reader.remove(input, 'b');
+    input.remove('b');
     expect(input.text, '正在输入');
+  });
+
+  test('两张题图里的表达式互为前缀时分别保留，移除一张不打断组词', () {
+    final input = ImageTextController();
+    addTearDown(input.dispose);
+    input.append('a', 'x=10');
+    input.append('b', 'x=1');
+    expect(input.text, 'x=10\nx=1');
+    input.value = const TextEditingValue(
+      text: 'x=10\nx=1\n正在补充',
+      selection: TextSelection.collapsed(offset: 11),
+      composing: TextRange(start: 9, end: 11),
+    );
+    input.remove('a');
+    expect(input.text, 'x=1\n正在补充');
+    expect(input.selection.baseOffset, 6);
+    expect(input.value.composing, const TextRange(start: 4, end: 6));
   });
 
   late List<String> opened;
@@ -418,7 +436,7 @@ void main() {
     if (!context.mounted) fail('笔记入口已关闭');
     final added = addMaterialPage(context, note);
     await addPagePhoto('add-page-pick-gallery');
-    await tester.enterText(fields().last, '第二页改过的文字');
+    await tester.enterText(fields().first, '第二页改过的文字');
     await submit(tester);
     await pumpUntil(
       tester,
@@ -441,7 +459,7 @@ void main() {
     final text = Completer<String>();
     useImageReader(text.future);
     await addPhotoFromGallery(tester, waitForReading: false);
-    expect(find.text('正在识别文字…'), findsOneWidget);
+    expect(find.text('正在识别…'), findsOneWidget);
     await fill(tester, stem: '我的说明');
     text.complete('识别题干');
     await tester.pumpAndSettle();
@@ -469,13 +487,34 @@ void main() {
     await addPhotoFromGallery(tester);
     await fill(tester, stem: '补充说明');
     useImageReader(Future.value('重试识别的原文'));
-    await tester.tap(find.text('识别未完成，重新识别'));
+    await tester.tap(find.text('重新识别'));
     await tester.pumpAndSettle();
     expect(find.text('补充说明\n重试识别的原文'), findsOneWidget);
-    expect(find.text('识别未完成，重新识别'), findsNothing);
+    expect(find.text('重新识别'), findsNothing);
     await submit(tester);
     await pumpUntil(tester, () => opened.isNotEmpty);
     expect((await storedQuestions(tester)).single.stem, '补充说明\n重试识别的原文');
+  });
+
+  testWidgets('跳过后可立即继续选图，前一次的结果不进入正文', (tester) async {
+    mockGallery();
+    await openCapture(tester);
+    final first = Completer<String>();
+    useImageReader(first.future);
+    await addPhotoFromGallery(tester, waitForReading: false);
+    await tester.tap(find.text('跳过'));
+    await tester.pumpAndSettle();
+    useImageReader(Future.value('第二张识别结果'));
+    await addPhotoFromGallery(tester);
+    first.complete('不应填入');
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(fields().first).controller.text,
+      '第二张识别结果',
+    );
+    expect(find.bySemanticsLabel('移除图片'), findsNWidgets(2));
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('识别完成前删图，迟到的结果不再写入题干', (tester) async {
@@ -492,7 +531,7 @@ void main() {
       tester.widget<EditableText>(fields().first).controller.text,
       isEmpty,
     );
-    expect(find.text('正在识别文字…'), findsNothing);
+    expect(find.text('正在识别…'), findsNothing);
   });
 
   testWidgets('查重页返回后保留照片与识别文字，另存新题后才清理副本', (tester) async {
@@ -552,19 +591,14 @@ void main() {
 
     await openCapture(tester);
     await addPhotoFromGallery(tester);
-    expect(find.text('已添加 1/2 张图片'), findsOneWidget);
+    expect(find.byKey(const ValueKey('capture-pick-gallery')), findsOneWidget);
     await addPhotoFromGallery(tester);
-    expect(find.text('已添加 2/2 张图片'), findsOneWidget);
+    expect(find.text('2 / 2'), findsOneWidget);
     expect(find.bySemanticsLabel('移除图片'), findsNWidgets(2));
 
-    // 已经两张时不再打开选择器，先说明要移除一张。
-    await tester.tap(find.byKey(const ValueKey('capture-pick-gallery')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('最多添加 2 张图片，请先移除一张'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 6));
-    await tester.pump(const Duration(milliseconds: 400));
-
+    // 达到上限时，只保留预览与移除，移除后可以继续选图。
+    expect(find.byKey(const ValueKey('capture-pick-gallery')), findsNothing);
+    expect(find.byKey(const ValueKey('capture-take-photo')), findsNothing);
     final copies = tester
         .widget<CapturePhotoStrip>(find.byType(CapturePhotoStrip))
         .photos
@@ -573,7 +607,7 @@ void main() {
     expect(copies.every((file) => file.existsSync()), isTrue);
     await tester.tap(find.bySemanticsLabel('移除图片').first);
     await tester.pumpAndSettle();
-    expect(find.text('已添加 1/2 张图片'), findsOneWidget);
+    expect(find.byKey(const ValueKey('capture-pick-gallery')), findsOneWidget);
     await pumpUntil(
       tester,
       () => !copies.first.existsSync(),

@@ -38,11 +38,10 @@ import '../shared/streaming_reply.dart';
 import '../shared/undo_feedback.dart';
 import 'tag_picker.dart';
 import '../shared/workspace_widgets.dart';
+import 'image_text_controller.dart';
 import 'capture_entry.dart'
     show
         CropSubject,
-        RecognizedText,
-        ReadingImage,
         captureErrorText,
         deleteTemporaryCapture,
         kAnswerImageLimit,
@@ -136,7 +135,7 @@ class _LearningPageState extends State<LearningPage>
   bool? _configured;
 
   /// 草稿留在页面上，检查与提交都读这一份；未提交尝试是它的保存处。
-  final _answerDraft = TextEditingController();
+  final _answerDraft = ImageTextController();
   final _draftFocus = FocusNode();
   final _draftEditor = GlobalKey();
   final ScrollController _scroll = ScrollController();
@@ -158,7 +157,6 @@ class _LearningPageState extends State<LearningPage>
   /// 草稿里的作答图片（内容哈希）；随草稿一起保存与清空（清单 B6）。
   List<String> _draftImageHashes = const [];
   bool _addingDraftImage = false;
-  final _answerOcr = RecognizedText();
 
   /// 最近一次本轮求助的交付结果（流式结束后展示卡片与恢复入口）。
   AnswerOutcome? _lastHelpOutcome;
@@ -200,7 +198,6 @@ class _LearningPageState extends State<LearningPage>
     _draftFocus
       ..removeListener(_onDraftFocusChanged)
       ..dispose();
-    _answerOcr.clear();
     _answerDraft
       ..removeListener(_onDraftChanged)
       ..dispose();
@@ -326,7 +323,7 @@ class _LearningPageState extends State<LearningPage>
     final draft = AnswerDraft.forEditing(attempt);
     if (attempt?.id == _draftAttemptId && draft == _lastSavedDraft) return;
     _autoSaveTimer?.cancel();
-    if (_draftAttemptId != attempt?.id) _answerOcr.clear();
+    _answerDraft.clearImages();
     _draftAttemptId = attempt?.id;
     _lastSavedDraft = draft;
     _fillDraft(_lastSavedDraft);
@@ -678,11 +675,10 @@ class _LearningPageState extends State<LearningPage>
   }
 
   Future<void> _readDraftImage(String hash) async {
-    final reading = _answerOcr.fill(
+    final reading = _answerDraft.readImage(
       context,
-      _answerDraft,
-      hash,
       AppScope.of(context).paths.resolveImage(hash),
+      imageId: hash,
     );
     setState(() {});
     // 缩略图与识别稿会依次撑高作答区。只跟随本次添加，等候时用户翻回题干就不再滚动。
@@ -708,7 +704,7 @@ class _LearningPageState extends State<LearningPage>
   void _removeDraftImage(int index) {
     if (_submittedView || _busy) return;
     if (index < 0 || index >= _draftImageHashes.length) return;
-    _answerOcr.remove(_answerDraft, _draftImageHashes[index]);
+    _answerDraft.remove(_draftImageHashes[index]);
     setState(() {
       _draftImageHashes = [
         for (var i = 0; i < _draftImageHashes.length; i++)
@@ -2094,11 +2090,7 @@ class _LearningPageState extends State<LearningPage>
         QuizDraftEditor(
           key: _draftEditor,
           addingImage: _addingDraftImage,
-          imageProgress: _answerOcr.reading
-              ? ReadingImage(onSkip: _answerOcr.stop)
-              : _answerOcr.retryButton(
-                  _busy || _addingDraftImage ? null : _retryDraftImage,
-                ),
+          onRetryImage: _retryDraftImage,
           controller: _answerDraft,
           focusNode: _draftFocus,
           enabled: !_busy,
@@ -2107,8 +2099,7 @@ class _LearningPageState extends State<LearningPage>
           onToggle: _toggleAnswer,
           images: _draftImagePaths,
           onRemoveImage: _removeDraftImage,
-          onCamera: () => unawaited(_addDraftImage(ImageSource.camera)),
-          onGallery: () => unawaited(_addDraftImage(ImageSource.gallery)),
+          onPickImage: _addDraftImage,
         ),
       );
       if (_failure != null && !_failureIsHelp) {

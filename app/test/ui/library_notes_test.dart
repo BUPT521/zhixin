@@ -60,9 +60,9 @@ void main() {
 
     expect(find.text('笔记标题'), findsOneWidget);
     final fields = editableFields();
-    await tester.enterText(fields.at(0), '极值的判别步骤');
+    await tester.enterText(fields.at(1), '极值的判别步骤');
     await settle(tester);
-    await tester.enterText(fields.at(1), '先求导，再找驻点，最后比较端点。');
+    await tester.enterText(fields.first, '先求导，再找驻点，最后比较端点。');
     await settle(tester);
     await tester.tap(find.text('保存'));
     await settle(tester);
@@ -112,8 +112,8 @@ void main() {
     await tester.tap(find.text('新建笔记'));
     await settle(tester);
     final fields = editableFields();
-    await tester.enterText(fields.at(0), '分部积分');
-    await tester.enterText(fields.at(1), '先判断哪一项求导后更简单。');
+    await tester.enterText(fields.at(1), '分部积分');
+    await tester.enterText(fields.first, '先判断哪一项求导后更简单。');
     await settle(tester);
     await tester.runAsync(
       () => scope!.testing.db.execute('''
@@ -126,9 +126,9 @@ void main() {
     await tester.tap(find.text('保存'));
     await pumpUntil(tester, find.text('重试保存'));
     await settle(tester);
-    expect(tester.widget<EditableText>(fields.at(0)).controller.text, '分部积分');
+    expect(tester.widget<EditableText>(fields.at(1)).controller.text, '分部积分');
     expect(
-      tester.widget<EditableText>(fields.at(1)).controller.text,
+      tester.widget<EditableText>(fields.first).controller.text,
       '先判断哪一项求导后更简单。',
     );
     expect(find.text('已保存笔记'), findsNothing);

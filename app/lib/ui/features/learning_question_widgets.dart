@@ -7,6 +7,7 @@ library;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../shared/voice_input.dart';
 import '../../app_scope.dart';
@@ -24,6 +25,9 @@ import '../shared/markdown_text.dart';
 import '../shared/question_body.dart';
 import '../shared/streaming_reply.dart';
 import '../shared/workspace_widgets.dart';
+import 'image_input_bar.dart';
+import 'image_text_controller.dart';
+import 'capture_entry.dart' show kAnswerImageLimit;
 import 'learning_question_parts.dart';
 import 'records_filter_sheet.dart' show showRecordsMasterySheet;
 import 'source_panes.dart';
@@ -787,39 +791,6 @@ class _QuestionImage extends StatelessWidget {
   }
 }
 
-/// 草稿里的作答图片：点缩略图预览，右上角叉号单独移除一张。
-class QuizDraftImages extends StatelessWidget {
-  const QuizDraftImages({
-    super.key,
-    required this.paths,
-    this.onRemove,
-    this.size = 64,
-  });
-
-  final List<String> paths;
-  final ValueChanged<int>? onRemove;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      children: [
-        for (var index = 0; index < paths.length; index++)
-          _AnswerImageTile(
-            key: ValueKey('learning-draft-image-$index'),
-            path: paths[index],
-            size: size,
-            label: '查看作答图片',
-            onRemove: onRemove == null ? null : () => onRemove!(index),
-            removeKey: ValueKey('learning-draft-image-remove-$index'),
-          ),
-      ],
-    );
-  }
-}
-
 /// 只读的作答图片：按内容哈希取本机缓存文件，点缩略图预览。
 class QuizAttemptImages extends StatelessWidget {
   const QuizAttemptImages({
@@ -855,67 +826,36 @@ class QuizAttemptImages extends StatelessWidget {
   }
 }
 
-/// 一张作答图片：缩略图、可选的移除按钮；点按打开大图预览。
 class _AnswerImageTile extends StatelessWidget {
   const _AnswerImageTile({
     super.key,
     required this.path,
     required this.size,
     required this.label,
-    this.onRemove,
-    this.removeKey,
   });
 
   final String path;
   final double size;
   final String label;
-  final VoidCallback? onRemove;
-  final Key? removeKey;
 
   @override
-  Widget build(BuildContext context) {
-    final remove = onRemove;
-    return SizedBox(
-      width: size + (remove == null ? 0 : 14),
-      height: size + (remove == null ? 0 : 14),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: 0,
-            bottom: 0,
-            child: Semantics(
-              button: true,
-              image: true,
-              label: label,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => showImagePreview(context, path),
-                child: PressFeedback.scale(
-                  child: ImageThumbnail(
-                    path: path,
-                    width: size,
-                    height: size,
-                    errorLabel: '找不到图片',
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (remove != null)
-            Positioned(
-              top: 0,
-              right: 0,
-              child: ThumbnailRemoveButton(
-                key: removeKey,
-                label: '移除作答图片',
-                onPressed: remove,
-              ),
-            ),
-        ],
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    image: true,
+    label: label,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => showImagePreview(context, path),
+      child: PressFeedback.scale(
+        child: ImageThumbnail(
+          path: path,
+          width: size,
+          height: size,
+          errorLabel: '找不到图片',
+        ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// 可选作答，纸面照片和文字可以同时保存。
@@ -928,30 +868,24 @@ class QuizDraftEditor extends StatelessWidget {
     required this.status,
     required this.expanded,
     required this.onToggle,
-    this.addingImage = false,
-    this.imageProgress,
-    this.images = const [],
-    this.onRemoveImage,
-    this.onCamera,
-    this.onGallery,
+    required this.addingImage,
+    required this.images,
+    required this.onRemoveImage,
+    required this.onPickImage,
+    required this.onRetryImage,
   });
 
-  final TextEditingController controller;
+  final ImageTextController controller;
   final bool addingImage;
-  final Widget? imageProgress;
   final FocusNode focusNode;
   final bool enabled;
   final DraftSaveStatus status;
   final bool expanded;
   final VoidCallback onToggle;
-
-  /// 作答图片的本机路径；为空时不画缩略图。
   final List<String> images;
-  final ValueChanged<int>? onRemoveImage;
-
-  /// 拍照与相册入口。
-  final VoidCallback? onCamera;
-  final VoidCallback? onGallery;
+  final ValueChanged<int> onRemoveImage;
+  final ValueChanged<ImageSource> onPickImage;
+  final ValueChanged<String> onRetryImage;
 
   @override
   Widget build(BuildContext context) {
@@ -979,67 +913,18 @@ class QuizDraftEditor extends StatelessWidget {
         ),
         if (expanded) ...[
           SizedBox(height: theme.space.sm),
-          if (onCamera != null || onGallery != null || images.isNotEmpty) ...[
-            DecoratedBox(
-              key: const ValueKey('learning-draft-photos'),
-              decoration: ShapeDecoration(
-                color: theme.colors.card,
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: theme.radius.card,
-                ),
-              ),
-              child: Padding(
-                padding: EdgeInsets.all(theme.space.sm),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        if (onCamera != null)
-                          Expanded(
-                            child: quizButton(
-                              key: const ValueKey('learning-draft-camera'),
-                              variant: forui.FButtonVariant.secondary,
-                              label: '拍照',
-                              prefix: const Icon(FLucideIcons.camera, size: 20),
-                              onPress: enabled && !addingImage
-                                  ? onCamera
-                                  : null,
-                              expand: true,
-                            ),
-                          ),
-                        if (onCamera != null && onGallery != null)
-                          SizedBox(width: theme.space.sm),
-                        if (onGallery != null)
-                          Expanded(
-                            child: quizButton(
-                              key: const ValueKey('learning-draft-gallery'),
-                              variant: forui.FButtonVariant.ghost,
-                              label: '相册',
-                              prefix: const Icon(FLucideIcons.images, size: 20),
-                              onPress: enabled && !addingImage
-                                  ? onGallery
-                                  : null,
-                              expand: true,
-                            ),
-                          ),
-                      ],
-                    ),
-                    if (images.isNotEmpty) ...[
-                      SizedBox(height: theme.space.sm),
-                      QuizDraftImages(
-                        paths: images,
-                        size: 90,
-                        onRemove: enabled ? onRemoveImage : null,
-                      ),
-                    ],
-                    ?imageProgress,
-                  ],
-                ),
-              ),
-            ),
-            SizedBox(height: theme.space.md),
-          ],
+          ImageInputBar(
+            key: const ValueKey('learning-draft-photos'),
+            keyPrefix: 'learning-draft',
+            imageLabel: '作答图片',
+            input: controller,
+            photos: images.map(XFile.new).toList(),
+            limit: kAnswerImageLimit,
+            onPick: enabled && !addingImage ? onPickImage : null,
+            onRetry: enabled && !addingImage ? onRetryImage : null,
+            onRemove: enabled ? onRemoveImage : null,
+          ),
+          SizedBox(height: theme.space.sm),
           forui.FTextField(
             suffixBuilder: voiceSuffix(
               controller,

@@ -15,6 +15,8 @@ import '../../application/learning_service.dart';
 import 'material_picker.dart';
 import 'question_picker.dart';
 import 'capture_entry.dart';
+import 'image_input_bar.dart';
+import 'image_text_controller.dart';
 import '../shared/failure_feedback.dart';
 import '../shared/workspace_widgets.dart' show InlineNotice;
 import '../design/zhixin_dialog.dart';
@@ -74,13 +76,12 @@ class _CaptureSheet extends StatefulWidget {
 
 class _CaptureSheetState extends State<_CaptureSheet> {
   final _title = TextEditingController();
-  final _stem = TextEditingController();
+  final _stem = ImageTextController();
   MaterialSelection? _source;
   final _solution = TextEditingController();
   final List<XFile> _photos = [];
   bool _submitted = false;
   bool _details = false;
-  final _ocr = RecognizedText();
   late final _version = AppScope.of(context).dataVersion.value;
 
   /// 取图与框选是一段异步流程，期间再点一次会同时开两个相机。
@@ -103,7 +104,6 @@ class _CaptureSheetState extends State<_CaptureSheet> {
 
   @override
   void dispose() {
-    _ocr.clear();
     unawaited(deleteTemporaryCaptures(_photos));
     _stem.removeListener(_onStemChanged);
     _title.dispose();
@@ -146,7 +146,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
           _photos.add(picked);
           _stemError = null;
         });
-        await _ocr.fill(context, _stem, picked.path, picked.path);
+        await _stem.readImage(context, picked.path);
       }
     } finally {
       if (mounted) setState(() => _picking = false);
@@ -162,7 +162,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
     }
     setState(() => _picking = true);
     try {
-      await _ocr.fill(context, _stem, path, path);
+      await _stem.readImage(context, path);
     } finally {
       if (mounted) setState(() => _picking = false);
     }
@@ -238,28 +238,20 @@ class _CaptureSheetState extends State<_CaptureSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            CaptureButtons(onPick: busy || changed ? null : _pick),
-            if (_photos.isNotEmpty) ...[
-              SizedBox(height: theme.space.sm),
-              CapturePhotoStrip(
-                photos: _photos,
-                size: 84,
-                preview: true,
-                onRemove: (index) {
-                  if (_submitted) return;
-                  final removed = _photos[index];
-                  _ocr.remove(_stem, removed.path);
-                  setState(() => _photos.removeAt(index));
-                  unawaited(deleteTemporaryCapture(removed.path));
-                },
-              ),
-              Text(
-                '已添加 ${_photos.length}/$kCaptureLimit 张图片',
-                style: theme.text.bodySmall,
-              ),
-              if (_ocr.reading) ReadingImage(onSkip: _ocr.stop),
-              ?_ocr.retryButton(busy || changed ? null : _retryImage),
-            ],
+            ImageInputBar(
+              input: _stem,
+              photos: _photos,
+              limit: kCaptureLimit,
+              onPick: busy || changed ? null : _pick,
+              onRetry: busy || changed ? null : _retryImage,
+              onRemove: _submitted
+                  ? null
+                  : (index) {
+                      final removed = _photos.removeAt(index);
+                      setState(() => _stem.remove(removed.path));
+                      unawaited(deleteTemporaryCapture(removed.path));
+                    },
+            ),
             SizedBox(height: theme.space.sm),
             forui.FTextField(
               suffixBuilder: voiceSuffix(
@@ -270,7 +262,7 @@ class _CaptureSheetState extends State<_CaptureSheet> {
               enabled: !_submitted,
               minLines: _hasText ? 2 : 1,
               maxLines: 8,
-              label: ZhixinFieldLabel('题目内容（文字或图片）', error: _stemError),
+              label: ZhixinFieldLabel('题干', error: _stemError),
               hint: _photos.isEmpty ? '输入或粘贴题干' : '补充题干（可选）',
               error: fieldErrorMarker(_stemError),
             ),

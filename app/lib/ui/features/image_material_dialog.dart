@@ -16,6 +16,8 @@ import '../shared/voice_input.dart';
 import '../shared/goal_picker.dart';
 import '../shared/workspace_widgets.dart' show InlineNotice;
 import 'capture_entry.dart';
+import 'image_input_bar.dart';
+import 'image_text_controller.dart';
 
 Future<XFile?> pickMaterialPhoto(
   BuildContext context,
@@ -36,11 +38,10 @@ Future<XFile?> pickMaterialPhoto(
 /// 初始图片由分享或取图入口释放，后加的图片由这一页释放。
 class MaterialPhotoDraft {
   MaterialPhotoDraft({this.photo, String text = ''})
-    : input = TextEditingController(text: text);
+    : input = ImageTextController(text: text);
 
   XFile? photo;
-  final inputOcr = RecognizedText();
-  final TextEditingController input;
+  final ImageTextController input;
   bool _owned = false;
 
   void attach(XFile image) {
@@ -51,21 +52,20 @@ class MaterialPhotoDraft {
   Future<void> read(BuildContext context, {bool shared = false}) async {
     final path = photo?.path;
     if (path != null) {
-      await inputOcr.fill(context, input, path, path, shared: shared);
+      await input.readImage(context, path, shared: shared && !_owned);
     }
   }
 
   void remove() {
     final path = photo?.path;
     if (path == null) return;
-    inputOcr.remove(input, path);
+    input.remove(path);
     if (_owned) unawaited(deleteTemporaryCapture(path));
     photo = null;
     _owned = false;
   }
 
   void dispose() {
-    inputOcr.clear();
     if (_owned && photo != null) unawaited(deleteTemporaryCapture(photo!.path));
     input.dispose();
   }
@@ -142,31 +142,24 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
   bool get _busy => _saving || _reading || _picking;
 
   Future<void> _read(List<MaterialPhotoDraft> batch) async {
-    _reading = true;
+    if (_busy || !_current) return;
+    setState(() => _reading = true);
     try {
       for (final page in batch) {
         if (!_current || !_reading) break;
         if (!_pages.contains(page)) continue;
-        await page.read(
-          context,
-          shared: widget.sourceRef != null && !page._owned,
-        );
+        await page.read(context, shared: widget.sourceRef != null);
+        if (_reading && page != batch.last && mounted) setState(() {});
       }
     } finally {
       if (mounted) setState(() => _reading = false);
     }
   }
 
-  void _retry(MaterialPhotoDraft page) {
-    if (_busy || !_current || !_pages.contains(page)) return;
-    setState(() => _reading = true);
-    unawaited(_read([page]));
-  }
-
   void _skip() {
     _reading = false;
     for (final page in _pages) {
-      page.inputOcr.stop();
+      page.input.stopReading();
     }
   }
 
@@ -259,6 +252,7 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
   Widget build(BuildContext context) {
     final theme = context.zhixin;
     final enabled = !_saving && _current;
+    final active = enabled && !_busy;
     final gap = SizedBox(height: theme.space.gap);
     return PopScope<String>(
       canPop: !_saving,
@@ -268,37 +262,23 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CaptureButtons(
-              keyPrefix: 'material-page',
-              onPick: _busy || !enabled ? null : _pick,
-            ),
-            if (_reading) ReadingImage(onSkip: _skip),
-            gap,
-            forui.FTextField(
-              key: const ValueKey('note-title-field'),
-              enabled: enabled,
-              control: .managed(controller: _title),
-              label: ZhixinFieldLabel(widget.note ? '笔记标题' : '材料名称'),
-              hint: '可选',
-            ),
-            for (final (index, page) in _pages.indexed)
+            for (final (index, page) in _pages.indexed) ...[
               KeyedSubtree(
                 key: ObjectKey(page),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: theme.space.sm,
                   children: [
-                    if (page.photo case final image?)
-                      CapturePhotoStrip(
-                        photos: [image],
-                        preview: true,
-                        size: 90,
-                        onRemove: (_) => _remove(page),
+                    if (page.photo != null || page == _pages.last)
+                      ImageInputBar(
+                        input: page.input,
+                        photos: [?page.photo],
+                        keyPrefix: 'material-page',
+                        onPick: active && page == _pages.last ? _pick : null,
+                        onRemove: enabled ? (_) => _remove(page) : null,
+                        onRetry: active ? (_) => _read([page]) : null,
+                        onSkip: _skip,
                       ),
-                    if (!_reading)
-                      ?page.inputOcr.retryButton(
-                        _busy || !enabled ? null : (_) => _retry(page),
-                      ),
-                    gap,
                     forui.FTextField(
                       key: ValueKey(
                         index == 0
@@ -306,10 +286,7 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
                             : 'material-page-content-$index',
                       ),
                       enabled: enabled,
-                      suffixBuilder: voiceSuffix(
-                        page.input,
-                        enabled: enabled && !_reading,
-                      ),
+                      suffixBuilder: voiceSuffix(page.input, enabled: active),
                       control: .managed(controller: page.input),
                       minLines: 3,
                       maxLines: 9,
@@ -325,6 +302,15 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
                   ],
                 ),
               ),
+              gap,
+            ],
+            forui.FTextField(
+              key: const ValueKey('note-title-field'),
+              enabled: enabled,
+              control: .managed(controller: _title),
+              label: ZhixinFieldLabel(widget.note ? '笔记标题' : '材料名称'),
+              hint: '选填，默认使用正文首行',
+            ),
             if (widget.goals.isNotEmpty) ...[
               gap,
               ZhixinSelect<GoalChoice>(
@@ -348,7 +334,7 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
           cancelZhixinButton(context, enabled: !_saving),
           forui.FButton(
             mainAxisSize: MainAxisSize.min,
-            onPress: _busy || !enabled ? null : _save,
+            onPress: active ? _save : null,
             child: Text(
               _saving
                   ? '保存中…'
