@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/BUPT521/zhixin/server/internal/admin"
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
@@ -83,10 +86,25 @@ func TestBuildRejectsUnusableGlitchTipURL(t *testing.T) {
 	})
 	log := quietLogger()
 	stores := testStores(t, cfg, log)
+	stores.ServiceSettings = &admin.ServiceSettings{}
+
+	// 上传恢复会清理由上次中断留下的临时记录。配置检查失败时不应触碰这个目录，
+	// 也不应让服务设置的更新指向一个未能启动的代理。
+	cfg.UploadSessionDir = t.TempDir()
+	checkpoint := filepath.Join(cfg.UploadSessionDir, "zhixin-upload-test.json.new")
+	if err := os.WriteFile(checkpoint, []byte("pending"), 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg.GlitchTipURL = "ftp://glitchtip.example"
-	_, _, err := buildManagedWithMailer(t.Context(), cfg, stores, log, false, nil)
-	if err == nil || !strings.Contains(err.Error(), "glitchtip") {
+	handler, wait, err := BuildManaged(t.Context(), cfg, stores, log)
+	if handler != nil || wait != nil || err == nil || !strings.Contains(err.Error(), "glitchtip") {
 		t.Fatalf("不可用的错误上报地址应拒绝装配，得到 %v", err)
+	}
+	if data, err := os.ReadFile(checkpoint); err != nil || string(data) != "pending" {
+		t.Errorf("配置检查失败改变了上传记录，得到 %q, %v", data, err)
+	}
+	if stores.ServiceSettings.ApplyPDF != nil {
+		t.Error("配置检查失败后不应安装解析配置的更新回调")
 	}
 }

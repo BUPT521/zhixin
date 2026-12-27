@@ -7,9 +7,11 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/config"
+	"github.com/BUPT521/zhixin/server/internal/glitchtip"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
 )
 
@@ -19,6 +21,7 @@ type startupDependencies struct {
 	telemetrySecret []byte
 	box             *config.Box
 	router          *llmproxy.Router
+	glitchTip       *glitchtip.Client
 }
 
 func prepareStartup(ctx context.Context, cfg config.Config, catalog llmproxy.Catalog, log *slog.Logger, random io.Reader, setup bool) (startupDependencies, error) {
@@ -89,11 +92,20 @@ func prepareStartup(ctx context.Context, cfg config.Config, catalog llmproxy.Cat
 	} else if !setup && router.ModelCount() == 0 {
 		log.Warn("no model configured")
 	}
+	// 先完成外部服务的配置检查，再恢复传输会话。恢复会清理过期文件并打开续传文件。
+	var glitchTip *glitchtip.Client
+	if cfg.GlitchTipURL != "" {
+		glitchTip, err = glitchtip.New(cfg.GlitchTipURL, cfg.GlitchTipToken, 5*time.Second)
+		if err != nil {
+			return startupDependencies{}, err
+		}
+	}
 	return startupDependencies{
 		mailer:          mailer,
 		codeSecret:      codeSecret,
 		telemetrySecret: telemetrySecret,
 		box:             box,
 		router:          router,
+		glitchTip:       glitchTip,
 	}, nil
 }
