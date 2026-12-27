@@ -47,6 +47,17 @@ type liveModel struct {
 	Live []liveRoute
 }
 
+// 来源地址和密钥可以单独修改，不会改变模型的更新时间。探测只比较本模型和
+// 关联来源的配置版本，不包含密钥、健康状态或其他模型的修改。
+func (m *liveModel) routeVersion() string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%d", m.Name, m.UpdatedAt.UnixMicro())
+	for _, route := range m.Live {
+		fmt.Fprintf(h, "\x00%s:%d", route.ProviderID, route.Provider.UpdatedAt.UnixMicro())
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
 // usable 报告这个模型现在能不能对客户端提供：启用并且至少有一条可用路由。
 func (m *liveModel) usable() bool {
 	if !m.Enabled {

@@ -901,9 +901,12 @@ type AdminModel struct {
 	Kind       ModelKind `json:"kind"`
 
 	// ModelVersion 所有路由共同提供的模型版本
-	ModelVersion string       `json:"model_version"`
-	Name         string       `json:"name"`
-	Note         string       `json:"note"`
+	ModelVersion string `json:"model_version"`
+	Name         string `json:"name"`
+	Note         string `json:"note"`
+
+	// RouteVersion 模型和关联来源的配置版本，用于预览与探测前核对，不随健康状态变化
+	RouteVersion string       `json:"route_version"`
 	Routes       []AdminRoute `json:"routes"`
 	UpdatedAt    *time.Time   `json:"updated_at,omitempty"`
 }
@@ -2106,14 +2109,16 @@ type PutAdminV1ModelsNameParams struct {
 
 // PostAdminV1ModelsNameTestParams defines parameters for PostAdminV1ModelsNameTest.
 type PostAdminV1ModelsNameTestParams struct {
-	Preview       *bool   `form:"preview,omitempty" json:"preview,omitempty"`
-	Tools         *bool   `form:"tools,omitempty" json:"tools,omitempty"`
-	Images        *bool   `form:"images,omitempty" json:"images,omitempty"`
-	Tokens        *int    `form:"tokens,omitempty" json:"tokens,omitempty"`
-	WaitMs        *int    `form:"wait_ms,omitempty" json:"wait_ms,omitempty"`
-	Session       *string `form:"session,omitempty" json:"session,omitempty"`
-	ProviderId    *string `form:"provider_id,omitempty" json:"provider_id,omitempty"`
-	UpstreamModel *string `form:"upstream_model,omitempty" json:"upstream_model,omitempty"`
+	// ExpectedRouteVersion 模型目录中的 route_version。模型或其关联来源已变化时返回 409，不请求上游。
+	ExpectedRouteVersion *string `form:"expected_route_version,omitempty" json:"expected_route_version,omitempty"`
+	Preview              *bool   `form:"preview,omitempty" json:"preview,omitempty"`
+	Tools                *bool   `form:"tools,omitempty" json:"tools,omitempty"`
+	Images               *bool   `form:"images,omitempty" json:"images,omitempty"`
+	Tokens               *int    `form:"tokens,omitempty" json:"tokens,omitempty"`
+	WaitMs               *int    `form:"wait_ms,omitempty" json:"wait_ms,omitempty"`
+	Session              *string `form:"session,omitempty" json:"session,omitempty"`
+	ProviderId           *string `form:"provider_id,omitempty" json:"provider_id,omitempty"`
+	UpstreamModel        *string `form:"upstream_model,omitempty" json:"upstream_model,omitempty"`
 }
 
 // DeleteAdminV1ProvidersIdParams defines parameters for DeleteAdminV1ProvidersId.
@@ -2126,6 +2131,18 @@ type DeleteAdminV1ProvidersIdParams struct {
 type PutAdminV1ProvidersIdParams struct {
 	// ExpectedAt 从目录读取的 updated_at。若配置已被他人修改或删除，返回 409。
 	ExpectedAt *time.Time `form:"expected_at,omitempty" json:"expected_at,omitempty"`
+}
+
+// PostAdminV1ProvidersIdTestParams defines parameters for PostAdminV1ProvidersIdTest.
+type PostAdminV1ProvidersIdTestParams struct {
+	// ExpectedAt 目标在目录中的 updated_at。版本变化时返回 409，不请求上游。
+	ExpectedAt *time.Time `form:"expected_at,omitempty" json:"expected_at,omitempty"`
+
+	// ExpectedProtocol 管理员确认的来源协议。与当前值不符时返回 409，不请求上游。
+	ExpectedProtocol *ProviderProtocol `form:"expected_protocol,omitempty" json:"expected_protocol,omitempty"`
+
+	// ExpectedRouteVersion 百炼原生来源测试选用的嵌入模型的 route_version。测试所用模型或路由配置变化时返回 409。
+	ExpectedRouteVersion *string `form:"expected_route_version,omitempty" json:"expected_route_version,omitempty"`
 }
 
 // GetAdminV1RetentionParams defines parameters for GetAdminV1Retention.
@@ -3138,9 +3155,9 @@ type ServerInterface interface {
 	// PutAdminV1ProvidersId 修改一个已有的模型来源
 	// (PUT /admin/v1/providers/{id})
 	PutAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string, params PutAdminV1ProvidersIdParams)
-	// PostAdminV1ProvidersIdTest 用来源的 key 请求一次 /models，检查地址与 key
+	// PostAdminV1ProvidersIdTest 按来源协议检查连接，OpenAI 兼容来源读取模型列表，百炼原生来源发送嵌入请求
 	// (POST /admin/v1/providers/{id}/test)
-	PostAdminV1ProvidersIdTest(w http.ResponseWriter, r *http.Request, id string)
+	PostAdminV1ProvidersIdTest(w http.ResponseWriter, r *http.Request, id string, params PostAdminV1ProvidersIdTestParams)
 	// GetAdminV1Retention 留存统计的每日活跃与一周、四周留存
 	// (GET /admin/v1/retention)
 	GetAdminV1Retention(w http.ResponseWriter, r *http.Request, params GetAdminV1RetentionParams)
@@ -4062,6 +4079,19 @@ func (siw *ServerInterfaceWrapper) PostAdminV1ModelsNameTest(w http.ResponseWrit
 	// Parameter object where we will unmarshal all parameters from the context
 	var params PostAdminV1ModelsNameTestParams
 
+	// ------------- Optional query parameter "expected_route_version" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_route_version", r.URL.Query(), &params.ExpectedRouteVersion, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_route_version"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_route_version", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "preview" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "preview", r.URL.Query(), &params.Preview, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
@@ -4304,8 +4334,50 @@ func (siw *ServerInterfaceWrapper) PostAdminV1ProvidersIdTest(w http.ResponseWri
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PostAdminV1ProvidersIdTestParams
+
+	// ------------- Optional query parameter "expected_at" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_at", r.URL.Query(), &params.ExpectedAt, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_at"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_at", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "expected_protocol" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_protocol", r.URL.Query(), &params.ExpectedProtocol, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_protocol"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_protocol", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "expected_route_version" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_route_version", r.URL.Query(), &params.ExpectedRouteVersion, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_route_version"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_route_version", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PostAdminV1ProvidersIdTest(w, r, id)
+		siw.Handler.PostAdminV1ProvidersIdTest(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

@@ -101,6 +101,7 @@ func adminHealthView(h healthView) api.AdminHealth {
 func (a *Admin) modelView(snap *snapshot, m *liveModel) api.AdminModel {
 	v := api.AdminModel{
 		ModelVersion: m.ModelVersion,
+		RouteVersion: m.routeVersion(),
 		Name:         m.Name, Kind: api.ModelKind(m.Kind), Enabled: m.Enabled, Note: m.Note,
 		Routes: make([]api.AdminRoute, 0, len(m.Routes)),
 	}
@@ -427,8 +428,13 @@ func (a *Admin) DeleteProvider(w http.ResponseWriter, r *http.Request, id string
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// TestProvider 用来源自己的 key 请求一次 GET /models，检查地址与 key。
-func (a *Admin) TestProvider(w http.ResponseWriter, r *http.Request, id string) {
+func probeConflict(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeConflict, "配置已变更，本次未请求上游。请刷新目录后核对配置。")
+}
+
+// TestProvider 先核对页面上确认的版本和协议。读取模型列表时，即使来源已换成
+// 百炼原生协议，也不能代替管理员发出可能计费的嵌入请求。
+func (a *Admin) TestProvider(w http.ResponseWriter, r *http.Request, id string, params api.PostAdminV1ProvidersIdTestParams) {
 	snap, ok := a.fresh(w, r)
 	if !ok {
 		return
@@ -438,6 +444,11 @@ func (a *Admin) TestProvider(w http.ResponseWriter, r *http.Request, id string) 
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
 		return
 	}
+	if (params.ExpectedAt != nil && !params.ExpectedAt.Equal(p.UpdatedAt)) ||
+		(params.ExpectedProtocol != nil && ProviderProtocol(*params.ExpectedProtocol) != p.Protocol) {
+		probeConflict(w, r)
+		return
+	}
 	out := api.AdminProbe{ProviderId: &p.ID}
 	if p.KeyBroken {
 		msg := "保存的 key 无法用当前的 ZHIXIN_SECRET_KEY 解密，请重新填写 key"
@@ -445,13 +456,13 @@ func (a *Admin) TestProvider(w http.ResponseWriter, r *http.Request, id string) 
 		httpx.WriteJSON(w, http.StatusOK, out)
 		return
 	}
+	if p.Protocol == ProviderProtocolDashScope {
+		a.testDashScopeProvider(w, r, snap, p, out, params.ExpectedRouteVersion)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	start := time.Now()
-	if p.Protocol == ProviderProtocolDashScope {
-		a.testDashScopeProvider(w, r, snap, p, out)
-		return
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL+"/models", nil)
 	if err != nil {
 		httpx.WriteInternal(w, r, a.proxy.log, err)
@@ -507,7 +518,7 @@ func (a *Admin) TestProvider(w http.ResponseWriter, r *http.Request, id string) 
 // testDashScopeProvider 用一条指向这个来源的嵌入路由发送最小原生文本向量请求。
 // 百炼原生接口没有 OpenAI 兼容的 /models 列表，因此不能用 TestProvider 的通用
 // 探测；这里只检查地址、密钥与响应形状，不写用量，也不占账号额度。
-func (a *Admin) testDashScopeProvider(w http.ResponseWriter, r *http.Request, snap *snapshot, p *liveProvider, out api.AdminProbe) {
+func (a *Admin) testDashScopeProvider(w http.ResponseWriter, r *http.Request, snap *snapshot, p *liveProvider, out api.AdminProbe, expected *string) {
 	var model *liveModel
 	var route liveRoute
 	for _, m := range snap.models {
@@ -523,6 +534,10 @@ func (a *Admin) testDashScopeProvider(w http.ResponseWriter, r *http.Request, sn
 		if model != nil {
 			break
 		}
+	}
+	if expected != nil && (model == nil || *expected != model.routeVersion()) {
+		probeConflict(w, r)
+		return
 	}
 	if model == nil {
 		msg := "dashscope protocol only applies to embedding models; configure an embedding route for this provider first"
@@ -895,6 +910,10 @@ func (a *Admin) TestModel(w http.ResponseWriter, r *http.Request, name string, p
 	m, found := snap.model(name)
 	if !found {
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+		return
+	}
+	if params.ExpectedRouteVersion != nil && *params.ExpectedRouteVersion != m.routeVersion() {
+		probeConflict(w, r)
 		return
 	}
 	if httpx.Deref(params.Preview, false) {

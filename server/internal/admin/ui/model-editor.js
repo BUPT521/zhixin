@@ -3,7 +3,7 @@ import {
   formatMicroYuanPerMillion, syncSegmented, markClean, askConfirm, showError, clearError,
   runSave,
 } from './shared.js';
-import { catalogPath, loadCatalog } from './catalog.js';
+import { catalogPath, loadCatalog, providerProbePath, sameProviderConfig } from './catalog.js';
 import {
   routeState, providerLabel, providerOption, routeGroupName, routeGroups, routeEligible,
   candidateGroups, routeWeight,
@@ -135,20 +135,24 @@ function addRouteRow(route, group) {
   refreshSuggestions();
 
   discover.addEventListener('click', async () => {
-    const provider = select.value;
-    if (!provider) return;
+    const selected = () => state.providers.find(p => p.id === select.value);
+    const provider = selected();
+    if (!provider || provider.protocol === 'dashscope') return;
     const label = discover.textContent;
     discover.disabled = true;
     discover.textContent = '读取中…';
     try {
-      const result = await api('POST', '/providers/' + encodeURIComponent(provider) + '/test');
+      const result = await api('POST', providerProbePath(provider));
+      if (!row.isConnected || !sameProviderConfig(provider, selected())) return;
       if (!result.ok) throw new Error(result.error || '无法获取模型列表');
       const names = result.models || [];
-      state.upstreamNames.set(provider, names);
+      state.upstreamNames.set(provider.id, names);
       refreshSuggestions();
       toast(names.length ? `已读取 ${names.length} 个模型，可在输入框中选择` : '来源没有列出模型，可以手工填写');
     } catch (err) {
+      if (err.name === 'AbortError' || !row.isConnected || !sameProviderConfig(provider, selected())) return;
       toast(err.message, { error: true });
+      if (err.status === 409) loadCatalog();
     } finally {
       discover.disabled = false;
       discover.textContent = label;

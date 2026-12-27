@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,7 +75,7 @@ func TestAdminTestProviderAndDashScope(t *testing.T) {
 
 	call := func(id string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		admin.TestProvider(rec, httptest.NewRequest(http.MethodPost, "/admin/v1/providers/"+id+"/test", nil), id)
+		admin.TestProvider(rec, httptest.NewRequest(http.MethodPost, "/admin/v1/providers/"+id+"/test", nil), id, api.PostAdminV1ProvidersIdTestParams{})
 		return rec
 	}
 
@@ -305,5 +306,67 @@ func TestAdminTestModelReleasesMemoryBudget(t *testing.T) {
 	mode = "chat-ok"
 	if probe := call(); !probe.Ok {
 		t.Fatalf("连续第三次探测应仍可获得内存预算: %+v", probe)
+	}
+}
+
+func TestProbeChecksConfigurationBeforeSending(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"data":[{"id":"m"}]}`)
+	}))
+	defer upstream.Close()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	old := now.Add(-time.Second)
+	admin, catalog := newProbeAdmin(t, []ProviderRecord{
+		{ID: "source", BaseURL: upstream.URL, Protocol: ProviderProtocolDashScope, Enabled: true, UpdatedAt: now},
+		{ID: "list", BaseURL: upstream.URL, Protocol: ProviderProtocolOpenAI, Enabled: true, UpdatedAt: now},
+	}, []ModelRecord{{
+		Name: "embed", Kind: KindEmbedding, Enabled: true, Dimensions: 2, UpdatedAt: now,
+		Routes: []Route{{ProviderID: "source", UpstreamModel: "embed", Enabled: true}},
+	}}, config.Random())
+	openAI := api.ProviderProtocol(ProviderProtocolOpenAI)
+	probe := func(id string, at *time.Time) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		admin.TestProvider(rec, httptest.NewRequest(http.MethodPost, "/", nil), id,
+			api.PostAdminV1ProvidersIdTestParams{ExpectedAt: at, ExpectedProtocol: &openAI})
+		return rec
+	}
+	snap := admin.router().current()
+	model, _ := snap.model("embed")
+	version := admin.modelView(snap, model).RouteVersion
+	testModel := func(targeted, preview bool) *httptest.ResponseRecorder {
+		params := api.PostAdminV1ModelsNameTestParams{ExpectedRouteVersion: &version, Preview: &preview}
+		if targeted {
+			params.ProviderId, params.UpstreamModel = strPtr("source"), strPtr("embed")
+		}
+		rec := httptest.NewRecorder()
+		admin.TestModel(rec, httptest.NewRequest(http.MethodPost, "/", nil), "embed", params)
+		return rec
+	}
+	// 其他来源的修改不妨碍本次预览。仅修改目标来源时，旧页面仍应停止探测。
+	catalog.providers[1].UpdatedAt = old
+	if rec := testModel(false, true); rec.Code != http.StatusOK || version == "" {
+		t.Fatalf("预览不受无关来源影响：%d %s", rec.Code, rec.Body.String())
+	}
+	catalog.providers[1].UpdatedAt = now
+	catalog.providers[0].UpdatedAt = now.Add(time.Microsecond)
+	rejected := []*httptest.ResponseRecorder{testModel(true, false), testModel(false, false), testModel(false, true)}
+	catalog.providers[0].UpdatedAt = now
+	catalog.models[0].UpdatedAt = now.Add(time.Microsecond)
+	embedding := httptest.NewRecorder()
+	admin.TestProvider(embedding, httptest.NewRequest(http.MethodPost, "/", nil), "source",
+		api.PostAdminV1ProvidersIdTestParams{ExpectedAt: &now, ExpectedRouteVersion: &version})
+	rejected = append(rejected, testModel(false, false), embedding, probe("source", &now), probe("list", &old))
+	for _, rec := range rejected {
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "本次未请求上游") {
+			t.Fatalf("配置变化后应在探测前返回 409：%d %s", rec.Code, rec.Body.String())
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("已拒绝的探测仍请求上游 %d 次", calls.Load())
+	}
+	if rec := probe("list", &now); rec.Code != http.StatusOK || calls.Load() != 1 {
+		t.Fatalf("版本与协议匹配时应只读取一次模型列表：%d %s", rec.Code, rec.Body.String())
 	}
 }

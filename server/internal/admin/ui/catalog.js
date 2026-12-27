@@ -5,10 +5,23 @@ function sameProviderConfig(before, after) {
     before.base_url === after.base_url && before.protocol === after.protocol;
 }
 
-// 模型会整体替换路由，保存和删除都应使用打开编辑器时的版本。
-function catalogPath(collection, id, entry) {
-  if (!entry.updated_at) throw new Error('未读到配置版本，请刷新目录后重试。');
-  return '/' + collection + '/' + encodeURIComponent(id) + '?' + new URLSearchParams({ expected_at: entry.updated_at });
+// 修改、删除和测试使用页面读取的版本，避免在未核对新配置时发起请求。
+function catalogPath(collection, id, entry, suffix = '', params) {
+  const checkRoutes = collection === 'models' && suffix === '/test';
+  const version = checkRoutes ? entry.route_version : entry.updated_at;
+  if (!version) throw new Error('未读到配置版本，请刷新目录后重试。');
+  const query = new URLSearchParams(params);
+  query.set(checkRoutes ? 'expected_route_version' : 'expected_at', version);
+  return '/' + collection + '/' + encodeURIComponent(id) + suffix + '?' + query;
+}
+
+function providerProbePath(provider, embedding) {
+  const query = { expected_protocol: provider.protocol };
+  if (provider.protocol === 'dashscope') {
+    if (!embedding?.route_version) throw new Error('未读到嵌入路由版本，请刷新目录后重试。');
+    query.expected_route_version = embedding.route_version;
+  }
+  return catalogPath('providers', provider.id, provider, '/test', query);
 }
 
 let catalogRequest;
@@ -78,4 +91,4 @@ function resetCatalog() {
   syncCatalogStatus();
 }
 
-export { loadCatalog, resetCatalog, catalogPath, sameProviderConfig };
+export { loadCatalog, resetCatalog, catalogPath, providerProbePath, sameProviderConfig };

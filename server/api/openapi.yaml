@@ -1941,7 +1941,20 @@ paths:
     post:
       tags: [admin]
       security: [{ admin: [] }]
-      summary: 用来源的 key 请求一次 /models，检查地址与 key
+      summary: 按来源协议检查连接，OpenAI 兼容来源读取模型列表，百炼原生来源发送嵌入请求
+      parameters:
+        - name: expected_at
+          in: query
+          description: 目标在目录中的 updated_at。版本变化时返回 409，不请求上游。
+          schema: { type: string, format: date-time }
+        - name: expected_protocol
+          in: query
+          description: 管理员确认的来源协议。与当前值不符时返回 409，不请求上游。
+          schema: { $ref: "#/components/schemas/ProviderProtocol" }
+        - name: expected_route_version
+          in: query
+          description: 百炼原生来源测试选用的嵌入模型的 route_version。测试所用模型或路由配置变化时返回 409。
+          schema: { type: string }
       responses:
         "200":
           description: 检查结果；连不上或被拒时 ok 为 false，不返回错误状态
@@ -1950,6 +1963,7 @@ paths:
               schema: { $ref: "#/components/schemas/AdminProbe" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /admin/v1/statistics:
     get:
       tags: [admin]
@@ -2452,6 +2466,10 @@ paths:
       summary: 按路由发一次最小请求，检查这个模型能否调用
       description: 预览只返回候选顺序和排除原因，不发起请求或占用试探名额。实际探测时聊天模型发一句“ping”，嵌入模型嵌入一个短句。两个路由参数都省略时按正常路由规则调用，同时指定时只测试该条路由。探测不计入账号额度。
       parameters:
+        - name: expected_route_version
+          in: query
+          description: 模型目录中的 route_version。模型或其关联来源已变化时返回 409，不请求上游。
+          schema: { type: string }
         - { name: preview, in: query, schema: { type: boolean } }
         - { name: tools, in: query, schema: { type: boolean } }
         - { name: images, in: query, schema: { type: boolean } }
@@ -2473,6 +2491,7 @@ paths:
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /admin/v1/transfer-stats:
     get:
       tags: [admin]
@@ -3345,8 +3364,9 @@ components:
         output_price: { type: integer, format: int64, minimum: 0, maximum: 1000000000, description: 输出单价，单位微元每百万 token；只用于聊天路由 }
     AdminModel:
       type: object
-      required: [name, model_version, kind, enabled, available, note, routes]
+      required: [name, model_version, route_version, kind, enabled, available, note, routes]
       properties:
+        route_version: { type: string, description: 模型和关联来源的配置版本，用于预览与探测前核对，不随健康状态变化 }
         model_version: { type: string, description: 所有路由共同提供的模型版本 }
         name: { type: string }
         kind: { $ref: "#/components/schemas/ModelKind" }

@@ -97,3 +97,26 @@ test('概览与调度共用可调用状态，主动关闭备用路由不视作�
   model.enabled = false;
   assert.deepEqual(modelStatus(model), { label: '已停用', tone: 'off' });
 });
+
+test('模型实测与预览都核对版本，读取来源列表会注明当前协议', async () => {
+  const { catalogPath, providerProbePath } = await import('./ui/catalog.js');
+  const updated_at = '2026-12-21T21:08:08.000013+08:00';
+  const provider = new URL(providerProbePath({ id: 'source', updated_at, protocol: 'openai' }), 'https://admin.test');
+  assert.equal(provider.pathname, '/providers/source/test');
+  assert.equal(provider.searchParams.get('expected_protocol'), 'openai');
+  assert.equal(provider.searchParams.get('expected_at'), updated_at);
+  for (const query of [undefined, { preview: true }, { provider_id: 'source', upstream_model: 'v3' }]) {
+    const model = new URL(catalogPath('models', 'chat', { updated_at, route_version: 'latest' }, '/test', query), 'https://admin.test');
+    assert.equal(model.pathname, '/models/chat/test');
+    assert.equal(model.searchParams.get('expected_route_version'), 'latest');
+    for (const [name, value] of Object.entries(query || {})) assert.equal(model.searchParams.get(name), String(value));
+  }
+  const native = { id: 'embed', updated_at, protocol: 'dashscope' };
+  const path = new URL(providerProbePath(native, { route_version: 'embedding' }), 'https://admin.test');
+  assert.equal(path.searchParams.get('expected_route_version'), 'embedding');
+  assert.throws(() => providerProbePath(native), /嵌入路由版本/);
+  assert.throws(() => providerProbePath({ id: 'source' }), /配置版本/);
+  assert.throws(() => catalogPath('models', 'chat', { updated_at }, '/test'), /配置版本/);
+  const edit = new URL(catalogPath('models', 'chat', { updated_at, route_version: 'latest' }), 'https://admin.test');
+  assert.equal(edit.searchParams.get('expected_at'), updated_at);
+});

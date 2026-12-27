@@ -1,5 +1,5 @@
-import { $, state, api, el, copyChip, askConfirm } from './shared.js';
-import { sameProviderConfig, loadCatalog } from './catalog.js';
+import { $, state, api, el, copyChip, askConfirm, toast } from './shared.js';
+import { sameProviderConfig, loadCatalog, catalogPath, providerProbePath } from './catalog.js';
 import { editModel } from './model-editor.js';
 
 const dashEmbeddingPath = '/services/embeddings/text-embedding/text-embedding';
@@ -45,17 +45,18 @@ let pendingProviderProbe;
 async function testProvider(p) {
   if (pendingProviderProbe?.id === p.id && !pendingProviderProbe.signal.aborted) return;
   const native = p.protocol === 'dashscope';
+  const embedding = native && state.models.find(m => m.kind === 'embedding' && m.routes.some(r => r.provider_id === p.id));
   if (native) {
-    const route = state.models.find(m => m.kind === 'embedding' && m.routes.some(r => r.provider_id === p.id));
-    if (!route) {
+    if (!embedding) {
       showProbe('尚未配置嵌入路由',
         el('p', { class: 'hint' }, '百炼原生来源需要通过嵌入模型测试连接。尚未发送请求。'),
         el('button', { type: 'button', class: 'ghost', onclick: () => editModel(null, { source: p }) }, '新增嵌入模型'));
       return;
     }
+    const route = embedding.routes.find(r => r.provider_id === p.id);
     if (!await askConfirm({
       title: '向百炼发送嵌入请求？',
-      message: p.id + ' 将使用已配置的路由发送一段测试文字。上游可能计费，不扣用户积分。',
+      message: embedding.name + ' 将通过 ' + p.id + ' 向 ' + route.upstream_model + ' 发送一段测试文字。上游可能计费，不扣用户积分。',
       ok: '发送测试',
     })) return;
   }
@@ -74,7 +75,7 @@ async function testProvider(p) {
   }, { signal });
   const retry = el('button', { type: 'button', class: 'ghost sm', onclick: () => testProvider(p) }, '重新测试');
   try {
-    const r = await api('POST', '/providers/' + encodeURIComponent(p.id) + '/test', null, signal);
+    const r = await api('POST', providerProbePath(p, embedding), null, signal);
     if (signal.aborted) return;
     const names = [...new Set(r.models || [])];
     if (r.ok && !native) state.upstreamNames.set(p.id, names);
@@ -97,11 +98,19 @@ async function testProvider(p) {
       }, native ? '新增嵌入模型' : '手动新增模型')) : null,
     );
   } catch (err) {
-    if (!signal.aborted) showProbe(title, target, el('div', { class: 'probe-summary' },
+    if (!signal.aborted && !staleProbe(err)) showProbe(title, target, el('div', { class: 'probe-summary' },
       el('p', { class: 'form-error' }, err.status ? err.message : '测试请求未完成，请检查后台连接后重试。'), retry));
   } finally {
     if (pendingProviderProbe?.signal === signal) pendingProviderProbe = null;
   }
+}
+
+function staleProbe(err) {
+  if (err.status !== 409) return false;
+  closeProbe();
+  toast(err.message, { error: true });
+  loadCatalog();
+  return true;
 }
 
 function previewModel(m) {
@@ -140,7 +149,7 @@ function previewModel(m) {
         preview: true, tokens: tokens.value, wait_ms: wait.value, session: session.value,
         tools: tools.checked, images: images.checked,
       });
-      const r = await api('POST', '/models/' + encodeURIComponent(m.name) + '/test?' + query, null, signal);
+      const r = await api('POST', catalogPath('models', m.name, m, '/test', query), null, signal);
       if (signal.aborted) return;
       result.replaceChildren(
         el('p', { class: 'model-meta-line' }, '模型版本 ' + r.model_version + (r.ok ? ' · 可调度' : ' · 无可用路由')),
@@ -156,7 +165,7 @@ function previewModel(m) {
           ))),
       );
     } catch (e) {
-      if (!signal.aborted) result.textContent = e.message;
+      if (!signal.aborted && !staleProbe(e)) result.textContent = e.message;
     } finally {
       submit.disabled = false;
     }
@@ -167,7 +176,7 @@ function previewModel(m) {
 
 async function testModel(m, route) {
   const title = route ? `探测 ${m.name} · ${route.provider_id} / ${route.upstream_model}` : `测试模型 ${m.name}`;
-  const query = route ? '?' + new URLSearchParams({ provider_id: route.provider_id, upstream_model: route.upstream_model }) : '';
+  const query = route ? { provider_id: route.provider_id, upstream_model: route.upstream_model } : {};
   const target = route ? '仅向这条路由发送测试请求。' : '按调度顺序发送测试请求，失败时可能尝试其他来源。';
   if (!await askConfirm({
     title: title + '？',
@@ -176,7 +185,7 @@ async function testModel(m, route) {
   })) return;
   const signal = beginProbe(title);
   try {
-    const r = await api('POST', '/models/' + encodeURIComponent(m.name) + '/test' + query, null, signal);
+    const r = await api('POST', catalogPath('models', m.name, m, '/test', query), null, signal);
     if (signal.aborted) return;
     const attempts = r.attempts || [];
     showProbe(title,
@@ -198,7 +207,7 @@ async function testModel(m, route) {
     );
     loadCatalog();
   } catch (err) {
-    if (!signal.aborted) showProbe(title, el('p', { class: 'form-error' }, err.message));
+    if (!signal.aborted && !staleProbe(err)) showProbe(title, el('p', { class: 'form-error' }, err.message));
   }
 }
 

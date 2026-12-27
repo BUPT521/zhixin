@@ -256,8 +256,8 @@ func (rt routes) PutAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, i
 func (rt routes) DeleteAdminV1ProvidersId(w http.ResponseWriter, r *http.Request, id string, params api.DeleteAdminV1ProvidersIdParams) {
 	rt.llmAdmin.DeleteProvider(w, r, id, params.ExpectedAt)
 }
-func (rt routes) PostAdminV1ProvidersIdTest(w http.ResponseWriter, r *http.Request, id string) {
-	rt.llmAdmin.TestProvider(w, r, id)
+func (rt routes) PostAdminV1ProvidersIdTest(w http.ResponseWriter, r *http.Request, id string, params api.PostAdminV1ProvidersIdTestParams) {
+	rt.llmAdmin.TestProvider(w, r, id, params)
 }
 func (rt routes) GetAdminV1Models(w http.ResponseWriter, r *http.Request) {
 	rt.llmAdmin.ListModels(w, r)
