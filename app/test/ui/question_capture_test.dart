@@ -1,5 +1,5 @@
 // 录入一道题的流程：只填文字、空内容校验，以及题干重复时选原题继续作答
-// 或放弃这次录入。表单与写入都走真实的应用作用域与临时库。
+// 或返回继续修改。表单与写入都走真实的应用作用域与临时库。
 
 import 'dart:async';
 import 'dart:io';
@@ -288,6 +288,7 @@ void main() {
     // 面板从底部滑上来，等它停住列表行才点得中。
     await tester.pumpAndSettle();
     expect(find.text('另存为新题'), findsOneWidget);
+    expect(find.text('选择原题可继续作答，本次录入的内容不会保存。'), findsOneWidget);
     await tester.tap(find.byKey(ValueKey('question-picker-$existingId')).first);
     await pumpUntil(tester, () => opened.isNotEmpty);
 
@@ -298,10 +299,10 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('发现重复时返回上一页等于放弃这次录入，题目数不变', (tester) async {
+  testWidgets('发现重复时返回仍保留录入内容，可以修改后保存', (tester) async {
     await openCapture(tester);
     await tester.runAsync(() => scope!.chat.learning.capture(stem: '求条件概率'));
-    await fill(tester, stem: '求条件概率');
+    await fill(tester, stem: '求条件概率', solution: '用乘法公式');
     await submit(tester);
     await waitFor(tester, find.text('发现可能重复的题目'));
 
@@ -313,6 +314,20 @@ void main() {
     expect(opened, isEmpty);
     final questions = await storedQuestions(tester);
     expect(questions, hasLength(1));
+    expect(find.byType(forui.FDialog), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(fields().first).controller.text,
+      '求条件概率',
+    );
+    expect(tester.widget<EditableText>(fields().last).controller.text, '用乘法公式');
+    await fill(tester, stem: '写出条件概率的乘法公式');
+    await submit(tester);
+    await pumpUntil(tester, () => opened.isNotEmpty);
+    await tester.pumpAndSettle();
+    final saved = (await storedQuestions(tester))
+        .singleWhere((q) => q.id == opened.single);
+    expect(saved.stem, '写出条件概率的乘法公式');
+    expect(saved.referenceSolution, '用乘法公式');
     expect(find.byType(forui.FDialog), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -462,6 +477,40 @@ void main() {
       isEmpty,
     );
     expect(find.text('正在识别文字…'), findsNothing);
+  });
+
+  testWidgets('查重页返回后保留照片与识别文字，另存新题后才清理副本', (tester) async {
+    mockGallery();
+    await openCapture(tester);
+    await tester.runAsync(() => scope!.chat.learning.capture(stem: '求条件概率'));
+    useImageReader(Future.value('求条件概率'));
+    await addPhotoFromGallery(tester);
+    final strip = tester.widget<CapturePhotoStrip>(
+      find.byType(CapturePhotoStrip),
+    );
+    final copy = File(strip.photos.single.path);
+    await submit(tester);
+    await waitFor(tester, find.text('发现可能重复的题目'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CapturePhotoStrip), findsOneWidget);
+    expect(copy.existsSync(), isTrue);
+    expect(
+      tester.widget<EditableText>(fields().first).controller.text,
+      '求条件概率',
+    );
+    await submit(tester);
+    await waitFor(tester, find.text('另存为新题'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('另存为新题'));
+    await pumpUntil(tester, () => opened.isNotEmpty);
+    await pumpUntil(tester, () => !copy.existsSync());
+    final saved = (await storedQuestions(tester))
+        .singleWhere((q) => q.id == opened.single);
+    expect(saved.imageHashes, hasLength(1));
+    expect(saved.stem, '求条件概率');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('只用图片保存时等待写入完成再移除框选副本', (tester) async {

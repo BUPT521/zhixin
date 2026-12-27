@@ -59,7 +59,7 @@ void main() {
     matching: find.widgetWithText(GroupRow, title),
   );
 
-  testWidgets('导出本地备份：导出时提示未加密，取消不报成功，失败说明本机数据没动', (tester) async {
+  testWidgets('导出本地备份：导出前提示未加密，取消不报成功，失败说明本机数据没动', (tester) async {
     String? savedPath = '/tmp/zhixin-backup.zhixin.zip';
     Object? saveError;
     final messenger =
@@ -81,9 +81,8 @@ void main() {
     await settle(tester);
     expect(find.byType(MinePage), findsOneWidget);
 
-    expect(find.textContaining('未加密'), findsNothing);
+    expect(find.text('备份未加密，请妥善保管'), findsOneWidget);
     await tester.tap(mineRow('导出本地备份'));
-    await pumpUntil(tester, find.text('备份未加密，请妥善保管'));
     await pumpUntil(tester, find.text('备份已导出，解压后打开 index.html 阅读'));
     expect(find.text('备份已导出，解压后打开 index.html 阅读'), findsOneWidget);
     await settle(tester);

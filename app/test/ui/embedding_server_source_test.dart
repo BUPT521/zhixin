@@ -87,7 +87,7 @@ void main() {
     storeServerConfig();
     await openPage(tester, signIn: false);
 
-    await waitFor(tester, find.textContaining('还没有登录。知新服务用登录账号'), rounds: 100);
+    await waitFor(tester, find.textContaining('登录后可选择嵌入模型。'), rounds: 100);
     expect(find.text('知新服务（登录账号）'), findsOneWidget);
     expect(find.text('接口地址'), findsNothing, reason: '知新服务不需要填地址');
     expect(find.textContaining('自填'), findsNothing, reason: '不再提供自填接口');

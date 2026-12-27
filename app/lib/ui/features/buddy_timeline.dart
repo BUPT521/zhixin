@@ -195,14 +195,14 @@ class BuddyChangesEntry extends BuddyTimelineEntry {
       'changes:${changes.map((change) => change.receiptId).join(',')}';
 }
 
-/// 本机提问后只在讨论末尾留一个登录入口。
-class BuddySignInEntry extends BuddyTimelineEntry {
-  const BuddySignInEntry({required this.onSignIn});
+/// 本机提问只在讨论末尾保留一个操作，登录成功后可在原处重试。
+class BuddyQuestionActionEntry extends BuddyTimelineEntry {
+  const BuddyQuestionActionEntry({required this.action});
 
-  final VoidCallback? onSignIn;
+  final Widget action;
 
   @override
-  Object get identity => 'sign-in';
+  Object get identity => 'question-action';
 }
 
 /// 一段说明：这一轮没有完成什么、已经保留了什么，以及可以怎么继续。
@@ -700,26 +700,14 @@ class BuddyTimelineEntryView extends StatelessWidget {
         changes: changes,
         onUndo: adapter.undoChange,
       ),
-      BuddySignInEntry(:final onSignIn) => Padding(
-        padding: EdgeInsets.symmetric(vertical: space.sm),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: ZhixinSpace.controlHeight,
-            ),
-            child: forui.FButton(
-              variant: forui.FButtonVariant.secondary,
-              style: .delta(
-                decoration: .delta([
-                  .all(.shapeDelta(shape: const StadiumBorder())),
-                ]),
-              ),
-              mainAxisSize: MainAxisSize.min,
-              onPress: onSignIn,
-              suffix: const Icon(FLucideIcons.chevronRight, size: 16),
-              child: const Text('登录后继续使用'),
-            ),
-          ),
+      BuddyQuestionActionEntry(:final action) => Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: space.page,
+          vertical: space.sm,
+        ),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: action,
         ),
       ),
       BuddyNoticeEntry(:final message, :final actions, :final failed) =>

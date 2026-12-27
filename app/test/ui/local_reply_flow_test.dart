@@ -10,6 +10,7 @@ import 'package:zhixin/ai/ai_chat_service.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
+import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/features/discussion_chat.dart';
 import 'package:zhixin/ui/features/discussion_message.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
@@ -48,7 +49,7 @@ void main() {
       scope = tester.state<AppScopeState>(find.byType(AppScope));
       await scope!.ready;
     });
-    await waitFor(tester, find.text('问点什么，或拍一道题'), rounds: 80);
+    await waitFor(tester, find.text('输入你的问题'), rounds: 80);
   }
 
   Finder signIn() => find.descendant(
@@ -103,8 +104,13 @@ void main() {
     );
     expect(tester.getSize(signIn()).height, greaterThanOrEqualTo(48));
     expect(
-      tester.getCenter(signIn()).dx,
-      closeTo(tester.getCenter(find.byType(DiscussionChat)).dx, 1),
+      tester.getTopLeft(signIn()).dx,
+      closeTo(
+        tester.getTopLeft(find.byType(DiscussionChat)).dx +
+            tester.element(signIn()).zhixin.space.page,
+        1,
+      ),
+      reason: '登录入口和搭子回答沿同一条左边线对齐',
     );
 
     // 取消登录后仍能读到原问题。
@@ -157,6 +163,8 @@ void main() {
     await waitFor(tester, find.widgetWithText(forui.FButton, '重试'));
     await settle(tester);
     expect(signIn(), findsNothing);
+    expect(find.textContaining('还没有登录知新服务'), findsNothing);
+    expect(find.textContaining('尚未登录知新服务'), findsNothing);
     final after = await tester.runAsync(() => discussion.history(id));
     expect(
       after!.map((message) => message.id),

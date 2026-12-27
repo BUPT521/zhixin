@@ -147,7 +147,7 @@ void main() {
 
     expect(find.text('先给提示，再看完整解答'), findsOneWidget);
     expect(find.text('置顶常驻'), findsOneWidget);
-    expect(find.text('置顶'), findsOneWidget);
+    expect(find.text('置顶'), findsNothing, reason: '分组标题已经标明置顶');
     expect(find.text('已记下这条记忆'), findsOneWidget);
     expect(undoButton(), findsOneWidget);
 
@@ -344,8 +344,8 @@ void main() {
     await tester.tap(find.text('确定'));
     await waitForReceipt(tester);
 
-    expect(find.text('已过期'), findsNothing);
-    expect(find.text('有效期：有效至 2027-01-01'), findsOneWidget);
+    expect(find.text('过期记忆'), findsNothing);
+    expect(find.text('有效至 2027-01-01'), findsOneWidget);
     final restored = await tester.runAsync(
       () => scope!.testing.memories.byId('memory-old'),
     );
@@ -370,7 +370,7 @@ void main() {
     await settle(tester);
     expect(find.text('置顶常驻'), findsNothing);
     expect(find.text('过期记忆'), findsOneWidget);
-    expect(find.text('已过期'), findsOneWidget);
+    expect(find.text('已过期'), findsNothing);
     await tester.tap(find.text('考前优先例题'));
     await settle(tester);
     expect(find.textContaining('搭子不会再参考'), findsOneWidget);
@@ -398,8 +398,8 @@ void main() {
       validUntil: '2020-01-01T00:00:00.000Z',
     );
     await pushMemoryPage(tester);
-    expect(find.text('已过期'), findsOneWidget);
-    expect(find.text('有效期：有效至 2020-01-01'), findsOneWidget);
+    expect(find.text('过期记忆'), findsOneWidget);
+    expect(find.text('有效至 2020-01-01'), findsOneWidget);
 
     await tester.longPress(find.text('过期的困难记忆'));
     await settle(tester);
@@ -414,8 +414,8 @@ void main() {
     await waitForReceipt(tester);
 
     expect(find.text('已恢复这条记忆'), findsOneWidget);
-    expect(find.text('有效期：有效至 2026-12-20'), findsOneWidget);
-    expect(find.text('已过期'), findsNothing);
+    expect(find.text('有效至 2026-12-20'), findsOneWidget);
+    expect(find.text('过期记忆'), findsNothing);
     final restored = await tester.runAsync(
       () => scope!.testing.memories.byId('memory-old'),
     );
@@ -490,7 +490,7 @@ void main() {
     // 相似条目在输入停下 300 毫秒后才查，等防抖与读库都走完再看界面。
     await settleFrames(tester, scope, rounds: 12);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('已有相似的记忆，可以改这一条：'), findsOneWidget);
+    expect(find.text('相似记忆'), findsOneWidget);
     // 相似条目连同页面上的那一行都写同一个正文，这里只要提示与入口各一处。
     expect(find.text('先给提示，再看完整解答'), findsWidgets);
     expect(find.text('改这条'), findsOneWidget);

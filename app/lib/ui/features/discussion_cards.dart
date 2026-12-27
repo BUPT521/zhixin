@@ -597,7 +597,7 @@ class MemoryCard extends StatelessWidget {
 
 /// 本版本不认识种类或状态的提案：只读灰卡，不提供操作按钮（清单 A2/B13）。
 ///
-/// 未知 `kind` 按“需要新版本处理”显示，已知种类的未知 `status` 按只读已处理
+/// 未知 `kind` 按“需要新版本处理”显示，状态未知时不推断是否已处理，按只读
 /// 显示；卡片只读，既不写库也不提供接受、暂缓或撤销入口。
 class UnsupportedProposalCard extends StatelessWidget {
   const UnsupportedProposalCard({super.key, required this.proposal});
@@ -620,19 +620,18 @@ class UnsupportedProposalCard extends StatelessWidget {
     final summary = proposal.summary;
     return ProposalCard(
       title: knownKind ? (_kindLabels[proposal.kind] ?? '建议') : '需要新版本处理',
-      hint: knownStatus ? '只读' : '已处理',
+      hint: '只读',
       children: [
-        if (summary.isNotEmpty) ...[
-          Text(summary, style: theme.text.bodyMedium),
-          SizedBox(height: theme.space.xs),
-        ],
-        Text(
-          knownKind ? '这条建议的状态无法识别，按已处理只读展示。' : '这条建议需要新版本处理，当前版本只读展示。',
-          key: const ValueKey('unsupported-proposal-note'),
-          style: theme.text.bodySmall.copyWith(
-            color: theme.colors.onSurfaceVariant,
+        if (summary.isNotEmpty) Text(summary, style: theme.text.bodyMedium),
+        if (knownKind && !knownStatus) ...[
+          if (summary.isNotEmpty) SizedBox(height: theme.space.xs),
+          Text(
+            '暂时无法确认这条建议是否已处理。',
+            style: theme.text.bodySmall.copyWith(
+              color: theme.colors.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
       ],
     );
   }

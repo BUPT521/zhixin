@@ -339,6 +339,17 @@ void main() {
     await tester.tap(find.text('带入我的原话'));
     await settle(tester);
     expect(scope!.broughtSources.identities, {'message/${mine.id}'});
+    final selected = find.textContaining('已加入 1 条来源');
+    expect(selected, findsOneWidget);
+    await tester.tap(selected);
+    final remove = find.text('移除').hitTestable();
+    await waitFor(tester, remove);
+    await tester.pumpAndSettle();
+    await tester.tap(remove);
+    await settle(tester);
+    expect(selected, findsNothing);
+    expect(scope!.broughtSources.identities, isEmpty);
+    expect(find.text('我那时没有注意到实验条件已经变了。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

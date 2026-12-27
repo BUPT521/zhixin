@@ -241,12 +241,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                   ? const SizedBox.shrink()
                   : _receiptCard(theme, _receipt!),
             ),
-            SectionHeading(
-              title: '问题与建议',
-              subtitle: '无需登录，不绑定账号。',
-              // 回执卡出现时标题不再算页面第一节，上方留白跟着换成节间的一档。
-              first: _receipt == null,
-            ),
+            if (_receipt != null) SizedBox(height: theme.space.md),
             forui.FCard(
               child: Padding(
                 padding: EdgeInsets.all(theme.space.lg),
@@ -266,9 +261,9 @@ class _FeedbackPageState extends State<FeedbackPage> {
                       enabled: !_sending,
                       minLines: 5,
                       maxLines: 12,
-                      label: ZhixinFieldLabel('正文', error: _contentError),
+                      label: ZhixinFieldLabel('问题与建议', error: _contentError),
                       error: fieldErrorMarker(_contentError),
-                      hint: '例如：在题目页按“下一步”没有反应，重开之后仍然一样',
+                      hint: '遇到了什么问题，或希望改进哪里？',
                     ),
                     SizedBox(height: theme.space.gap),
                     forui.FTextField(
@@ -293,9 +288,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     SizedBox(height: theme.space.gap),
                     ZhixinSwitch(
                       label: const Text('附带本机诊断摘要'),
-                      description: const Text(
-                        '仅提交下方预览的启动次数与最近错误摘要，不含学习内容、路径与密钥。',
-                      ),
+                      description: const Text('附上启动次数和最近的错误，不含学习内容、文件路径和密钥。'),
                       value: _includeDiagnostics,
                       onChange: (value) {
                         if (_sending) return;
@@ -326,7 +319,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
                     ),
                     SizedBox(height: theme.space.md),
                     Text(
-                      '将附带版本 $appVersionLabel 与系统平台信息。',
+                      '将附带版本 $appVersionLabel 和系统信息。无需登录，反馈不关联账号，删除账号后仍保留。',
                       style: theme.text.bodySmall.copyWith(
                         color: theme.colors.onSurfaceVariant,
                       ),
@@ -361,50 +354,44 @@ class _FeedbackPageState extends State<FeedbackPage> {
                             : '提交反馈',
                       ),
                     ),
+                    if (_error != null && networkAllowed) ...[
+                      SizedBox(height: theme.space.sm),
+                      FormMessage(error: _error),
+                    ],
                   ],
                 ),
               ),
             ),
-            SizedBox(height: theme.space.md),
-            FormMessage(error: _error, helper: '按保留期查看，不关联账号，删号后仍保留。'),
           ],
         ),
       ),
     );
   }
 
-  /// 提交成功的回执：编号与时间，下面说明维护者怎么处理。
-  Widget _receiptCard(
-    ZhixinTheme theme,
-    ServerFeedbackReceipt receipt,
-  ) => forui.FCard(
-    child: Padding(
-      padding: EdgeInsets.all(theme.space.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+  /// 回执里只展示确实收到的编号和时间。
+  Widget _receiptCard(ZhixinTheme theme, ServerFeedbackReceipt receipt) =>
+      forui.FCard(
+        child: Padding(
+          padding: EdgeInsets.all(theme.space.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(FLucideIcons.circleCheck, color: theme.colors.primary),
-              SizedBox(width: theme.space.sm),
-              Text('反馈已提交', style: theme.text.titleSmall),
+              Row(
+                children: [
+                  Icon(FLucideIcons.circleCheck, color: theme.colors.primary),
+                  SizedBox(width: theme.space.sm),
+                  Text('反馈已提交', style: theme.text.titleSmall),
+                ],
+              ),
+              SizedBox(height: theme.space.sm),
+              Text('回执编号：${receipt.id}', style: theme.text.bodyMedium),
+              if (receipt.createdAt case final time?)
+                Text(
+                  '提交时间：${formatDateTime(time)}',
+                  style: theme.text.bodyMedium,
+                ),
             ],
           ),
-          SizedBox(height: theme.space.sm),
-          Text('回执编号：${receipt.id}', style: theme.text.bodyMedium),
-          Text(
-            '提交时间：${receipt.createdAt == null ? '服务端暂未给出' : formatDateTime(receipt.createdAt!)}',
-            style: theme.text.bodyMedium,
-          ),
-          SizedBox(height: theme.space.sm),
-          Text(
-            '若留了邮箱，维护者可能通过该地址回复。',
-            style: theme.text.bodySmall.copyWith(
-              color: theme.colors.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }

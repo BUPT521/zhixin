@@ -4,6 +4,8 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
+import '../../application/account_service.dart' show AccountSignedOut;
+import 'navigation.dart';
 import '../../domain/models/model_api_key.dart';
 import '../shared/format.dart';
 import '../shared/quota_text.dart';
@@ -25,6 +27,7 @@ class ModelApiKeysPage extends StatefulWidget {
 
 class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
   List<ModelApiKey>? _keys;
+  bool _needsLogin = false;
   String? _error;
 
   /// 当前实例的服务地址；页面据此写出密钥要调的接口地址。
@@ -82,15 +85,22 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
       actionCompleted = true;
       if (!mounted) return;
       final keys = await account.apiKeys();
-      if (mounted) setState(() => _keys = keys);
+      if (mounted) {
+        setState(() {
+          _keys = keys;
+          _needsLogin = false;
+        });
+      }
     } catch (error) {
       if (!mounted) return;
-      setState(
-        () => _error = account.apiKeyErrorMessage(
+      setState(() {
+        _needsLogin = error is AccountSignedOut;
+        if (_needsLogin) _keys = null;
+        _error = account.apiKeyErrorMessage(
           error,
           issuing: issuing && !actionCompleted,
-        ),
-      );
+        );
+      });
     } finally {
       if (mounted) {
         setState(() {
@@ -153,7 +163,10 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
     if (_busy || key.revoked) return;
     final account = AppScope.of(context).accountServices.account;
     final epoch = account.identityEpoch;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
       final policy = (await account.modelUsage()).policy;
       if (!mounted || account.identityEpoch != epoch) return;
@@ -172,7 +185,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
         showToast(context, limit == 0 ? '已取消这把密钥的每日上限' : '已设置这把密钥的每日上限');
       }
     } catch (_) {
-      if (mounted) showToast(context, '未能更新密钥上限，请检查网络后重试');
+      if (mounted) setState(() => _error = '未能更新密钥上限，请检查网络后重新设置。');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -204,7 +217,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
     final theme = context.zhixin;
     final keys = _keys;
     // 首读还没有结果也没有报错时，用与列表项同高的骨架占位；标题栏照常显示。
-    final firstLoad = keys == null && _error == null;
+    final firstLoad = keys == null && _error == null && !_needsLogin;
     return PopScope(
       canPop: !_issuing,
       child: DetailScaffold(
@@ -223,37 +236,50 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
               if (firstLoad)
                 const DelayedListSkeleton(rows: 3)
               else ...[
-                Wrap(
-                  spacing: theme.space.sm,
-                  runSpacing: theme.space.sm,
-                  children: [
-                    forui.FButton(
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: _busy ? null : _issue,
-                      child: const Text('申请 API Key'),
-                    ),
-                    forui.FButton(
-                      mainAxisSize: MainAxisSize.min,
-                      variant: forui.FButtonVariant.secondary,
-                      onPress: _busy ? null : _refresh,
-                      child: const Text('刷新列表'),
-                    ),
-                    if (keys?.any((key) => !key.revoked) ?? false)
+                if (_needsLogin)
+                  forui.FButton(
+                    onPress: _busy
+                        ? null
+                        : () async {
+                            await openAccount(context);
+                            if (mounted) await _refresh();
+                          },
+                    child: const Text('去登录'),
+                  )
+                else
+                  Wrap(
+                    spacing: theme.space.sm,
+                    runSpacing: theme.space.sm,
+                    children: [
                       forui.FButton(
                         mainAxisSize: MainAxisSize.min,
-                        variant: forui.FButtonVariant.destructive,
-                        onPress: _busy ? null : () => _revoke(),
-                        child: const Text('撤销全部'),
+                        onPress: _busy ? null : _issue,
+                        child: const Text('申请 API Key'),
                       ),
-                  ],
-                ),
+                      forui.FButton(
+                        mainAxisSize: MainAxisSize.min,
+                        variant: forui.FButtonVariant.secondary,
+                        onPress: _busy ? null : _refresh,
+                        child: const Text('刷新列表'),
+                      ),
+                      if (keys?.any((key) => !key.revoked) ?? false)
+                        forui.FButton(
+                          mainAxisSize: MainAxisSize.min,
+                          variant: forui.FButtonVariant.destructive,
+                          onPress: _busy ? null : () => _revoke(),
+                          child: const Text('撤销全部'),
+                        ),
+                    ],
+                  ),
                 BusyLine(visible: _busy, height: theme.space.gap),
                 if (_error case final error?)
                   Padding(
                     padding: EdgeInsets.only(top: theme.space.sm),
                     child: InlineNotice(
                       message: error,
-                      onRetry: _busy ? null : _refresh,
+                      onRetry: _busy || _needsLogin || keys != null
+                          ? null
+                          : _refresh,
                     ),
                   ),
                 if (keys != null && keys.isEmpty && _error == null)
@@ -282,13 +308,12 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
   /// 有效密钥的行和更多按钮都先打开菜单，撤销后只显示状态。
   Widget _keyRow(ModelApiKey key) {
     final theme = context.zhixin;
-    final status = key.revoked ? '已撤销' : '有效';
     final lastUsed = switch (key.lastUsedAt) {
       final time? => '最近使用 ${shortTime(time.toLocal())}',
       null => '尚未使用',
     };
     final subtitle =
-        '${key.prefix}… · $status · 创建于 ${shortTime(key.createdAt.toLocal())} · '
+        '${key.prefix}… · 创建于 ${shortTime(key.createdAt.toLocal())} · '
         '$lastUsed';
     return ZhixinInteractiveRow(
       rowKey: ValueKey('api-key-row-${key.id}'),

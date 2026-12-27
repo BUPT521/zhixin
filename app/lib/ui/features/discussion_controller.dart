@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../ai/llm_client.dart';
-import '../../domain/models/server_models.dart' show quotaMessage;
 import '../../app_scope.dart';
 import '../../application/answer_outcome.dart';
 import '../../application/buddy_actions.dart';
@@ -158,8 +157,9 @@ class DiscussionController extends ChangeNotifier {
     return (title: title, pageNo: pageNo);
   }
 
-  /// 顶部材料胶囊上的名称：已有记录按记录，新讨论按发送前选好的材料。
+  /// 限定页面时，输入框里已经有材料名和页码，顶部只保留更换入口。
   String? get materialLabel {
+    if (composerPage != null) return '更换材料';
     final current = record;
     if (current != null) {
       return current.hasMaterial ? current.materialLabel : null;
@@ -250,6 +250,7 @@ class DiscussionController extends ChangeNotifier {
 
   void _notifyComposer() {
     if (_disposed) return;
+    _contextBarSignal.fire();
     _composerSignal.fire();
     notifyListeners();
   }
@@ -801,7 +802,7 @@ class DiscussionController extends ChangeNotifier {
         action: saved ? '生成回答' : '发送这条消息',
         kind: 'discussion_send',
         kept: saved ? '问题已保存' : null,
-        next: saved ? '可以点下方「重试」' : retryNext,
+        next: saved ? null : retryNext,
       );
       _failReply(
         context,
@@ -924,7 +925,6 @@ class DiscussionController extends ChangeNotifier {
       _materialTitle = selection.materialTitle;
       _pageNo = selection.pageNo;
       _notifyComposer();
-      showToast(context, '已使用材料：${selection.label}');
     } catch (error, stack) {
       if (_disposed || !context.mounted) return;
       showFailure(
@@ -1142,6 +1142,11 @@ class DiscussionController extends ChangeNotifier {
   }
 
   String? _visibleAnswerNotice(AnswerOutcome outcome) {
+    if (!_configured &&
+        (outcome.failure == LlmFailure.notConfigured ||
+            outcome.notices.contains(Notice.modelNotConfigured))) {
+      return null;
+    }
     const covered = {
       Notice.modelNotConfigured,
       Notice.modelConfigReadFailed,
@@ -1192,15 +1197,10 @@ class DiscussionController extends ChangeNotifier {
       );
     } on LlmException catch (error) {
       if (_disposed || !context.mounted) return;
-      final next = switch (error.failure) {
-        LlmFailure.notConfigured => '登录知新服务之后再试',
-        LlmFailure.auth => '请重新登录后再试',
-        LlmFailure.contactUnverified => '请联系服务管理员',
-        LlmFailure.quotaExhausted => quotaMessage(error.quotaReason?.name),
-        LlmFailure.taskConflict => '请先在账号页核对积分明细，避免重复发送',
-        _ => '可以点下方重试',
-      };
-      _failReply(context, '重新回答失败（${error.shortText}）；$next。');
+      _failReply(
+        context,
+        answerFailureText(error.failure, error.quotaReason, retrying: true),
+      );
     } catch (error, stack) {
       if (_disposed || !context.mounted) return;
       _failReply(

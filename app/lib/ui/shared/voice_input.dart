@@ -161,21 +161,15 @@ class _VoiceDialogState extends State<_VoiceDialog>
               else if (phase == VoicePhase.connecting)
                 const Text('看到“正在听”后再说话。')
               else if (session.text.isNotEmpty)
-                Text(session.text, style: theme.text.bodyLarge)
-              else if (session.active)
-                const Text('识别到的文字会显示在这里。'),
+                Text(session.text, style: theme.text.bodyLarge),
               if (session.error case final message?) ...[
                 if (session.text.isNotEmpty) SizedBox(height: theme.space.sm),
                 Text(message),
               ],
-              if (phase == VoicePhase.idle || session.text.isNotEmpty) ...[
+              if (phase == VoicePhase.failed && session.text.isNotEmpty) ...[
                 SizedBox(height: theme.space.sm),
                 Text(
-                  phase == VoicePhase.failed
-                      ? '以上是中断前的部分文字，可能有误。'
-                      : widget.replace
-                      ? '确认后替换选中的文字，仍可编辑。'
-                      : '确认后插入输入框，仍可编辑。',
+                  '以上是中断前的部分文字，可能有误。',
                   style: theme.text.bodySmall.copyWith(
                     color: theme.colors.onSurfaceVariant,
                   ),

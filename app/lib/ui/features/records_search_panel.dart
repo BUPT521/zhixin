@@ -737,26 +737,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   String get _hint => switch (widget.range) {
     SearchRange.materials => '搜索材料标题、页码或正文',
     SearchRange.discussions => '搜索讨论里的消息',
-    _ => '搜索题目题干或参考解法',
-  };
-
-  /// 当前范围的入口说明。
-  Widget _entry() => switch (widget.range) {
-    SearchRange.materials => const EmptyCard(
-      icon: FLucideIcons.search,
-      title: '输入要查找的文字',
-      description: '输入材料标题、页码或正文里的词，查找材料页。',
-    ),
-    SearchRange.discussions => const EmptyCard(
-      icon: FLucideIcons.search,
-      title: '输入要查找的文字',
-      description: '输入讨论里的原句或关键词，查找相关讨论。',
-    ),
-    _ => const EmptyCard(
-      icon: FLucideIcons.search,
-      title: '输入要查找的文字',
-      description: '输入题干、公式或关键词，查找题目与作答。',
-    ),
+    _ => '搜索题干、解法或作答',
   };
 
   @override
@@ -764,6 +745,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     final theme = context.zhixin;
     final scoped = _scope.kind != EvidenceScopeKind.all;
     final hasQuery = _appliedQuery.isNotEmpty;
+    final selectRange = _input.select;
     return SearchPanelShell<SearchEntry>(
       range: widget.range,
       searchFieldKey: _searchFieldKey,
@@ -785,21 +767,15 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       onOpenFilter: _openFilterSheet,
       onClearFilter: _resetScope,
       extraControls: _semanticControls(theme),
-      banner: ListenableBuilder(
-        listenable: AppScope.of(context).broughtSources,
-        builder: (context, _) =>
-            _broughtBanner(theme) ?? const SizedBox.shrink(),
-      ),
+      banner: const SearchSourcesBanner(),
       holdEmpty: _semanticLoading,
-      entry: _entry(),
+      entry: const SizedBox.shrink(),
       empty: (context) {
         return SearchEmptyState(
           message: hasQuery
               ? '${widget.range.label}里没有找到‘$_appliedQuery’'
               : '${widget.range.label}里没有找到符合条件的内容',
-          description: scoped
-              ? '当前范围：$_scopeLabel。'
-              : (hasQuery ? '可换用原句或更短的关键词。' : null),
+          description: scoped ? '当前范围：$_scopeLabel。' : null,
           action: scoped
               ? forui.FButton(
                   variant: forui.FButtonVariant.secondary,
@@ -813,8 +789,10 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
                         variant: forui.FButtonVariant.secondary,
                         size: forui.FButtonSizeVariant.sm,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: _clearSearch,
-                        child: const Text('清除查询'),
+                        onPress: selectRange == null
+                            ? _clearSearch
+                            : () => selectRange(SearchRange.all),
+                        child: Text(selectRange == null ? '清除查询' : '搜索全部'),
                       )
                     : null),
         );
@@ -827,41 +805,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     );
   }
 
-  /// 已经加入下一次回答的来源与清除入口；没有来源时不占位置。
-  Widget? _broughtBanner(ZhixinTheme theme) {
-    if (AppScope.of(context).broughtSources.length == 0) return null;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        theme.space.page,
-        theme.space.xs,
-        theme.space.page,
-        0,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: SelectedSourcesLabel(
-              '已加入 ${AppScope.of(context).broughtSources.length} 条来源（仅下次回答有效）',
-              onReview: () => reviewSelectedSources(context),
-            ),
-          ),
-          forui.FButton(
-            variant: forui.FButtonVariant.ghost,
-            size: forui.FButtonSizeVariant.sm,
-            mainAxisSize: MainAxisSize.min,
-            onPress: () {
-              AppScope.of(context).broughtSources.clear();
-            },
-            child: const Text('清除'),
-          ),
-        ],
-      ),
-    );
-  }
-
   /// “按意思找”控制区；没有打开开发者模式时不占位置。
   Widget? _semanticControls(ZhixinTheme theme) {
-    if (!_developerMode) return null;
+    if (!_developerMode || _appliedQuery.isEmpty) return null;
     final index = AppScope.of(context).library.searchIndex;
     final configured = index.configured;
     final status = _semanticStatus;
@@ -904,9 +850,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       fontWeight: FontWeight.w600,
     ),
   );
-
-  String _dayText(DateTime time) =>
-      searchDayText(time, now: AppScope.of(context).timePolicy.now);
 
   Question? _questionById(String id) {
     for (final question in _questions) {
@@ -1245,7 +1188,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     final due = meta?.nextReviewAt;
     final subline = [
       if (tags.isNotEmpty) tags,
-      if (due != null) '下次复习 ${_dayText(due)}',
+      if (due != null) '建议${monthDay(due)}复习',
     ].join(' · ');
     final canRedo =
         widget.onOpenFreshAttempt != null && _redoIds.contains(questionId);

@@ -84,7 +84,7 @@ class TodoActions {
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「${item.title}」',
-      content: const Text('关联的题目与作答会保留。'),
+      content: const Text('只删除这条待办，关联的题目、作答和材料都会保留。'),
       confirmLabel: '删除',
       destructive: true,
     );

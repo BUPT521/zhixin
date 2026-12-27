@@ -80,7 +80,7 @@ void main() {
     await waitFor(tester, find.bySemanticsLabel('发送'));
     await tester.pumpAndSettle();
 
-    expect(find.text('可直接发图，也可补充说明'), findsOneWidget);
+    expect(find.text('补充说明（可选）'), findsOneWidget);
     expect(ai.entered.isCompleted, isFalse);
     await tester.tap(find.bySemanticsLabel('发送'));
     await tester.pump();

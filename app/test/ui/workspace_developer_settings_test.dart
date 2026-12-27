@@ -92,8 +92,8 @@ void main() {
     navigator.currentState!.push(
       MaterialPageRoute<void>(builder: (_) => const DeveloperPage()),
     );
-    // 首读完成之前页面上只有骨架，状态卡与“实例”一节要等读完才建出来。
-    await waitFor(tester, find.text('实例'), rounds: 200);
+    // 首读完成之前页面上只有骨架，“知新服务”一节要等读完才建出来。
+    await waitFor(tester, find.text('知新服务'), rounds: 200);
     await tester.pumpAndSettle();
   }
 
@@ -368,10 +368,11 @@ void main() {
     final restore = find.widgetWithText(GroupRow, '恢复默认配置');
     await scrollTo(tester, restore);
     expect(find.textContaining('当前已是默认配置'), findsNothing);
-    expect(find.textContaining('清除本机覆盖的模型名'), findsOneWidget);
+    expect(find.textContaining('清除本机覆盖的模型名'), findsNothing);
 
     await tester.tap(restore);
     await finishRestoreDialog(tester, open: true);
+    expect(find.textContaining('清除本机覆盖的模型名'), findsOneWidget);
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await finishRestoreDialog(tester, open: false);
     expect(storedConfig(), saved.toJson(), reason: '取消时不清除配置');

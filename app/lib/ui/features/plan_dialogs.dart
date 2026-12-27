@@ -162,7 +162,7 @@ class _ItemDialogState extends State<ItemDialog> {
         _initial = current;
         _saving = false;
         _conflict = true;
-        _failure = '待办已在别处改为“${current.title}”（$when）。请核对，继续保存将采用表单中的内容。';
+        _failure = '待办已在别处改为“${current.title}”（$when）。继续保存会采用这里的修改。';
       });
     } catch (error, stack) {
       if (!mounted) return;
@@ -212,20 +212,21 @@ class _ItemDialogState extends State<ItemDialog> {
               clearLabel: '清除日期',
               icon: FLucideIcons.calendarDays,
             ),
-            SizedBox(height: theme.space.gap),
-            ZhixinDateField(
-              label: '开始时刻（可选）',
-              text: time == null
-                  ? '全天'
-                  : ClockTime(time.hour, time.minute).format(),
-              onPressed: _saving || date == null ? null : _pickTime,
-              onCleared: _saving || time == null
-                  ? null
-                  : () => setState(() => _time = null),
-              clearLabel: '清除时刻',
-              icon: FLucideIcons.clock,
-              hint: date == null ? '请先选择开始日期' : null,
-            ),
+            if (date != null) ...[
+              SizedBox(height: theme.space.gap),
+              ZhixinDateField(
+                label: '开始时刻（可选）',
+                text: time == null
+                    ? '全天'
+                    : ClockTime(time.hour, time.minute).format(),
+                onPressed: _saving ? null : _pickTime,
+                onCleared: _saving || time == null
+                    ? null
+                    : () => setState(() => _time = null),
+                clearLabel: '清除时刻',
+                icon: FLucideIcons.clock,
+              ),
+            ],
             if (_failure != null) InlineNotice(message: _failure!),
           ],
         ),

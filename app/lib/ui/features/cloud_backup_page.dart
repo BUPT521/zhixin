@@ -196,7 +196,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      _setProgress(resume ? '正在续传上次的备份…' : '正在生成并上传整库备份…');
+      _setProgress(resume ? '正在续传上次的备份…' : '正在备份并上传…');
       final backup = await AppScope.of(context).accountServices.backups
           .upload(resume: resume);
       _report(
@@ -216,7 +216,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
           stack,
           action: '上传云端备份',
           kind: 'cloud_backup_upload',
-          next: _pendingUpload ? '点“重试”续传上次快照（不含后续修改）' : '点“重试”重新上传',
+          next: _pendingUpload ? '点“重试”续传上次备份（不含后续修改）' : '点“重试”重新上传',
         ),
         retry: () => _upload(resume: _pendingUpload),
       );
@@ -384,23 +384,23 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       controller: _scroll,
       padding: theme.space.scrollInsets(context, bottom: 96),
       children: [
-        SectionHeading(
-          title: '需要登录',
-          first: true,
-          subtitle: '登录后可上传整库备份，换机时下载恢复。',
-        ),
-        InlineNotice(
-          message: _notice ?? '登录后可使用云端备份与同步。',
-          onRetry: _busy ? null : _retryList,
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: forui.FButton(
-            mainAxisSize: MainAxisSize.min,
-            onPress: _busy ? null : _goToLogin,
-            child: const Text('去登录'),
+        if (_notice case final message?)
+          InlineNotice(message: message, onRetry: _busy ? null : _retryList)
+        else ...[
+          const SectionHeading(
+            title: '需要登录',
+            first: true,
+            subtitle: '登录后可上传或恢复云端备份。',
           ),
-        ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: forui.FButton(
+              mainAxisSize: MainAxisSize.min,
+              onPress: _busy ? null : _goToLogin,
+              child: const Text('去登录'),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -413,15 +413,9 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       padding: theme.space.scrollInsets(context, bottom: 96),
       children: [
         SectionHeading(
-          title: '整库快照',
+          title: _backups != null && backups.isEmpty ? '还没有云端备份' : '备份本机数据',
           first: true,
-          subtitle: '备份包包含学习记录和附件，未加密，请妥善保存。云端仅保留最近几份。',
-          action: backups.isEmpty
-              ? null
-              : SectionLink(
-                  label: '全部删除',
-                  onPressed: _busy ? null : _deleteAll,
-                ),
+          subtitle: '备份包含学习记录和附件，未加密，请妥善保管。云端仅保留最近几份。',
         ),
         forui.FCard(
           child: Padding(
@@ -429,14 +423,13 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FormMessage(
-                  helper: '上传当前设备的学习数据，换机或重装后可下载恢复。',
-                  status: _progress ?? (_busy ? '正在处理，请稍候…' : null),
-                ),
-                SizedBox(height: theme.space.md),
+                if (_progress != null || _busy) ...[
+                  FormMessage(status: _progress ?? '正在处理…'),
+                  SizedBox(height: theme.space.md),
+                ],
                 if (_pendingUpload) ...[
                   Text(
-                    '上次备份未传完；续传不含后续修改，重新上传将覆盖。',
+                    '上次备份未传完。续传不含后续修改，上传当前数据会放弃上次进度。',
                     style: theme.text.bodySmall,
                   ),
                   forui.FButton(
@@ -462,38 +455,23 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
         ),
         if (_notice != null)
           InlineNotice(message: _notice!, onRetry: _busy ? null : _retry),
-        if (_backups == null)
+        if (_backups == null && _retry != _retryList)
+          SectionLink(label: '重新读取备份列表', onPressed: _busy ? null : _retryList),
+        if (backups.isNotEmpty) ...[
           SectionHeading(
-            title: '云端备份',
-            subtitle: '暂时无法显示备份列表。',
-            action: _retry == _retryList
-                ? null
-                : SectionLink(
-                    label: '重新读取',
-                    onPressed: _busy ? null : _retryList,
-                  ),
-          )
-        else ...[
-          SectionHeading(
-            title: '云端备份',
-            subtitle: backups.isEmpty
-                ? '服务端还没有这个账号的备份。'
-                : '新的在前，共 ${backups.length} 份。下载会使用网络流量。'
-                      '${_canSave ? '在“更多”中另存原包不会替换本机数据。' : ''}',
-          ),
-          if (backups.isEmpty)
-            const EmptyCard(
-              icon: FLucideIcons.cloud,
-              title: '还没有云端备份',
-              description: '上传之后这里会按时间列出，可以下载恢复或删除。',
-            )
-          else
-            GroupCard(
-              children: [for (final backup in backups) _backupRow(backup)],
+            title: '历史备份（共 ${backups.length} 份）',
+            subtitle:
+                '下载会使用网络流量。恢复前会先校验并请你确认。'
+                '${_canSave ? '在“更多”中另存到设备不会替换本机数据。' : ''}',
+            action: SectionLink(
+              label: '全部删除',
+              onPressed: _busy ? null : _deleteAll,
             ),
+          ),
+          GroupCard(
+            children: [for (final backup in backups) _backupRow(backup)],
+          ),
         ],
-        SizedBox(height: theme.space.md),
-        Text('恢复前会先校验并确认；失败或中断会保留原数据。', style: theme.text.bodySmall),
       ],
     );
   }

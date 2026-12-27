@@ -307,7 +307,7 @@ void main() {
     await openMine(tester);
 
     expect(inAccountCard(find.text('未登录')), findsOneWidget);
-    expect(inAccountCard(find.text('登录后可云同步与使用模型额度')), findsOneWidget);
+    expect(inAccountCard(find.text('登录后可同步记录、使用 AI')), findsOneWidget);
     expect(
       inAccountCard(find.widgetWithText(forui.FButton, '登录')),
       findsOneWidget,

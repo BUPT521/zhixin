@@ -98,7 +98,7 @@ void main() {
     expect(find.bySemanticsLabel('正在检查更新'), findsOneWidget);
     expect(tester.getTopLeft(next).dy - tester.getTopLeft(title).dy, gap);
     gate.complete();
-    await waitFor(tester, find.textContaining('还没有发布清单'), rounds: 100);
+    await waitFor(tester, find.textContaining('暂无版本信息，请稍后再试'), rounds: 100);
   });
 
   testWidgets('没有更新时说明已经是最新版本', (tester) async {
@@ -111,11 +111,11 @@ void main() {
     expect(find.textContaining('已经是最新版本'), findsOneWidget);
   });
 
-  testWidgets('清单为空时说明服务端还没有发布清单', (tester) async {
+  testWidgets('没有版本信息时提示稍后重试', (tester) async {
     await pumpSettings(tester, service());
     await tapCheckUpdates(tester);
-    await waitFor(tester, find.textContaining('服务端还没有发布清单'), rounds: 100);
-    expect(find.textContaining('服务端还没有发布清单'), findsOneWidget);
+    await waitFor(tester, find.textContaining('暂无版本信息，请稍后再试'), rounds: 100);
+    expect(find.textContaining('暂无版本信息，请稍后再试'), findsOneWidget);
   });
 
   testWidgets('未同意用户须知时检查更新不发请求', (tester) async {
@@ -147,7 +147,7 @@ void main() {
 
     // 提示里给出当前版本、新版本与更新说明，并给打开下载地址的按钮。
     expect(find.text('有新版本可用'), findsOneWidget);
-    expect(find.textContaining('新版本 0.2.0'), findsWidgets);
+    expect(find.textContaining('新版本 0.2.0'), findsOneWidget);
     expect(find.text('登录、云端备份与同步'), findsOneWidget);
     expect(find.widgetWithText(forui.FButton, '打开下载地址'), findsOneWidget);
 
@@ -155,7 +155,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('有新版本可用'), findsNothing);
-    expect(find.textContaining('有新版本 0.2.0'), findsOneWidget);
+    expect(find.textContaining('新版本 0.2.0'), findsNothing);
   });
 
   testWidgets('低于最低版本时提示建议尽快更新，但不阻断使用', (tester) async {

@@ -50,13 +50,10 @@ const emptyMaterials = '还没有材料';
 const emptyMemory = '还没有学习记忆';
 
 /// 记忆空态的说明：记忆页与记忆查找页共用这一句。
-const memoryEmptyDescription = '你可以写下希望搭子记住的事。搭子提出的记忆，经过你确认才会保存。';
+const memoryEmptyDescription = '搭子建议的记忆，经你确认后才会保存。';
 
 /// 匿名使用统计上报的内容：首次说明、同意对话框与设置页开关都从这里取。
 const telemetryCollected = '匿名活跃信息（版本、平台与用到的功能名，不含学习内容，不关联账号）';
 
 /// 全设备日活口径：已并入简化说明，保留空常量以兼容旧引用。
 const telemetryDeviceActive = '';
-
-/// 人格页没有启用项时的状态行。
-const personaDefaultTone = '使用默认语气';

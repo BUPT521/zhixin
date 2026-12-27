@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../application/sync_service.dart';
 import '../../platform/data_package_export.dart';
 import '../design/haptics.dart';
-import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
 
 Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
@@ -41,7 +40,9 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
     final confirmed = await confirmZhixin(
       context: context,
       title: '备份本机并接收云端记录',
-      content: const Text('先备份本机数据，再以云端记录替换本机。未上传记录不会合并，撤销记录会清除；取消则暂停自动同步。'),
+      content: const Text(
+        '先保存未加密的本机备份，再用云端记录替换本机数据。未上传的改动不会合并，撤销记录会清空。取消后自动同步暂停。',
+      ),
       confirmLabel: '备份并接收',
     );
     if (!confirmed) return null;
@@ -103,11 +104,12 @@ Future<SyncResult?> runCloudSync(BuildContext context, SyncService sync) async {
   if (!context.mounted) return null;
   final String content;
   if (info.firstPushInterrupted) {
-    content = '上次首次同步未完成，是否继续上传全部记录？冲突以较晚修改为准。取消则暂停自动同步。';
+    content = '上次上传中断。继续上传全部记录时，冲突内容保留较新的版本。取消后自动同步暂停。';
   } else if (info.pendingCommits > 0) {
-    content = '本机有 ${info.pendingCommits} 条待上传记录，是否上传并同步？冲突以较晚修改为准。取消则暂停自动同步。';
+    content =
+        '本机有 ${info.pendingCommits} 条待上传记录，是否上传并同步？冲突内容保留较新的版本。取消后自动同步暂停。';
   } else {
-    content = '云端为空，是否上传本机全部记录？冲突以较晚修改为准。取消则暂停自动同步。';
+    content = '云端为空，是否上传本机全部记录？冲突内容保留较新的版本。取消后自动同步暂停。';
   }
   final confirmed = await confirmZhixin(
     context: context,
@@ -150,7 +152,13 @@ Future<String> runCloudSyncNotice(
 String syncResultNotice(SyncResult? result) {
   if (result == null) return '已取消同步';
   if (!result.changed) return '没有需要同步的更改。';
-  return '同步完成：拉取 ${result.pulledCommits} 条、推送 ${result.pushedCommits} 条，上传附件 ${result.uploadedAssets} 个、下载 ${result.downloadedAssets} 个。';
+  final changes = [
+    if (result.pulledCommits > 0) '收到 ${result.pulledCommits} 条记录',
+    if (result.pushedCommits > 0) '上传 ${result.pushedCommits} 条记录',
+    if (result.uploadedAssets > 0) '上传 ${result.uploadedAssets} 个附件',
+    if (result.downloadedAssets > 0) '下载 ${result.downloadedAssets} 个附件',
+  ];
+  return '同步完成，${changes.join('，')}';
 }
 
 Future<bool> confirmEnableAutoSync(
@@ -203,24 +211,15 @@ class _DeviceAliasDialogState extends State<_DeviceAliasDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.zhixin;
     return ZhixinDialogLayout(
       title: const Text('设备改名'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('用于在设备列表中区分本机，不修改已同步记录。'),
-          SizedBox(height: theme.space.gap),
-          forui.FTextField(
-            control: .managed(controller: _alias),
-            autofocus: true,
-            maxLength: 64,
-            label: const Text('设备名'),
-            description: const Text('最多 64 个字符，留空即清除。'),
-            onSubmit: (_) => _submit(),
-          ),
-        ],
+      content: forui.FTextField(
+        control: .managed(controller: _alias),
+        autofocus: true,
+        maxLength: 64,
+        label: const Text('设备名'),
+        description: const Text('最多 64 个字符，留空即清除。'),
+        onSubmit: (_) => _submit(),
       ),
       actions: [
         cancelZhixinButton(context),

@@ -86,13 +86,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('查看统计范围不代表开启统计或同意隐私政策', (tester) async {
+    await pumpDialog(tester);
+    expect(find.textContaining('不含学习内容，不关联账号'), findsOneWidget);
+    expect(find.textContaining('错误类型与代码位置'), findsNothing);
+    await tester.tap(find.text('收集哪些信息？'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('错误类型与代码位置'), findsOneWidget);
+    expect(agreeButton(tester).onPress, isNull);
+    await tester.ensureVisible(find.text('收起详情'));
+    await tester.tap(find.text('收起详情'));
+    await tester.pumpAndSettle();
+    await tapSwitch(tester, '本人已阅读并同意《用户须知》与《隐私政策》');
+    await tester.tap(find.widgetWithText(forui.FButton, '同意并继续'));
+    await tester.pumpAndSettle();
+    expect(choice!.reportingEnabled, isFalse);
+  });
+
   testWidgets('须知更新过的设备上标题与说明换成更新的一套', (tester) async {
     await pumpDialog(tester, update: true);
 
     expect(find.text('用户须知与隐私政策已更新'), findsOneWidget);
-    expect(find.textContaining('这两份文件已更新，同意后可继续使用'), findsOneWidget);
+    expect(find.textContaining('同意后可继续使用'), findsOneWidget);
     expect(
-      find.textContaining('点“暂时退出”将关闭应用，下次启动再确认'),
+      find.textContaining('暂时退出会关闭应用，下次启动时再确认'),
       findsOneWidget,
       reason: '更新之后同样只有同意与暂时退出两个出口',
     );

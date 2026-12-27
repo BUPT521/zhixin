@@ -356,7 +356,7 @@ void main() {
     await pumpUntilFinished(tester);
 
     expect(probe.result, isNull, reason: '取消恢复不给恢复结论');
-    expect(probe.statuses, ['正在校验数据包…'], reason: '取消时还没有开始替换本机数据');
+    expect(probe.statuses, ['正在检查备份…'], reason: '取消时还没有开始替换本机数据');
     expect(
       await materialTitles(tester),
       unorderedEquals(['导出前的材料', '导出之后新增的材料']),
@@ -393,7 +393,7 @@ void main() {
     await pumpUntilFinished(tester);
 
     expect(probe.result, '已恢复：$rowCount 条记录，$assetCount 个附件');
-    expect(probe.statuses, ['正在校验数据包…', '正在恢复到本机…']);
+    expect(probe.statuses, ['正在检查备份…', '正在恢复到本机…']);
     expect(
       await materialTitles(tester),
       unorderedEquals(['导出前的材料']),
@@ -409,8 +409,21 @@ void main() {
     await tester.tap(find.text('开始恢复'));
     await pumpUntil(tester, find.text('确认整库恢复？'));
 
-    expect(find.text('导出时引用检查：发现 2 处引用问题（外键 1 处、关联 1 处）'), findsOneWidget);
-    expect(find.text('包内引用检查：发现 2 处引用问题（外键 1 处、关联 1 处）'), findsOneWidget);
+    expect(find.text('备份中有 2 处引用找不到对应记录，恢复后仍可能无法打开。'), findsOneWidget);
+    expect(
+      find.textContaining('· 外键：attempt/attempt-dangling').hitTestable(),
+      findsNothing,
+    );
+    await tester.tap(find.text('引用检查详情'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('导出时引用检查：发现 2 处引用问题（外键 1 处、关联 1 处）'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('包内引用检查：发现 2 处引用问题（外键 1 处、关联 1 处）'),
+      findsOneWidget,
+    );
     expect(
       find.textContaining('· 外键：attempt/attempt-dangling'),
       findsOneWidget,
@@ -421,11 +434,7 @@ void main() {
     await tester.tap(find.widgetWithText(forui.FButton, '恢复'));
     await pumpUntilFinished(tester);
 
-    expect(
-      probe.result,
-      endsWith('；引用检查发现 2 处问题，恢复后的数据保持原样'),
-      reason: '引用问题只说明，不影响恢复本身',
-    );
+    expect(probe.result, endsWith('，2 处引用异常'), reason: '引用问题只说明，不影响恢复本身');
     expect(await materialTitles(tester), ['概率论讲义']);
   });
 
@@ -443,7 +452,13 @@ void main() {
     await tester.tap(find.text('开始恢复'));
     await pumpUntil(tester, find.text('确认整库恢复？'));
 
-    expect(find.text('导出时引用检查：发现 1 处引用问题（外键 1 处、关联 0 处）'), findsOneWidget);
+    expect(find.text('导出时有 1 处引用异常，本次检查未发现异常。'), findsOneWidget);
+    await tester.tap(find.text('引用检查详情'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('导出时引用检查：发现 1 处引用问题（外键 1 处、关联 0 处）'),
+      findsOneWidget,
+    );
     expect(
       find.textContaining('包内引用检查'),
       findsNothing,
@@ -452,10 +467,10 @@ void main() {
 
     await tester.tap(find.widgetWithText(forui.FButton, '恢复'));
     await pumpUntilFinished(tester);
-    expect(probe.result, endsWith('；导出时引用检查发现 1 处问题，数据保持原样'));
+    expect(probe.result, endsWith('，导出时有 1 处引用异常'));
   });
 
-  testWidgets('预检失败时说明数据包不能恢复，点“知道了”不改本机数据', (tester) async {
+  testWidgets('预检失败时说明无法恢复这份备份，点“知道了”不改本机数据', (tester) async {
     late String brokenPath;
     await pumpRestoreHost(tester, presetPath: () => brokenPath);
     await tester.runAsync(() async {
@@ -465,7 +480,7 @@ void main() {
     });
 
     await tester.tap(find.text('开始恢复'));
-    await pumpUntil(tester, find.text('数据包不能恢复'));
+    await pumpUntil(tester, find.text('无法恢复这份备份'));
 
     expect(find.text('数据包缺少备份清单，请重新下载或选择另一份备份。'), findsOneWidget);
     expect(
@@ -541,7 +556,7 @@ void main() {
     ]);
     FilePickerPlatform.instance = picker;
     await tester.tap(find.text('开始恢复'));
-    await pumpUntil(tester, find.text('数据包不能恢复'));
+    await pumpUntil(tester, find.text('无法恢复这份备份'));
     await tester.tap(find.widgetWithText(forui.FButton, '重新选择'));
     await pumpUntil(tester, find.text('确认整库恢复？'));
     expect(find.text('来源：课程备份.zhixin.zip'), findsOneWidget);
@@ -575,7 +590,7 @@ void main() {
       findsOneWidget,
       reason: '流复制之后包名仍取用户选中的文件名',
     );
-    expect(probe.statuses, ['正在读取数据包…', '正在校验数据包…']);
+    expect(probe.statuses, ['正在读取备份…', '正在检查备份…']);
 
     await tester.tap(find.widgetWithText(forui.FButton, '取消'));
     await pumpUntilFinished(tester);
@@ -628,7 +643,7 @@ void main() {
     FilePickerPlatform.instance = picker;
 
     await tester.tap(find.text('开始恢复'));
-    await pumpUntil(tester, find.text('数据包不能恢复'));
+    await pumpUntil(tester, find.text('无法恢复这份备份'));
 
     expect(
       find.textContaining('超过本机接收的上限'),
@@ -645,6 +660,6 @@ void main() {
 
     expect(picker.calls, 2, reason: '重新选择要再开一次选择器');
     expect(probe.result, isNull);
-    expect(probe.statuses, everyElement('正在读取数据包…'), reason: '复制失败后不进入校验');
+    expect(probe.statuses, everyElement('正在读取备份…'), reason: '复制失败后不进入校验');
   });
 }

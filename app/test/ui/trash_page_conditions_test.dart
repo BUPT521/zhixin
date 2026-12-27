@@ -67,6 +67,8 @@ void main() {
     await settle(tester);
     expect(trash.calls, 2);
     expect(find.text('回收站是空的'), findsOneWidget);
+    expect(find.textContaining('保留 14 天'), findsOneWidget);
+    expect(find.byType(ZhixinChip), findsNothing);
     expect(find.text('重试'), findsNothing);
   });
 
@@ -94,7 +96,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('回收站按类型筛选，筛不到时说明换一个类型', (tester) async {
+  testWidgets('回收站按类型筛选，没有结果时能直接清除筛选', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
       final material = await scope!.library.material.create(title: '待删讲义');
@@ -115,15 +117,15 @@ void main() {
     expect(find.text('待删讲义'), findsOneWidget);
     expect(find.text('待删待办'), findsNothing);
 
-    // 筛“记忆”时一条都没有，说明换一个类型看看。
+    // 筛“记忆”时一条都没有，直接提供清除筛选操作。
     await tester.tap(find.widgetWithText(ZhixinChip, '记忆'));
     await settle(tester);
     expect(find.text('没有这一类内容'), findsOneWidget);
-    expect(find.text('换一个类型看看。'), findsOneWidget);
+    expect(find.text('清除筛选'), findsOneWidget);
     expect(find.text('待删讲义'), findsNothing);
 
     // 回到“全部”时两条都在。
-    await tester.tap(find.widgetWithText(ZhixinChip, '全部'));
+    await tester.tap(find.text('清除筛选'));
     await settle(tester);
     expect(find.text('待删讲义'), findsOneWidget);
     expect(find.text('待删待办'), findsOneWidget);

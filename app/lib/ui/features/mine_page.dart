@@ -229,7 +229,7 @@ class _MinePageState extends State<MinePage>
   }
 
   static String _styleLabel(PersonaCatalog personas) =>
-      personas.problem != null ? '人格清单异常' : (personas.active?.name ?? '默认语气');
+      personas.problem != null ? '暂时无法读取风格' : (personas.active?.name ?? '默认语气');
 
   Future<void> _editStyle() async {
     final personas = AppScope.of(context).settings.personas;
@@ -349,7 +349,6 @@ class _MinePageState extends State<MinePage>
     final scope = AppScope.of(context);
     final version = scope.dataVersion.value;
     setState(() => _exportingBackup = true);
-    showToast(context, '备份未加密，请妥善保管');
     try {
       final saved = await saveDataPackage(
         fileName: 'zhixin-backup.zhixin.zip',
@@ -537,6 +536,7 @@ class _MinePageState extends State<MinePage>
                   GroupRow(
                     icon: FLucideIcons.download,
                     title: '导出本地备份',
+                    subtitle: '备份未加密，请妥善保管',
                     suffix: _exportingBackup
                         ? const forui.FCircularProgress(size: .sm)
                         : null,
@@ -683,7 +683,7 @@ class _AccountCard extends StatelessWidget {
               if (!signedIn) ...[
                 const SizedBox(height: 2),
                 Text(
-                  '登录后可云同步与使用模型额度',
+                  '登录后可同步记录、使用 AI',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.text.caption.copyWith(
@@ -1009,7 +1009,7 @@ class _AccountCard extends StatelessWidget {
       return const StatusTag('同步失败', tone: TagTone.attention);
     }
     if (sync.restoreNeedsConfirmation) {
-      return const StatusTag('恢复后待对齐', tone: TagTone.attention);
+      return const StatusTag('待确认同步', tone: TagTone.attention);
     }
     if (sync.needsBootstrap) {
       return const StatusTag('待首次同步', tone: TagTone.neutral);

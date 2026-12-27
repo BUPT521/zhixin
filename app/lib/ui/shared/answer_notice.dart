@@ -86,7 +86,7 @@ class _NoticeContext {
 String? _sentenceOf(Notice notice, _NoticeContext context) {
   switch (notice) {
     case Notice.modelConfigReadFailed:
-      return '读取配置失败，请点「重试」。';
+      return '暂时无法读取在线讲解设置。';
     case Notice.modelNotConfigured:
       // 没有可发送内容时由下一句一并说明，不重复讲一遍模型未配置。
       if (context.has(Notice.noSendableContent)) return null;
@@ -98,10 +98,9 @@ String? _sentenceOf(Notice notice, _NoticeContext context) {
     case Notice.imagesUnavailable:
       return _omittedImagesText(context.omittedImages);
     case Notice.toolsUnavailable:
-      return '这次回答仅包含正文，不包含引用与记忆建议。';
+      return '这次回答没有附上出处或记忆建议。';
     case Notice.modelCallFailed:
-      return '回答失败${_failureSuffix(context.failure)}。'
-          '${_modelNextStep(context.failure, context.quotaReason)}';
+      return answerFailureText(context.failure, context.quotaReason);
     case Notice.answerTruncated:
       return '回答被截断，已保留生成的部分。';
     case Notice.userStopped:
@@ -113,33 +112,34 @@ String? _sentenceOf(Notice notice, _NoticeContext context) {
   }
 }
 
-String _failureSuffix(LlmFailure? failure) =>
-    failure == null || failure == LlmFailure.unknown
-    ? ''
-    : '（${shortTextOf(failure)}）';
-
-/// 模型失败之后重新回答的下一步；按失败类型给，不重复读异常原文。
-///
-/// 额度用完再按具体原因分开：账号免费额度与积分不足都有购买积分的价值，服务预算
-/// 用完与余额副本同步中只能等恢复，因此这几种不给购买入口。
-String _modelNextStep(LlmFailure? failure, QuotaExhaustedReason? quotaReason) =>
-    switch (failure) {
-      LlmFailure.notConfigured => '登录后请点「重试」。',
-      LlmFailure.auth => '请先登录并确认所用模型可用，再点「重试」。',
-      LlmFailure.contactUnverified => '请联系服务管理员。',
-      LlmFailure.offline || LlmFailure.timeout => '请检查网络后点「重试」。',
-      LlmFailure.busy => '服务繁忙，请稍后点「重试」。',
-      LlmFailure.quotaExhausted =>
-        quotaReason == QuotaExhaustedReason.account ||
-                quotaReason == QuotaExhaustedReason.points
-            ? '${quotaMessage(quotaReason?.name)}，再点「重试」。'
-            : '${quotaMessage(quotaReason?.name)}。',
-      LlmFailure.taskConflict => '请先在账号页核对积分明细，避免重复发送。',
-      LlmFailure.contextLimit => '请缩短问题或减少图片后，再点「重试」。',
-      LlmFailure.modelNotAllowed => '当前服务未启用此模型，请联系管理员后再试。',
-      LlmFailure.badResponse || LlmFailure.toolUnsupported => '未返回可用结果，请点「重试」。',
-      _ => '请点「重试」。',
-    };
+/// 首次回答与重新回答使用同一套说明。卡片已有重试按钮，只补充重试前需要做的事。
+String answerFailureText(
+  LlmFailure? failure,
+  QuotaExhaustedReason? quotaReason, {
+  bool retrying = false,
+}) {
+  final reason = switch (failure) {
+    LlmFailure.notConfigured => '还没有登录知新服务',
+    LlmFailure.auth => '登录已失效或没有访问权限，请重新登录后再试',
+    LlmFailure.contactUnverified => '登录方式尚未验证，请联系服务管理员',
+    LlmFailure.offline => '网络不可用，请检查网络连接',
+    LlmFailure.timeout => '等待回答超时',
+    LlmFailure.busy => '服务繁忙，请稍后再试',
+    LlmFailure.quotaExhausted => quotaMessage(quotaReason?.name),
+    LlmFailure.taskConflict => '问题已提交，请先在账号页核对积分明细，避免重复发送',
+    LlmFailure.contextLimit => '内容过长，请缩短问题或减少图片',
+    LlmFailure.modelNotAllowed => '所选模型暂不可用，请联系服务管理员',
+    LlmFailure.badResponse => '无法读取这次回答',
+    LlmFailure.toolUnsupported || LlmFailure.toolStalled => '搭子未能完成这次操作',
+    LlmFailure.server => '在线讲解服务暂时出错',
+    LlmFailure.truncated => '回答被截断',
+    LlmFailure.refused => '搭子无法回答这个问题，请换一种问法',
+    LlmFailure.cancelled => '已停止生成',
+    LlmFailure.unknown || null => null,
+  };
+  final action = retrying ? '重新回答失败' : '回答失败';
+  return reason == null ? '$action。' : '$action，$reason。';
+}
 
 String _omittedImagesText(List<AttachmentOmissionReason> reasons) {
   if (reasons.isEmpty) return '本次有图片没有发送。';

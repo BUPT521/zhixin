@@ -105,7 +105,7 @@ class _DocxReviewDialogState extends State<_DocxReviewDialog> {
   void _save() {
     final title = _title.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '先写一个材料名称再保存。' : null;
+      _titleError = title.isEmpty ? '请填写材料名称。' : null;
     });
     if (_titleError != null) return;
     Navigator.of(context).pop((title: title, goalId: _goal.goalId));

@@ -160,8 +160,7 @@ void main() {
     await _waitUntil(tester, () => address.evaluate().isNotEmpty, rounds: 1000);
     expect(keys, findsOneWidget);
     expect(semantic, findsOneWidget);
-    // 状态卡上也写一次索引是否启用，两处都写“未启用”。
-    expect(find.text('未启用'), findsNWidgets(2));
+    expect(find.text('未启用'), findsOneWidget, reason: '在语义索引入口显示一次开关状态');
 
     // 改地址：先输错一次，就地说不可用，原地址不变。
     await tester.tap(address);
@@ -190,8 +189,7 @@ void main() {
       scrollable: _developerScrollable(),
     );
     expect(model, findsOneWidget);
-    // 状态卡与模型名输入框各写一次当前模型。
-    expect(find.text('zhixin-chat'), findsNWidgets(2));
+    expect(find.text('zhixin-chat'), findsOneWidget, reason: '当前模型只在输入框内显示');
 
     // 上下文上限是一列选项，填的值不在给出的几档里时单独补一档。
     final window = find.byType(ZhixinSelect<int>);

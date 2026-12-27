@@ -201,7 +201,7 @@ Future<String?> askDeleteAccountPassword(
   int? remainingPoints,
 }) {
   final points = remainingPoints ?? 0;
-  final message = '将永久删除该账号的云端备份、同步记录、附件和本机空间，无法恢复。如需保留数据，请先导出数据包。';
+  final message = '将永久删除该账号的云端备份、同步记录、附件和本机空间，无法恢复。如需保留记录，请先导出本地备份。';
   final pointsNotice = points > 0
       ? '账号内剩余 ${groupDigits(points)} 积分，删除后无法使用或退款。'
       : '';

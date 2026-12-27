@@ -238,7 +238,7 @@ void main() {
       (context) async => result = await runCloudSync(context, sync),
     );
     expect(find.text('继续首次同步'), findsOneWidget);
-    expect(find.textContaining('上次首次同步未完成'), findsOneWidget);
+    expect(find.textContaining('上次上传中断'), findsOneWidget);
 
     await tester.tap(dialogButton('取消'));
     await tester.pumpAndSettle();
@@ -286,7 +286,9 @@ void main() {
       );
       expect(find.text('备份本机并接收云端记录'), findsOneWidget);
       expect(
-        find.textContaining('先备份本机数据，再以云端记录替换本机。未上传记录不会合并，撤销记录会清除；取消则暂停自动同步。'),
+        find.textContaining(
+          '先保存未加密的本机备份，再用云端记录替换本机数据。未上传的改动不会合并，撤销记录会清空。取消后自动同步暂停。',
+        ),
         findsOneWidget,
       );
 

@@ -22,14 +22,16 @@ String pointAmount(num value) {
 String freeQuotaText(int freePoints) =>
     freePoints > 0 ? '每日免费额度 ${groupDigits(freePoints)} 积分' : '每日免费额度不限';
 
-/// 分用途列出已结算用量。三类由服务端各自折成积分并保留一位小数，避免各自取整
-/// 之后与合计差一分。
+/// 只列当天实际使用的服务，按明细页的精度显示。
 String modelUsageText({
   required double chatPoints,
   required double embeddingPoints,
   required double pdfPoints,
-}) =>
-    '聊天 ${chatPoints.toStringAsFixed(1)} 分 · 嵌入 ${embeddingPoints.toStringAsFixed(1)} 分 · PDF 解析 ${pdfPoints.toStringAsFixed(1)} 分';
+}) => [
+  if (chatPoints > 0) '对话 ${pointAmount(chatPoints)} 分',
+  if (embeddingPoints > 0) '语义检索 ${pointAmount(embeddingPoints)} 分',
+  if (pdfPoints > 0) '图片与 PDF 识别 ${pointAmount(pdfPoints)} 分',
+].join(' · ');
 
 /// 购买积分的当日视图：今天已经从积分扣了多少、余额副本里还剩多少。
 ///

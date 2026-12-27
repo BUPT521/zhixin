@@ -29,9 +29,7 @@ import '../design/zhixin_toast.dart';
 /// 底部才出现这一行。页面本身不做权限判断，删除与关闭都在这里；关闭之后入口
 /// 收起，已经保存的地址、模型与索引配置继续生效。
 ///
-/// 版面按“先看现在是什么状态、再改哪一项”排：顶部一张状态卡把账号、实例、
-/// 模型与索引的现值列在一起，下面按“实例”“模型”两节放可以改的地方，最底下
-/// 才是关闭；密钥与语义索引各自有独立页面，这里只留一行入口与现值。
+/// 当前服务、账号和各项设置只在对应入口显示。
 class DeveloperPage extends StatefulWidget {
   const DeveloperPage({super.key});
 
@@ -209,7 +207,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
       await AppScope.of(context).settings.edit.saveConfig(config);
       if (!mounted) return;
       setState(() => _form.apply(config));
-      _report(SettingsArea.model, '模型配置已保存，可以回到原来的讨论或题目重试');
+      _report(SettingsArea.model, '模型配置已保存');
     } on AccountSignedOut catch (error) {
       // 没有登录时先说明原因，再带着这次填的模型名去账号页；回来之后表单还在。
       if (!mounted) return;
@@ -379,11 +377,14 @@ class _DeveloperPageState extends State<DeveloperPage> {
     final sections = <WidgetBuilder>[
       if (_notices.loadFailure case final failure?)
         (_) => InlineNotice(message: failure, onRetry: _retry),
-      (_) => _statusCard(context),
       if (_notices.resultFor(context, SettingsArea.developer)
           case final notice?)
         (_) => notice,
-      (_) => const SectionHeading(title: '实例', first: true),
+      (_) => SectionHeading(
+        title: '知新服务',
+        first: true,
+        subtitle: _signedIn ? _account!.displayLabel : null,
+      ),
       (_) => GroupCard(
         children: [
           GroupRow(
@@ -395,7 +396,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           GroupRow(
             icon: FLucideIcons.keyRound,
             title: '知新 API Key',
-            subtitle: _signedIn ? '申请、查看和撤销模型代理密钥' : '登录账号后管理模型代理密钥',
+            subtitle: _signedIn ? '第三方工具调用只扣购买积分' : '登录后管理密钥',
             onPress: _busy
                 ? null
                 : _signedIn
@@ -425,7 +426,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
           ),
         ],
       ),
-      (_) => const SectionHeading(title: '关闭'),
+      (_) => SizedBox(height: theme.space.section),
       (_) => _disableRow(context),
     ];
     return ListView.builder(
@@ -436,159 +437,17 @@ class _DeveloperPageState extends State<DeveloperPage> {
     );
   }
 
-  /// 状态卡：把改在别处的几项现值收在一处，省得往下翻。
-  ///
-  /// 第一行是登录状态与一句结论，往下按“账号、实例、模型、索引”四行列出现值；
-  /// 最后两格写模型配置与上下文上限。整张卡只读，要改的地方都在下面的分组卡片
-  /// 与模型配置里。
-  Widget _statusCard(BuildContext context) {
-    final theme = context.zhixin;
-    final muted = theme.colors.onSurfaceVariant;
-    final model = _form.config?.model ?? LlmConfig.defaultModel;
-    final window =
-        _form.config?.contextWindowTokens ??
-        LlmConfig.defaultContextWindowTokens;
-
-    Widget line(String label, String value) => Padding(
-      padding: EdgeInsets.only(top: 2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 36,
-            child: Text(
-              label,
-              style: theme.text.bodySmall.copyWith(color: muted),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurface,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    return forui.FCard(
-      child: Padding(
-        padding: EdgeInsets.all(theme.space.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _signedIn ? '已连接知新服务' : '只在本机使用',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.text.titleSmall,
-                  ),
-                ),
-                SizedBox(width: theme.space.sm),
-                // 标签比标题短也更要紧，宽度不够时先让标题省略。
-                StatusTag(
-                  _signedIn ? '已登录' : '未登录',
-                  tone: _signedIn ? TagTone.accent : TagTone.muted,
-                ),
-              ],
-            ),
-            SizedBox(height: theme.space.sm),
-            line('账号', _signedIn ? _account!.displayLabel : '不登录时只使用本机功能'),
-            line('实例', _account?.serverLabel ?? '还没有填写服务地址'),
-            line('模型', model),
-            line('索引', _embeddingUsable ? '已启用' : '未启用'),
-            CardDivider(),
-            // 两格并排，标题、现值与说明上下排；现值与说明都只占一行，窄屏上
-            // 随可用宽度缩写，不把这一行挤出卡片。
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    flex: 4,
-                    child: _figure(
-                      context,
-                      label: '模型配置',
-                      value: _form.customized ? '已自定义' : '默认',
-                      hint: _form.customized ? '覆盖了模型名或开关' : '与默认一致',
-                    ),
-                  ),
-                  SizedBox(width: theme.space.md),
-                  Expanded(
-                    flex: 5,
-                    child: _figure(
-                      context,
-                      label: '上下文上限',
-                      value: '$window',
-                      hint: 'token',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   /// 关闭开发者模式的一行；放在页底，与上面的配置分开。
   Widget _disableRow(BuildContext context) => GroupCard(
     children: [
       GroupRow(
         icon: FLucideIcons.eyeOff,
         title: '关闭开发者模式',
-        subtitle: '可在“关于”页连点版本号 7 次重新打开。',
         destructive: true,
         onPress: _busy ? null : _disable,
       ),
     ],
   );
-
-  /// 状态卡里的一格：标题、现值与一句说明。
-  Widget _figure(
-    BuildContext context, {
-    required String label,
-    required String value,
-    required String hint,
-  }) {
-    final theme = context.zhixin;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: theme.text.labelSmall.copyWith(
-            color: theme.colors.onSurfaceVariant,
-          ),
-        ),
-        SizedBox(height: 2),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.text.figures.copyWith(color: theme.colors.onSurface),
-        ),
-        // 说明排在下面，与另一格同一处起排；两格里的说明都占一行高，并排时
-        // 现值与说明各成一条水平线。
-        Text(
-          hint,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.text.bodySmall.copyWith(
-            color: theme.colors.onSurfaceVariant,
-          ),
-        ),
-      ],
-    );
-  }
 
   /// 上下文上限当前选中的档位；表单里不是给出的档位时按默认值显示。
   int get _windowValue {
@@ -675,7 +534,9 @@ class _DeveloperPageState extends State<DeveloperPage> {
             SizedBox(height: theme.space.md),
             ZhixinSwitch(
               label: const Text('允许上传图片'),
-              description: const Text('选图录入时自动识别文字，提问时发送本轮图片和识别文字。'),
+              description: const Text(
+                '选图录入时会上传图片并自动识别，识别成功可能扣积分。提问时会发送本轮图片和识别文字。',
+              ),
               value: _form.allowImages,
               onChange: _busy
                   ? null
@@ -705,8 +566,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
 
   /// 模型配置的另外两个动作：测试连接与恢复默认，接在模型卡片后面。
   ///
-  /// 每一行带一句说明，写清这一下会发生什么；恢复默认在已经是默认配置时不可点，
-  /// 说明也跟着换成“没有需要清除的覆盖项”。
+  /// 已经是默认配置时说明原因并停用入口。清除范围放在恢复前的确认框里。
   Widget _modelActions(BuildContext context) => GroupCard(
     children: [
       GroupRow(
@@ -721,13 +581,13 @@ class _DeveloperPageState extends State<DeveloperPage> {
                 ),
               )
             : null,
-        subtitle: '向知新服务发送最小请求以检查连接。',
+        subtitle: '向知新服务发送测试请求，可能消耗积分。',
         onPress: _busy ? null : _testConfig,
       ),
       GroupRow(
         icon: FLucideIcons.rotateCcw,
         title: '恢复默认配置',
-        subtitle: _form.customized ? '清除本机覆盖的模型名、上下文上限与图片开关。' : '当前已是默认配置。',
+        subtitle: _form.customized ? null : '当前已是默认配置。',
         onPress: _busy || !_form.customized ? null : _clearConfig,
       ),
     ],

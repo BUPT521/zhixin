@@ -7,6 +7,43 @@ import '../../domain/models/source_excerpt.dart';
 import '../design/theme.dart';
 import '../design/zhixin_sheet.dart';
 
+/// “全部”和单个范围共用一处选择反馈，切换范围后仍能查看或移除。
+class SearchSourcesBanner extends StatelessWidget {
+  const SearchSourcesBanner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final sources = AppScope.of(context).broughtSources;
+    final theme = context.zhixin;
+    return ListenableBuilder(
+      listenable: sources,
+      builder: (context, _) {
+        if (sources.length == 0) return const SizedBox.shrink();
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: theme.space.page),
+          child: Row(
+            children: [
+              Expanded(
+                child: SelectedSourcesLabel(
+                  '已加入 ${sources.length} 条来源，仅用于下一次回答',
+                  onReview: () => reviewSelectedSources(context),
+                ),
+              ),
+              forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: sources.clear,
+                child: const Text('清除'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// 保持输入区只占一行说明，用户需要核对其中一条时才展开。
 class SelectedSourcesLabel extends StatelessWidget {
   const SelectedSourcesLabel(

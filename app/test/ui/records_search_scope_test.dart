@@ -621,7 +621,8 @@ void main() {
     await settleFrames(tester, scope);
     expect(tester.widget<EditableText>(searchField).controller.text, isEmpty);
     expect(clearButton, findsNothing);
-    expect(find.text('输入要查找的文字'), findsOneWidget);
+    expect(find.text('输入要查找的文字'), findsNothing);
+    expect(find.text('搜索题干、解法或作答'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -658,9 +659,15 @@ void main() {
           ),
         );
     await pumpUntil(tester, find.text('索引状态'));
-    await pumpUntil(tester, find.textContaining('索引状态暂时无法读取'));
-
-    expect(find.textContaining('读取索引状态没有完成'), findsOneWidget);
+    final error = find.textContaining('读取索引状态没有完成');
+    await pumpUntil(tester, error);
+    expect(error, findsOneWidget);
+    expect(find.text('未启用'), findsNothing, reason: '无法读取状态时不推断为未启用');
+    expect(find.textContaining('索引状态暂时无法读取'), findsNothing);
+    await tester.tap(find.text('重试'));
+    await settleFrames(tester, scope);
+    await pumpUntil(tester, find.text('重试'));
+    expect(error, findsOneWidget, reason: '重读失败时原处只保留一个错误提示');
     expect(tester.takeException(), isNull);
   });
 }

@@ -110,7 +110,7 @@ void main() {
       );
     });
     await openMinePage(tester);
-    await waitFor(tester, find.text('恢复后待对齐'), rounds: 150);
+    await waitFor(tester, find.text('待确认同步'), rounds: 150);
     expect(find.text('待首次同步'), findsNothing);
     expect(find.text('还没有同步过'), findsNothing);
     expect(find.text('备份已恢复，同步已暂停'), findsOneWidget);
@@ -209,7 +209,7 @@ void main() {
 
     // 从页面外重试成功，两张卡都应清除上次失败的状态，原页不再显示旧的重试提示。
     await tester.runAsync(() => scope!.accountServices.sync.syncNow());
-    await waitFor(tester, find.text('空闲'), rounds: 150);
+    await waitFor(tester, find.text('已同步'), rounds: 150);
     expect(find.text('上次失败'), findsNothing);
     navigator.currentState!.pop();
     await settle(tester);

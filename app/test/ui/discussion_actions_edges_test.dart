@@ -359,9 +359,6 @@ void main() {
       conversationId: seeded.convId,
       message: seeded.msg,
     );
-    await waitFor(tester, find.text('新建笔记'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('新建笔记'));
     await pumpDone(tester, saveFuture);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('这条消息已经转存为笔记'), findsOneWidget);
@@ -375,9 +372,6 @@ void main() {
       conversationId: seeded.convId,
       message: seeded.msg,
     );
-    await waitFor(tester, find.text('新建笔记'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('新建笔记'));
     await pumpDone(tester, saveFailFuture);
     expect(notices.last, contains('转存为笔记没有完成'));
     discussion.failSaveAsNote = false;
@@ -394,6 +388,8 @@ void main() {
       find.byKey(ValueKey('question-picker-${seeded.existingQ}')),
     );
     await tester.pumpAndSettle();
+    expect(find.text('这条建议会关联到原题，已有作答会保留。'), findsOneWidget);
+    expect(find.textContaining('本次录入的内容不会保存'), findsNothing);
     await tester.tap(
       find.byKey(ValueKey('question-picker-${seeded.existingQ}')),
     );
@@ -570,7 +566,7 @@ void main() {
     expect(controller.sourcePage, 3);
 
     final cases = <(Object, String)>[
-      (const LlmException(LlmFailure.notConfigured, '未配置'), '登录知新服务之后再试'),
+      (const LlmException(LlmFailure.notConfigured, '未配置'), '还没有登录知新服务'),
       (const LlmException(LlmFailure.auth, '鉴权失败'), '请重新登录后再试'),
       (const LlmException(LlmFailure.contactUnverified, '未验证'), '请联系服务管理员'),
       (
@@ -597,7 +593,7 @@ void main() {
         ),
         '超出消费授权或限额，可在账号页调整消费设置',
       ),
-      (const LlmException(LlmFailure.offline, '断网'), '可以点下方重试'),
+      (const LlmException(LlmFailure.offline, '断网'), '请检查网络连接'),
       (StateError('意外崩溃'), '重新回答没有完成'),
     ];
 

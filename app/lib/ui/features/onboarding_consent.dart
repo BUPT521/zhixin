@@ -91,6 +91,7 @@ class _ConsentDialog extends StatefulWidget {
 
 class _ConsentDialogState extends State<_ConsentDialog> {
   bool _checked = false;
+  bool _showReportingDetails = false;
   late bool _reporting = widget.reportingEnabled;
 
   @override
@@ -106,8 +107,8 @@ class _ConsentDialogState extends State<_ConsentDialog> {
           children: [
             Text(
               widget.update
-                  ? '这两份文件已更新，同意后可继续使用；点“暂时退出”将关闭应用，下次启动再确认。'
-                  : '同意后即可登录、使用在线讲解、云同步与自动检查更新；点“暂时退出”将关闭应用。',
+                  ? '同意后可继续使用。暂时退出会关闭应用，下次启动时再确认。'
+                  : '同意后即可登录、使用在线讲解、云同步与自动检查更新。暂时退出会关闭应用。',
               style: theme.text.bodyMedium.copyWith(
                 color: theme.colors.onSurfaceVariant,
               ),
@@ -130,13 +131,32 @@ class _ConsentDialogState extends State<_ConsentDialog> {
             const CardDivider(),
             ZhixinSwitch(
               label: const Text('匿名使用统计与崩溃报告'),
-              description: const Text(
-                '默认关闭。开启后每天最多上报一次$telemetryCollected和崩溃报告（仅含错误类型与代码位置）。'
-                '详情见《隐私政策》，可在“设置 → 隐私与更新”中随时关闭。',
-              ),
+              description: const Text('可选，不含学习内容，不关联账号。'),
               value: _reporting,
               onChange: (value) => setState(() => _reporting = value),
             ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Semantics(
+                expanded: _showReportingDetails,
+                child: forui.FButton(
+                  variant: forui.FButtonVariant.ghost,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => setState(
+                    () => _showReportingDetails = !_showReportingDetails,
+                  ),
+                  child: Text(_showReportingDetails ? '收起详情' : '收集哪些信息？'),
+                ),
+              ),
+            ),
+            if (_showReportingDetails)
+              Text(
+                '开启后每天最多发送一次$telemetryCollected。崩溃报告只含错误类型与代码位置。'
+                '可在“设置 → 隐私与更新”中随时关闭。',
+                style: theme.text.bodySmall.copyWith(
+                  color: theme.colors.onSurfaceVariant,
+                ),
+              ),
           ],
         ),
         actions: [

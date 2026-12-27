@@ -57,8 +57,7 @@ class _SyncConflictsBody extends StatelessWidget {
             for (final conflict in summary.items)
               GroupRow(
                 icon: FLucideIcons.circleAlert,
-                title:
-                    syncTableLabels[conflict.tableName] ?? conflict.tableName,
+                title: syncTableLabels[conflict.tableName] ?? '其他记录',
                 subtitleWidget: Tooltip(
                   message: conflict.rowId,
                   child: Text(
@@ -73,8 +72,7 @@ class _SyncConflictsBody extends StatelessWidget {
         ),
         SizedBox(height: theme.space.md),
         Text(
-          '重试全部：清空列表并从最早冲突处重新拉取。\n'
-          '忽略全部：仅清空列表，不重新拉取。',
+          '重试会从最早的冲突开始重新下载。忽略只清空列表，不修改本机记录。',
           style: theme.text.bodySmall.copyWith(
             color: theme.colors.onSurfaceVariant,
           ),

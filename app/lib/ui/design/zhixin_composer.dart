@@ -168,6 +168,62 @@ class ComposerFrame extends StatelessWidget {
   }
 }
 
+/// 首页、讨论和材料页共用的提问区。页面决定带哪些内容，输入行始终留在同一位置，
+/// 移除最后一条引用或图片时保留焦点、选区与输入法组合文字。
+class QuestionComposer extends StatelessWidget {
+  const QuestionComposer({
+    super.key,
+    required this.input,
+    this.contextItems = const [],
+    this.photos,
+  });
+
+  static const horizontalInset = 20.0;
+  final ComposerBar input;
+  final List<Widget> contextItems;
+  final Widget? photos;
+
+  @override
+  Widget build(BuildContext context) {
+    final space = context.zhixin.space;
+    return ComposerFrame(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ExpandReveal(
+            visible: contextItems.isNotEmpty,
+            child: ComposerContextBand(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: contextItems,
+              ),
+            ),
+          ),
+          ExpandReveal(
+            visible: photos != null,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                space.sm,
+                space.xs,
+                space.sm,
+                space.tight,
+              ),
+              child: photos,
+            ),
+          ),
+          Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: input.onPickImage == null ? space.sm : 0,
+            ),
+            child: input,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 输入条里的一行：添加内容入口、无边框输入框与右侧圆形主动作按钮。
 ///
 /// 首页与讨论页共用这同一行：左侧是 44 见方的透明加号入口，中间是单行 44 高、
@@ -179,7 +235,7 @@ class ComposerBar extends StatelessWidget {
   const ComposerBar({
     super.key,
     required this.controller,
-    required this.hint,
+    this.hint = defaultHint,
     this.leadingKey,
     this.fieldKey,
     this.focusNode,
@@ -206,7 +262,9 @@ class ComposerBar extends StatelessWidget {
 
   final TextEditingController controller;
 
-  /// 输入框的占位说明；讨论页与首页各写自己的引导语。
+  static const defaultHint = '输入你的问题';
+
+  /// 有图片时，可以用占位语说明文字是可选的。
   final String hint;
 
   /// 左侧添加内容按钮、输入框、发送按钮与空态按钮的可选定位键。

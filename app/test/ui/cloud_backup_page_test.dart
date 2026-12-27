@@ -152,7 +152,7 @@ void main() {
       await tester.pumpWidget(host(const CloudBackupPage()));
     });
     await settleFrames(tester, scope);
-    await pumpUntil(tester, find.textContaining('整库快照'));
+    await pumpUntil(tester, find.textContaining('未加密'));
   }
 
   void mockSave(String? Function(File source, String name) save) {
@@ -182,9 +182,8 @@ void main() {
     await openPage(tester);
     await pumpUntil(tester, find.textContaining('点“重试”重新读取'));
     expect(find.textContaining('服务端暂时不可用'), findsOneWidget);
-    expect(find.text('暂时无法显示备份列表。'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
     expect(find.text('还没有云端备份'), findsNothing);
-    expect(find.text('服务端还没有这个账号的备份。'), findsNothing);
 
     await pumpUntil(tester, find.text('重试').hitTestable());
     await tester.tap(find.text('重试'));
@@ -209,7 +208,7 @@ void main() {
     await pumpUntil(tester, find.text('重试').hitTestable());
     await tester.tap(find.text('重试'));
     await pumpUntil(tester, find.textContaining('共 1 份'));
-    expect(find.text('暂时无法显示备份列表。'), findsNothing);
+    expect(find.text('重试'), findsNothing);
     expect(server.backups[server.userIdOf(email)], hasLength(1));
   });
 

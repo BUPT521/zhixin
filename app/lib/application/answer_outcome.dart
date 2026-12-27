@@ -162,7 +162,7 @@ class SavedAnswerStatus {
 
   /// 这次失败要先登录知新服务：未配置或提示里写明模型未配置。
   ///
-  /// 讨论与作答都按这一项决定是否把“登录后使用模型”与重试并排给出；配置读取
+  /// 讨论与作答结合当前的登录状态决定提供登录还是重试。配置读取
   /// 失败不在此列，因为登录也修不好读不出配置这件事。
   bool get loginRequired =>
       failure == LlmFailure.notConfigured ||

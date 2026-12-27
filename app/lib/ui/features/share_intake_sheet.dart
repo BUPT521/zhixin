@@ -22,8 +22,7 @@ import '../../platform/share_intake_channel.dart';
 import 'capture_entry.dart' show kCaptureLimit, sharedUploadPath;
 import 'docx_review_dialog.dart';
 import 'image_material_dialog.dart';
-import '../shared/copy.dart'
-    show materialFileImportNotice, materialFileSyncNotice;
+import '../shared/copy.dart' show materialFileImportNotice;
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
 import '../shared/image_preview.dart';
@@ -511,6 +510,7 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
   );
   GoalChoice _goal = GoalChoice.unassigned;
   bool _saving = false;
+  bool _editDetails = false;
   String? _error;
   String? _titleError;
 
@@ -559,7 +559,7 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
     if (title.isEmpty) {
       setState(() {
         _error = null;
-        _titleError = '请输入材料标题。';
+        _titleError = '请填写材料名称。';
       });
       return;
     }
@@ -607,7 +607,7 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
                 stack,
                 action: '保存分享内容为材料',
                 kind: 'share_import_material',
-                next: '请检查标题后重试，或直接带入新讨论',
+                next: '请重试，或带入新讨论',
               );
       });
     }
@@ -623,9 +623,7 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
     final theme = context.zhixin;
     final payload = widget.payload;
     final textDoc = widget.textDocument;
-    final images = _usableImages;
-    final droppedCount =
-        payload.droppedImageCount + (payload.imagePaths.length - images.length);
+    final images = payload.imagePaths;
     final fullText = _fullText;
     final previewText = truncateCodePoints(
       fullText,
@@ -642,26 +640,8 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
         if (textDoc != null) ...[
           TagRow(
             children: [
-              StatusTag(
-                payload.isDrag ? '拖入文本文件' : '分享文本文件',
-                tone: TagTone.accent,
-                icon: FLucideIcons.fileText,
-              ),
-              StatusTag(textDoc.fileName),
+              StatusTag(textDoc.fileName, icon: FLucideIcons.fileText),
               StatusTag('${textDoc.pages.length} ${isMarkdown ? '个片段' : '页'}'),
-            ],
-          ),
-          SizedBox(height: theme.space.sm),
-        ] else if (payload.isDrag) ...[
-          TagRow(
-            children: [
-              StatusTag(
-                payload.hasImages && !payload.hasText ? '分屏拖入图片' : '分屏拖入正文',
-                tone: TagTone.accent,
-                icon: payload.hasImages && !payload.hasText
-                    ? FLucideIcons.image
-                    : FLucideIcons.textCursorInput,
-              ),
             ],
           ),
           SizedBox(height: theme.space.sm),
@@ -684,9 +664,7 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
           if (previewTruncated) ...[
             SizedBox(height: theme.space.xs),
             Text(
-              textDoc == null
-                  ? '预览前 $_maxTextPreviewRunes 字，保存为材料时将完整导入。'
-                  : '预览前 $_maxTextPreviewRunes 字，保存为材料时将按 ${textDoc.pages.length} ${isMarkdown ? '个片段' : '页'}完整导入。',
+              '仅预览前 $_maxTextPreviewRunes 字，导入时保存全文。',
               style: theme.text.bodySmall.copyWith(
                 color: theme.colors.onSurfaceVariant,
               ),
@@ -707,10 +685,15 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
                 ),
             ],
           ),
-          if (droppedCount > 0) ...[
+          if (payload.droppedImageCount > 0 ||
+              images.length > kCaptureLimit) ...[
             SizedBox(height: theme.space.xs),
             Text(
-              '单次讨论最多带入 $kCaptureLimit 张图片，已保留前 $kCaptureLimit 张。',
+              [
+                if (payload.droppedImageCount > 0)
+                  '另有 ${payload.droppedImageCount} 张图片未收到，请分次分享。',
+                if (images.length > kCaptureLimit) '讨论只带入前 $kCaptureLimit 张图片。',
+              ].join(),
               style: theme.text.bodySmall.copyWith(
                 color: theme.colors.onSurfaceVariant,
               ),
@@ -718,29 +701,37 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
           ],
           SizedBox(height: theme.space.md),
         ],
-        if (_hasTextContent) ...[
+        if (_hasTextContent && images.isEmpty) ...[
           if (textDoc != null) ...[
             Text(
-              '文件在本机解析，带入讨论只预填正文。选择“导入为材料”后，$materialFileSyncNotice',
+              '带入讨论只预填正文。导入材料时，$materialFileImportNotice',
               style: theme.text.bodySmall.copyWith(
                 color: theme.colors.onSurfaceVariant,
               ),
             ),
             SizedBox(height: theme.space.sm),
           ],
-          forui.FTextField(
-            control: .managed(
-              controller: _title,
-              onChange: (_) {
-                if (_titleError != null) setState(() => _titleError = null);
-              },
+          if (!_editDetails)
+            forui.FButton(
+              variant: forui.FButtonVariant.ghost,
+              onPress: _saving
+                  ? null
+                  : () => setState(() => _editDetails = true),
+              child: Text(widget.goals.isEmpty ? '修改材料名称' : '修改材料名称和标签'),
+            )
+          else
+            forui.FTextField(
+              control: .managed(
+                controller: _title,
+                onChange: (_) {
+                  if (_titleError != null) setState(() => _titleError = null);
+                },
+              ),
+              enabled: !_saving,
+              label: ZhixinFieldLabel('材料名称', error: _titleError),
+              error: fieldErrorMarker(_titleError),
             ),
-            enabled: !_saving,
-            label: ZhixinFieldLabel('保存为材料时的标题', error: _titleError),
-            error: fieldErrorMarker(_titleError),
-            hint: '输入材料标题',
-          ),
-          if (textDoc != null && widget.goals.isNotEmpty) ...[
+          if (_editDetails && widget.goals.isNotEmpty) ...[
             SizedBox(height: theme.space.gap),
             ZhixinSelect<GoalChoice>(
               value: _goal,
@@ -818,7 +809,7 @@ class _PdfReviewDialogState extends State<_PdfReviewDialog> {
   void _confirm() {
     final title = _title.text.trim();
     setState(() {
-      _titleError = title.isEmpty ? '请输入材料名称。' : null;
+      _titleError = title.isEmpty ? '请填写材料名称。' : null;
     });
     if (_titleError != null) return;
     Navigator.of(context).pop((title: title, goalId: _goal.goalId));

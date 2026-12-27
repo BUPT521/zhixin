@@ -129,7 +129,7 @@ class RecordActions {
   }) async {
     final confirmed = await confirmZhixin(
       context: context,
-      title: '清空这条记录',
+      title: '清空讨论“$title”',
       content: const Text('将移入回收站保留 14 天，可在“我的 → 回收站”还原。'),
       confirmLabel: '清空',
       destructive: true,

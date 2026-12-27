@@ -168,11 +168,12 @@ void main() {
     expect(find.text('过期的困难记忆'), findsOneWidget);
 
     expect(find.text('置顶'), findsWidgets);
-    expect(find.text('手动整理'), findsWidgets);
+    expect(find.text('手动整理'), findsNothing, reason: '没有来源时不推断记忆是如何写入的');
+    expect(find.textContaining('长期有效'), findsNothing);
     // 两条链接的目标都已不存在，不能借用记忆的创建日期作为来源日期。
     expect(find.text('来源已删除'), findsNWidgets(2));
     expect(find.textContaining('11月10日'), findsNothing);
-    expect(find.textContaining('有效期：有效至 2030-01-01'), findsOneWidget);
+    expect(find.text('有效至 2030-01-01'), findsOneWidget);
     expect(find.text('已过期'), findsOneWidget);
 
     // 修改入口沿用记忆页的弹窗；取消之后结果不动。

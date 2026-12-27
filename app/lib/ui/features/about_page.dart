@@ -118,14 +118,6 @@ class _AboutPageState extends State<AboutPage> {
                 ),
               ),
             ),
-            SizedBox(height: theme.space.sm),
-            Text(
-              '一个懂你的学习搭子',
-              textAlign: TextAlign.center,
-              style: theme.text.bodyMedium.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
-            ),
             SizedBox(height: theme.space.section),
             GroupCard(
               children: [
@@ -147,14 +139,6 @@ class _AboutPageState extends State<AboutPage> {
                   onPress: () => _openHomepage(context),
                 ),
               ],
-            ),
-            SizedBox(height: theme.space.xl),
-            Text(
-              '学习记录默认保存在本机，AI 调用经知新服务处理。',
-              textAlign: TextAlign.center,
-              style: theme.text.bodySmall.copyWith(
-                color: theme.colors.onSurfaceVariant,
-              ),
             ),
           ],
         ),

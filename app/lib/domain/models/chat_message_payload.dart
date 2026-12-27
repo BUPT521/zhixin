@@ -315,7 +315,7 @@ class ChatMessagePayload {
   /// 本版本没有专属卡片可以渲染的提案：未知 `kind` 或未知 `status`。
   ///
   /// 界面按 A2 把未知 `kind` 显示为“需要新版本处理”的只读灰卡，未知
-  /// `status` 按只读已处理展示，两者都不提供操作按钮。
+  /// `status` 只读展示，不推断是否已处理，两者都不提供操作按钮。
   List<ChatProposal> get unsupportedProposals => [
     for (final proposal in proposals)
       if (!proposal.kindKnown || !proposal.statusKnown) proposal,

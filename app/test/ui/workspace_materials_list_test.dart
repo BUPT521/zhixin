@@ -121,19 +121,22 @@ void main() {
       await finishTransition(tester);
       await tester.tap(find.text('保存'));
       await finishTransition(tester);
-      expect(find.text('请填写材料名称。'), findsOneWidget);
+      expect(find.text('请填写材料名称。'), findsNothing);
       expect(find.text('请粘贴页面原文。'), findsOneWidget);
 
       final fields = find.descendant(
         of: find.byType(forui.FDialog),
         matching: editableFields(),
       );
+      expect(fields, findsNWidgets(2));
+      await tester.enterText(fields.first, '矩阵特征值的定义与求法。');
+      await tester.enterText(fields.at(1), '特征值讲义');
+      await tester.tap(find.byKey(const ValueKey('paste-options')));
+      await finishTransition(tester);
       expect(fields, findsNWidgets(5));
-      await tester.enterText(fields.at(0), '特征值讲义');
-      await tester.enterText(fields.at(3), '特征值');
-      await tester.enterText(fields.at(4), '矩阵特征值的定义与求法。');
+      await tester.enterText(fields.at(4), '特征值');
       for (final value in ['', '0', '-1', '1.5', '0x8', 'abc']) {
-        await tester.enterText(fields.at(2), value);
+        await tester.enterText(fields.at(3), value);
         await tester.tap(find.text('保存'));
         await finishTransition(tester);
         expect(find.textContaining('从 1 开始'), findsOneWidget, reason: value);
@@ -141,15 +144,15 @@ void main() {
       }
       expect(await tester.runAsync(() => service.list()), isEmpty);
 
-      await tester.enterText(fields.at(2), '8');
+      await tester.enterText(fields.at(3), '8');
       _replaceLibrary(material: _FailingMaterialWrites(service));
       await tester.tap(find.text('保存'));
       await finishTransition(tester);
       expect(find.textContaining('导入材料没有完成'), findsOneWidget);
       expect(find.textContaining('内部异常详情'), findsNothing);
-      expect(tester.widget<EditableText>(fields.at(2)).controller.text, '8');
+      expect(tester.widget<EditableText>(fields.at(3)).controller.text, '8');
       expect(
-        tester.widget<EditableText>(fields.at(4)).controller.text,
+        tester.widget<EditableText>(fields.first).controller.text,
         '矩阵特征值的定义与求法。',
       );
       expect(await tester.runAsync(() => service.list()), isEmpty);
@@ -247,7 +250,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.text('页码从 1 开始。'), findsOneWidget);
-        expect(find.text('粘贴这一页的原文再保存。'), findsOneWidget);
+        expect(find.text('请填写正文或添加图片。'), findsOneWidget);
 
         await tester.enterText(fields.at(2), '第二页原文。');
         await finishTransition(tester);
@@ -256,7 +259,7 @@ void main() {
         await tester.tap(find.text('保存'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 200));
-        expect(find.text('第 1 页已有原文。要改这一页，请取消后到材料详情点「更正这一页」。'), findsOneWidget);
+        expect(find.text('第 1 页已有原文。请换个页码，或在原页选择“更正这一页”。'), findsOneWidget);
 
         await tester.enterText(fields.at(0), '2');
         final service = scope!.library.material;
@@ -466,7 +469,7 @@ void main() {
         find.byKey(const ValueKey('records-material-filter-note')),
       );
       await pumpUntil(tester, find.text('没有符合筛选的材料'));
-      await tester.tap(find.text('清除筛选'));
+      await tester.tap(find.text('清除类型筛选'));
       await pumpUntil(tester, find.text('随机变量讲义'));
       expect(find.text('纯文本讲义'), findsOneWidget);
       expect(find.text('其他标签PDF'), findsNothing);
@@ -514,9 +517,11 @@ void main() {
       await finishTransition(tester);
       final dialog = find.byType(forui.FDialog);
       final fields = find.descendant(of: dialog, matching: editableFields());
-      await tester.enterText(fields.first, '粘贴的笔记');
-      await tester.enterText(fields.at(2), '8');
-      await tester.enterText(fields.last, '需要记住的公式');
+      await tester.enterText(fields.first, '需要记住的公式');
+      await tester.enterText(fields.at(1), '粘贴的笔记');
+      await tester.tap(find.byKey(const ValueKey('paste-options')));
+      await finishTransition(tester);
+      await tester.enterText(fields.at(3), '8');
       await tester.tap(find.descendant(of: dialog, matching: find.text('纯文本')));
       await finishTransition(tester);
       await tester.tap(find.text('笔记').last);
@@ -579,21 +584,22 @@ void main() {
       await tester.tap(find.text('保存'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('请填写材料名称。'), findsOneWidget);
+      expect(find.text('请填写材料名称。'), findsNothing);
       expect(find.text('请粘贴页面原文。'), findsOneWidget);
 
       final fields = find.descendant(
         of: find.byType(forui.FDialog),
         matching: editableFields(),
       );
-      await tester.enterText(fields.at(0), '导入的粘贴材料');
-      await tester.enterText(fields.at(2), '8');
-      await tester.enterText(fields.at(4), '粘贴进来的第八页原文。');
+      expect(fields, findsNWidgets(2));
+      expect(find.text('页码'), findsNothing);
+      expect(find.text('标签（可选）'), findsNothing);
+      await tester.enterText(fields.first, '  导入的粘贴材料\n粘贴进来的原文。');
       await tester.tap(find.text('保存'));
       await pumpUntil(tester, find.byType(MaterialDetailPage));
-      await pumpUntil(tester, find.text('粘贴进来的第八页原文。'));
+      await pumpUntil(tester, find.textContaining('粘贴进来的原文。'));
       expect(
-        find.byKey(const ValueKey('material-page-content-8')),
+        find.byKey(const ValueKey('material-page-content-1')),
         findsOneWidget,
       );
       final materials = await tester.runAsync(

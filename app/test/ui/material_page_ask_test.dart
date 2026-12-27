@@ -12,6 +12,7 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/ui/features/discussion_message.dart' show CitationStrip;
 import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/zhixin_composer.dart';
 import 'package:zhixin/ui/design/zhixin_icon_button.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
@@ -642,6 +643,44 @@ void main() {
     expect(find.text('第 1 页'), findsOneWidget);
     expect(find.textContaining('若函数在含'), findsOneWidget);
     await waitForReadPage(tester, id, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('从首页读材料再发问，三处提问框等宽，引用保留页码和书名', (tester) async {
+    const size = Size(390, 808);
+    await openApp(tester, size: size);
+
+    Future<void> checkFrame() async {
+      await pumpUntil(tester, find.text('输入你的问题'));
+      await settle(tester);
+      final bounds = tester.getRect(find.byType(ComposerFrame).last);
+      expect(bounds.left, closeTo(QuestionComposer.horizontalInset, .1));
+      expect(
+        size.width - bounds.right,
+        closeTo(QuestionComposer.horizontalInset, .1),
+      );
+    }
+
+    await checkFrame();
+    final id = await seedMaterial(tester);
+    await pushMaterial(tester, id);
+    await pumpUntil(tester, find.text('就这一页提问'));
+    await tester.tap(find.text('就这一页提问'));
+    await checkFrame();
+    final source = tester
+        .widget<ComposerPageLabel>(find.byType(ComposerPageLabel).last)
+        .source;
+    await tester.enterText(find.byType(EditableText).last, '这一步是怎样得到的？');
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('发送').last);
+    await pumpUntil(tester, find.text('登录后继续使用'));
+    await checkFrame();
+    expect(
+      tester
+          .widget<ComposerPageLabel>(find.byType(ComposerPageLabel).last)
+          .source,
+      source,
+    );
     expect(tester.takeException(), isNull);
   });
 

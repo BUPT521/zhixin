@@ -16,6 +16,7 @@ import '../shared/workspace_widgets.dart';
 import 'memory_filter_sheet.dart';
 import 'memory_search_panel.dart';
 import 'records_search_panel.dart';
+import 'selected_sources.dart';
 
 /// 查找页：顶部搜索框与“取消”，下面一排范围胶囊；输入停下后由当前范围自己查。
 ///
@@ -269,7 +270,7 @@ class _SearchPageState extends State<SearchPage> {
       filters: filters,
       searchFieldKey: const ValueKey('all-search-field'),
       input: _input,
-      hint: '搜索题目、材料、讨论和记忆',
+      hint: '输入关键词或记得的原话',
       onChanged: (text) {
         if (text.trim().isEmpty) {
           _submit('');
@@ -280,6 +281,7 @@ class _SearchPageState extends State<SearchPage> {
       onSubmitted: _submit,
       onCleared: () => _submit(''),
       scroll: _scroll,
+      banner: const SearchSourcesBanner(),
       results: SingleChildScrollView(
         controller: _scroll,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -288,17 +290,10 @@ class _SearchPageState extends State<SearchPage> {
           bottom: theme.space.xl,
         ),
         child: _query.isEmpty
-            ? const EmptyCard(
-                icon: FLucideIcons.search,
-                title: '输入要查找的文字',
-                description: '输入题号、公式或关键词，查找题目、材料、讨论和记忆。',
-              )
+            ? const SizedBox.shrink()
             : _noResults
             ? SearchEmptyState(
                 message: '没有找到‘$_query’',
-                description: filters.isEmpty
-                    ? '可换用更短的关键词。'
-                    : '可清除筛选，或换用更短的关键词。',
                 action: forui.FButton(
                   variant: forui.FButtonVariant.secondary,
                   size: forui.FButtonSizeVariant.sm,

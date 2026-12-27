@@ -508,7 +508,6 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
     final register = _register;
     final codeLogin = !register && _codeLogin;
     final needCode = register || codeLogin;
-    final codeHint = _notice ?? '10 分钟内有效，未收到请查垃圾邮件。';
     final busy = _busy || _codeBusy;
     // 表单直接排在页面底色上，不套一层卡片：输入框取与搜索框同一块面，形状与
     // 高度也由主题统一给出，页面上因此只有一种输入外观。
@@ -523,7 +522,7 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
             control: .managed(controller: widget.identifier),
             style: fieldStyle,
             label: ZhixinFieldLabel('邮箱', error: _identifierError),
-            hint: register ? '内测期间只接受学校邮箱' : 'name@example.com',
+            hint: 'name@example.com',
             error: fieldErrorMarker(_identifierError),
             prefixBuilder: (context, style, variants) =>
                 forui.FTextField.prefixIconBuilder(
@@ -556,10 +555,9 @@ class _AccountLoginFormState extends State<AccountLoginForm> {
                     style: fieldStyle,
                     focusNode: _codeFocus,
                     label: '邮件里的六位验证码',
-                    hint: '六位数字',
-                    description: codeLogin
-                        ? '$codeHint\n邮箱尚未注册？请先注册，再用验证码登录。'
-                        : codeHint,
+                    description: _notice == null
+                        ? null
+                        : '$_notice 10 分钟内有效，未收到请查垃圾邮件。',
                     errorText: _codeError,
                     enabled: !busy,
                     suffix: _codeAction(),

@@ -148,10 +148,7 @@ void main() {
     );
     expect(questionNoteTitle(dated), '题目笔记 2026-12-05');
     expect(questionNoteTitle(const Question(id: 'q2', stem: '')), '题目笔记');
-    expect(
-      questionNoteContent(dated, null),
-      '题干\n（见附图）\n\n这份笔记记的是题目本身，还没有提交过作答。',
-    );
+    expect(questionNoteContent(dated, null), '题干\n（见附图）');
     const draft = Attempt(
       id: 'a1',
       questionId: 'q1',
@@ -159,7 +156,10 @@ void main() {
       approach: '先画图',
       imageHashes: ['img-1'],
     );
-    expect(questionNoteContent(dated, draft), '题干\n（见附图）\n\n我的作答\n（见附图）\n先画图');
+    expect(
+      questionNoteContent(dated, draft),
+      '题干\n（见附图）\n\n我的作答（草稿）\n（见附图）\n先画图',
+    );
     final judged = Attempt(
       id: 'a2',
       questionId: 'q1',
@@ -169,6 +169,11 @@ void main() {
     );
     expect(questionNoteContent(dated, judged), isNot(contains('我的作答')));
     expect(questionNoteContent(dated, judged), contains('判定：'));
+    final ungraded = draft.copyWith(submittedAt: DateTime(2026, 12, 5));
+    expect(
+      questionNoteContent(dated, ungraded),
+      '题干\n（见附图）\n\n我的作答\n（见附图）\n先画图',
+    );
   });
 
   testWidgets('存为笔记覆盖读取失败、写入失败、无回执提示与草稿优先', (tester) async {
@@ -246,7 +251,7 @@ void main() {
       ..returnEmptyQuestions = true;
     expect(await showQuestionPicker(context, proposalStem: '题干'), isNull);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('题库里还没有题目，可以先收进题库'), findsOneWidget);
+    expect(find.text('还没有可选的题目，请先保存为新题'), findsOneWidget);
     await clearToasts(tester);
 
     // 写入一张真实小图，核对题图缩略图渲染与点按预览，以及无结果后“清除查询”。

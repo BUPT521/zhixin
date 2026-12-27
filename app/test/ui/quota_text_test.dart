@@ -2,14 +2,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhixin/ui/shared/quota_text.dart';
 
 void main() {
-  test('分开显示聊天、嵌入与 PDF 解析的已结算积分', () {
+  test('按实际使用的服务显示已结算积分，图片与 PDF 共用一项', () {
     expect(
       modelUsageText(chatPoints: 1.2, embeddingPoints: 0.7, pdfPoints: 0.3),
-      '聊天 1.2 分 · 嵌入 0.7 分 · PDF 解析 0.3 分',
+      '对话 1.2 分 · 语义检索 0.7 分 · 图片与 PDF 识别 0.3 分',
     );
     expect(
       modelUsageText(chatPoints: 0, embeddingPoints: 12, pdfPoints: 0),
-      '聊天 0.0 分 · 嵌入 12.0 分 · PDF 解析 0.0 分',
+      '语义检索 12 分',
+    );
+    expect(
+      modelUsageText(chatPoints: 0, embeddingPoints: 0, pdfPoints: 0),
+      isEmpty,
+    );
+    expect(
+      modelUsageText(chatPoints: 0.004, embeddingPoints: 0, pdfPoints: 0),
+      '对话 0.004 分',
     );
   });
 

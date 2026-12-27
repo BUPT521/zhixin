@@ -328,12 +328,11 @@ void main() {
           find.descendant(of: card, matching: find.text(label)).hitTestable(),
           findsOneWidget,
         );
-        if (scale == 1.0) {
-          expect(
-            find.text(tester.widget<EmptyCard>(card).description),
-            findsOneWidget,
-          );
-        }
+        expect(tester.widget<EmptyCard>(card).description, isNull);
+        expect(
+          find.descendant(of: card, matching: find.text('')),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       }
     }

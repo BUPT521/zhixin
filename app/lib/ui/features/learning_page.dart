@@ -822,7 +822,7 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
-  /// 失败后的恢复按钮：已登录给重试，未登录或需要重新登录时并排给登录入口。
+  /// 求助因未登录而中止时，登录后在原处提供重试。
   Widget _recoveryButtons(AnswerOutcome? outcome) {
     final status = outcome == null
         ? const SavedAnswerStatus()
@@ -1073,9 +1073,21 @@ class _LearningPageState extends State<LearningPage>
     }
   }
 
-  Future<void> _openModelAccountThenGrade(CorrectionForm form) async {
+  Future<void> _openGradeAccount(CorrectionForm form) async {
     await _openModelAccount();
-    if (mounted && _form == form && _submittedView) await _grade(form);
+    if (!mounted || _dataReplaced || _form != form || _configured != true) {
+      return;
+    }
+    // 返回时只恢复重试入口。作答和照片须由用户再次点按后才发送。
+    final status = form.gradeStatus;
+    if (status == null || !status.loginRequired) return;
+    final hasMissingImage =
+        status.notices.contains(Notice.imagesUnavailable) ||
+        status.notices.contains(Notice.noSendableContent);
+    setState(() {
+      form.gradeStatus = null;
+      form.gradeNotice = hasMissingImage ? '有图片未发送，本次未批改。' : '本次未批改。';
+    });
   }
 
   Widget? _gradeActions(CorrectionForm form) {
@@ -1088,11 +1100,11 @@ class _LearningPageState extends State<LearningPage>
     }
     final status = form.gradeStatus;
     return ModelRecoveryButtons(
-      signedIn: _configured == true,
+      signedIn: _configured == true && status?.loginRequired != true,
       loginRequired: status?.loginRequired ?? false,
       primaryLabel: '重试批改',
       onPrimary: () => unawaited(_grade(form)),
-      onSignIn: () => unawaited(_openModelAccountThenGrade(form)),
+      onSignIn: () => unawaited(_openGradeAccount(form)),
       onPurchasePoints: status?.canPurchasePoints == true
           ? () => unawaited(openAccount(context))
           : null,
@@ -1368,7 +1380,7 @@ class _LearningPageState extends State<LearningPage>
     if (action is AddQuestionSource) {
       selected = await showMaterialPicker(
         context,
-        selectionHint: '点选即可添加出处。题目求助时会参考题卡上标明的那一页。',
+        selectionHint: '选中的页面会添加到题目出处。',
       );
       if (!mounted || _dataReplaced || selected == null || _busy) return;
     } else {
@@ -1741,7 +1753,7 @@ class _LearningPageState extends State<LearningPage>
     final confirmed = await confirmZhixin(
       context: context,
       title: '删除「$label」',
-      content: const Text('将移入回收站保留 14 天，可在“我的 → 回收站”还原。'),
+      content: const Text('题目和历次作答将一并移入回收站，14 天内可以还原。'),
       confirmLabel: '删除',
       destructive: true,
     );
@@ -2341,7 +2353,7 @@ class _LearningPageState extends State<LearningPage>
           QuizHintCard(
             label: _helpModeLabel(mode),
             text: text,
-            status: failed || !outcome.fromModel ? '这次未计入' : null,
+            status: failed || !outcome.fromModel ? '未计入本次作答' : null,
           ),
         );
       }
@@ -2389,13 +2401,6 @@ class _LearningPageState extends State<LearningPage>
         Padding(
           padding: const EdgeInsets.only(top: 12),
           child: _recoveryButtons(noticeOutcome),
-        ),
-      );
-    } else if (helpFailure != null) {
-      widgets.add(
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: _failureNotice(),
         ),
       );
     }

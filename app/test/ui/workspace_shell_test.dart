@@ -90,8 +90,8 @@ void main() {
     expect(find.byKey(const ValueKey('records-filter-entry')), findsNothing);
     expect(find.byKey(const ValueKey('plan-search-entry')), findsNothing);
     expect(find.byKey(const ValueKey('plan-filter-entry')), findsNothing);
-    // 目标筛选条：全部与新建目标都在题目页签上方。
-    expect(find.byKey(const ValueKey('records-goal-chip-all')), findsOneWidget);
+    // 空库可以新建标签，不显示没有可选项的“全部标签”。
+    expect(find.byKey(const ValueKey('records-goal-chip-all')), findsNothing);
     expect(find.byKey(const ValueKey('records-goal-chip-add')), findsOneWidget);
 
     // 材料页签有自己的空态；标题栏新增变成导入材料的入口。

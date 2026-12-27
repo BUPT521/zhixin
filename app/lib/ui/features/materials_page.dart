@@ -32,6 +32,7 @@ import '../shared/refine_notice.dart';
 import 'discussion_message.dart' show CitationStrip;
 import 'material_find_controller.dart';
 import 'material_markdown_highlight.dart';
+import '../design/zhixin_composer.dart' show QuestionComposer;
 import 'material_page_widgets.dart';
 import 'material_pdf_view.dart';
 import 'materials_list.dart';
@@ -617,38 +618,34 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         actionKind: 'correct_material_page',
       );
       if (!mounted) return;
+      if (pageReceipts.isEmpty) {
+        showToast(context, '${material.position(page.pageNo)}暂无可撤销的更正');
+        return;
+      }
       await showTaskPage<void>(
         context: context,
         title: '${material.position(page.pageNo)}的更正记录',
         builder: (sheetContext) => SingleChildScrollView(
           padding: EdgeInsets.only(bottom: theme.space.xs),
-          child: pageReceipts.isEmpty
-              ? const EmptyCard(
-                  icon: FLucideIcons.history,
-                  title: '暂无更正记录',
-                  description: '这一页暂无可撤销的近期更正。',
-                )
-              : GroupCard(
-                  children: [
-                    for (final receipt in pageReceipts)
-                      GroupRow(
-                        icon: FLucideIcons.penLine,
-                        title: timeText(receipt.createdAt),
-                        subtitle: receipt.summary,
-                        suffix: forui.FButton(
-                          variant: forui.FButtonVariant.ghost,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: () => _undoCorrection(
-                            receipt.id,
-                            closeSheet: sheetContext,
-                          ),
-                          child: const Text('撤销'),
-                        ),
-                        onPress: null,
-                        mutedWhenDisabled: false,
-                      ),
-                  ],
+          child: GroupCard(
+            children: [
+              for (final receipt in pageReceipts)
+                GroupRow(
+                  icon: FLucideIcons.penLine,
+                  title: timeText(receipt.createdAt),
+                  subtitle: receipt.summary,
+                  suffix: forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () =>
+                        _undoCorrection(receipt.id, closeSheet: sheetContext),
+                    child: const Text('撤销'),
+                  ),
+                  onPress: null,
+                  mutedWhenDisabled: false,
                 ),
+            ],
+          ),
         ),
       );
     } catch (error, stack) {
@@ -929,7 +926,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       EmptyCard(
         icon: FLucideIcons.fileText,
         title: '未找到这份材料',
-        description: '它可能已经被删除。',
+        description: '如果误删，可在“我的 → 回收站”中查找。',
         action: forui.FButton(
           variant: forui.FButtonVariant.secondary,
           mainAxisSize: MainAxisSize.min,
@@ -980,9 +977,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           EmptyCard(
             icon: FLucideIcons.fileText,
             title: '这份材料还没有原文',
-            description: isDocx
-                ? 'Word 材料的片段随导入写入，如需更新请重新导入。'
-                : '添加原文后可引用或发起讨论。',
+            description: isDocx ? '请重新导入 Word 文件。' : null,
             action: isDocx
                 ? null
                 : forui.FButton(
@@ -1110,8 +1105,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         ),
         if (showScrubber)
           Positioned(
-            left: theme.space.lg,
-            right: theme.space.lg,
+            left: QuestionComposer.horizontalInset,
+            right: QuestionComposer.horizontalInset,
             bottom: bottomGap + bottomInset,
             child: _MeasuredSize(
               onChange: _updateScrubberHeight,
@@ -1223,12 +1218,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
         hasLocalPdf && effectivePdfMode == PdfReadMode.original;
     final unit = material.sourceKind == MaterialSourceKind.docx ? '个片段' : '页';
     final onRefine = page == null ? null : () => _refinePage(material, page);
-    final onRefineRange = total > 1 ? () => _showRange(material) : null;
-    final statusTag = assessment == null ? null : pdfPageStatusTag(assessment);
     final inlinePdfMode =
         hasLocalPdf &&
         citationVerified == null &&
-        statusTag == null &&
+        (assessment?.isNormal ?? false) &&
         MediaQuery.textScalerOf(context).scale(14) <= 18;
     final pageLabel = page?.label.trim() ?? '';
     final pdfModeBar = hasLocalPdf
@@ -1252,7 +1245,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           pageNo: pageNo,
           totalPages: total,
           citationVerified: citationVerified,
-          trailing: inlinePdfMode ? pdfModeBar : statusTag,
+          trailing: inlinePdfMode ? pdfModeBar : null,
           // 笔记也是材料的一种来源：页首写明类型，正文仍按页码定位与引用。
           caption:
               (searchText != null && searchOffset < 0
@@ -1293,20 +1286,14 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               ),
             ),
           ),
-        if (isPdf && assessment != null && !assessment.isNormal)
+        if (!showingOriginal && assessment != null && !assessment.isNormal)
           Padding(
             padding: EdgeInsets.only(top: theme.space.sm),
             child: PdfPageStateBanner(
               assessment: assessment,
-              hasLocalPdf: hasLocalPdf,
               missingLocalPdf: missingLocalPdf,
-              showingOriginal: showingOriginal,
               refining: _refiningPage,
               onRefine: onRefine,
-              onRefineRange: onRefineRange,
-              onViewOriginal: hasLocalPdf
-                  ? () => _setPdfMode(PdfReadMode.original)
-                  : null,
             ),
           ),
         if (needsCitationNotice)
@@ -1346,18 +1333,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               SelectionArea(
                 child: _pageText(theme, pageNo, content, spans: contentSpans),
               ),
-          ] else if (isPdf) ...[
-            if (hasLocalPdf)
-              Padding(
-                padding: EdgeInsets.only(top: theme.space.md),
-                child: Text(
-                  '切换回“原件”可直接浏览这一页的 PDF 内容。',
-                  style: theme.text.bodySmall.copyWith(
-                    color: theme.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-          ] else if (imageHash.isEmpty) ...[
+          ] else if (!isPdf && imageHash.isEmpty) ...[
             SizedBox(height: theme.space.md),
             Text(
               '这一页还没有原文。',
@@ -1365,17 +1341,25 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 color: theme.colors.onSurfaceVariant,
               ),
             ),
-            if (material.sourceKind != MaterialSourceKind.docx) ...[
+            if (page != null ||
+                material.sourceKind != MaterialSourceKind.docx) ...[
               SizedBox(height: theme.space.sm),
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: forui.FButton(
                   variant: forui.FButtonVariant.secondary,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: () =>
-                      addMaterialPage(context, material, initialPageNo: pageNo),
-                  prefix: const Icon(FLucideIcons.filePlus),
-                  child: const Text('添加一页'),
+                  onPress: page == null
+                      ? () => addMaterialPage(
+                          context,
+                          material,
+                          initialPageNo: pageNo,
+                        )
+                      : () => _editContent(material, page),
+                  prefix: Icon(
+                    page == null ? FLucideIcons.filePlus : FLucideIcons.penLine,
+                  ),
+                  child: Text(page == null ? '添加一页' : '补充正文'),
                 ),
               ),
             ],
@@ -1398,15 +1382,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 ],
               ),
             ),
-        ],
-        if (isPdf && assessment != null && assessment.isNormal) ...[
-          SizedBox(height: theme.space.xl),
-          PdfNormalFooter(
-            assessment: assessment,
-            refining: _refiningPage,
-            onRefine: onRefine,
-            onRefineRange: onRefineRange,
-          ),
         ],
         if (material.sourceKind == MaterialSourceKind.manual)
           _noteOrigins(theme),
@@ -1463,9 +1438,9 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                   trailingText: origin.messageTime == null
                       ? null
                       : sourceTime(origin.messageTime!, now: DateTime.now()),
-                  subtitle: origin.deleted
-                      ? '这条来源已经删除'
-                      : _originSubtitle(origin),
+                  subtitle: !origin.deleted && origin.detail.isNotEmpty
+                      ? origin.detail
+                      : null,
                   onPress: origin.deleted
                       ? null
                       : () => _openOrigin(context, origin),
@@ -1522,13 +1497,6 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       _ => origin.title,
     };
   }
-
-  static String _originSubtitle(NoteOrigin origin) => switch (origin.table) {
-    'message' => origin.detail.isEmpty ? '查看当时的讨论' : origin.detail,
-    'conversation' => '这份笔记来自这条讨论',
-    'material_page' => '这段内容取自这一页',
-    _ => '这道题转存进这份笔记',
-  };
 
   /// 点按来源跳回原处：消息进它所在的讨论，题目进题目页，材料页进材料详情。
   void _openOrigin(BuildContext context, NoteOrigin origin) {

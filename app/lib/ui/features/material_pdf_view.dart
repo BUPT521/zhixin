@@ -72,8 +72,8 @@ class _MaterialPdfPageViewState extends State<MaterialPdfPageView> {
       errorBuilder: (context, error, stack) => _messageBox(
         theme,
         icon: FLucideIcons.fileText,
-        title: '无法渲染这份 PDF 原件',
-        subtitle: '文件可能已损坏或未完整保存，仍可切换到正文查看已提取的内容。',
+        title: '无法打开 PDF 原件',
+        subtitle: '可切换到“正文”查看已提取的文字。',
       ),
       builder: (context, document) {
         if (document == null) {
@@ -320,7 +320,7 @@ class _MaterialPdfFullscreenPageState extends State<MaterialPdfFullscreenPage> {
                     child: EmptyCard(
                       icon: FLucideIcons.fileText,
                       title: '无法打开 PDF 原件',
-                      description: '文件可能已损坏或未完整保存，可以返回继续查看正文。',
+                      description: '返回后可切换到“正文”查看已提取的文字。',
                     ),
                   ),
                 ),

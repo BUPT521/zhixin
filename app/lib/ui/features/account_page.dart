@@ -76,6 +76,7 @@ class _AccountPageState extends State<AccountPage>
   AccountSnapshot? _snapshot;
   ServerQuota? _quota;
   bool _quotaStale = false;
+  bool _quotaLoading = false;
   List<LocalSpace> _spaces = const [];
   List<SavedAccount> _savedAccounts = const [];
   int _spacesRevision = 0;
@@ -193,6 +194,7 @@ class _AccountPageState extends State<AccountPage>
     final scope = AppScope.of(context);
     final allowNetwork = scope.networkAllowed;
     final load = ++_loadRevision;
+    if (allowNetwork) _update(() => _quotaLoading = true);
     final autoSyncRevision = _autoSyncRevision;
     try {
       // 先显示本机登录列表。离线时切换无需等待额度、名册和目录容量统计。
@@ -226,6 +228,7 @@ class _AccountPageState extends State<AccountPage>
             current.userId == previous?.userId;
         _quota = summary.quota ?? (sameAccount ? _quota : null);
         _quotaStale = _quota != null && summary.quota == null;
+        _quotaLoading = false;
         _snapshot = autoSyncRevision == _autoSyncRevision
             ? summary.snapshot
             : summary.snapshot.copyWith(autoSync: _snapshot?.autoSync);
@@ -240,6 +243,7 @@ class _AccountPageState extends State<AccountPage>
       });
     } catch (error, stack) {
       if (!mounted || load != _loadRevision) return;
+      _quotaLoading = false;
       if (keepNotice) {
         _update(() => _loading = false);
         return;
@@ -302,11 +306,7 @@ class _AccountPageState extends State<AccountPage>
     _actions.clearCode();
     _showReset = false;
     _registerMode = false;
-    final identifier = _identifier.text.trim();
-    _report(
-      '${register ? '注册并登录' : '登录'}成功：${result.displayLabel.isEmpty ? identifier : result.displayLabel}；'
-      '云端备份与知新服务已经可用，需要时点“立即同步”把本机记录同步到这个账号',
-    );
+    _report(register ? '注册并登录成功' : '登录成功');
     await _load();
   }
 
@@ -383,9 +383,7 @@ class _AccountPageState extends State<AccountPage>
       context: context,
       builder: (context) => ZhixinDialogLayout(
         title: const Text('检查两端数据'),
-        content: const Text(
-          '将逐页读取云端记录、核对本机附件和云端附件索引。大库需要较长时间并消耗下载额度，检查期间请暂停编辑。',
-        ),
+        content: const Text('将核对本机与云端的记录和附件，消耗下载额度。内容较多时可能需要较长时间，请暂时停止编辑。'),
         actions: [
           cancelZhixinButton(context),
           forui.FButton(
@@ -429,7 +427,7 @@ class _AccountPageState extends State<AccountPage>
               GroupRow(
                 icon: FLucideIcons.searchCheck,
                 title: '检查两端数据',
-                subtitle: '逐页核对云端记录与附件索引',
+                subtitle: '核对本机与云端的记录和附件',
                 onPress: canSync
                     ? () => Navigator.of(sheetContext).pop('audit')
                     : null,
@@ -536,7 +534,7 @@ class _AccountPageState extends State<AccountPage>
       title: '清除全部数据',
       message:
           '会清空当前本机空间的记录、附件、历史和设置，并删除该账号的云端同步记录、附件和全部云端备份。'
-          '账号与登录状态保留。如需保留本机数据，请先导出数据包。\n\n'
+          '账号与登录状态保留。如需保留记录，请先导出本地备份。\n\n'
           '其他设备上的本地记录会保留。已同步过的设备检测到云端清空后会暂停自动同步，'
           '再次同步时需确认备份本机数据并接收云端记录。',
       confirmLabel: '清除',
@@ -641,9 +639,7 @@ class _AccountPageState extends State<AccountPage>
     final confirmed = await confirmZhixin(
       context: context,
       title: '移除登录',
-      content: Text(
-        '移除“${_savedLabel(saved)}”在此设备上保存的登录凭据。学习记录仍保留在原空间，下次需要重新登录。',
-      ),
+      content: Text('下次使用“${_savedLabel(saved)}”时需要重新登录。本机学习记录会保留。'),
       confirmLabel: '移除登录',
       destructive: true,
     );
@@ -662,7 +658,7 @@ class _AccountPageState extends State<AccountPage>
       title: '删除本机空间',
       content: Text(
         '删除“${space.label}”在这台设备上的记录、历史、附件与设置。'
-        '${_savedAccounts.any((a) => a.spaceId == space.id) ? '同时移除此账号保存的登录凭据。' : ''}请先导出需要保留的数据包。',
+        '${_savedAccounts.any((a) => a.spaceId == space.id) ? '同时退出此账号。' : ''}此操作无法撤销，请先导出本地备份。',
       ),
       confirmLabel: '删除本机空间',
       destructive: true,

@@ -10,14 +10,14 @@ class EmptyState extends StatelessWidget {
     this.icon,
     this.illustration,
     required this.title,
-    required this.description,
+    this.description,
     this.action,
   }) : assert((icon == null) != (illustration == null));
 
   final IconData? icon;
   final Widget? illustration;
   final String title;
-  final String description;
+  final String? description;
   final Widget? action;
 
   @override
@@ -39,14 +39,16 @@ class EmptyState extends StatelessWidget {
             style: theme.text.titleMedium,
             textAlign: TextAlign.center,
           ),
-          SizedBox(height: theme.space.xs),
-          Text(
-            description,
-            textAlign: TextAlign.center,
-            style: theme.text.bodyMedium.copyWith(
-              color: theme.colors.onSurfaceVariant,
+          if (description case final detail?) ...[
+            SizedBox(height: theme.space.xs),
+            Text(
+              detail,
+              textAlign: TextAlign.center,
+              style: theme.text.bodyMedium.copyWith(
+                color: theme.colors.onSurfaceVariant,
+              ),
             ),
-          ),
+          ],
           if (action != null) ...[SizedBox(height: theme.space.md), action!],
         ],
       ),
@@ -65,7 +67,7 @@ class EmptyCard extends StatelessWidget {
     this.compactHeight,
     required this.icon,
     required this.title,
-    required this.description,
+    this.description,
     this.action,
   });
 
@@ -78,8 +80,9 @@ class EmptyCard extends StatelessWidget {
     Key? key,
     double? compactHeight,
     required String title,
-    required String description,
+    String? description,
     required VoidCallback onClear,
+    String clearLabel = '清除筛选',
     IconData icon = FLucideIcons.filterX,
   }) : this(
          key: key,
@@ -92,7 +95,7 @@ class EmptyCard extends StatelessWidget {
            size: forui.FButtonSizeVariant.sm,
            mainAxisSize: MainAxisSize.min,
            onPress: onClear,
-           child: const Text('清除筛选'),
+           child: Text(clearLabel),
          ),
        );
 
@@ -100,7 +103,7 @@ class EmptyCard extends StatelessWidget {
   final double? compactHeight;
   final IconData icon;
   final String title;
-  final String description;
+  final String? description;
   final Widget? action;
 
   @override
@@ -142,10 +145,10 @@ class EmptyCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(title, style: heading),
-                if (showDescription) ...[
+                if (showDescription && description != null) ...[
                   const SizedBox(height: 2),
                   Text(
-                    description,
+                    description!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: body.copyWith(color: theme.colors.onSurfaceVariant),

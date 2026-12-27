@@ -91,11 +91,11 @@ void main() {
     await pumpApp(tester, networkAllowed: allowed);
     await openAccountPage(tester, '查看并同意用户须知');
 
-    expect(find.textContaining('同意状态还没有写进这台设备'), findsOneWidget);
+    expect(find.textContaining('同意《用户须知》和《隐私政策》后可登录'), findsOneWidget);
     expect(
-      find.textContaining('现在匿名使用统计、更新检查与登录都已停用'),
+      find.textContaining('现在仍可查看本机记录、导出和恢复备份'),
       findsOneWidget,
-      reason: '本机模式说明哪些联网功能停用了',
+      reason: '本机模式可继续使用已有记录',
     );
     expect(
       find.widgetWithText(forui.FButton, '登录'),
@@ -170,7 +170,7 @@ void main() {
 
     expect(find.text('已登录'), findsOneWidget);
     expect(
-      find.textContaining('现在只在本机使用；同意《用户须知》与《隐私政策》之后恢复云同步'),
+      find.textContaining('当前仅使用本机功能。同意《用户须知》和《隐私政策》后，可恢复同步'),
       findsOneWidget,
     );
     expect(

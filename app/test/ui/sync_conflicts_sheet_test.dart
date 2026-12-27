@@ -64,7 +64,7 @@ void main() {
     ),
   ];
 
-  testWidgets('面板逐条列出表名、行号与原因，未知表名照原样写', (tester) async {
+  testWidgets('面板显示记录类别与原因，未知类别不显示原表名', (tester) async {
     await pumpHost(
       tester,
       (context) => showSyncConflictsSheet(
@@ -82,7 +82,8 @@ void main() {
     // 表名按界面用的中文名显示，三条记录各占一行。
     expect(find.widgetWithText(GroupRow, '材料页'), findsOneWidget);
     expect(find.widgetWithText(GroupRow, '待办'), findsOneWidget);
-    expect(find.widgetWithText(GroupRow, 'future_table'), findsOneWidget);
+    expect(find.widgetWithText(GroupRow, '其他记录'), findsOneWidget);
+    expect(find.text('future_table'), findsNothing);
     expect(
       find.byWidgetPredicate(
         (widget) => widget is Tooltip && widget.message == rowId,
@@ -102,8 +103,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('本机暂时无法保存'), findsOneWidget);
-    expect(find.textContaining('重试全部：清空列表并从最早冲突处重新拉取。'), findsOneWidget);
-    expect(find.textContaining('忽略全部：仅清空列表，不重新拉取。'), findsOneWidget);
+    expect(find.textContaining('重试会从最早的冲突开始重新下载。'), findsOneWidget);
+    expect(find.textContaining('忽略只清空列表，不修改本机记录。'), findsOneWidget);
     expect(find.textContaining('与本机记录重复'), findsOneWidget);
     expect(find.textContaining('缺少必填信息'), findsOneWidget);
     expect(find.text('重试全部'), findsOneWidget);

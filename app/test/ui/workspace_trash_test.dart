@@ -82,6 +82,7 @@ void main() {
     await tester.tap(find.text('继续'));
     await settle(tester);
     expect(find.text('再次确认清理'), findsOneWidget);
+    expect(find.textContaining('永久清理本机的“整理错题”及其附件'), findsOneWidget);
     await tester.tap(find.widgetWithText(forui.FButton, '清理'));
     await settle(tester);
 

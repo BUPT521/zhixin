@@ -434,13 +434,13 @@ void main() {
     expect(find.text('需要新版本处理'), findsOneWidget);
     expect(find.text('只读'), findsOneWidget);
     expect(find.text('关联到课程'), findsOneWidget);
-    expect(find.text('这条建议需要新版本处理，当前版本只读展示。'), findsOneWidget);
+    expect(find.textContaining('当前版本只读展示'), findsNothing);
     expect(find.byType(forui.FButton), findsNothing);
     expect(find.text('撤销'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('未知状态的提案按已处理只读展示，不提供操作按钮', (tester) async {
+  testWidgets('未知状态的提案只读展示，不推断是否已处理，不提供操作按钮', (tester) async {
     await tester.pumpWidget(
       wrap(
         const UnsupportedProposalCard(
@@ -455,9 +455,10 @@ void main() {
     );
 
     expect(find.text('记忆建议'), findsOneWidget);
-    expect(find.text('已处理'), findsOneWidget);
+    expect(find.text('已处理'), findsNothing);
+    expect(find.text('只读'), findsOneWidget);
     expect(find.text('旧版本写下的一条记忆'), findsOneWidget);
-    expect(find.text('这条建议的状态无法识别，按已处理只读展示。'), findsOneWidget);
+    expect(find.text('暂时无法确认这条建议是否已处理。'), findsOneWidget);
     expect(find.byType(forui.FButton), findsNothing);
     expect(tester.takeException(), isNull);
   });

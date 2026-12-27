@@ -32,19 +32,14 @@ void main() {
     await settle(tester);
   }
 
-  /// 点“转存为笔记”，再选新建或追加到已有笔记；[noteTitle] 是追加时选中的笔记。
-  ///
-  /// [messageId] 指定消息行上的按钮：同一条讨论有多条可以转存的消息时，只按
-  /// 文字找会同时命中好几个按钮。[pickTarget] 为假表示这次点按直接
-  /// 打开已转存的笔记，不弹去向面板。
+  /// 首次转存直接新建，已有笔记时按指定去向操作。
   Future<void> tapSaveNote(
     WidgetTester tester,
     String label, {
     String? messageId,
-    String target = '新建笔记',
+    String? target,
     String? noteId,
     int index = 0,
-    bool pickTarget = true,
   }) async {
     final within = messageId == null
         ? null
@@ -61,7 +56,12 @@ void main() {
     await tester.tap(action);
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 300));
-    if (!pickTarget) return;
+    if (target == null) {
+      await settleFrames(tester, scope, rounds: 6);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byKey(const ValueKey('note-target-create')), findsNothing);
+      return;
+    }
     await tester.pumpAndSettle();
     await tester.tap(find.text(target));
     await settleFrames(tester, scope, rounds: 4);
@@ -131,8 +131,7 @@ void main() {
     await openConversation(tester, conversationId);
 
     await tapSaveNote(tester, '转存为笔记');
-    expect(find.textContaining('已转存为笔记'), findsOneWidget);
-    expect(find.textContaining('学习库'), findsOneWidget);
+    expect(find.text('已转存为笔记'), findsOneWidget);
 
     // 材料与第 1 页正文落库：笔记材料、标题取正文首行、正文附来源标注，
     // 这条消息的图片并入第 1 页的图片数组。
@@ -228,7 +227,7 @@ void main() {
     await tapSaveNote(tester, '转存为笔记');
     await clearToasts(tester);
     expect(find.text('转存为笔记'), findsNothing);
-    await tapSaveNote(tester, '查看笔记', pickTarget: false);
+    await tapSaveNote(tester, '查看笔记');
     await settle(tester);
     expect(find.byType(MaterialDetailPage), findsOneWidget);
     expect(find.text('新建笔记'), findsNothing);
@@ -394,7 +393,7 @@ void main() {
     );
     await tester.binding.handlePopRoute();
     await settle(tester);
-    await tapSaveNote(tester, '转存为笔记');
+    await tapSaveNote(tester, '转存为笔记', target: '新建笔记');
     final notes = await tester.runAsync(() => scope!.testing.materials.list());
     expect(notes, hasLength(2));
     expect(tester.takeException(), isNull);

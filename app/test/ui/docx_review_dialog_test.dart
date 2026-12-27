@@ -68,7 +68,7 @@ void main() {
       findsOneWidget,
       reason: '校验不通过时留在对话框',
     );
-    expect(find.text('先写一个材料名称再保存。'), findsOneWidget);
+    expect(find.text('请填写材料名称。'), findsOneWidget);
     expect(result, isNull);
 
     await tester.enterText(titleField(), '概率讲义');

@@ -154,7 +154,7 @@ void main() {
     await settle(tester);
     expect(find.byType(MemoryPage), findsOneWidget);
     expect(find.text('还没有学习记忆'), findsOneWidget);
-    expect(find.text('你可以写下希望搭子记住的事。搭子提出的记忆，经过你确认才会保存。'), findsOneWidget);
+    expect(find.text('搭子建议的记忆，经你确认后才会保存。'), findsOneWidget);
 
     // 新增写进库，页面跟随订阅重读：空状态换成这条记忆，常驻标记出现。
     final result = await seed(
@@ -164,7 +164,9 @@ void main() {
     expect(result.changed, isTrue);
     expect(find.text('先给提示，再看完整解答'), findsOneWidget);
     expect(find.text('还没有学习记忆'), findsNothing);
-    expect(find.text('置顶'), findsWidgets);
+    expect(find.text('置顶常驻'), findsOneWidget);
+    expect(find.text('置顶'), findsNothing);
+    expect(find.textContaining('长期有效'), findsNothing);
     expect(tester.takeException(), isNull);
 
     // 撤销之后页面回到空状态。

@@ -86,6 +86,10 @@ void main() {
     expect(syncResultNotice(null), '已取消同步');
     expect(syncResultNotice(const SyncResult()), '没有需要同步的更改。');
     expect(
+      syncResultNotice(const SyncResult(pushedCommits: 1)),
+      '同步完成，上传 1 条记录',
+    );
+    expect(
       syncResultNotice(
         const SyncResult(
           pulledCommits: 2,
@@ -94,7 +98,7 @@ void main() {
           downloadedAssets: 4,
         ),
       ),
-      '同步完成：拉取 2 条、推送 3 条，上传附件 1 个、下载 4 个。',
+      '同步完成，收到 2 条记录，上传 3 条记录，上传 1 个附件，下载 4 个附件',
     );
   });
 }

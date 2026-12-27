@@ -214,7 +214,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
   late final _pageNumbers = {...widget.pageNumbers};
   MaterialSourceKind _kind = MaterialSourceKind.text;
   GoalChoice _goal = GoalChoice.unassigned;
-  String? _titleError;
+  bool _showOptions = false;
   String? _pageNoError;
   String? _contentError;
   String? _failure;
@@ -246,32 +246,29 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
     super.dispose();
   }
 
-  String _taken(int pageNo) => '第 $pageNo 页已有原文。要改这一页，请取消后到材料详情点「更正这一页」。';
+  String _taken(int pageNo) => '第 $pageNo 页已有原文。请换个页码，或在原页选择“更正这一页”。';
 
   Future<void> _save() async {
     if (_saving) return;
     final material = widget.material;
-    final title = _title.text.trim();
     final content = _content.text.trim();
     final pageNo = _noteFirstPage
         ? 1
         : int.tryParse(_pageNo.text.trim(), radix: 10);
     setState(() {
       _failure = null;
-      _titleError = material == null && title.isEmpty ? '请填写材料名称。' : null;
       _contentError = content.isNotEmpty || _draft.photo != null
           ? null
           : material == null
           ? '请粘贴页面原文。'
-          : '粘贴这一页的原文再保存。';
+          : '请填写正文或添加图片。';
       _pageNoError = switch (pageNo) {
         null => '请输入从 1 开始的整数页码。',
         < 1 => '页码从 1 开始。',
         final number when _pageNumbers.contains(number) => _taken(number),
         _ => null,
       };
-      _saving =
-          _titleError == null && _pageNoError == null && _contentError == null;
+      _saving = _pageNoError == null && _contentError == null;
     });
     if (!_saving || pageNo == null) return;
     final service = AppScope.of(context).library.material;
@@ -290,7 +287,14 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
         return;
       }
       final id = await service.importMaterial(
-        title: title,
+        title:
+            nullableText(_title.text) ??
+            truncateCodePoints(
+              content,
+              32,
+              ellipsis: '',
+            ).split('\n').first.trim(),
+        expectedEpoch: _epoch,
         kind: _kind,
         sourceRef: nullableText(_source.text),
         goalId: _goal.goalId,
@@ -336,10 +340,25 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
     final theme = context.zhixin;
     final material = widget.material;
     final changed = AppScope.of(context).library.material.dataEpoch != _epoch;
+    final contentField = forui.FTextField(
+      suffixBuilder: voiceSuffix(_content, enabled: !_saving && !_picking),
+      enabled: !_saving,
+      control: .managed(
+        controller: _content,
+        onChange: (_) {
+          if (_contentError != null) setState(() => _contentError = null);
+        },
+      ),
+      minLines: 4,
+      maxLines: 10,
+      label: ZhixinFieldLabel('页面原文', error: _contentError),
+      hint: _draft.photo == null ? null : '可补充或更正文字，也可只存图片',
+      error: fieldErrorMarker(_contentError),
+    );
     return PopScope<ImportedMaterial>(
       canPop: !_saving,
       child: ZhixinDialogLayout(
-        title: Text(material == null ? '导入材料' : '给《${material.title}》加一页'),
+        title: Text(material == null ? '粘贴原文' : '给《${material.title}》加一页'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -364,19 +383,39 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
               SizedBox(height: theme.space.gap),
             ],
             if (material == null) ...[
+              contentField,
+              SizedBox(height: theme.space.gap),
               forui.FTextField(
                 enabled: !_saving,
-                control: .managed(
-                  controller: _title,
-                  onChange: (_) {
-                    if (_titleError != null) setState(() => _titleError = null);
-                  },
-                ),
-                label: ZhixinFieldLabel('材料名称', error: _titleError),
-                hint: '概率论第 12 讲课件',
-                error: fieldErrorMarker(_titleError),
+                control: .managed(controller: _title),
+                label: const Text('材料名称'),
+                hint: '选填，默认使用原文首行',
               ),
+              if (widget.goals.isNotEmpty) ...[
+                SizedBox(height: theme.space.gap),
+                ZhixinSelect<GoalChoice>(
+                  value: _goal,
+                  label: goalSelectLabel,
+                  options: goalChoiceOptionsFrom(widget.goals),
+                  onChange: _saving
+                      ? null
+                      : (value) => setState(
+                          () => _goal = value ?? GoalChoice.unassigned,
+                        ),
+                ),
+              ],
               SizedBox(height: theme.space.gap),
+              if (!_showOptions)
+                forui.FButton(
+                  key: const ValueKey('paste-options'),
+                  variant: forui.FButtonVariant.ghost,
+                  onPress: _saving
+                      ? null
+                      : () => setState(() => _showOptions = true),
+                  child: const Text('设置格式、出处和页码'),
+                ),
+            ],
+            if (material == null && _showOptions) ...[
               ZhixinSelect<MaterialSourceKind>(
                 value: _kind,
                 label: '类型',
@@ -400,50 +439,40 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
                 hint: '教材第 8 章，或文件与页码说明',
               ),
               SizedBox(height: theme.space.gap),
-              ZhixinSelect<GoalChoice>(
-                value: _goal,
-                label: goalSelectLabel,
-                options: goalChoiceOptionsFrom(widget.goals),
-                onChange: _saving
-                    ? null
-                    : (value) => setState(
-                        () => _goal = value ?? GoalChoice.unassigned,
-                      ),
-              ),
-              SizedBox(height: theme.space.gap),
             ],
-            Row(
-              children: [
-                if (_noteFirstPage)
-                  const Text('第 1 页')
-                else
-                  SizedBox(
-                    width: 104,
+            if (material != null || _showOptions)
+              Row(
+                children: [
+                  if (_noteFirstPage)
+                    const Text('第 1 页')
+                  else
+                    SizedBox(
+                      width: 104,
+                      child: forui.FTextField(
+                        enabled: !_saving,
+                        control: .managed(
+                          controller: _pageNo,
+                          onChange: (_) {
+                            if (_pageNoError != null) {
+                              setState(() => _pageNoError = null);
+                            }
+                          },
+                        ),
+                        keyboardType: TextInputType.number,
+                        label: const Text('页码'),
+                        error: fieldErrorMarker(_pageNoError),
+                      ),
+                    ),
+                  SizedBox(width: theme.space.sm),
+                  Expanded(
                     child: forui.FTextField(
                       enabled: !_saving,
-                      control: .managed(
-                        controller: _pageNo,
-                        onChange: (_) {
-                          if (_pageNoError != null) {
-                            setState(() => _pageNoError = null);
-                          }
-                        },
-                      ),
-                      keyboardType: TextInputType.number,
-                      label: const Text('页码'),
-                      error: fieldErrorMarker(_pageNoError),
+                      control: .managed(controller: _label),
+                      label: const Text('章节或标题（可选）'),
                     ),
                   ),
-                SizedBox(width: theme.space.sm),
-                Expanded(
-                  child: forui.FTextField(
-                    enabled: !_saving,
-                    control: .managed(controller: _label),
-                    label: const Text('章节或标题（可选）'),
-                  ),
-                ),
-              ],
-            ),
+                ],
+              ),
             if (_pageNoError != null) ...[
               SizedBox(height: theme.space.xs),
               Align(
@@ -451,27 +480,10 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
                 child: FormMessage(error: _pageNoError),
               ),
             ],
-            SizedBox(height: theme.space.gap),
-            forui.FTextField(
-              suffixBuilder: voiceSuffix(
-                _content,
-                enabled: !_saving && !_picking,
-              ),
-              enabled: !_saving,
-              control: .managed(
-                controller: _content,
-                onChange: (_) {
-                  if (_contentError != null) {
-                    setState(() => _contentError = null);
-                  }
-                },
-              ),
-              minLines: 4,
-              maxLines: 10,
-              label: ZhixinFieldLabel('页面原文', error: _contentError),
-              hint: _draft.photo == null ? '粘贴当前页原文' : '可补充或更正文字，也可只存图片',
-              error: fieldErrorMarker(_contentError),
-            ),
+            if (material != null) ...[
+              SizedBox(height: theme.space.gap),
+              contentField,
+            ],
             if (_failure != null) InlineNotice(message: _failure),
           ],
         ),

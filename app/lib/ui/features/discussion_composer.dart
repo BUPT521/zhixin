@@ -60,80 +60,54 @@ class DiscussionComposer extends StatelessWidget {
       top: false,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-          theme.space.page,
+          QuestionComposer.horizontalInset,
           theme.space.xs,
-          theme.space.page,
+          QuestionComposer.horizontalInset,
           bottomSafe > 0 ? 6.0 : theme.space.sm,
         ),
-        child: ComposerFrame(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ExpandReveal(
-                visible: page != null || hasSources,
-                child: ComposerContextBand(
-                  child: Column(
+        child: QuestionComposer(
+          contextItems: [
+            if (page != null)
+              ComposerPageLabel(
+                key: const ValueKey('discussion-composer-context'),
+                source: page,
+              ),
+            if (hasSources)
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.end,
+                spacing: theme.space.xs,
+                children: [
+                  SelectedSourcesLabel(
+                    '已加入 $broughtSourcesCount 条来源',
+                    onReview: onReviewBroughtSources,
+                  ),
+                  forui.FButton(
+                    variant: forui.FButtonVariant.ghost,
+                    size: forui.FButtonSizeVariant.sm,
                     mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (page != null)
-                        ComposerPageLabel(
-                          key: const ValueKey('discussion-composer-context'),
-                          source: page,
-                        ),
-                      if (hasSources)
-                        OverflowBar(
-                          alignment: MainAxisAlignment.spaceBetween,
-                          overflowAlignment: OverflowBarAlignment.end,
-                          spacing: theme.space.xs,
-                          children: [
-                            SelectedSourcesLabel(
-                              '已加入 $broughtSourcesCount 条来源',
-                              onReview: onReviewBroughtSources,
-                            ),
-                            forui.FButton(
-                              variant: forui.FButtonVariant.ghost,
-                              size: forui.FButtonSizeVariant.sm,
-                              mainAxisSize: MainAxisSize.min,
-                              onPress: onClearBroughtSources,
-                              child: const Text('不带入'),
-                            ),
-                          ],
-                        ),
-                    ],
+                    onPress: onClearBroughtSources,
+                    child: const Text('不带入'),
                   ),
-                ),
+                ],
               ),
-              ExpandReveal(
-                visible: hasPhotos,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    theme.space.sm,
-                    theme.space.xs,
-                    theme.space.sm,
-                    theme.space.tight,
-                  ),
-                  child: CapturePhotoStrip(
-                    photos: pickedPhotos,
-                    onRemove: onRemovePhoto,
-                  ),
-                ),
-              ),
-              ComposerBar(
-                voiceInput: VoiceInputButton(
-                  controller: controller,
-                  enabled: !saving && !sending && !pickingPhotos,
-                ),
-                controller: controller,
-                hint: hasPhotos ? '可直接发图，也可补充说明' : '输入问题或添加内容',
-                onSend: pickingPhotos ? null : onSend,
-                sending: sending,
-                saving: saving,
-                onStop: onStop,
-                onPickImage: onPickPhotos,
-                pickingImage: pickingPhotos,
-              ),
-            ],
+          ],
+          photos: hasPhotos
+              ? CapturePhotoStrip(photos: pickedPhotos, onRemove: onRemovePhoto)
+              : null,
+          input: ComposerBar(
+            voiceInput: VoiceInputButton(
+              controller: controller,
+              enabled: !saving && !sending && !pickingPhotos,
+            ),
+            controller: controller,
+            hint: hasPhotos ? '补充说明（可选）' : ComposerBar.defaultHint,
+            onSend: pickingPhotos ? null : onSend,
+            sending: sending,
+            saving: saving,
+            onStop: onStop,
+            onPickImage: onPickPhotos,
+            pickingImage: pickingPhotos,
           ),
         ),
       ),

@@ -22,6 +22,7 @@ import 'package:zhixin/domain/models/result.dart';
 import 'package:zhixin/domain/models/study.dart';
 import 'package:zhixin/ui/design/zhixin_menu.dart';
 import 'package:zhixin/ui/design/zhixin_ticks.dart';
+import 'package:zhixin/ui/features/account_page.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 import 'package:zhixin/ui/features/learning_question_parts.dart';
@@ -515,8 +516,12 @@ void main() {
       find.byKey(const ValueKey('learning-answer-line-3')),
       findsOneWidget,
     );
-    // partial 不预选对错，并说明模型没有替用户决定。
-    expect(find.text('批改结果「部分正确」，对错可以留空。'), findsOneWidget);
+    // 模型结论只出现一次，用户的判定另列，默认可以留空。
+    expect(find.text('AI 批改'), findsOneWidget);
+    expect(find.textContaining('部分正确'), findsOneWidget);
+    expect(find.text('我的判定（可选）'), findsOneWidget);
+    expect(find.text('按未判定记录'), findsOneWidget);
+    expect(find.text('取消判定'), findsNothing);
     expect(find.textContaining('这次算'), findsNothing);
     expect(find.textContaining('暂不判断'), findsNothing);
 
@@ -543,7 +548,7 @@ void main() {
     );
     expect(find.text('基本掌握'), findsNothing);
     expect(find.textContaining('（1 天后）'), findsOneWidget);
-    expect(find.text('批改结果「部分正确」，对错可以留空。'), findsNothing);
+    expect(find.text('取消判定'), findsOneWidget);
 
     // 掌握度由用户主动选择，改判不清除已经选好的档位。
     await tapVisible(
@@ -564,7 +569,7 @@ void main() {
       tester,
       find.byKey(const ValueKey('learning-verdict-correct')),
     );
-    expect(find.text('不再自动复习（可在学习库里抽查）'), findsOneWidget);
+    expect(find.text('确认后不再建议复习这道题'), findsOneWidget);
     expect(find.text('取消更改'), findsOneWidget);
     expect(find.textContaining('（1 天后）'), findsNothing);
 
@@ -706,7 +711,8 @@ void main() {
     expect(find.text('第二步移项'), findsOneWidget);
     expect(find.text('移项之后符号应当相反。'), findsOneWidget);
     expect(find.text('没有发现错误'), findsNothing);
-    expect(find.text('批改结果「有误」，对错可以留空。'), findsOneWidget);
+    expect(find.text('AI 批改'), findsOneWidget);
+    expect(find.text('取消判定'), findsNothing);
     expect(find.text('按未判定记录'), findsOneWidget);
     expect(find.text('按错误记录'), findsOneWidget);
     expect(find.text('AI 建议：未掌握'), findsOneWidget);
@@ -726,7 +732,7 @@ void main() {
     expect(question.intervalDays, 4);
     expect(question.nextReviewAt, isNull);
     expect(find.textContaining('建议复习'), findsNothing);
-    expect(find.textContaining('不再自动复习'), findsNothing);
+    expect(find.textContaining('不再建议复习'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -873,6 +879,63 @@ void main() {
     expect(ai.contexts, isEmpty);
   });
 
+  testWidgets('批改需要登录时，从账号页返回保留作答，点重试才再次发送', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final server = FakeServer();
+    final ai = _QuizAi((context, call) {
+      if (call == 0) {
+        throw const LlmException(LlmFailure.notConfigured, '还没有登录知新服务');
+      }
+      return BuddyReply(
+        text: '计算结果正确。',
+        gradeResult: GradeAttemptDraft(
+          attemptId: context.attempt!.id,
+          modelResult: AttemptModelResult.correct,
+          modelBasis: '计算结果正确。',
+          feedback: '计算结果正确。',
+        ),
+      );
+    });
+    await openApp(
+      tester,
+      ai: ai,
+      size: const Size(390, 1400),
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: server.client),
+    );
+    await loginForModel(tester);
+    final questionId = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '1 + 1 = ?'),
+    ))!;
+    await pushLearning(tester, LearningPage(questionId: questionId));
+    await expandAnswer(tester);
+    await tester.enterText(draftField(), '1 + 1 = 2');
+    await tester.pump();
+    await reviewAnswer(tester, withModel: true);
+    final login = find.text('登录后继续使用');
+    final retry = find.text('重试批改');
+    await waitForFinder(tester, login);
+    await settle(tester);
+    expect(ai.contexts, hasLength(1));
+    expect(retry, findsNothing);
+    await tester.tap(login);
+    await settle(tester);
+    expect(find.byType(AccountPage), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await waitForFinder(tester, retry);
+    await settle(tester);
+    expect(ai.contexts, hasLength(1), reason: '从账号页返回不自动发送作答');
+    expect(login, findsNothing);
+    expect(find.text('按未判定记录'), findsOneWidget);
+    await tester.tap(retry);
+    await waitForFinder(tester, find.text('正确'));
+    await settle(tester);
+    expect(ai.contexts, hasLength(2));
+    expect(ai.contexts.last.attempt!.id, ai.contexts.first.attempt!.id);
+    expect(find.text('依据'), findsNothing, reason: '与批改正文相同的依据只显示一次');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('无模型时没有批改段与预选，自己判定后确认照常可用', (tester) async {
     await openApp(tester, size: const Size(390, 1400), clock: () => now);
     final questionId = (await tester.runAsync(
@@ -887,7 +950,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('learning-hint-button')));
     await settle(tester);
     expect(find.textContaining('还没有登录知新服务', findRichText: true), findsWidgets);
-    expect(find.text('登录后使用模型'), findsOneWidget);
+    expect(find.text('登录后继续使用'), findsOneWidget);
     expect(find.text('重试'), findsNothing);
     expect(find.text('要提示'), findsOneWidget);
     expect(tester.widget<EditableText>(draftText()).controller.text, '没有模型的答案');
@@ -906,7 +969,8 @@ void main() {
     expect(find.text('未启用自动批改，请手动判定。'), findsNothing);
     expect(find.text('部分正确'), findsNothing);
     expect(find.text('有误'), findsNothing);
-    expect(find.text('对错可以留空。'), findsOneWidget);
+    expect(find.text('按未判定记录'), findsOneWidget);
+    expect(find.text('AI 批改'), findsNothing);
     expect(find.text('历次作答'), findsNothing);
     expect(find.text('添加掌握度'), findsOneWidget);
     attempt = (await tester.runAsync(
@@ -1055,7 +1119,9 @@ void main() {
     expect(attempt.isCorrect, isNull, reason: '模型批改不写入用户改判字段');
     expect(attempt.modelResult, AttemptModelResult.correct);
 
-    expect(find.text('批改结果「正确」，对错可以留空。'), findsOneWidget);
+    expect(find.text('AI 批改'), findsOneWidget);
+    expect(find.text('最后结果与参考解法一致。'), findsOneWidget);
+    expect(find.text('没有发现错误'), findsNothing);
     expect(find.text('按未判定记录'), findsOneWidget);
     expect(find.text('按正确记录'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('learning-adopt-verdict')));
@@ -1078,11 +1144,9 @@ void main() {
     );
     await settle(tester);
     expect(find.text('按未判定记录'), findsNothing);
-    expect(find.text('批改结果「正确」，可改判或再次点按取消选择。'), findsOneWidget);
-    await tapVisible(
-      tester,
-      find.byKey(const ValueKey('learning-verdict-correct')),
-    );
+    await tapVisible(tester, find.text('取消判定'));
+    expect(find.text('取消判定'), findsNothing);
+    expect(find.text('正确'), findsOneWidget, reason: '取消个人判定仍可查看 AI 批改');
     expect(find.text('按未判定记录'), findsOneWidget);
     await tapVisible(
       tester,

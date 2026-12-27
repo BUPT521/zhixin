@@ -102,8 +102,9 @@ void main() {
     await settle(tester);
     await chooseMaterialPage(tester, '概率论讲义', 2);
 
-    // 还没有记录时材料与页码先记在页面上：胶囊换成材料名，输入条上方写页码。
-    expect(find.text('概率论讲义'), findsWidgets);
+    // 书名与页码只在输入框内显示，顶部直接更换材料。
+    expect(find.text('概率论讲义'), findsOneWidget);
+    expect(find.text('更换材料'), findsOneWidget);
     expect(find.bySemanticsLabel('关于《概率论讲义》第 2 页'), findsOneWidget);
     final records = await tester.runAsync(
       () => scope!.chat.discussion.records(),
@@ -112,7 +113,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('已有讨论换成另一份材料，记录与胶囊都改成新材料', (tester) async {
+  testWidgets('已有讨论换成另一份材料，记录与输入框都改成新材料', (tester) async {
     await openApp(tester, size: const Size(390, 1000));
     final seeded = await tester.runAsync(() async {
       final oldId = await scope!.testing.materials.create(
@@ -151,11 +152,12 @@ void main() {
     await tester.ensureVisible(find.text('第 1 页'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('第 1 页'));
-    await waitFor(tester, find.textContaining('已使用材料'));
-    await clearToasts(tester);
+    await waitFor(tester, find.text('概率论讲义'));
+    expect(find.textContaining('已使用材料'), findsNothing);
     await settle(tester);
 
-    expect(find.text('概率论讲义'), findsWidgets);
+    expect(find.text('概率论讲义'), findsOneWidget);
+    expect(find.text('更换材料'), findsOneWidget);
     expect(find.text('线性代数讲义'), findsNothing);
     final record = await tester.runAsync(
       () => scope!.chat.discussion.byId(conversationId),
