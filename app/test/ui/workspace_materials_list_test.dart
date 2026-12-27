@@ -604,7 +604,9 @@ void main() {
     });
 
     testWidgets('首页选文件后先核对名称和原件去向，取消不保存材料或原件', (tester) async {
-      await openApp(tester);
+      tester.view.padding = const FakeViewPadding(top: 35, bottom: 24);
+      addTearDown(tester.view.resetPadding);
+      await openApp(tester, size: const Size(360, 740));
       final original = utf8.encode('条件概率的分母仍然是整个样本空间吗？');
       FilePickerPlatform.instance = _FixedFilePicker([
         _FakePickedFile(name: 'Condition-3-2.txt', bytes: original),
@@ -612,7 +614,14 @@ void main() {
       ]);
       await tester.tap(find.byKey(const ValueKey('now-start-import')));
       await finishTransition(tester);
-      await tester.tap(find.byKey(const ValueKey('material-import-text')));
+      // 末项和说明应完整可见，不用先滚动才知道还能导入文本。
+      final textImport = find.byKey(const ValueKey('material-import-text'));
+      final menu = find.ancestor(
+        of: textImport,
+        matching: find.byType(Scrollable),
+      );
+      expect(tester.state<ScrollableState>(menu).position.maxScrollExtent, 0);
+      await tester.tap(textImport);
       await pumpUntil(tester, find.text('导入文本材料'));
       await finishTransition(tester);
       expect(find.text('Condition-3-2.txt'), findsOneWidget);

@@ -43,7 +43,18 @@ void main() {
     expect(height(), closeTo(one + 100, 0.1));
     count.value = 20;
     await tester.pumpAndSettle();
-    expect(height(), lessThanOrEqualTo(600 * .72));
+    expect(height(), 600 - ZhixinSpace.controlHeight);
+    // 顶部安全区已经足够高时，只需再留一档间距。可用高度跨过 480 时保持连续。
+    addTearDown(tester.view.resetPadding);
+    for (final top in [121.0, 120.0]) {
+      tester.view.padding = FakeViewPadding(
+        top: top * tester.view.devicePixelRatio,
+      );
+      await tester.pumpAndSettle();
+      expect(height(), 600 - top - const ZhixinSpace().lg);
+    }
+    tester.view.resetPadding();
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('选项19'), 200);
     await tester.pumpAndSettle();
     expect(find.text('选项19').hitTestable(), findsOneWidget);
