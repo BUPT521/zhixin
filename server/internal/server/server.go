@@ -14,6 +14,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/BUPT521/zhixin/server/internal/admin"
+	adminui "github.com/BUPT521/zhixin/server/internal/admin/ui"
 	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 	"github.com/BUPT521/zhixin/server/internal/backup"
@@ -463,7 +464,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
 	})
 
-	admin.RegisterUI(mux, adminGuard)
+	adminui.Register(mux, adminGuard)
 	accountGuard := auth.Middleware(authSvc, log)
 	// 生成代码把 Middlewares 逐个套上，列表最后一个在最外层。运行起来依次是
 	// 记录路由 → 校验身份（管理路由走管理鉴权）→ 按账号限流 → 云端写入互斥

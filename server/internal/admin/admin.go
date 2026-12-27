@@ -9,8 +9,6 @@ package admin
 import (
 	"crypto/sha256"
 	"crypto/subtle"
-	"embed"
-	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,9 +16,6 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
-
-//go:embed ui
-var uiFiles embed.FS
 
 // Options 配置管理入口。
 type Options struct {
@@ -104,39 +99,4 @@ func Middleware(opt Options) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-// RegisterUI 把后台页面挂到 mux 上。页面、脚本与样式都编进可执行文件，不依赖
-// 外部 CDN，部署仍然只有一个文件。
-func RegisterUI(mux *http.ServeMux, guard func(http.Handler) http.Handler) {
-	sub, err := fs.Sub(uiFiles, "ui")
-	if err != nil {
-		panic(err)
-	}
-	serve := func(name, contentType string) http.HandlerFunc {
-		body, err := fs.ReadFile(sub, name)
-		if err != nil {
-			panic(err)
-		}
-		return func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", contentType)
-			w.Header().Set("Content-Security-Policy",
-				"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-			_, _ = w.Write(body)
-		}
-	}
-	mux.Handle("GET /admin", guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/admin/", http.StatusMovedPermanently)
-	})))
-	mux.Handle("GET /admin/{$}", guard(serve("index.html", "text/html; charset=utf-8")))
-	for _, name := range []string{
-		"app.js", "icons.js", "shared.js", "overview.js", "catalog.js", "key-usage.js", "statistics.js",
-		"accounts.js", "retention.js", "feedback.js", "settings.js", "errors.js",
-	} {
-		mux.Handle("GET /admin/"+name, guard(serve(name, "text/javascript; charset=utf-8")))
-	}
-	for _, name := range []string{"app.css", "workspace.css"} {
-		mux.Handle("GET /admin/"+name, guard(serve(name, "text/css; charset=utf-8")))
-	}
-	mux.Handle("GET /admin/mark.png", guard(serve("mark.png", "image/png")))
 }
