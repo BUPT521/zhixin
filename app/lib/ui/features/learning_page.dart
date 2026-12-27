@@ -2219,6 +2219,7 @@ class _LearningPageState extends State<LearningPage>
                 child: ListView(
                   key: const ValueKey('learning-scroll'),
                   controller: _scroll,
+                  dragStartBehavior: pageDragStartBehavior,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: theme.space.scrollInsets(
@@ -2261,6 +2262,7 @@ class _LearningPageState extends State<LearningPage>
           child: ListView(
             key: const ValueKey('learning-scroll'),
             controller: _scroll,
+            dragStartBehavior: pageDragStartBehavior,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: insets.copyWith(right: theme.space.page / 2),
             children: left,
@@ -2275,6 +2277,7 @@ class _LearningPageState extends State<LearningPage>
                 child: ListView(
                   key: const ValueKey('learning-work-scroll'),
                   controller: _workScroll,
+                  dragStartBehavior: pageDragStartBehavior,
                   primary: false,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,

@@ -87,6 +87,7 @@ class _ModelUsagePageState extends State<ModelUsagePage> {
       header: const ZhixinHeader(title: Text('积分明细与消费设置'), showBack: true),
       child: ListView(
         controller: _scroll,
+        dragStartBehavior: pageDragStartBehavior,
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: theme.space.scrollInsets(context),
         children: [

@@ -460,6 +460,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('较早消息读完时保留当前位置，同一次拖动可以继续', (tester) async {
+    await openApp(tester, size: const Size(390, 700));
+    final id = await seedConversation(tester, [
+      for (var index = 1; index <= 55; index++)
+        (MessageRole.user, '第 $index 条'),
+    ]);
+    await openDiscussion(tester, id);
+    await waitFor(tester, find.text('第 55 条', findRichText: true));
+    final drag = await tester.startGesture(
+      tester.getCenter(find.byType(BuddyTimeline)),
+    );
+    await drag.moveBy(const Offset(0, 30));
+    await drag.moveBy(const Offset(0, 60));
+    await tester.pump();
+    final before = listOffset(tester);
+    expect(before, greaterThan(0));
+
+    await tester.runAsync(() => timeline(tester).loadOlder());
+    await settle(tester);
+    expect(shown(tester), hasLength(55));
+    expect(listOffset(tester), before);
+    await drag.moveBy(const Offset(0, 40));
+    await tester.pump();
+    expect(listOffset(tester), before + 40);
+    await drag.up();
+  });
+
   testWidgets('翻到早页后新消息不挤掉中间一条，删去早页原话不会再显示', (tester) async {
     await openApp(tester);
     final id = await seedConversation(tester, [

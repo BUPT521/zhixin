@@ -106,6 +106,7 @@ class _TransferPageState extends State<TransferPage> {
       ),
       child: ListView.builder(
         controller: _scroll,
+        dragStartBehavior: pageDragStartBehavior,
         padding: theme.space.scrollInsets(context, bottom: 96),
         itemCount: rows.length + 1,
         itemBuilder: (context, index) {

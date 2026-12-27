@@ -230,6 +230,7 @@ class _FeedbackPageState extends State<FeedbackPage> {
       child: Builder(
         builder: (context) => ListView(
           controller: _scroll,
+          dragStartBehavior: pageDragStartBehavior,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: theme.space.scrollInsets(context, top: theme.space.lg),
           children: [

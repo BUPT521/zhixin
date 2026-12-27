@@ -1062,6 +1062,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
               Expanded(
                 child: SingleChildScrollView(
                   controller: _scroll,
+                  dragStartBehavior: pageDragStartBehavior,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: EdgeInsets.fromLTRB(

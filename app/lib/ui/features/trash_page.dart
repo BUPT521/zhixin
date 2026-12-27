@@ -177,6 +177,7 @@ class _TrashPageState extends State<TrashPage> {
         builder: (context) => entries == null
             ? ListView(
                 controller: _scroll,
+                dragStartBehavior: pageDragStartBehavior,
                 padding: theme.space.scrollInsets(context),
                 children: [
                   if (_notice != null)
@@ -187,6 +188,7 @@ class _TrashPageState extends State<TrashPage> {
               )
             : ListView(
                 controller: _scroll,
+                dragStartBehavior: pageDragStartBehavior,
                 padding: theme.space.scrollInsets(context),
                 children: [
                   if (entries.isNotEmpty) ...[
