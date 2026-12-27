@@ -93,6 +93,7 @@ type UploadManager struct {
 	store         Store
 	svc           *Service
 	tempBudget    *semaphore.Weighted
+	budgetBytes   int64
 	removeFile    func(string) error
 	log           *slog.Logger
 	now           func() time.Time
@@ -103,8 +104,9 @@ type UploadManager struct {
 	backups       *backup.Service
 	dir           string
 
-	mu       sync.Mutex
-	sessions map[string]*uploadSession
+	mu             sync.Mutex
+	sessions       map[string]*uploadSession
+	restoreOverage int64 // 重启时已占用且超过新上限的暂存字节，受 mu 保护。
 }
 
 // NewUploadManager builds a resumable upload manager bounded by budgetBytes of staged disk data.
@@ -116,13 +118,14 @@ func NewUploadManager(store Store, svc *Service, budgetBytes int64, log *slog.Lo
 		log = slog.Default()
 	}
 	return &UploadManager{
-		store:      store,
-		svc:        svc,
-		tempBudget: semaphore.NewWeighted(budgetBytes),
-		removeFile: os.Remove,
-		log:        log,
-		now:        time.Now,
-		sessions:   map[string]*uploadSession{},
+		store:       store,
+		svc:         svc,
+		tempBudget:  semaphore.NewWeighted(budgetBytes),
+		budgetBytes: budgetBytes,
+		removeFile:  os.Remove,
+		log:         log,
+		now:         time.Now,
+		sessions:    map[string]*uploadSession{},
 	}
 }
 
@@ -397,89 +400,119 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 		return s.info(), false, ErrChunkTooLarge
 	}
 
-	if declaredLen == 0 && remaining > 0 {
-		return s.info(), false, ErrEmptyChunk
-	}
 	if remaining == 0 {
 		if err := checkEmptyUploadBody(body, declaredLen); err != nil {
 			return s.info(), false, err
 		}
-	} else {
-		reserve := min(int64(UploadChunkBytes), remaining)
-		if declaredLen > 0 && declaredLen < reserve {
-			reserve = declaredLen
-		}
-		if !m.tempBudget.TryAcquire(reserve) {
-			return s.info(), false, ErrUploadBusy
-		}
-		if declaredLen > 0 && s.prepaid >= declaredLen {
-			if paid, ok := body.(interface{ UsePrepaid(int64) }); ok {
-				paid.UsePrepaid(declaredLen)
-				s.prepaid -= declaredLen
-			}
-		}
-		prevOffset := s.offset
-		hashState, err := s.hash.(encoding.BinaryMarshaler).MarshalBinary()
-		if err != nil {
-			m.tempBudget.Release(reserve)
-			return s.info(), false, err
-		}
-		rollback := func() {
-			if err := s.file.Truncate(prevOffset); err != nil {
-				// Keep the whole reservation until the damaged file is gone.
-				s.offset += reserve
-				m.removeSessionLocked(s)
-				return
-			}
-			m.tempBudget.Release(reserve)
-			if err := s.hash.(encoding.BinaryUnmarshaler).UnmarshalBinary(hashState); err != nil {
-				m.removeSessionLocked(s)
-			}
-		}
-		if _, err := s.file.Seek(prevOffset, io.SeekStart); err != nil {
-			rollback()
-			return s.info(), false, err
-		}
-		limited := http.MaxBytesReader(w, body, reserve)
-		chunk := sha256.New()
-		n, copyErr := httpx.CopyToSpool(io.MultiWriter(s.file, chunk), s.hash, limited)
-		if copyErr == nil && len(checksum) > 0 && checksum[0] != hex.EncodeToString(chunk.Sum(nil)) {
-			rollback()
-			return s.info(), false, ErrChunkHash
-		}
-		if copyErr != nil {
-			rollback()
-			if errors.Is(copyErr, httpx.ErrBodyTooLarge) {
-				return s.info(), false, ErrChunkTooLarge
-			}
-			return s.info(), false, copyErr
-		}
-		// Adjust staged reservation to the actual bytes written.
-		m.tempBudget.Release(reserve - n)
-		if n == 0 {
-			return s.info(), false, ErrEmptyChunk
-		}
-		s.offset += n
-		s.prepaid = min(s.prepaid, s.size-s.offset)
-		now := m.nowTime()
-		if !now.Before(s.expiresAt) {
-			m.removeSessionLocked(s)
-			return UploadInfo{}, false, ErrUploadNotFound
-		}
-		s.expiresAt = now.Add(uploadSessionTTL)
-		if s.expiresAt.After(s.deadline) {
-			s.expiresAt = s.deadline
-		}
+		return m.commitStaged(ctx, s, true)
 	}
-
-	if err := m.save(s); err != nil {
-		m.removeSessionLocked(s)
-		return UploadInfo{}, false, err
+	if declaredLen == 0 {
+		return s.info(), false, ErrEmptyChunk
+	}
+	if err := m.appendChunk(w, s, body, declaredLen, checksum); err != nil {
+		if s.closed {
+			return UploadInfo{}, false, err
+		}
+		return s.info(), false, err
 	}
 	if s.offset < s.size {
 		return s.info(), false, nil
 	}
+	return m.commitStaged(ctx, s, false)
+}
 
+// 直传转为中转后，已经抵扣的额度不能在进程重启后再次使用。
+func (m *UploadManager) usePrepaid(s *uploadSession, body io.Reader, n int64) error {
+	paid, ok := body.(interface{ UsePrepaid(int64) })
+	if !ok || n <= 0 || s.prepaid < n {
+		return nil
+	}
+	s.prepaid -= n
+	if err := m.saveMetadata(s); err != nil {
+		s.prepaid += n
+		return err
+	}
+	paid.UsePrepaid(n)
+	return nil
+}
+
+// 调用方持有会话锁。文件、摘要和断点都写入成功后才能确认新偏移。
+func (m *UploadManager) appendChunk(w http.ResponseWriter, s *uploadSession, body io.ReadCloser, declaredLen int64, checksum []string) error {
+	reserve := min(int64(UploadChunkBytes), s.size-s.offset)
+	if declaredLen > 0 {
+		reserve = declaredLen
+	}
+	if !m.tempBudget.TryAcquire(reserve) {
+		return ErrUploadBusy
+	}
+	// 会话接管实际留下的字节，其他预留在任何返回路径上都归还。
+	var held int64
+	defer func() {
+		if held < reserve {
+			m.tempBudget.Release(reserve - held)
+		}
+	}()
+	hashState, err := s.hash.(encoding.BinaryMarshaler).MarshalBinary()
+	if err != nil {
+		return err
+	}
+	if _, err := s.file.Seek(s.offset, io.SeekStart); err != nil {
+		return err
+	}
+	if err := m.usePrepaid(s, body, declaredLen); err != nil {
+		return err
+	}
+	offset, prepaid, expires := s.offset, s.prepaid, s.expiresAt
+	rollback := func() {
+		s.offset, s.prepaid, s.expiresAt = offset, prepaid, expires
+		if err := s.file.Truncate(offset); err != nil {
+			// 清理完成前保留无法截断的分片所占的整份预留。
+			s.offset += reserve
+			held = reserve
+			m.removeSessionLocked(s)
+			return
+		}
+		if err := s.hash.(encoding.BinaryUnmarshaler).UnmarshalBinary(hashState); err != nil {
+			m.removeSessionLocked(s)
+		}
+	}
+	limited := http.MaxBytesReader(w, body, reserve)
+	chunk := sha256.New()
+	n, err := httpx.CopyToSpool(io.MultiWriter(s.file, chunk), s.hash, limited)
+	if errors.Is(err, httpx.ErrBodyTooLarge) {
+		err = ErrChunkTooLarge
+	}
+	if err == nil && len(checksum) > 0 && checksum[0] != hex.EncodeToString(chunk.Sum(nil)) {
+		err = ErrChunkHash
+	}
+	if err != nil {
+		rollback()
+		return err
+	}
+	if n == 0 {
+		return ErrEmptyChunk
+	}
+	s.offset += n
+	s.prepaid = min(s.prepaid, s.size-s.offset)
+	now := m.nowTime()
+	if !now.Before(s.expiresAt) {
+		held = n
+		m.removeSessionLocked(s)
+		return ErrUploadNotFound
+	}
+	s.expiresAt = now.Add(uploadSessionTTL)
+	if s.expiresAt.After(s.deadline) {
+		s.expiresAt = s.deadline
+	}
+	if err := m.save(s); err != nil {
+		rollback()
+		return err
+	}
+	held = n
+	return nil
+}
+
+func (m *UploadManager) commitStaged(ctx context.Context, s *uploadSession, retry bool) (UploadInfo, bool, error) {
 	// All bytes received: verify SHA-256 and commit to attachment storage.
 	sum := hex.EncodeToString(s.hash.Sum(nil))
 	if sum != s.sha256 {
@@ -487,21 +520,20 @@ func (m *UploadManager) Append(ctx context.Context, w http.ResponseWriter, userI
 		return UploadInfo{}, false, ErrHashMismatch
 	}
 	if _, err := s.file.Seek(0, io.SeekStart); err != nil {
-		m.removeSessionLocked(s)
 		return s.info(), false, err
 	}
 	var err error
 	if s.schema != 0 {
 		// 空 PATCH 可能是提交回执丢失或进程重启后的重试，避免重复写入和裁剪旧备份。
 		var exists bool
-		if remaining == 0 {
-			exists, err = m.backups.HasSnapshot(ctx, userID, s.sha256, s.size, s.schema)
+		if retry {
+			exists, err = m.backups.HasSnapshot(ctx, s.userID, s.sha256, s.size, s.schema)
 		}
 		if err == nil && !exists {
-			_, err = m.backups.Upload(ctx, userID, s.sha256, s.schema, s.device, s.size, s.file)
+			_, err = m.backups.Upload(ctx, s.userID, s.sha256, s.schema, s.device, s.size, s.file)
 		}
 	} else {
-		err = m.svc.Put(ctx, userID, s.sha256, s.size, s.file)
+		err = m.svc.Put(ctx, s.userID, s.sha256, s.size, s.file)
 	}
 	if err != nil {
 		// 暂存已完整，临时故障后从文件头重新提交即可。配额不足或保留数无效时
@@ -654,8 +686,10 @@ func (m *UploadManager) removeSessionLocked(s *uploadSession) error {
 	s.file = nil
 	m.mu.Lock()
 	delete(m.sessions, s.id)
+	over := min(m.restoreOverage, s.offset)
+	m.restoreOverage -= over
 	m.mu.Unlock()
-	m.tempBudget.Release(s.offset)
+	m.tempBudget.Release(s.offset - over)
 	return nil
 }
 

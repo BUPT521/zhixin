@@ -18,18 +18,6 @@ type directCheckpoint struct {
 	Expires, Deadline          time.Time
 }
 
-func writeCheckpoint(path string, data any) error {
-	raw, err := json.Marshal(data)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, raw, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
 func (m *UploadManager) saveDirect(s *uploadSession) error {
 	if m.dir == "" {
 		return nil
