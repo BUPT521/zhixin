@@ -233,15 +233,107 @@ void main() {
   });
 
   group('记录查找范围面板', () {
+    testWidgets('材料较多时只排版屏内选项，按文件名找到同名讲义，清空查找仍可按标签选', (tester) async {
+      EvidenceScope? picked;
+      final materials = [
+        for (var i = 0; i < 300; i++)
+          Material(id: 'm$i', title: '随堂讲义', sourceFileName: 'Unit-$i.pdf'),
+      ];
+      await pumpHost(tester, '筛选记录', (context) async {
+        await showRecordsSearchFilterSheet(
+          context,
+          loadOptions: () async =>
+              (const [Tag(id: 'g1', title: '概率论期末')], materials),
+          scope: const EvidenceScope.userGoal('g1'),
+          onSelected: (choice) => picked = choice.scope,
+        );
+      });
+      await tester.tap(find.text('筛选记录'));
+      await tester.pumpAndSettle();
+      const last = ValueKey('records-search-filter-material-m299');
+      expect(option(last), findsNothing);
+      expect(find.byType(ZhixinSheetOption).evaluate().length, lessThan(40));
+
+      final field = find.byType(EditableText);
+      await tester.enterText(field, '  unit-299  ');
+      await tester.pumpAndSettle();
+      expect(find.text('随堂讲义'), findsOneWidget);
+      expect(find.textContaining('Unit-299.pdf'), findsOneWidget);
+      expect(find.text('概率论期末'), findsNothing);
+      await tester.tap(option(last));
+      await tester.pumpAndSettle();
+      expect(picked?.materialId, 'm299');
+      picked = null;
+
+      await tester.tap(find.text('筛选记录'));
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '未导入的讲义');
+      await tester.pumpAndSettle();
+      expect(find.text('没有找到相符的标签或材料'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('records-search-filter-query-clear')),
+      );
+      await tester.pumpAndSettle();
+      expect(picked, isNull);
+      expect(
+        selected(tester, const ValueKey('records-search-filter-goal-g1')),
+        isTrue,
+      );
+      await tester.enterText(field, '期末');
+      await tester.pumpAndSettle();
+      expect(find.text('随堂讲义'), findsNothing);
+      await tester.tap(find.text('概率论期末'));
+      await tester.pumpAndSettle();
+      expect(picked?.goalId, 'g1');
+    });
+
+    testWidgets('选项延迟时仍能看见当前范围，读不到可重试，重试不代用户更改范围', (tester) async {
+      EvidenceScope? picked;
+      final loading = Completer<(List<Tag>, List<Material>)>();
+      var reads = 0;
+      await pumpHost(tester, '筛选记录', (context) async {
+        await showRecordsSearchFilterSheet(
+          context,
+          loadOptions: () async {
+            reads++;
+            if (reads == 1) return loading.future;
+            return (const [Tag(id: 'g1', title: '概率论')], const <Material>[]);
+          },
+          scope: const EvidenceScope.userGoal('g1'),
+          onSelected: (choice) => picked = choice.scope,
+        );
+      });
+      await tester.tap(find.text('筛选记录'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('清除'), findsOneWidget);
+      expect(find.text('本机全部记录'), findsOneWidget);
+      loading.completeError(StateError('读取未完成'));
+      await tester.pumpAndSettle();
+      expect(find.text('暂时无法读取标签和材料'), findsOneWidget);
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+      expect(reads, 2);
+      expect(
+        selected(tester, const ValueKey('records-search-filter-goal-g1')),
+        isTrue,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(picked, isNull);
+    });
+
     testWidgets('未筛过时没有清除，选一个标签就按标签查', (tester) async {
       EvidenceScope? picked;
       await pumpHost(tester, '筛选记录', (context) async {
         await showRecordsSearchFilterSheet(
           context,
-          goals: const [Tag(id: 'g1', title: '概率论期末')],
-          materials: const [Material(id: 'm1', title: '线性代数讲义')],
+          loadOptions: () async => (
+            const [Tag(id: 'g1', title: '概率论期末')],
+            const [Material(id: 'm1', title: '线性代数讲义')],
+          ),
           scope: const EvidenceScope.userAll(),
-          onSelected: (scope) => picked = scope,
+          onSelected: (choice) => picked = choice.scope,
         );
       });
 
@@ -266,10 +358,10 @@ void main() {
       await pumpHost(tester, '筛选记录', (context) async {
         await showRecordsSearchFilterSheet(
           context,
-          goals: const [],
-          materials: const [Material(id: 'm1', title: '线性代数讲义')],
+          loadOptions: () async =>
+              (const <Tag>[], const [Material(id: 'm1', title: '线性代数讲义')]),
           scope: const EvidenceScope.userGoal('g1'),
-          onSelected: (scope) => picked = scope,
+          onSelected: (choice) => picked = choice.scope,
         );
       });
 
@@ -291,10 +383,10 @@ void main() {
       await pumpHost(tester, '筛选记录', (context) async {
         await showRecordsSearchFilterSheet(
           context,
-          goals: const [Tag(id: 'g1', title: '概率论期末')],
-          materials: const [],
+          loadOptions: () async =>
+              (const [Tag(id: 'g1', title: '概率论期末')], const <Material>[]),
           scope: const EvidenceScope.userMaterial('m1'),
-          onSelected: (scope) => picked = scope,
+          onSelected: (choice) => picked = choice.scope,
         );
       });
 

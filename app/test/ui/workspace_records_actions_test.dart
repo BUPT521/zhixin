@@ -133,7 +133,6 @@ void main() {
       var refreshes = 0;
       final clearing = RecordActions(
         context: page,
-        goals: const [],
         onChanged: () => refreshes++,
       ).clear(conversationId: id, title: '撤销清空');
       await tester.pumpAndSettle();

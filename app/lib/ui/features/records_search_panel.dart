@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
-import 'package:material_ui/material_ui.dart' hide Material;
+import 'package:material_ui/material_ui.dart';
 
 import '../../application/context_service.dart' show maxContextEvidenceHits;
 import '../../domain/models/source_excerpt.dart';
@@ -16,17 +16,14 @@ import '../../application/search_index_service.dart';
 import '../../domain/models/chat_message.dart';
 import '../../domain/models/conversation.dart';
 import '../../domain/models/evidence.dart';
-import '../../domain/models/material.dart';
 import '../../domain/models/question.dart';
 import '../../domain/models/search.dart';
-import '../../domain/models/study.dart';
 import '../../domain/rules/discussion_search.dart';
 import '../../domain/rules/query_shape.dart';
 import '../../domain/rules/question_search.dart';
 import '../../domain/rules/search_terms.dart';
 import '../../domain/rules/time_format.dart';
 import '../shared/failure_feedback.dart';
-import '../shared/goal_picker.dart';
 import 'materials_list.dart' show changeMaterialGoal;
 import 'navigation.dart';
 import 'plan_rows.dart' show libraryTags, planMetaStyle;
@@ -75,8 +72,6 @@ class RecordsSearchPanel extends StatefulWidget {
     this.onOpenFreshAttempt,
     this.search,
     this.scope,
-    this.initialGoal,
-    this.onScopeLabelChanged,
   });
 
   /// 当前范围：题目、材料或讨论；“全部”里每组各用一个面板做预览。
@@ -101,13 +96,7 @@ class RecordsSearchPanel extends StatefulWidget {
   ///
   /// 上提到 [SearchPage] 之后，切到“全部”或别的范围再回来，筛选条件仍在，
   /// 并作用于“全部”里的题目、材料与讨论三组。
-  final ValueNotifier<EvidenceScope>? scope;
-
-  /// 读取筛选选项前就能显示学习库已选标签的名称。
-  final Tag? initialGoal;
-
-  /// 把已选标签或材料的名称交给“全部”页，避免为显示筛选条件再读一遍列表。
-  final ValueChanged<String>? onScopeLabelChanged;
+  final ValueNotifier<RecordSearchFilter>? scope;
 
   final SearchInput? input;
   final SearchPreview? preview;
@@ -139,9 +128,9 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// 这一份结果对应的条件；空态标题与翻页都用它，查询条件留在页面上。
   String _appliedQuery = '';
 
-  late final ValueNotifier<EvidenceScope> _scopeFilter =
-      widget.scope ?? ValueNotifier(const EvidenceScope.userAll());
-  EvidenceScope get _scope => _scopeFilter.value;
+  late final _scopeFilter = widget.scope ?? ValueNotifier(allRecordsFilter);
+  EvidenceScope get _scope => _scopeFilter.value.scope;
+  String get _scopeLabel => _scopeFilter.value.label;
 
   /// 本次融合使用的语义命中；查询或范围变化时清空，需要重新按。
   List<EvidenceHit> _semanticHits = const [];
@@ -161,9 +150,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   bool _semanticEmptyIndex = false;
   bool _semanticAttempted = false;
 
-  late List<Tag> _goals = [?widget.initialGoal];
-  List<Material> _materials = const [];
-
   /// 只保留当前查找已经读到的题目，结果行按编号取用。
   final Map<String, Question> _questions = {};
   final Set<String> _redoIds = {};
@@ -171,7 +157,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   /// 讨论标题与关联题数按本页编号补读，摘录始终取自命中的那条消息。
   final Map<String, ConversationRecord> _conversations = {};
 
-  bool _scopeOptionsRequested = false;
+  bool _started = false;
 
   /// 语义检索入口只对打开开发者模式的设备显示；普通用户只看到原文与关键词查找。
   bool _developerMode = false;
@@ -213,11 +199,10 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_scopeOptionsRequested) return;
-    _scopeOptionsRequested = true;
+    if (_started) return;
+    _started = true;
     if (_query.text.trim().isNotEmpty) unawaited(_search(_query.text));
     if (widget.preview != null) return;
-    unawaited(_loadOptions());
     unawaited(_readDeveloperMode());
   }
 
@@ -256,29 +241,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     if (widget.input == null) _input.dispose();
     _scroll.dispose();
     super.dispose();
-  }
-
-  /// 只有单个范围内有筛选面板。“全部”的各组预览直接使用共享的筛选条件。
-  Future<void> _loadOptions() async {
-    try {
-      final scope = AppScope.of(context);
-      final (goals, materials) = await (
-        // 结果行与筛选范围要能认出已暂停或已结束标签的名称；不能把仍持有
-        // 题目的标签误写成“标签已删除”。
-        scope.study.plan.goals(),
-        scope.library.material.list(),
-      ).wait;
-      if (!mounted) return;
-      // 单范围里结果回来时若还在推入动画里，等动画结束再填，免得滑入途中整页重建。
-      await context.afterTransition();
-      if (!mounted) return;
-      setState(() {
-        _goals = goals;
-        _materials = materials;
-      });
-    } catch (_) {
-      // 范围选项读取失败时仍可查找，不阻塞本次查找。
-    }
   }
 
   /// 取消耗时中的语义请求并回到纯本地结果。
@@ -654,15 +616,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     }
   }
 
-  String get _scopeLabel {
-    return switch (_scope.kind) {
-      EvidenceScopeKind.all => '本机全部记录',
-      EvidenceScopeKind.goal => goalTagLabel(_goals, _scope.goalId),
-      EvidenceScopeKind.material =>
-        '材料：${_materials.where((material) => material.id == _scope.materialId).map((material) => material.title).firstOrNull ?? '已删除的材料'}',
-    };
-  }
-
   /// 一条状态行，说明语义这一步正在做什么、为什么没有补充结果。
   String? get _semanticStatus {
     if (_semanticLoading) return '正在按意思查找…';
@@ -684,20 +637,19 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     return null;
   }
 
-  /// 打开筛选面板：范围按全部记录、标签与材料三组列，选中一项就生效。
-  Future<void> _openFilterSheet() => showRecordsSearchFilterSheet(
-    context,
-    goals: _goals,
-    materials: _materials,
-    scope: _scope,
-    onSelected: _selectScope,
-  );
-
-  /// 换一个查找范围并按新范围重查；同一个范围不重复查。
-  void _selectScope(EvidenceScope scope) {
-    if (_sameScope(scope, _scope)) return;
-    _scopeFilter.value = scope;
-    widget.onScopeLabelChanged?.call(_scopeLabel);
+  Future<void> _openFilterSheet() {
+    final app = AppScope.of(context);
+    final version = app.dataVersion.value;
+    return showRecordsSearchFilterSheet(
+      context,
+      scope: _scope,
+      loadOptions: () =>
+          (app.study.plan.goals(), app.library.material.list()).wait,
+      onSelected: (choice) {
+        if (!mounted || app.dataVersion.value != version) return;
+        if (!_sameScope(choice.scope, _scope)) _scopeFilter.value = choice;
+      },
+    );
   }
 
   /// 两个查找范围是否指向同一组记录；[EvidenceScope] 没有值相等的定义。
@@ -708,7 +660,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
 
   /// 从“没有命中”的空态回到全部记录再查一次；查询与查看位置保留。
   void _resetScope() {
-    _scopeFilter.value = const EvidenceScope.userAll();
+    _scopeFilter.value = allRecordsFilter;
   }
 
   /// 当前范围对应的搜索框键：用例按它定位输入框，各范围各自保留自己的键。
@@ -1366,7 +1318,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     final scope = AppScope.of(context);
     void changed() {
       if (!mounted) return;
-      if (widget.preview == null) unawaited(_loadOptions());
       unawaited(_refreshResults());
     }
 
@@ -1380,7 +1331,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         }
         await RecordActions(
           context: context,
-          goals: _goals,
           onChanged: changed,
         ).changeQuestionTags(question);
       } else if (materialId != null) {
@@ -1410,7 +1360,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     if (conversationId == null) return;
     await RecordActions(
       context: context,
-      goals: _goals,
       onChanged: () => unawaited(_refreshResults()),
     ).changeGoal(conversationId);
   }
@@ -1421,7 +1370,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     if (conversationId == null) return;
     await RecordActions(
       context: context,
-      goals: _goals,
       onChanged: () => unawaited(_refreshResults()),
     ).clear(conversationId: conversationId, title: _entryTitle(entry));
   }

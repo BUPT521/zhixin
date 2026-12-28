@@ -10,11 +10,11 @@ import '../../domain/rules/discussion_search.dart';
 import '../design/theme.dart';
 import '../design/zhixin_chip.dart';
 import '../shared/format.dart';
-import '../shared/goal_picker.dart' show goalTagLabel;
 import '../shared/search_page_frame.dart';
 import '../shared/search_result_widgets.dart';
 import 'memory_filter_sheet.dart';
 import 'memory_search_panel.dart';
+import 'records_search_filter_sheet.dart';
 import 'records_search_panel.dart';
 import 'selected_sources.dart';
 
@@ -52,10 +52,7 @@ class _SearchPageState extends State<SearchPage> {
     select: _select,
     onStartQuestion: widget.onStartQuestion,
   );
-  final _recordScope = ValueNotifier<EvidenceScope>(
-    const EvidenceScope.userAll(),
-  );
-  String _recordScopeLabel = '';
+  final _recordScope = ValueNotifier(allRecordsFilter);
   final _memoryFilter = ValueNotifier<MemoryFilterChoice>((
     onlyPinned: false,
     onlyDeleted: false,
@@ -78,8 +75,7 @@ class _SearchPageState extends State<SearchPage> {
   void initState() {
     super.initState();
     if (widget.initialGoal case final goal?) {
-      _recordScope.value = EvidenceScope.userGoal(goal.id);
-      _recordScopeLabel = goalTagLabel([goal], goal.id);
+      _recordScope.value = filterByTag(goal);
     }
     for (final status in _previewStatus.values) {
       status.addListener(_onPreviewChanged);
@@ -104,9 +100,8 @@ class _SearchPageState extends State<SearchPage> {
   // 整库替换后，同一个 ID 可能已经指向另一条记录。丢弃上次的摘录和标签。
   void _onDataReplaced() {
     _range = SearchRange.all;
-    _recordScopeLabel = '';
     _clearQuery();
-    _recordScope.value = const EvidenceScope.userAll();
+    _recordScope.value = allRecordsFilter;
     _memoryFilter.value = (onlyPinned: false, onlyDeleted: false);
   }
 
@@ -194,7 +189,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void _clearAllFilters() => _clearFilter(() {
-    _recordScope.value = const EvidenceScope.userAll();
+    _recordScope.value = allRecordsFilter;
     _memoryFilter.value = (onlyPinned: false, onlyDeleted: false);
   });
 
@@ -209,9 +204,9 @@ class _SearchPageState extends State<SearchPage> {
       onPressed: () => _clearFilter(clear),
     );
     return [
-      if (_recordScope.value.kind != EvidenceScopeKind.all)
-        chip('records', _recordScopeLabel, () {
-          _recordScope.value = const EvidenceScope.userAll();
+      if (_recordScope.value.scope.kind != EvidenceScopeKind.all)
+        chip('records', _recordScope.value.label, () {
+          _recordScope.value = allRecordsFilter;
         }),
       if (memory.onlyPinned)
         chip('pinned', '记忆：仅置顶常驻', () {
@@ -253,10 +248,6 @@ class _SearchPageState extends State<SearchPage> {
         input: input,
         preview: preview,
         scope: _recordScope,
-        initialGoal: _recordScope.value.goalId == widget.initialGoal?.id
-            ? widget.initialGoal
-            : null,
-        onScopeLabelChanged: (label) => _recordScopeLabel = label,
         onOpenLearning: widget.onOpenLearning,
         onOpenDiscussion: widget.onOpenDiscussion,
         onOpenMessage: widget.onOpenMessage,
