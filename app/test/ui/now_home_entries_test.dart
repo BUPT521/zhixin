@@ -262,7 +262,7 @@ void main() {
     await tester.tap(find.text('从相册选择'));
     await pumpBrief(tester);
 
-    expect(find.text('这张图片没有读取成功，可以换一张再试。'), findsOneWidget);
+    expect(find.text('无法读取图片，请换一张'), findsOneWidget);
     expect(find.byType(CameraCapturePage), findsNothing);
     await settle(tester);
     expect(tester.takeException(), isNull);
@@ -277,7 +277,7 @@ void main() {
     await tester.tap(find.text('从文件选择'));
     await pumpBrief(tester);
 
-    expect(find.text('打开文件选择器没有完成，请重试。'), findsOneWidget);
+    expect(find.text('打开文件选择器没有完成，请重试'), findsOneWidget);
     expect(find.byType(NowPage), findsOneWidget);
     await settle(tester);
     expect(tester.takeException(), isNull);

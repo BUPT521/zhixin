@@ -108,7 +108,7 @@ void main() {
     await tester.tap(find.text('撤销这次操作'));
     await waitFor(tester, find.textContaining('这条操作的撤销记录已清理，请查看当前内容后再编辑'));
     expect(
-      find.text('这条操作的撤销记录已清理，请查看当前内容后再编辑。'),
+      find.text('这条操作的撤销记录已清理，请查看当前内容后再编辑'),
       findsOneWidget,
       reason: '失败说明落在短提示上',
     );
@@ -123,7 +123,7 @@ void main() {
     // 短提示：说明只上屏，诊断记录留排障用的异常原文。
     await tester.tap(find.text('保存失败'));
     await waitFor(tester, find.textContaining('保存设置没有完成'));
-    expect(find.text('保存设置没有完成，已经保存的内容保持不变。'), findsOneWidget);
+    expect(find.text('保存设置没有完成，已经保存的内容保持不变'), findsOneWidget);
     final latest = scope!.crashLog.summary().latest;
     expect(latest?.kind, 'settings');
     expect(latest?.message, contains('写不进去'));

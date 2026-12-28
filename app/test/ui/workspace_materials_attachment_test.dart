@@ -286,7 +286,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(importedId, isNotNull);
-    expect(toastText('《课堂笔记》已存为材料，本次提问可用'), findsOneWidget);
+    expect(toastText('已存为材料，本次提问可用'), findsOneWidget);
     final textMaterial = await tester.runAsync(
       () => scope!.library.material.byId(importedId!),
     );

@@ -7,6 +7,7 @@ import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
+import 'zhixin_dialog.dart';
 import 'zhixin_glass.dart';
 
 class _ToastClearanceEntry {
@@ -409,16 +410,43 @@ void _showGlassToast(
   required String message,
   required double verticalInset,
   required Duration duration,
-  Widget Function(BuildContext context, forui.FToasterEntry entry)?
-  suffixBuilder,
+  ({String label, VoidCallback onPressed})? action,
 }) {
-  // 提示可能含有换行，先合成一段，再按按钮以外的可用宽度折行。
-  final text = message.trim().replaceAll(RegExp(r'\s+'), ' ');
+  final text = message
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceFirst(RegExp(r'[。．.]+$'), '');
+  if (text.isEmpty) return;
+
+  // 标题、原文和明细由各页自行展示。共用的失败说明有时包含多句，
+  // 需要留给用户阅读，不能在短提示里截断或自动消失。
+  if (text.characters.length > 24 || text.contains(RegExp(r'[。．]|\. '))) {
+    showZhixinAlert<void>(
+      context: context,
+      title: '操作详情',
+      content: Text(message.trim()),
+      cancelLabel: '关闭',
+      actions: [
+        if (action != null)
+          Builder(
+            builder: (dialogContext) => confirmZhixinButton(
+              dialogContext,
+              label: action.label,
+              onPress: () {
+                Navigator.of(dialogContext).pop();
+                action.onPressed();
+              },
+            ),
+          ),
+      ],
+    );
+    return;
+  }
   final reduceTransparency = context.reduceTransparency;
   final styleDelta = _toastStyle(
     context,
     vertical: verticalInset,
-    hasSuffix: suffixBuilder != null,
+    hasSuffix: action != null,
     reduceTransparency: reduceTransparency,
   );
   forui.showRawFToast(
@@ -428,14 +456,25 @@ void _showGlassToast(
     builder: (toastContext, entry) => ZhixinLiquidGlass(
       subtleShadow: true,
       child: forui.FToast(
-        title: Text(
-          text,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          semanticsLabel: message,
-        ),
+        title: Text(text),
         style: styleDelta,
-        suffix: suffixBuilder?.call(toastContext, entry),
+        suffix: action == null
+            ? null
+            : forui.FButton(
+                variant: forui.FButtonVariant.ghost,
+                size: forui.FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                style: _actionButtonStyle(toastContext),
+                onPress: () {
+                  entry.dismiss();
+                  action.onPressed();
+                },
+                child: Text(
+                  action.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
       ),
     ),
   );
@@ -510,16 +549,6 @@ void showActionToast(
     message: message,
     verticalInset: _actionToastInset,
     duration: const Duration(seconds: 5),
-    suffixBuilder: (toastContext, entry) => forui.FButton(
-      variant: forui.FButtonVariant.ghost,
-      size: forui.FButtonSizeVariant.sm,
-      mainAxisSize: MainAxisSize.min,
-      style: _actionButtonStyle(toastContext),
-      onPress: () {
-        entry.dismiss();
-        onPressed();
-      },
-      child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-    ),
+    action: (label: label, onPressed: onPressed),
   );
 }

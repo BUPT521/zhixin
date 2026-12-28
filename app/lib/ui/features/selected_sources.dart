@@ -103,7 +103,7 @@ void clearSelectedSources(
       if ((files.isNotEmpty && !context.mounted) ||
           (documents?.isNotEmpty ?? false) ||
           !taken.undo()) {
-        showToast(navigator.context, '这次选择已失效，请重新选择来源');
+        showToast(navigator.context, '选择已失效，请重选来源');
         return;
       }
       if (files.isNotEmpty) {

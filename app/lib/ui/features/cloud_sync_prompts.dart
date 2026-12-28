@@ -137,28 +137,29 @@ Future<String> runCloudSyncNotice(
     status = await sync.status();
   } catch (error, stack) {
     sync.recordFailure(error, stack, kind: 'sync_status');
-    return '本轮同步已结束，暂时无法核对剩余记录。';
+    return '同步结束，剩余记录待核对';
   }
   final pending = [
     if (status.pendingCommits > 0) '${status.pendingCommits} 条记录待上传',
     if (status.pendingAssets > 0) '${status.pendingAssets} 个附件待下载',
-    if (status.conflictCount > 0) '${status.conflictCount} 条同步冲突待处理',
+    if (status.conflictCount > 0) '${status.conflictCount} 条冲突待处理',
   ];
-  if (pending.isNotEmpty) return '还有 ${pending.join('，')}。';
+  if (pending.length > 1) return '同步未完成，请查看同步状态';
+  if (pending.isNotEmpty) return pending.single;
   if (context.mounted) ZhixinHaptics.medium();
   return syncResultNotice(result);
 }
 
 String syncResultNotice(SyncResult? result) {
   if (result == null) return '已取消同步';
-  if (!result.changed) return '没有需要同步的更改。';
+  if (!result.changed) return '暂无更改';
   final changes = [
     if (result.pulledCommits > 0) '收到 ${result.pulledCommits} 条记录',
     if (result.pushedCommits > 0) '上传 ${result.pushedCommits} 条记录',
     if (result.uploadedAssets > 0) '上传 ${result.uploadedAssets} 个附件',
     if (result.downloadedAssets > 0) '下载 ${result.downloadedAssets} 个附件',
   ];
-  return '同步完成，${changes.join('，')}';
+  return changes.length == 1 ? '同步完成，${changes.single}' : '同步完成';
 }
 
 Future<bool> confirmEnableAutoSync(

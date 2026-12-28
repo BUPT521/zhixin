@@ -88,7 +88,7 @@ void main() {
     await tester.tap(version);
     await _waitUntil(
       tester,
-      () => find.text('已开启开发者模式，可以在设置页底部进入').evaluate().isNotEmpty,
+      () => find.text('开发者模式已开启，入口在设置底部').evaluate().isNotEmpty,
     );
     expect(await tester.runAsync(account.developerMode), isTrue);
 

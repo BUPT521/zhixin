@@ -665,10 +665,7 @@ class _AccountPageState extends State<AccountPage>
     );
     if (!confirmed || !mounted) return;
     await _run(AccountAction.deleteLocalSpace, () async {
-      final result = await _actions.deleteLocalSpaceById(
-        spaceId: space.id,
-        label: space.label,
-      );
+      final result = await _actions.deleteLocalSpaceById(spaceId: space.id);
       // 删除其他空间不影响当前账号。直接移除该行，避免联网或重算容量失败后仍可点击。
       if (mounted && !result.failed && space.id != scope.spaceId) {
         _update(() {

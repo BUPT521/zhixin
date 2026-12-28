@@ -153,7 +153,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(picked, isNull);
-    expect(find.text('这张图片读不出来，换一张再试。'), findsOneWidget);
+    expect(find.text('无法读取图片，请换一张'), findsOneWidget);
     expect(find.textContaining('Cannot decode image buffer'), findsNothing);
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));

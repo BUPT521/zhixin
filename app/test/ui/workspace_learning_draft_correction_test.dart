@@ -226,7 +226,7 @@ void main() {
     await settle(tester);
     expect(find.text('已自动保存'), findsOneWidget);
     await tester.tap(gallery);
-    final duplicate = find.text('这张照片已在作答中。');
+    final duplicate = find.text('作答中已有这张照片');
     await waitFor(tester, duplicate);
     expect(duplicate, findsOneWidget);
     expect(picks, 2);
@@ -885,7 +885,7 @@ void main() {
     );
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('learning-draft-take-photo')));
-    await waitFor(tester, find.text('这张图片没有读取成功，可以换一张再试。'));
+    await waitFor(tester, find.text('无法读取图片，请换一张'));
     expect(picks, 1);
 
     // 取到的文件读不进来时只说明，不往草稿里加一张空图。

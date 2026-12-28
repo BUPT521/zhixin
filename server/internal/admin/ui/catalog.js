@@ -1,6 +1,6 @@
 import {
   $, state, api, el, svgIcon, toast, copyChip, kindName, moment, clock, routeShare,
-  formatMicroYuanPerMillion, kpiCard, emptyCard, syncSegmented, markClean, askConfirm, showError, clearError, runSave,
+  formatMicroYuanPerMillion, kpiCard, emptyCard, syncSegmented, markClean, askConfirm, showError, clearError, runSave, setBanner, clearBanner,
 } from './shared.js';
 
 function sameProviderConfig(before, after) {
@@ -17,6 +17,8 @@ async function loadCatalog() {
     const after = p.data.find((item) => item.id === id);
     if (!sameProviderConfig(before, after)) state.upstreamNames.delete(id);
   }
+  clearBanner('models-result');
+  clearBanner('providers-result');
   state.providers = p.data;
   state.models = m.data;
   renderProviders();
@@ -26,7 +28,8 @@ async function loadCatalog() {
 }
 
 function refresh() {
-  return loadCatalog().catch((err) => toast(err.message, { error: true }));
+  const result = $('#tab-providers').hidden ? 'models-result' : 'providers-result';
+  return loadCatalog().catch((err) => setBanner(result, err.message, { tone: 'error' }));
 }
 
 // ---- 来源 ----
@@ -351,7 +354,7 @@ providerForm.addEventListener('submit', async (event) => {
     if (!editing) resetProviderFilters();
     closeProbe();
     $('#provider-dialog').close();
-    toast(editing ? '已保存，路由立即生效' : `已新增来源 ${id}`);
+    toast(editing ? '已保存，路由立即生效' : '已新增来源');
     refresh();
   }, 'provider-error');
 });
@@ -360,7 +363,7 @@ async function deleteProvider(p, models) {
   if (models.size) {
     const refs = [...document.querySelectorAll('#providers details')].find((item) => item.dataset.provider === p.id);
     if (refs) refs.open = true;
-    toast(`请先移除 ${models.size} 个模型对该来源的路由引用。`, { error: true });
+    toast(`请先解绑 ${models.size} 个模型的路由`, { error: true });
     return;
   }
   const ok = await askConfirm({
@@ -373,9 +376,9 @@ async function deleteProvider(p, models) {
   try {
     await api('DELETE', '/providers/' + encodeURIComponent(p.id));
     state.upstreamNames.delete(p.id);
-    toast('已删除来源 ' + p.id);
+    toast('已删除来源');
     refresh();
-  } catch (err) { toast(err.message, { error: true }); }
+  } catch (err) { setBanner('providers-result', err.message, { tone: 'error' }); }
 }
 
 function probeModels(p, names) {
@@ -758,10 +761,11 @@ async function quickUpdate(m, body, message) {
     if (index >= 0) state.models[index] = saved;
     renderModels();
     document.dispatchEvent(new CustomEvent('admin:catalog-updated'));
+    clearBanner('models-result');
     toast(message);
   } catch (err) {
-    toast(err.message, { error: true });
-    refresh();
+    await refresh();
+    setBanner('models-result', err.message, { tone: 'error' });
   } finally {
     quickBusy.delete(m.name);
   }
@@ -769,7 +773,7 @@ async function quickUpdate(m, body, message) {
 
 function toggleModel(m) {
   const enabled = !m.enabled;
-  quickUpdate(m, modelInput(m, { enabled }), enabled ? `已启用模型 ${m.name}` : `已停用模型 ${m.name}`);
+  quickUpdate(m, modelInput(m, { enabled }), enabled ? '已启用模型' : '已停用模型');
 }
 
 function toggleRoute(m, r) {
@@ -778,7 +782,7 @@ function toggleRoute(m, r) {
   if (!target) return;
   target.enabled = !r.enabled;
   quickUpdate(m, modelInput(m, { routes }),
-    target.enabled ? `已启用 ${m.name} 的这条路由` : `已停用 ${m.name} 的这条路由`);
+    target.enabled ? '已启用路由' : '已停用路由');
 }
 
 // ---- 模型编辑抽屉 ----
@@ -900,6 +904,7 @@ function addRouteRow(route, group) {
     const provider = select.value;
     if (!provider) return;
     const label = discover.textContent;
+    clearError('model-error');
     discover.disabled = true;
     discover.textContent = '读取中…';
     try {
@@ -908,9 +913,9 @@ function addRouteRow(route, group) {
       const names = result.models || [];
       state.upstreamNames.set(provider, names);
       refreshSuggestions();
-      toast(names.length ? `已读取 ${names.length} 个模型，可在输入框中选择` : '来源没有列出模型，可以手工填写');
+      toast(names.length ? `已读取 ${names.length} 个模型` : '未列出模型，可手动填写');
     } catch (err) {
-      toast(err.message, { error: true });
+      showError('model-error', err.message, discover);
     } finally {
       discover.disabled = false;
       discover.textContent = label;
@@ -1165,7 +1170,7 @@ function canonicalVersion() {
 }
 
 function editModel(m, { copy = false, source, upstream = '' } = {}) {
-  if (!state.providers.length) { toast('请先新增至少一个上游来源', { error: true }); return; }
+  if (!state.providers.length) { toast('请先新增上游来源', { error: true }); return; }
   editingModel = m && !copy ? m : null;
   const form = $('#model-form');
   const f = form.elements;
@@ -1318,7 +1323,7 @@ $('#model-form').addEventListener('submit', async (event) => {
       throw err;
     }
     $('#model-dialog').close();
-    toast(editing ? '已保存，路由立即生效' : `已新增模型 ${name}`);
+    toast(editing ? '已保存，路由立即生效' : '已新增模型');
     refresh();
   }, 'model-error');
 });
@@ -1333,9 +1338,9 @@ async function deleteModel(m) {
   if (!ok) return;
   try {
     await api('DELETE', '/models/' + encodeURIComponent(m.name));
-    toast('已删除模型 ' + m.name);
+    toast('已删除模型');
     refresh();
-  } catch (err) { toast(err.message, { error: true }); }
+  } catch (err) { setBanner('models-result', err.message, { tone: 'error' }); }
 }
 
 function previewModel(m) {

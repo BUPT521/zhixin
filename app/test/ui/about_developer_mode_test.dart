@@ -89,7 +89,7 @@ void main() {
       await tapVersion(tester);
     }
     // 写入设备文件在真异步区里完成，轮询提示文本避免并发下固定等待偶发失败。
-    await waitFor(tester, find.text('已开启开发者模式，可以在设置页底部进入'));
+    await waitFor(tester, find.text('开发者模式已开启，入口在设置底部'));
     bool? enabled;
     await tester.runAsync(() async {
       enabled = await scope!.accountServices.account.developerMode();
@@ -104,7 +104,7 @@ void main() {
     }
     await tester.pump();
     expect(find.textContaining('再点'), findsNothing);
-    expect(find.text('已开启开发者模式，可以在设置页底部进入'), findsNothing);
+    expect(find.text('开发者模式已开启，入口在设置底部'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 8));
   });
@@ -117,7 +117,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(launchedUrls, ['https://github.com/BUPT521/zhixin']);
-    expect(find.text('没有可以打开项目主页的浏览器'), findsOneWidget);
+    expect(find.text('找不到可用浏览器'), findsOneWidget);
     await tester.pump(const Duration(seconds: 8));
   });
 
@@ -128,7 +128,7 @@ void main() {
     await tester.tap(find.text('项目主页'));
     await tester.pump();
     await tester.pump();
-    expect(find.text('没有可以打开项目主页的浏览器'), findsOneWidget);
+    expect(find.text('找不到可用浏览器'), findsOneWidget);
     expect(find.textContaining('no activity found'), findsNothing);
     await tester.pump(const Duration(seconds: 8));
     expect(tester.takeException(), isNull);

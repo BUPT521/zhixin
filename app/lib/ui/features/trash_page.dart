@@ -87,7 +87,7 @@ class _TrashPageState extends State<TrashPage> {
       await AppScope.of(context).data.trash.restore(entry);
       if (!mounted) return;
       _discard(entry);
-      showToast(context, '已还原「${entry.title}」');
+      showToast(context, '已还原');
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -139,9 +139,9 @@ class _TrashPageState extends State<TrashPage> {
       if (!mounted) return;
       if (result != TrashPurgeResult.deferred) _discard(entry);
       showToast(context, switch (result) {
-        TrashPurgeResult.deferred => '这次删除还在等待同步确认，稍后再清理',
+        TrashPurgeResult.deferred => '删除待同步，请稍后清理',
         TrashPurgeResult.stale => '这条记录已变化，未清理',
-        TrashPurgeResult.purged => '已清理「${entry.title}」',
+        TrashPurgeResult.purged => '已清理',
       });
     } catch (error, stack) {
       if (!mounted) return;

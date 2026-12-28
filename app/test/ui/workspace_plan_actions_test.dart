@@ -537,11 +537,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除').last);
     await settlePlan(tester);
-    expect(find.text('删除待办没有完成。'), findsOneWidget);
+    expect(find.text('删除待办没有完成'), findsOneWidget);
 
     await tester.tap(find.text('勾选完成'));
     await settlePlan(tester);
-    expect(find.text('修改待办状态没有完成。'), findsOneWidget);
+    expect(find.text('修改待办状态没有完成'), findsOneWidget);
 
     final kept = await tester.runAsync(() => scope!.testing.tasks.items());
     expect(kept, hasLength(1));

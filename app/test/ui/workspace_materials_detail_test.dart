@@ -244,7 +244,7 @@ void main() {
     await tester.tap(find.text('删除材料'));
     await pumpUntil(tester, find.text('删除「要删的讲义」'));
     await tester.tap(find.text('删除'));
-    await pumpUntil(tester, find.text('已把材料移入回收站'));
+    await pumpUntil(tester, find.text('材料已移入回收站'));
     expect(
       find.descendant(of: find.byType(forui.FToast), matching: find.text('撤销')),
       findsOneWidget,

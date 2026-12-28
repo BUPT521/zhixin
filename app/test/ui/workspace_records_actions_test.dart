@@ -429,7 +429,7 @@ void main() {
     await tester.tap(find.text('改标签'));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('读取讨论标签没有完成，请重试。'), findsOneWidget);
+    expect(find.text('读取讨论标签没有完成，请重试'), findsOneWidget);
     expect(find.byKey(const ValueKey('tag-picker-save')), findsNothing);
     await clearToasts(tester);
 
@@ -446,7 +446,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('更改讨论标签没有完成，请重新选择。'), findsOneWidget);
+    expect(find.text('更改讨论标签没有完成，请重新选择'), findsOneWidget);
     await clearToasts(tester);
 
     discussion
@@ -459,7 +459,7 @@ void main() {
     await tester.tap(dialogButton('清空'));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('清空这条记录没有完成。'), findsOneWidget);
+    expect(find.text('清空这条记录没有完成'), findsOneWidget);
     expect(row, findsOneWidget);
     expect(
       await tester.runAsync(
@@ -486,7 +486,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('修改这道题的标签没有完成。'), findsOneWidget);
+    expect(find.text('修改这道题的标签没有完成'), findsOneWidget);
     await clearToasts(tester);
 
     await tester.longPress(questionRow);
@@ -496,7 +496,7 @@ void main() {
     await tester.tap(dialogButton('删除'));
     await settleFrames(tester, scope, rounds: 4);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('删除这道题没有完成。'), findsOneWidget);
+    expect(find.text('删除这道题没有完成'), findsOneWidget);
     expect(questionRow, findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);

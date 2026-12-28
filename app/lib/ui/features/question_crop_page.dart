@@ -224,7 +224,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
         if (!mounted) return;
         setState(() => _saving = false);
         debugPrint('题目图片裁剪失败：$cause');
-        showToast(context, '裁剪失败，可以再试一次或者取消');
+        showToast(context, '裁剪失败，请重试');
     }
   }
 
@@ -248,9 +248,7 @@ class _QuestionCropPageState extends State<QuestionCropPage> {
       debugPrint('图片保存失败：$error');
       showToast(
         context,
-        widget.subject != CropSubject.question
-            ? '图片保存失败，可以再试一次或者取消'
-            : '裁剪失败，可以再试一次或者取消',
+        widget.subject != CropSubject.question ? '图片保存失败，请重试' : '裁剪失败，请重试',
       );
     }
   }

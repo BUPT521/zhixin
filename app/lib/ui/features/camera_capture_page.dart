@@ -215,7 +215,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       }
       if (!mounted || _opening != _Opening.pending) return;
       _error = _controller == null ? cameraErrorText(error) : null;
-      if (_controller != null) showToast(context, cameraErrorText(error));
+      if (_controller != null) showToast(context, '切换失败，已恢复原相机');
     } finally {
       _finishOpening();
     }
@@ -245,7 +245,16 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     } catch (error) {
       if (!mounted) return;
       setState(() => _capturing = false);
-      showToast(context, cameraErrorText(error));
+      showToast(context, switch (error) {
+        CameraException(
+          code: 'CameraAccessDenied' ||
+              'CameraAccessDeniedWithoutPrompt' ||
+              'cameraPermission',
+        ) =>
+          '无相机权限，请从相册选择',
+        CameraException(code: 'CameraAccessRestricted') => '相机受限，请检查系统设置',
+        _ => '拍照失败，请重试',
+      });
     }
   }
 

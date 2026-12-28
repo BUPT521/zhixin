@@ -115,15 +115,15 @@ void main() {
 
     expect(find.text('备份未加密，请妥善保管'), findsOneWidget);
     await tester.tap(mineRow('导出本地备份'));
-    await pumpUntil(tester, find.text('备份已导出，解压后打开 index.html 阅读'));
-    expect(find.text('备份已导出，解压后打开 index.html 阅读'), findsOneWidget);
+    await pumpUntil(tester, find.text('已导出，解压后打开 index.html'));
+    expect(find.text('已导出，解压后打开 index.html'), findsOneWidget);
     await settle(tester);
 
     // 用户在系统保存对话框里取消：没有保存位置，也不给“已导出”。
     savedPath = null;
     await tester.tap(mineRow('导出本地备份'));
     await pumpUntilExportDone(tester);
-    expect(find.text('备份已导出，解压后打开 index.html 阅读'), findsNothing);
+    expect(find.text('已导出，解压后打开 index.html'), findsNothing);
     await settle(tester);
 
     // 保存这一步报错：说明本机学习数据没有改动。
@@ -131,7 +131,7 @@ void main() {
     await tester.tap(mineRow('导出本地备份'));
     await pumpUntil(tester, find.textContaining('导出本地备份包没有完成'));
     expect(find.textContaining('导出本地备份包没有完成'), findsOneWidget);
-    expect(find.textContaining('本机学习数据没有改动'), findsOneWidget);
+    expect(find.textContaining('本机数据未变'), findsOneWidget);
     expect(find.textContaining('磁盘已满'), findsNothing);
     await settle(tester);
     expect(tester.takeException(), isNull);
@@ -170,7 +170,7 @@ void main() {
     await tester.ensureVisible(export);
     await settle(tester);
     await tester.tap(export);
-    await pumpUntil(tester, find.text('备份已导出，解压后打开 index.html 阅读'));
+    await pumpUntil(tester, find.text('已导出，解压后打开 index.html'));
     expect(saves, hasLength(1));
     expect(document, contains(title));
     expect(File(saves.single).existsSync(), isFalse);
@@ -296,7 +296,7 @@ void main() {
     await tester.ensureVisible(export);
     await settle(tester);
     await tester.tap(export);
-    await pumpUntil(tester, find.text('备份已导出，解压后打开 index.html 阅读'));
+    await pumpUntil(tester, find.text('已导出，解压后打开 index.html'));
     expect(server.blobDownloadAttempts, 1);
     expect(saves, 1);
     expect(tester.takeException(), isNull);

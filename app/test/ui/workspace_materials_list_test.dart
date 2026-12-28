@@ -392,7 +392,7 @@ void main() {
           deleteFuture.then((value) => deleted = value),
         );
         expect(deleted, isTrue);
-        await pumpUntil(tester, find.text('已把材料移入回收站'));
+        await pumpUntil(tester, find.text('材料已移入回收站'));
         final afterDelete = await tester.runAsync(
           () => scope!.library.material.byId(created.id),
         );

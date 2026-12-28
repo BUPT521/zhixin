@@ -150,7 +150,7 @@ void main() {
           .alias,
       '小明的备用手机',
     );
-    expect(find.textContaining('已把设备名改为'), findsOneWidget);
+    expect(find.text('设备名已更新'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

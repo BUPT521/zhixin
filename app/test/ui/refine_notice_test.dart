@@ -11,7 +11,7 @@ void main() {
     );
     expect(
       refinePageNotice(pageNo: 3, changed: false, chargedPoints: 2.5),
-      '这一页没有得到新的解析结果，消耗 2.5 积分',
+      '第 3 页无新结果，消耗 2.5 积分',
     );
   });
 
@@ -23,7 +23,7 @@ void main() {
       reusedPoints: 3,
     );
 
-    expect(notice, '已精细解析第 3 页，复用此前已扣费的解析结果，本次不再扣积分');
+    expect(notice, '第 3 页已复用，不重复扣积分');
     expect(notice, isNot(contains('消耗')));
   });
 
@@ -35,7 +35,7 @@ void main() {
         chargedPoints: 0,
         reusedPoints: 0,
       ),
-      '已精细解析第 1 页，复用此前已解析的结果，本次不扣积分',
+      '第 1 页已复用，未扣积分',
     );
   });
 

@@ -105,7 +105,23 @@ Future<bool> handleIncomingShare(
     }
     await cleanupSharePayloadFiles(payload);
     if (context.mounted) {
-      showToast(context, '暂不支持此格式，可用图片或 .pdf、.docx、.pptx、.txt、.md、.markdown');
+      showActionToast(
+        context,
+        '暂不支持此格式',
+        label: '查看格式',
+        onPressed: () {
+          if (!context.mounted) return;
+          showZhixinAlert<void>(
+            context: context,
+            title: '支持的文件格式',
+            content: const Text(
+              '可以分享图片或以下格式的文件。\n.pdf、.docx、.pptx、.txt、.md、.markdown',
+            ),
+            cancelLabel: '关闭',
+            actions: const [],
+          );
+        },
+      );
     }
     return false;
   }

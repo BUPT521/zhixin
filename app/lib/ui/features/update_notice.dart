@@ -95,11 +95,11 @@ Future<bool> openReleaseDownload(
   try {
     final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!opened && context.mounted) {
-      showToast(context, '没有可打开下载链接的浏览器');
+      showToast(context, '找不到可用浏览器');
     }
     return opened;
   } catch (_) {
-    if (context.mounted) showToast(context, '没有可打开下载链接的浏览器');
+    if (context.mounted) showToast(context, '找不到可用浏览器');
     return false;
   }
 }

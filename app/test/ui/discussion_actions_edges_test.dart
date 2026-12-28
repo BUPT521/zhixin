@@ -361,7 +361,7 @@ void main() {
     );
     await pumpDone(tester, saveFuture);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('这条消息已经转存为笔记'), findsOneWidget);
+    expect(find.text('这条消息已存为笔记'), findsOneWidget);
     await clearToasts(tester);
 
     discussion

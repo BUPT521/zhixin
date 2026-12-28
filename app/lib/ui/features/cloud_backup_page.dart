@@ -199,10 +199,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
       _setProgress(resume ? '正在续传上次的备份…' : '正在备份并上传…');
       final backup = await AppScope.of(context).accountServices.backups
           .upload(resume: resume);
-      _report(
-        '已上传备份：${formatBytes(backup.size)}'
-        '${backup.createdAt == null ? '' : '，${shortTime(backup.createdAt!)}'}',
-      );
+      _report('已上传备份（${formatBytes(backup.size)}）');
       await _load(completedAction: '备份已上传，无需重复上传');
     } catch (error, stack) {
       if (!mounted) return;
@@ -254,7 +251,7 @@ class _CloudBackupPageState extends State<CloudBackupPage> {
             path: path,
             fileName: 'zhixin-backup$stamp.zhixin.zip',
           );
-          return saved == null ? null : '已另存备份包，当前学习数据没有改动';
+          return saved == null ? null : '已另存备份包，本机数据未变';
         }
         _setProgress('正在检查能否恢复…');
         return runPackageRestore(

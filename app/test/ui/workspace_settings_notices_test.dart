@@ -120,13 +120,13 @@ void main() {
     await pumpLauncher(tester);
     launchResult = false;
     await tester.tap(find.text('打开正常地址'));
-    await waitFor(tester, find.text('没有可打开下载链接的浏览器'));
+    await waitFor(tester, find.text('找不到可用浏览器'));
     expect(probe.opened, isFalse);
 
     await clearToasts(tester);
     launchThrows = true;
     await tester.tap(find.text('打开正常地址'));
-    await waitFor(tester, find.text('没有可打开下载链接的浏览器'));
+    await waitFor(tester, find.text('找不到可用浏览器'));
     expect(probe.opened, isFalse);
     expect(tester.takeException(), isNull);
   });

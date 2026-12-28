@@ -159,8 +159,7 @@ Future<String?> runPackageRestore(
       onStatus?.call('正在恢复到本机…');
       try {
         await scope.data.restorePackage(inspection);
-        return '已恢复：${inspection.rowCount} 条记录，${inspection.assets.length} 个附件'
-            '${_referenceReportTail(inspection)}';
+        return '备份已恢复${_referenceReportTail(inspection)}';
       } catch (error, stack) {
         if (!context.mounted) return null;
         return describeFailure(

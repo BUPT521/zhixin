@@ -311,7 +311,7 @@ void main() {
       target: '追加到已有笔记',
       noteId: note.id,
     );
-    expect(find.textContaining('已追加到笔记'), findsOneWidget);
+    expect(find.text('已追加到笔记'), findsOneWidget);
 
     final appended = await tester.runAsync(
       () => scope!.library.material.page(note.id, 1),

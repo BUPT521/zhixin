@@ -223,7 +223,7 @@ void main() {
       () => scope!.testing.materials.delete(id!),
     );
     await submit(tester);
-    await waitFor(tester, find.textContaining('所选材料页已失效'));
+    await waitFor(tester, find.text('题目已保存，原出处已失效'));
     await tester.runAsync(
       () => scope!.testing.materials.restore(id!, deletionId: deletion),
     );
@@ -241,7 +241,7 @@ void main() {
     await submit(tester);
     await waitFor(tester, find.textContaining('这条待办已不存在'));
     expect(find.textContaining('题目已保存'), findsOneWidget);
-    expect(find.textContaining('可以从学习库打开这道题'), findsOneWidget);
+    expect(find.textContaining('可在学习库查看'), findsOneWidget);
     expect(find.textContaining('还没有写入题目'), findsNothing);
     expect((await storedQuestions(tester)).single.stem, '求三角形面积');
     expect(opened, isEmpty);

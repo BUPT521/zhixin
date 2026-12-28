@@ -130,7 +130,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (notice != 'session_expired') return;
     showActionToast(
       context,
-      '登录已失效，请重新登录',
+      '登录已失效',
       label: '去登录',
       onPressed: () => unawaited(openAccount(context)),
     );

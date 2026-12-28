@@ -257,16 +257,12 @@ Future<void> deleteTemporaryCapture(String path) async {
 /// 权限与硬件，用户能做的只有去系统设置放行，或者改从相册选一张。其余错误
 /// 不显示平台原文，只说可以换一张再试。
 String captureErrorText(Object error) {
-  if (error is! PlatformException) {
-    return '这张图片没有读取成功，可以换一张再试。';
-  }
-  return switch (error.code) {
-    'camera_access_denied' => '没有相机权限，可以从相册选择图片，或在系统设置中允许知新拍照。',
-    'photo_access_denied' => '没有相册权限，可以改用拍照，或在系统设置中允许知新读取图片。',
-    'no_available_camera' => '这台设备没有可用的相机，可以从相册选择图片。',
-    'already_active' => '相机或相册还没有关闭，请先完成当前这一步。',
-    'invalid_image' => '这张图片读不出来，换一张再试。',
-    _ => '这张图片没有读取成功，可以换一张再试。',
+  return switch (error is PlatformException ? error.code : null) {
+    'camera_access_denied' => '无相机权限，请从相册选择',
+    'photo_access_denied' => '无相册权限，请改用拍照',
+    'no_available_camera' => '相机不可用，请从相册选择',
+    'already_active' => '请先关闭相机或相册',
+    _ => '无法读取图片，请换一张',
   };
 }
 

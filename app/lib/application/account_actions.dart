@@ -301,7 +301,7 @@ class AccountActions {
     await account.requestPasswordReset(identifier);
     _set(_state.withCodeSent(true));
     _startCooldown(resendCooldownSeconds);
-    return AccountActionResult.ok('如果这个邮箱已注册，请查收重设密码的验证码，10 分钟内有效。');
+    return AccountActionResult.ok('若邮箱已注册，请在 10 分钟内使用验证码');
   }
 
   /// 用验证码重设密码：成功后本机登录状态被清掉，页面重读账号摘要。
@@ -327,7 +327,7 @@ class AccountActions {
     _ticker?.cancel();
     _ticker = null;
     _set(AccountActionState.idle);
-    return AccountActionResult.ok('密码已经重设，请用新密码登录；其他设备需要重新登录', reload: true);
+    return AccountActionResult.ok('密码已经重设，请在各设备重新登录', reload: true);
   }
 
   // —— 设备、云端与账号 ——
@@ -339,9 +339,7 @@ class AccountActions {
   }) async {
     await sync.renameDevice(deviceId, alias);
     final trimmed = alias.trim();
-    return AccountActionResult.ok(
-      trimmed.isEmpty ? '已清除这台设备的别名' : '已把设备名改为“$trimmed”',
-    );
+    return AccountActionResult.ok(trimmed.isEmpty ? '已清除这台设备的别名' : '设备名已更新');
   }
 
   /// 退出当前设备：[managesSpaces] 为真时登录会换空间，本页随之卸载，返回空。
@@ -354,7 +352,7 @@ class AccountActions {
     // 退出之后同步位置不再继续推进，不能一直挡住“清理历史”；位置与账号归属
     // 保留，重新登录同一账号时仍从原位置继续增量同步（同步方案 3.3）。
     await sync.clearState();
-    return AccountActionResult.ok('已退出登录，本机记录与云端数据均保留。', reload: true);
+    return AccountActionResult.ok('已退出登录，本机记录与云端数据均保留', reload: true);
   }
 
   /// 清空当前本机空间与这个账号在服务端的数据，账号与登录状态保留。
@@ -419,9 +417,8 @@ class AccountActions {
   /// 删除一份本机空间；云端数据保留。
   Future<AccountActionResult> deleteLocalSpaceById({
     required String spaceId,
-    required String label,
   }) async {
     await deleteLocalSpace(spaceId);
-    return AccountActionResult.ok('已删除本机空间“$label”');
+    return const AccountActionResult.ok('已删除本机空间');
   }
 }

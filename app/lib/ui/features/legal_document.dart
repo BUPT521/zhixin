@@ -162,21 +162,13 @@ class _LegalDocumentPageState extends State<LegalDocumentPage> {
     final uri = _source?.lastUri;
     if (uri == null) return;
     try {
-      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!opened && mounted) {
-        showToast(context, '无法打开网页，请复制链接到浏览器');
-      }
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
     } catch (error, stack) {
       if (!mounted) return;
-      showFailureToast(
-        context,
-        error,
-        stack,
-        action: '用浏览器打开${widget.kind.title}',
-        kind: 'legal_document_browser',
-        next: '请复制地址到浏览器打开',
-      );
+      AppScope.of(context).crashLog
+          .record(error, stack, kind: 'legal_document_browser');
     }
+    if (mounted) showToast(context, '无法打开网页，请复制链接到浏览器');
   }
 
   Future<void> _agree() async {

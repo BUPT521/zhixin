@@ -177,7 +177,7 @@ Future<bool> restoreMemory(
     return true;
   } on MemoryEditConflict {
     if (!context.mounted) return false;
-    showToast(context, '有效期已在别处修改，请核对后再延长。');
+    showToast(context, '有效期已变，请核对后再延长');
     await reload?.call();
     return false;
   } catch (error, stack) {

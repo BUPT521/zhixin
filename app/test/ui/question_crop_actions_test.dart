@@ -287,7 +287,7 @@ void main() {
     await waitForGone(tester, find.byType(forui.FCircularProgress));
 
     await tester.tap(find.byKey(const ValueKey('question-crop-confirm')));
-    await waitFor(tester, find.text('裁剪失败，可以再试一次或者取消'));
+    await waitFor(tester, find.text('裁剪失败，请重试'));
     expect(popped, isFalse);
     expect(find.byType(QuestionCropPage), findsOneWidget);
 

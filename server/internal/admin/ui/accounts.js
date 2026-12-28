@@ -221,6 +221,7 @@ async function openQuota(account) {
   try {
     const detail = await api('GET', '/accounts/' + encodeURIComponent(account.id), null, current.signal);
     if (current.signal.aborted || $('#tab-accounts').hidden) return;
+    clearBanner($('#account-status'));
     accountQuotaAccount = detail;
     const form = $('#quota-form');
     form.reset();
@@ -248,14 +249,14 @@ async function openQuota(account) {
     markClean(form);
     $('#quota-dialog').showModal();
   } catch (err) {
-    if (!current.signal.aborted && !$('#tab-accounts').hidden) toast(err.message, { error: true });
+    if (!current.signal.aborted && !$('#tab-accounts').hidden) setBanner($('#account-status'), err.message, { tone: 'error' });
   } finally {
     if (detailRequest === current) detailRequest = null;
   }
 }
 
 $('#quota-copy-id').addEventListener('click', () => {
-  if (accountQuotaAccount) copyText(accountQuotaAccount.id, `已复制账号编号 ${accountQuotaAccount.id}`);
+  if (accountQuotaAccount) copyText(accountQuotaAccount.id, '已复制账号编号');
 });
 
 function quotaInput(form, name) {
@@ -287,7 +288,7 @@ $('#quota-form').addEventListener('submit', async (event) => {
     if (index >= 0) state.accounts[index] = saved;
     renderAccounts();
     $('#quota-dialog').close();
-    toast('额度已保存，下一次模型请求生效。');
+    toast('额度已保存，下次请求生效');
   }, 'quota-error');
 });
 
@@ -305,7 +306,7 @@ $('#quota-points-refresh').addEventListener('click', async () => {
     if (accountQuotaAccount !== account || !$('#quota-dialog').open) return;
     account.points = points;
     renderAccountPoints(points);
-    toast('余额已刷新。');
+    toast('余额已刷新');
   } catch (err) {
     if (accountQuotaAccount === account && $('#quota-dialog').open) showError('quota-error', err.message);
   } finally {
@@ -325,7 +326,7 @@ $('#quota-reset').addEventListener('click', async () => {
   try {
     await api('DELETE', '/accounts/' + encodeURIComponent(accountQuotaAccount.id) + '/quota');
     $('#quota-dialog').close();
-    toast('已恢复默认额度。');
+    toast('已恢复默认额度');
     await loadAccounts();
   } catch (err) {
     showError('quota-error', err.message);
@@ -357,7 +358,7 @@ $('#account-delete-form').addEventListener('submit', async (event) => {
     await api('DELETE', '/accounts/' + encodeURIComponent(accountDeleteAccount.id),
       { user_id: accountDeleteAccount.id });
     $('#account-delete-dialog').close();
-    toast('账号已注销。');
+    toast('账号已注销');
     if (state.accounts.length === 1 && state.accountOffset > 0) {
       state.accountOffset = Math.max(0, state.accountOffset - state.accountLimit);
     }

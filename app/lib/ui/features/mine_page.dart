@@ -295,7 +295,7 @@ class _MinePageState extends State<MinePage>
           stack,
           action: '读取同步冲突',
           kind: 'mine_sync_conflicts_read',
-          kept: '同步冲突记录与本机学习数据没有改动',
+          kept: '记录未变',
           next: retryNext,
         );
         return null;
@@ -315,13 +315,13 @@ class _MinePageState extends State<MinePage>
         showToast(
           context,
           result.moved
-              ? (result.scheduled ? '正在重新下载冲突记录和之后的更新' : '下次同步会重新下载冲突记录和之后的更新')
+              ? (result.scheduled ? '正在重新下载冲突记录及后续更新' : '下次同步将重新下载冲突记录及后续更新')
               : '冲突记录已经清空',
         );
       } else {
         await services.sync.ignoreConflicts();
         if (!mounted) return;
-        showToast(context, '已清空冲突列表，本机和云端数据未变');
+        showToast(context, '已清空冲突列表，数据未变');
       }
     } catch (error, stack) {
       if (!mounted) return;
@@ -333,7 +333,7 @@ class _MinePageState extends State<MinePage>
           stack,
           action: '处理同步冲突',
           kind: 'mine_sync_conflicts',
-          kept: '同步冲突记录与本机学习数据没有改动',
+          kept: '记录未变',
           next: retryNext,
         ),
       );
@@ -357,7 +357,7 @@ class _MinePageState extends State<MinePage>
       );
       if (!mounted || !scope.isCurrentData(version)) return;
       if (saved != null) {
-        showToast(context, '备份已导出，解压后打开 index.html 阅读');
+        showToast(context, '已导出，解压后打开 index.html');
       }
     } catch (error, stack) {
       if (!mounted || !scope.isCurrentData(version)) return;
@@ -369,7 +369,7 @@ class _MinePageState extends State<MinePage>
           stack,
           action: '导出本地备份包',
           kind: 'mine_backup_export',
-          kept: '本机学习数据没有改动',
+          kept: '本机数据未变',
           next: retryNext,
         ),
       );

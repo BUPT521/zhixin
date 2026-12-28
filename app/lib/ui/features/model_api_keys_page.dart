@@ -149,7 +149,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
                 await Clipboard.setData(ClipboardData(text: key));
                 if (context.mounted) showToast(context, '已复制 API Key');
               } catch (_) {
-                if (context.mounted) showToast(context, '复制失败，可以选择密钥文本后复制');
+                if (context.mounted) showToast(context, '复制失败，请手动复制密钥');
               }
             },
             child: const Text('复制 API Key'),
@@ -182,7 +182,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
       if (!mounted || account.identityEpoch != epoch) return;
       await account.saveSpendingPolicy(latest.withKeyLimit(key.id, limit));
       if (mounted) {
-        showToast(context, limit == 0 ? '已取消这把密钥的每日上限' : '已设置这把密钥的每日上限');
+        showToast(context, limit == 0 ? '已取消密钥每日上限' : '已设置密钥每日上限');
       }
     } catch (_) {
       if (mounted) setState(() => _error = '未能更新密钥上限，请检查网络后重新设置。');
@@ -402,7 +402,7 @@ class _ModelApiKeysPageState extends State<ModelApiKeysPage> {
       await Clipboard.setData(ClipboardData(text: value));
       if (mounted) showToast(context, '已复制$label');
     } catch (_) {
-      if (mounted) showToast(context, '复制失败，可以长按地址手动复制');
+      if (mounted) showToast(context, '复制失败，请长按地址复制');
     }
   }
 }

@@ -1215,7 +1215,7 @@ function storeVerdict(q,verdict) {
 function undoEntry(q) {
   const last = q.last;
   if (!last || q.draft || q.help || last.expires<Date.now() || q.attempts.at(-1)!==last.entry) {
-    notice('这道题已有新记录，保留当前内容。');
+    notice('已有新记录，已保留当前内容');
     return;
   }
   q.attempts.pop();
@@ -1657,7 +1657,7 @@ function act(action) {
     case 'help': {
       const q = ensureQuestion();
       if (!q.solution || !q.hint) {
-        notice('这道题没有预置解答。离线原型不会请求模型。');
+        notice('离线原型暂无本题解答');
         break;
       }
       q.help = true;

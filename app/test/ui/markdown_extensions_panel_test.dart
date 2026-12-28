@@ -146,7 +146,7 @@ void main() {
     // 没有链接定义的角标只说明没带链接。
     await tester.tap(_sourceTag(1));
     await tester.pumpAndSettle();
-    expect(find.text('引用 [1] 未附带链接'), findsOneWidget);
+    expect(find.text('这条引用没有链接'), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 1));
 
     for (final (index, url) in [
@@ -284,7 +284,7 @@ void main() {
     expect(_footnoteChip(1), findsOneWidget);
     await tester.tap(_footnoteChip(1));
     await tester.pumpAndSettle();
-    expect(find.text('未找到脚注 [1] 的内容'), findsOneWidget);
+    expect(find.text('这条脚注没有内容'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -159,7 +159,7 @@ void main() {
     ]);
 
     expect(results.map((result) => result.message).toSet(), {
-      '已撤销：改名标签',
+      '已撤销',
       '这次操作已经撤销过了',
     });
     final goal = (await selectRows(
@@ -295,7 +295,7 @@ void main() {
 
     final result = await undo.undoReceipt('receipt-submit-1');
 
-    expect(result.message, '已撤销：提交作答（未掌握）');
+    expect(result.message, '已撤销');
     final question = (await selectRows(
       rig.raw,
       'question',

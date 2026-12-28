@@ -69,7 +69,7 @@ Future<String?> showQuestionPicker(
   }
   if (!context.mounted) return null;
   if (questions.isEmpty) {
-    showToast(context, '还没有可选的题目，请先保存为新题');
+    showToast(context, '暂无题目，请先存为新题');
     return null;
   }
   final stem = proposalStem.trim();

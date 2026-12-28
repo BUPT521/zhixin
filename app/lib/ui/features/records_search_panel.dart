@@ -574,14 +574,14 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       excerpt: match?.excerpt,
     );
     if (anchor == null) {
-      showToast(context, '无法核对这段原文，请重新查找。');
+      showToast(context, '无法核对原文，请重新查找');
       return;
     }
     final replacing = sources.identities.contains(hit.identity);
     if (!sources.add(hit.identity, excerpt: anchor)) {
       showToast(context, '最多 $maxContextEvidenceHits 条来源，已保留原选择');
     } else if (replacing) {
-      showToast(context, '同一条来源只带入这次选中的原文。');
+      showToast(context, '同一来源只保留本次选段');
     }
   }
 

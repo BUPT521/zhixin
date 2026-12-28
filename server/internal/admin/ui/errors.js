@@ -240,10 +240,12 @@ $('#error-toggle-status').addEventListener('click', async () => {
       updateIssueFacts(updated);
       clearBanner('error-detail-banner');
     }
-    toast(updated.resolved ? '问题已标记为已解决。' : '问题已重新打开。');
+    toast(updated.resolved ? '问题已解决' : '已重新打开问题');
     await loadErrors(false);
   } catch (err) {
-    if (!$('#app').hidden) toast('更新问题状态失败：' + err.message, { error: true });
+    if (!$('#app').hidden && state.issue === issue) {
+      setBanner('error-detail-banner', '更新问题状态失败。' + err.message, { tone: 'error' });
+    }
   } finally {
     button.disabled = false;
   }

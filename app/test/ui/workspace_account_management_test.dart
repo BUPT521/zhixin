@@ -249,7 +249,7 @@ void main() {
     await tapRow(tester, '旧空间');
     storage.failRead = true;
     await tester.tap(find.widgetWithText(forui.FButton, '删除本机空间'));
-    await waitFor(tester, find.text('已删除本机空间“旧空间”'));
+    await waitFor(tester, find.text('已删除本机空间'));
     expect(find.text('旧空间'), findsNothing);
     expect(find.textContaining('（当前）'), findsOneWidget);
     expect(changes, isEmpty);

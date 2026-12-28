@@ -147,7 +147,7 @@ async function openFeedback(item) {
     clearError('feedback-error');
     $('#feedback-dialog').showModal();
   } catch (err) {
-    if (!current.signal.aborted) toast(err.message, { error: true });
+    if (!current.signal.aborted) setBanner($('#feedback-status'), err.message, { tone: 'error' });
   } finally {
     if (detailRequest === current) detailRequest = null;
   }
@@ -168,7 +168,7 @@ $('#feedback-copy-content').addEventListener('click', () => {
 });
 
 $('#feedback-copy-id').addEventListener('click', () => {
-  if (feedbackDetail) copyText(feedbackDetail.id, `已复制反馈编号 ${feedbackDetail.id}`);
+  if (feedbackDetail) copyText(feedbackDetail.id, '已复制反馈编号');
 });
 $('#feedback-copy-diag').addEventListener('click', () => {
   if (feedbackDetail?.diagnostics) copyText(feedbackDetail.diagnostics, '已复制诊断摘要');
@@ -191,11 +191,11 @@ $('#feedback-delete').addEventListener('click', async () => {
     await api('DELETE', '/feedback/' + encodeURIComponent(target.id));
     if ($('#app').hidden) return;
     if (feedbackDetail === target) $('#feedback-dialog').close();
-    toast('反馈已删除。');
+    toast('反馈已删除');
     await loadFeedback();
   } catch (err) {
     if (feedbackDetail === target) showError('feedback-error', err.message);
-    else if (!$('#app').hidden) toast(err.message, { error: true });
+    else if (!$('#app').hidden) setBanner($('#feedback-status'), err.message, { tone: 'error' });
   } finally {
     btn.disabled = false;
   }

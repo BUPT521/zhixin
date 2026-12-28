@@ -274,7 +274,7 @@ void main() {
     expect(tester.widget<EditableText>(dialogFields()).controller.text, '12');
     await tester.enterText(dialogFields(), '25');
     await tester.tap(button('保存'));
-    await waitFor(tester, find.text('已设置这把密钥的每日上限'), rounds: 200);
+    await waitFor(tester, find.text('已设置密钥每日上限'), rounds: 200);
     expect(backend.policy['key_limits'], {'key-a': 25});
     expect(backend.policy['mode'], 'ask');
   });
@@ -335,7 +335,7 @@ void main() {
     await clearToasts(tester);
     clipboardThrows = true;
     await tester.tap(button('复制对话地址'));
-    await waitFor(tester, find.text('复制失败，可以长按地址手动复制'));
+    await waitFor(tester, find.text('复制失败，请长按地址复制'));
     expect(copied, [chatUrl, embeddingUrl], reason: '失败时没有多记一次复制');
   });
 
@@ -381,7 +381,7 @@ void main() {
     // 剪贴板不可用时说明可以手动选中密钥文本复制。
     clipboardThrows = true;
     await tester.tap(button('复制 API Key'));
-    await waitFor(tester, find.text('复制失败，可以选择密钥文本后复制'));
+    await waitFor(tester, find.text('复制失败，请手动复制密钥'));
     expect(copied, isEmpty);
     await clearToasts(tester);
 

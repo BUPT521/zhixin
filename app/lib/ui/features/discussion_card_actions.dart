@@ -199,17 +199,12 @@ class DiscussionCardActions {
         return;
       }
       if (note.appended) {
-        final title = note.title.trim();
-        showUndoToast(
-          context,
-          title.isEmpty ? '已追加到笔记' : '已追加到笔记《$title》',
-          note.receiptId,
-        );
+        showUndoToast(context, '已追加到笔记', note.receiptId);
         return;
       }
       showActionToast(
         context,
-        '这条消息已经转存为笔记',
+        '这条消息已存为笔记',
         label: '去查看',
         onPressed: () => viewNote(note.materialId),
       );
@@ -468,7 +463,7 @@ class DiscussionCardActions {
         selected: selected,
         stems: stems,
       );
-      if (context.mounted) showToast(context, '已调整题目划分，请核对题干和配图');
+      if (context.mounted) showToast(context, '已重新分题，请核对题干和配图');
     } catch (error, stack) {
       if (context.mounted) {
         showNotice(

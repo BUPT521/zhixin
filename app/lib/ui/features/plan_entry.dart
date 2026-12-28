@@ -118,7 +118,7 @@ Future<void> openPlanDetail(BuildContext context, String itemId) async {
   }
   if (!context.mounted) return;
   if (item == null) {
-    showToast(context, '未找到该待办，可能已被删除。');
+    showToast(context, '未找到这条待办');
     return;
   }
   await PlanActions(

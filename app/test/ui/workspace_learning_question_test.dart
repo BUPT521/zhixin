@@ -472,10 +472,10 @@ void main() {
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, ['概率']);
     await tester.tapAt(tester.getTopRight(remove) + const Offset(-2, 1));
-    await waitForFinder(tester, find.text('已移除标签「概率」'));
+    await waitForFinder(tester, find.text('已移除标签'));
     question = await readQuestion(tester, questionId);
     expect(question.tagNames, isEmpty);
-    expect(find.text('已移除标签「概率」'), findsOneWidget);
+    expect(find.text('已移除标签'), findsOneWidget);
     await tapToastUndo(tester);
     await waitForFinder(tester, removeChip);
     expect(removeChip, findsOneWidget);

@@ -82,9 +82,9 @@ class _AboutPageState extends State<AboutPage> {
       if (!mounted) return;
       _developerMode = true;
       ZhixinHaptics.medium();
-      showToast(context, '已开启开发者模式，可以在设置页底部进入');
+      showToast(context, '开发者模式已开启，入口在设置底部');
     } catch (_) {
-      if (mounted) showToast(context, '开启开发者模式失败，可以再试一次');
+      if (mounted) showToast(context, '开启失败，请重试');
     }
   }
 
@@ -160,6 +160,6 @@ class _AboutPageState extends State<AboutPage> {
   }
 
   void _notice(BuildContext context) {
-    showToast(context, '没有可以打开项目主页的浏览器');
+    showToast(context, '找不到可用浏览器');
   }
 }

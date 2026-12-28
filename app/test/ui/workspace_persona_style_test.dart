@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_services.dart';
@@ -345,7 +346,7 @@ void main() {
     await selectAction(tester, '分享风格');
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('当前设备无法打开系统分享面板'), findsOneWidget);
+    expect(find.textContaining('无法打开分享面板'), findsOneWidget);
     await clearToasts(tester);
 
     // 平台通道直接报错：说明里给出动作、保留状态与下一步。
@@ -356,7 +357,7 @@ void main() {
     await selectAction(tester, '分享风格');
     await settleFrames(tester, scope, rounds: 6);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('分享对话风格没有完成，可以检查系统是否禁用分享服务后重试。'), findsOneWidget);
+    expect(find.text('分享对话风格没有完成，请检查系统分享设置'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });
@@ -369,7 +370,7 @@ void main() {
     await settleFrames(tester, scope, rounds: 8);
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('读取对话风格没有完成，请重试。'), findsOneWidget);
+    expect(find.text('读取对话风格没有完成，请重试'), findsOneWidget);
     expect(find.text('默认语气'), findsNothing);
     await clearToasts(tester);
     // 失败不改动已经读到的那份清单。
@@ -465,6 +466,8 @@ void main() {
 
     expect(find.textContaining('重置对话风格没有完成'), findsOneWidget);
     expect(find.textContaining('请重新打开面板核对'), findsOneWidget);
+    expect(find.byType(forui.FToast), findsNothing);
+    expect(find.text('操作详情'), findsNothing);
     expect(find.text('恢复内置风格'), findsOneWidget, reason: '失败之后入口仍留着');
     await clearToasts(tester);
 
@@ -475,7 +478,7 @@ void main() {
     await tester.tap(find.text('删除并恢复'));
     await settleFrames(tester, scope, rounds: 8);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('已恢复为内置风格，当前使用默认语气'), findsOneWidget);
+    expect(find.text('已恢复默认对话风格'), findsOneWidget);
     expect(find.textContaining('1 条自定义人格设置读不出来'), findsNothing);
     expect(find.text('恢复内置风格'), findsNothing);
     expect(scope!.settings.personas.problem, isNull);

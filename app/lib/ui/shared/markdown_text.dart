@@ -531,7 +531,7 @@ class MarkdownText extends StatelessWidget {
     String? url,
   ) async {
     if (url == null || url.trim().isEmpty) {
-      _notice(context, '引用 [$id] 未附带链接');
+      _notice(context, '这条引用没有链接');
       return;
     }
     final trimmed = url.trim();
@@ -601,7 +601,7 @@ class MarkdownText extends StatelessWidget {
   ) async {
     final text = body.trim();
     if (text.isEmpty) {
-      _notice(context, '未找到脚注 [$number] 的内容');
+      _notice(context, '这条脚注没有内容');
       return;
     }
     await showZhixinSheet<void>(

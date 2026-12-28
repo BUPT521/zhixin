@@ -164,7 +164,7 @@ void main() {
 
     await tester.tap(find.text('按编号打开'));
     await settlePlan(tester);
-    expect(find.text('未找到该待办，可能已被删除。'), findsOneWidget);
+    expect(find.text('未找到这条待办'), findsOneWidget);
     expect(find.text('编辑待办'), findsNothing, reason: '找不到时不开操作面板');
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
@@ -335,7 +335,7 @@ void main() {
 
     await tester.tap(find.text('按编号打开'));
     await settlePlan(tester);
-    expect(find.text('读取待办详情没有完成。'), findsOneWidget);
+    expect(find.text('读取待办详情没有完成'), findsOneWidget);
     expect(find.text('编辑待办'), findsNothing);
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
@@ -483,7 +483,7 @@ void main() {
 
     await tester.tap(find.text('打开面板'));
     await settlePlan(tester);
-    expect(find.text('读取重做状态没有完成。'), findsOneWidget);
+    expect(find.text('读取重做状态没有完成'), findsOneWidget);
     expect(find.text('回到原题'), findsOneWidget, reason: '读不到复查状态也照常给面板');
     expect(find.text('重做'), findsNothing);
     expect(tester.takeException(), isNull);

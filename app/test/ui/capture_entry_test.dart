@@ -17,7 +17,7 @@ void main() {
     expect(text('camera_access_denied'), contains('相机权限'));
     expect(text('photo_access_denied'), contains('相册权限'));
     expect(text('no_available_camera'), contains('从相册选择'));
-    expect(text('already_active'), contains('还没有关闭'));
+    expect(text('already_active'), contains('请先关闭'));
     expect(text('invalid_image'), contains('换一张'));
   });
 
@@ -25,7 +25,7 @@ void main() {
     final unknown = captureErrorText(
       PlatformException(code: 'unknown', message: '读取失败'),
     );
-    expect(unknown, '这张图片没有读取成功，可以换一张再试。');
+    expect(unknown, '无法读取图片，请换一张');
     expect(unknown, isNot(contains('读取失败')));
     expect(captureErrorText(StateError('文件已损坏')), contains('换一张'));
   });

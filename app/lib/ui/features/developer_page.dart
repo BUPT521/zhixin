@@ -299,7 +299,7 @@ class _DeveloperPageState extends State<DeveloperPage> {
       await AppScope.of(context).settings.edit.clearConfig();
       if (!mounted) return;
       setState(() => _form.apply(null));
-      _report(SettingsArea.model, '已恢复默认模型 ${LlmConfig.defaultModel}');
+      _report(SettingsArea.model, '已恢复默认模型');
     } catch (error, stack) {
       if (!mounted) return;
       _report(

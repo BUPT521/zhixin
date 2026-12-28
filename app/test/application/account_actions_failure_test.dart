@@ -181,7 +181,7 @@ void main() {
       alias: '  自习室电脑 ',
     );
     expect(renamed.failed, isFalse);
-    expect(renamed.message, '已把设备名改为“自习室电脑”');
+    expect(renamed.message, '设备名已更新');
 
     final cleared = await actions.renameDevice(
       deviceId: (await account.deviceId()),
@@ -191,12 +191,9 @@ void main() {
     expect(sync.devices.single.alias.trim(), isEmpty);
   });
 
-  test('删除本机空间交给应用根执行，说明里带上空间名称', () async {
-    final result = await actions.deleteLocalSpaceById(
-      spaceId: 'space-spare',
-      label: '备用空间',
-    );
-    expect(result.message, '已删除本机空间“备用空间”');
+  test('删除本机空间交给应用根执行，提示不含空间名称', () async {
+    final result = await actions.deleteLocalSpaceById(spaceId: 'space-spare');
+    expect(result.message, '已删除本机空间');
     expect(deletedSpaces, ['space-spare']);
   });
 
@@ -367,7 +364,7 @@ void main() {
 
     final sent = await actions.sendResetCode(identifier: email);
     expect(sent.failed, isFalse);
-    expect(sent.message, contains('如果这个邮箱已注册'));
+    expect(sent.message, contains('若邮箱已注册'));
     expect(actions.state.codeSent, isTrue, reason: '重设验证码记在重设流程名下，不顶掉登录验证码的标记');
     expect(actions.state.cooling, isTrue);
     final code = server.codeFor(email, 'reset_password')!;

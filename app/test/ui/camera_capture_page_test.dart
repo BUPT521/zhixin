@@ -386,7 +386,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(_toast('没有相册权限，可以改用拍照，或在系统设置中允许知新读取图片。'), findsOneWidget);
+    expect(_toast('无相册权限，请改用拍照'), findsOneWidget);
     expect(find.textContaining('Photo access denied'), findsNothing);
     // 选图失败留在相机页，错误说明与两条退路都还在。
     expect(find.text('从相册选择'), findsOneWidget);
@@ -514,7 +514,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(_toast('没有相机权限，可以从相册选择图片，或在系统设置中允许知新拍照。'), findsOneWidget);
+    expect(_toast('无相机权限，请从相册选择'), findsOneWidget);
     expect(find.byType(CameraCapturePage), findsOneWidget);
     expect(
       tester
@@ -650,7 +650,7 @@ void main() {
 
     // 先试前置失败，再按后置重新打开：一共三次建相机、两次放掉旧控制器。
     expect(camera.count('create'), 3);
-    expect(_toast('无法打开相机，请从相册选择或检查权限'), findsOneWidget);
+    expect(_toast('切换失败，已恢复原相机'), findsOneWidget);
     expect(
       tester
           .widget<GestureDetector>(find.byKey(const ValueKey('camera-shutter')))

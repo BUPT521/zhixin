@@ -161,7 +161,7 @@ void main() {
     expect(find.textContaining('来源：云端备份（'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(forui.FButton, '恢复'));
-    await waitFor(tester, find.textContaining('已恢复：'));
+    await waitFor(tester, find.text('备份已恢复'));
 
     final titles = await tester.runAsync(
       () async => [

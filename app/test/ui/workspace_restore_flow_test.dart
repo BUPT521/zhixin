@@ -388,11 +388,15 @@ void main() {
     final rowCount = inspection!.rowCount;
     final assetCount = inspection.assets.length;
     await tester.runAsync(inspection.dispose);
+    expect(
+      find.textContaining('共包含 $rowCount 条记录与 $assetCount 个附件'),
+      findsOneWidget,
+    );
 
     await tester.tap(find.widgetWithText(forui.FButton, '恢复'));
     await pumpUntilFinished(tester);
 
-    expect(probe.result, '已恢复：$rowCount 条记录，$assetCount 个附件');
+    expect(probe.result, '备份已恢复');
     expect(probe.statuses, ['正在检查备份…', '正在恢复到本机…']);
     expect(
       await materialTitles(tester),

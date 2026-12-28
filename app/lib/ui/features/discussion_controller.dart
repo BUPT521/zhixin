@@ -1048,12 +1048,12 @@ class DiscussionController extends ChangeNotifier {
     final summary = stoppedStatus == ProposalAcceptStatus.cancelled
         ? '已处理 $total 道题，其余未继续'
         : stoppedStatus == ProposalAcceptStatus.failed
-        ? '已处理 $total 道题，后续因失败停止'
+        ? '已处理 $total 道题，后续处理失败'
         : appended == 0
         ? '已收入 $added 道题'
         : added == 0
         ? '已追加 $appended 道题'
-        : '已处理 $total 道题（新增 $added 道、追加 $appended 道）';
+        : '新增 $added 道题，追加 $appended 道';
     if (lastQuestionId != null) {
       showActionToast(
         context,

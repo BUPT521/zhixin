@@ -59,7 +59,7 @@ class UndoService {
       };
       await _applyPayload(txn, payload);
       await receipts.markReverted(receiptId, transaction: txn);
-      return UndoResult(receiptId: receiptId, message: '已撤销：${latest.summary}');
+      return UndoResult(receiptId: receiptId, message: '已撤销');
     });
   }
 

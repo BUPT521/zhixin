@@ -182,7 +182,7 @@ void main() {
     expect(await materialCount(tester), 0);
   });
 
-  testWidgets('不认识的文件格式给出支持的格式清单，不写材料', (tester) async {
+  testWidgets('不支持的格式只给短提示，点查看后列出支持的格式', (tester) async {
     final zip = tempFile('资料.zip', [0x50, 0x4B, 3, 4]);
     await pumpShareHost(
       tester,
@@ -194,10 +194,16 @@ void main() {
     );
 
     await receive(tester);
-    await pumpUntil(tester, find.textContaining('暂不支持此格式'));
+    await pumpUntil(tester, find.text('暂不支持此格式'));
     await pumpUntilFinished(tester);
-
-    expect(find.textContaining('.pdf、.docx、.pptx、.txt、.md'), findsOneWidget);
+    final formats = find.textContaining('.pdf、.docx、.pptx、.txt、.md');
+    expect(formats, findsNothing);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('查看格式'));
+    await tester.pumpAndSettle();
+    expect(formats, findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
     expect(probe.result, isFalse);
     expect(zip.existsSync(), isFalse);
     expect(await materialCount(tester), 0);

@@ -35,10 +35,12 @@ function el(tag, attrs = {}, ...children) {
 }
 
 function toast(msg, { error = false } = {}) {
+  const text = String(msg).trim().replace(/\s+/g, ' ').replace(/[。．.]+$/, '').replace(/[。．]+ *|\. +/g, '，');
+  if (!text) return;
   const t = $('#toast');
   t.replaceChildren(
     el('span', { class: 'toast-icon', 'aria-hidden': 'true' }, svgIcon(error ? 'alertCircle' : 'checkCircle', 16)),
-    el('span', {}, msg),
+    el('span', {}, text),
   );
   t.classList.toggle('is-error', error);
   t.hidden = false;
@@ -52,7 +54,7 @@ async function copyText(text, label = '已复制') {
     toast(label);
     return true;
   } catch {
-    toast('浏览器禁止剪贴板写入，请手动复制。', { error: true });
+    toast('复制失败，请手动复制', { error: true });
     return false;
   }
 }
@@ -66,7 +68,7 @@ function copyChip(value, display = value) {
     'aria-label': `复制 ${value}`,
     onclick: async (event) => {
       event.stopPropagation();
-      const ok = await copyText(value, `已复制 ${value}`);
+      const ok = await copyText(value);
       if (!ok) return;
       iconWrap.replaceChildren(svgIcon('check', 12));
       setTimeout(() => iconWrap.replaceChildren(svgIcon('copy', 12)), 1400);

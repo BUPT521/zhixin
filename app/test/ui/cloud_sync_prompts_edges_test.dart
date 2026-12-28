@@ -373,7 +373,7 @@ void main() {
       (context) async => notice = await runCloudSyncNotice(context, sync),
     );
     expect(caught, isNull);
-    expect(notice, '还有 2 条记录待上传，1 个附件待下载，3 条同步冲突待处理。');
+    expect(notice, '同步未完成，请查看同步状态');
   });
 
   testWidgets('待传条数为零的首次同步给出空云端说明，确认后带 confirmBaseline 执行', (tester) async {

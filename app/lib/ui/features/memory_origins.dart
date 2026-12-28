@@ -197,10 +197,7 @@ class _MemoryOriginsViewState extends State<MemoryOriginsView>
         source.target != target ||
         source.pageNo != current?.pageNo ||
         source.attemptId != current?.attemptId) {
-      showToast(
-        context,
-        target == null ? current?.label ?? '来源已失效' : '来源已变化，请重新查看',
-      );
+      showToast(context, target == null ? '来源已失效' : '来源已变化，请重新查看');
       setState(() => _subscribe(retry: true));
       return;
     }

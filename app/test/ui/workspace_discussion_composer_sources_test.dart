@@ -297,11 +297,11 @@ void main() {
     await tester.tap(find.bySemanticsLabel('添加内容'));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('attachment-gallery')));
-    await waitFor(tester, find.text('这张图片没有读取成功，可以换一张再试。'));
+    await waitFor(tester, find.text('无法读取图片，请换一张'));
     await tester.pump();
 
     // 取图失败只影响这一次选择：待发列表仍为空，图标入口回到可点。
-    expect(find.text('这张图片没有读取成功，可以换一张再试。'), findsOneWidget);
+    expect(find.text('无法读取图片，请换一张'), findsOneWidget);
     expect(find.bySemanticsLabel('已选图片 1'), findsNothing);
     final addSemantics = tester.widget<Semantics>(
       find.byWidgetPredicate(

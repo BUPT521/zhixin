@@ -251,7 +251,7 @@ void main() {
       ..returnEmptyQuestions = true;
     expect(await showQuestionPicker(context, proposalStem: '题干'), isNull);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('还没有可选的题目，请先保存为新题'), findsOneWidget);
+    expect(find.text('暂无题目，请先存为新题'), findsOneWidget);
     await clearToasts(tester);
 
     // 写入一张真实小图，核对题图缩略图渲染与点按预览，以及无结果后“清除查询”。

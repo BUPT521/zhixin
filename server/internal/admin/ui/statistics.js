@@ -125,7 +125,7 @@ $('#tariff-editor').addEventListener('submit', async event => {
     await loadStatistics();
   } catch (e) {
     if (current !== source) return;
-    toast('发布失败，请刷新后核对当前价目。' + e.message, { error: true });
+    setBanner('stats-status', '发布失败，请刷新核对价目。' + e.message, { tone: 'error' });
   } finally {
     submit.disabled = false;
   }

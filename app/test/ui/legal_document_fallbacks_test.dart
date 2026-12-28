@@ -105,7 +105,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('用浏览器打开用户须知没有完成，请复制地址到浏览器打开。'), findsOneWidget);
+    expect(find.text('无法打开网页，请复制链接到浏览器'), findsOneWidget);
     // 短提示收起之前把计时器走完，不留给用例收尾检查。
     await tester.pump(const Duration(seconds: 6));
     await tester.pump(const Duration(milliseconds: 400));

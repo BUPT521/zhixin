@@ -16,12 +16,11 @@ String refinePageNotice({
   required double chargedPoints,
   double? reusedPoints,
 }) {
-  final head = changed ? '已精细解析第 $pageNo 页' : '这一页没有得到新的解析结果';
+  final head = changed ? '已精细解析第 $pageNo 页' : '第 $pageNo 页无新结果';
   final reused = reusedPoints;
   if (reused != null) {
-    return reused > 0
-        ? '$head，复用此前已扣费的解析结果，本次不再扣积分'
-        : '$head，复用此前已解析的结果，本次不扣积分';
+    final result = changed ? '第 $pageNo 页已复用' : '$head，已复用';
+    return reused > 0 ? '$result，不重复扣积分' : '$result，未扣积分';
   }
   return chargedPoints > 0 ? '$head，消耗 ${pointsText(chargedPoints)} 积分' : head;
 }

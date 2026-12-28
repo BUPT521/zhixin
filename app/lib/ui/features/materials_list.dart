@@ -42,7 +42,7 @@ Future<bool> deleteLibraryMaterial(
     if (!context.mounted) return false;
     final receiptId = result.receiptId;
     if (receiptId != null) {
-      showUndoToast(context, '已把材料移入回收站', receiptId);
+      showUndoToast(context, '材料已移入回收站', receiptId);
     } else {
       showToast(context, result.skippedReason ?? '这份材料已经删除');
     }

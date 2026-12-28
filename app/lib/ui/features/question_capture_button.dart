@@ -39,7 +39,7 @@ Future<void> captureQuestion(
   final (:id, :sourceUnavailable) = saved;
   // 题目写入已经提交，待办关联失败不能再清理图片或要求用户重复录入。
   if (sourceUnavailable && context.mounted) {
-    showToast(context, '题目已保存，所选材料页已失效，可重选出处');
+    showToast(context, '题目已保存，原出处已失效');
   }
   if (planItemId != null) {
     try {
@@ -55,7 +55,7 @@ Future<void> captureQuestion(
           action: '关联待办',
           kind: 'question_capture_link',
           kept: '题目已保存',
-          next: '可以从学习库打开这道题',
+          next: '可在学习库查看',
         ),
       );
       return;

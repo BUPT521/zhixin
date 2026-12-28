@@ -626,7 +626,7 @@ class _LearningPageState extends State<LearningPage>
           if (!_draftImageHashes.contains(hash)) hash,
       ];
       if (added.isEmpty) {
-        showToast(context, hashes.isEmpty ? '图片读取失败，请换一张' : '这张照片已在作答中。');
+        showToast(context, hashes.isEmpty ? '图片读取失败，请换一张' : '作答中已有这张照片');
         return;
       }
       if (!mounted ||
@@ -1040,7 +1040,7 @@ class _LearningPageState extends State<LearningPage>
           result.attempt.id != form.attemptId ||
           AnswerDraft.forEditing(result.attempt) != form.draft) {
         _exitCorrection();
-        showToast(context, '作答已更新，未采用旧作答的批改结果');
+        showToast(context, '作答已更新，未采用原批改');
         return;
       }
       _helpStream.requestSettle(immediate: context.reduceMotion);
@@ -1581,7 +1581,7 @@ class _LearningPageState extends State<LearningPage>
       if (!mounted) return;
       final receiptId = result.receiptId;
       if (receiptId == null) return;
-      showUndoToast(context, '已移除标签「${tag.title}」', receiptId);
+      showUndoToast(context, '已移除标签', receiptId);
     } catch (error, stack) {
       if (!mounted) return;
       showToast(
@@ -1817,7 +1817,7 @@ class _LearningPageState extends State<LearningPage>
       final receiptId = result.receiptId;
       if (!toastContext.mounted) return;
       if (receiptId != null) {
-        showUndoToast(toastContext, '已把题目移入回收站', receiptId);
+        showUndoToast(toastContext, '题目已移入回收站', receiptId);
       } else {
         showToast(toastContext, result.skippedReason ?? '这道题已经删除');
       }

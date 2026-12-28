@@ -115,8 +115,19 @@ void main() {
   });
 
   for (final action in [false, true]) {
-    testWidgets('窄屏大字号${action ? "带操作" : "普通"}提示最多两行，读屏保留全文', (tester) async {
-      const message = '这是一段很长的材料名称，来自多份课堂笔记和随堂练习，当前页面无法完整显示全部内容。';
+    testWidgets('${action ? "带操作" : "普通"}提示去掉末尾句号，文件名和小数点不变', (tester) async {
+      const displayed = '已导入 A.pdf，消耗 2.5 积分';
+      await pumpToast(
+        tester,
+        action: action,
+        message: action ? '$displayed。' : ' $displayed. ',
+        displayed: displayed,
+      );
+      expect(tester.getSemantics(find.text(displayed)).label, displayed);
+    });
+
+    testWidgets('长说明不进入${action ? "带操作" : "普通"}提示，详情保留全文和操作', (tester) async {
+      const message = '部分记录尚未同步，本机已有的改动仍然保留，请检查网络连接后重试。';
       var tapped = false;
       await pumpToast(
         tester,
@@ -126,20 +137,14 @@ void main() {
         action: action,
         onAction: () => tapped = true,
       );
-      final title = find.text(message);
-      expect(lineCount(tester, message), 2);
-      expect(tester.widget<Text>(title).overflow, TextOverflow.ellipsis);
-      expect(tester.getSemantics(title).label, contains(message));
-      if (action) {
-        final button = find.text('撤销');
-        expect(
-          tester.getRect(title).right,
-          lessThan(tester.getRect(button).left),
-        );
-        await tester.tap(button);
-        await tester.pumpAndSettle();
-        expect(tapped, isTrue);
-      }
+      expect(find.byType(forui.FToast), findsNothing);
+      expect(find.text('操作详情'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.text(message), findsOneWidget);
+      await tester.tap(find.text(action ? '撤销' : '关闭'));
+      await tester.pumpAndSettle();
+      expect(tapped, action);
+      expect(find.text(message), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
@@ -406,7 +411,7 @@ void main() {
     final footerContext = tester.element(
       find.byKey(const ValueKey('question-crop-footer')),
     );
-    showToast(footerContext, '裁剪失败，可以再试一次或者取消');
+    showToast(footerContext, '裁剪失败，请重试');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 

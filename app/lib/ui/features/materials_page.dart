@@ -521,7 +521,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     if (service != AppScope.of(context).library.material ||
         identity != service.account?.identityEpoch ||
         epoch != service.dataEpoch) {
-      showToast(context, '账号或学习空间已变更，请重新打开材料');
+      showToast(context, '账号或空间已变，请重开材料');
       return;
     }
     setState(() => _refiningPage = true);
@@ -562,7 +562,15 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
       if (error is ServerProblem && error.code == 'quota_exceeded') {
         showActionToast(
           context,
-          error.userMessage,
+          switch (error.extra['reason']) {
+            'account' => '今日免费额度已用完',
+            'points' => '购买积分余额不足',
+            'provider' => '今日全站预算已用完',
+            'consent' => '请先在账号页授权使用购买积分',
+            'policy' => '已超出消费授权或限额',
+            'syncing' => '积分余额正在同步',
+            _ => '今日额度已用完',
+          },
           label: error.canPurchasePoints ? '购买积分' : '重试',
           onPressed: () => error.canPurchasePoints
               ? openAccount(context)
@@ -755,7 +763,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
           await openLearning(root, selected.id, sourcePageId: source.id);
       }
     } catch (_) {
-      if (mounted) showToast(context, '读取本页讨论与题目失败，请稍后重试');
+      if (mounted) showToast(context, '本页关联读取失败，请重试');
     }
   }
 

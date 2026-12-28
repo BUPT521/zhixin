@@ -8,8 +8,8 @@ class Element extends EventTarget {
   setAttribute(name, value) {
     if (name === 'aria-label') elements.set(value, this);
   }
-  replaceChildren() {}
-  append() {}
+  replaceChildren(...children) { this.children = children; }
+  append(text) { this.textContent = text; }
 }
 
 const elements = new Map();
@@ -27,6 +27,13 @@ globalThis.document = Object.assign(new EventTarget(), {
   createElement: () => new Element(),
   createElementNS: () => new Element(),
   createTextNode: String,
+});
+
+test('后台提示合并短句并保留版本号和小数点', async () => {
+  const { toast } = await import('./ui/shared.js');
+  toast(' 模型 v1.2。\n额度 2.5 积分. ', { error: true });
+  clearTimeout(toast.timer);
+  assert.equal(select('#toast').children[1].textContent, '模型 v1.2，额度 2.5 积分');
 });
 
 test('搜索结果减少后刷新末页，保留筛选词并返回最后一个有效页', async () => {
@@ -84,4 +91,22 @@ test('更换搜索条件后旧账号的详情请求失败，不再向新列表�
   rejectDetail(new Error('旧账号详情读取失败'));
   await setImmediate();
   assert.equal(toast.hidden, true);
+  assert.equal(select('#account-status').hidden, true);
+});
+
+test('账号详情的错误原文留在列表页，不进入短提示', async () => {
+  const { openAccountSearch } = await import('./ui/accounts.js');
+  const reason = '读取账号详情失败。' + '需核对的详细信息'.repeat(10);
+  select('#toast').hidden = true;
+  globalThis.fetch = async (path) => {
+    if (path.endsWith('/accounts/detail')) return Response.json({ detail: reason }, { status: 400 });
+    return Response.json({ data: [{ id: 'detail', identities: [], quota: {} }], total: 1 });
+  };
+  openAccountSearch('detail');
+  await setImmediate();
+  elements.get('查看 detail 的账号详情').dispatchEvent(new Event('click'));
+  await setImmediate();
+  assert.equal(select('#account-status').hidden, false);
+  assert.equal(select('#account-status').children[1].textContent, reason);
+  assert.equal(select('#toast').hidden, true);
 });

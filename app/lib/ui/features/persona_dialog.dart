@@ -56,23 +56,23 @@ class _PersonaStyleSheet extends StatefulWidget {
   State<_PersonaStyleSheet> createState() => _PersonaStyleSheetState();
 }
 
-class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
+class _PersonaStyleSheetState extends State<_PersonaStyleSheet>
+    with FailureReporting<_PersonaStyleSheet> {
+  String? _failure;
+
   Future<void> _select(String? id) async {
     try {
       await widget.catalog.setActive(id);
-      if (mounted) setState(() {});
+      if (mounted) setState(() => _failure = null);
     } catch (error, stack) {
       if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '切换对话风格',
-          kind: 'persona_switch',
-          next: error is PersonaNotFound ? '请重新打开面板后重新选择' : retryNext,
-        ),
+      reportFailure(
+        error,
+        stack,
+        show: (message) => _failure = message,
+        action: '切换对话风格',
+        kind: 'persona_switch',
+        next: error is PersonaNotFound ? '请重新打开面板后重新选择' : retryNext,
       );
     }
   }
@@ -87,22 +87,17 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
     if (saved == null || !mounted) return;
     try {
       await widget.catalog.setActive(saved.id);
-      if (mounted) setState(() {});
+      if (mounted) setState(() => _failure = null);
     } catch (error, stack) {
       if (!mounted) return;
-      // 自定义风格已经写入，只是启用项没有改成功：先刷新列表，让用户能重新选择。
-      setState(() {});
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '启用自定义风格',
-          kind: 'persona_switch',
-          kept: '已保存，但尚未启用',
-          next: '可以在列表里重新选择这条风格',
-        ),
+      reportFailure(
+        error,
+        stack,
+        show: (message) => _failure = message,
+        action: '启用自定义风格',
+        kind: 'persona_switch',
+        kept: '已保存，但尚未启用',
+        next: '可以在列表里重新选择这条风格',
       );
     }
   }
@@ -120,26 +115,23 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
     if (!mounted || !confirmed) return;
     try {
       await widget.catalog.delete(item.id);
-      if (mounted) setState(() {});
+      if (mounted) setState(() => _failure = null);
     } catch (error, stack) {
       if (!mounted) return;
       final untouched =
           error is PersonaValidationException || error is PersonaNotFound;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '删除自定义风格',
-          kind: 'persona_delete',
-          kept: untouched ? null : '删除可能未完成，请重新打开面板核对',
-          next: error is PersonaNotFound
-              ? '请重新打开面板后核对列表'
-              : error is PersonaValidationException
-              ? '请重新打开面板后选择自定义风格'
-              : retryNext,
-        ),
+      reportFailure(
+        error,
+        stack,
+        show: (message) => _failure = message,
+        action: '删除自定义风格',
+        kind: 'persona_delete',
+        kept: untouched ? null : '删除可能未完成，请重新打开面板核对',
+        next: error is PersonaNotFound
+            ? '请重新打开面板后核对列表'
+            : error is PersonaValidationException
+            ? '请重新打开面板后选择自定义风格'
+            : retryNext,
       );
     }
   }
@@ -152,7 +144,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
         subject: '知新人格：${item.name}',
       );
       if (!opened && mounted) {
-        showToast(context, '当前设备无法打开系统分享面板');
+        showToast(context, '无法打开分享面板');
       }
     } catch (error, stack) {
       if (!mounted) return;
@@ -164,7 +156,7 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
           stack,
           action: '分享对话风格',
           kind: 'persona_share',
-          next: '可以检查系统是否禁用分享服务后重试',
+          next: '请检查系统分享设置',
         ),
       );
     }
@@ -182,21 +174,18 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
     try {
       await widget.catalog.resetToBuiltins();
       if (!mounted) return;
-      setState(() {});
-      showToast(context, '已恢复为内置风格，当前使用默认语气');
+      setState(() => _failure = null);
+      showToast(context, '已恢复默认对话风格');
     } catch (error, stack) {
       if (!mounted) return;
-      showToast(
-        context,
-        describeFailure(
-          context,
-          error,
-          stack,
-          action: '重置对话风格',
-          kind: 'persona_reset',
-          kept: '重置可能未完成，请重新打开面板核对',
-          next: retryNext,
-        ),
+      reportFailure(
+        error,
+        stack,
+        show: (message) => _failure = message,
+        action: '重置对话风格',
+        kind: 'persona_reset',
+        kept: '重置可能未完成，请重新打开面板核对',
+        next: retryNext,
       );
     }
   }
@@ -209,6 +198,10 @@ class _PersonaStyleSheetState extends State<_PersonaStyleSheet> {
     final activeId = catalog.activeId;
     return ZhixinSheetList(
       children: [
+        if (_failure case final message?) ...[
+          InlineNotice(message: message),
+          SizedBox(height: theme.space.sm),
+        ],
         if (catalog.problem case final problem?) ...[
           InlineNotice(message: problem),
           SizedBox(height: theme.space.sm),
