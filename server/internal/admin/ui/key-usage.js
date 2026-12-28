@@ -1,9 +1,9 @@
-import { $, api, el, svgEl, number, percent, moment, kpiCard, copyChip, openTab, setBanner, clearBanner, syncSearchField } from './shared.js';
+import { reportReader } from './report-reader.js';
+import { $, el, svgEl, number, percent, moment, kpiCard, copyChip, openTab, syncSearchField } from './shared.js';
 
 const points = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 });
 export const usagePoints = (units, perPoint) => perPoint > 0 ? points.format(units / perPoint) : '—';
 const asPoints = units => usagePoints(units, report.micro_yuan_per_point);
-let request;
 let userID = '';
 let selectedDay = '';
 let report;
@@ -14,49 +14,40 @@ function openKeyUsage(id) {
   $('#key-usage-user').value = id;
   syncSearchField($('#key-usage-user'));
   selectedDay = '';
-  loadKeyUsage();
+  return loadKeyUsage();
 }
 
-function resetKeyUsage() {
-  request?.abort();
-  request = null;
-  report = null;
-  $('#key-usage-report').hidden = true;
-  for (const name of ['period', 'rows', 'day', 'kpis', 'summary']) {
-    $('#key-usage-' + name).replaceChildren();
-  }
-  clearBanner('key-usage-status');
-  userID = '';
-  selectedDay = '';
-  $('#key-usage-user').value = '';
-  syncSearchField($('#key-usage-user'));
-}
-
-async function loadKeyUsage() {
-  request?.abort();
-  const current = new AbortController();
-  request = current;
-  report = null;
-  const status = $('#key-usage-status');
-  $('#key-usage-period').textContent = '';
-  setBanner(status, '正在读取密钥用量…');
-  $('#key-usage-report').hidden = true;
-
-  const params = new URLSearchParams({ days: $('#key-usage-days').value });
-  if (userID) params.set('user_id', userID);
-  try {
-    const result = await api('GET', '/key-usage?' + params, null, current.signal);
-    if (current.signal.aborted) return;
+const usageReader = reportReader({
+  label: '密钥用量', status: 'key-usage-status', refresh: $('#refresh-key-usage'),
+  clear() {
+    report = null;
+    $('#key-usage-report').hidden = true;
+    for (const name of ['period', 'rows', 'day', 'kpis', 'summary']) {
+      $('#key-usage-' + name).replaceChildren();
+    }
+  },
+  render(result) {
     if (!Array.isArray(result.keys) || !(result.micro_yuan_per_point > 0)) throw new Error('未收到完整的用量和换算单位。');
     report = result;
     $('#key-usage-period').textContent = `${report.from_day} 至 ${report.to_day} · ${report.timezone}`;
     populateDates();
     renderKeyUsage();
     $('#key-usage-report').hidden = false;
-    clearBanner(status);
-  } catch (err) {
-    if (!current.signal.aborted) setBanner(status, '读取密钥用量失败：' + err.message, { tone: 'error' });
-  }
+  },
+});
+
+function resetKeyUsage() {
+  usageReader.reset();
+  userID = '';
+  selectedDay = '';
+  $('#key-usage-user').value = '';
+  syncSearchField($('#key-usage-user'));
+}
+
+function loadKeyUsage() {
+  const params = new URLSearchParams({ days: $('#key-usage-days').value });
+  if (userID) params.set('user_id', userID);
+  return usageReader.load('/key-usage?' + params);
 }
 
 function reportDates() {

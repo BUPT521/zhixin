@@ -1,6 +1,6 @@
+import { reportReader } from './report-reader.js';
 import { $, api, el, moment, setBanner, clearBanner, askConfirm } from './shared.js';
 
-let current;
 // 统计筛选、正在编辑的版本、最近一次读到的价目有各自的生命周期。
 let tariff;
 let latest;
@@ -152,8 +152,7 @@ function syncTariff() {
 }
 
 export function resetStatistics() {
-  current?.abort();
-  current = null;
+  statsReader.reset();
   publishing?.abort();
   publishing = null;
   tariff = latest = null;
@@ -161,32 +160,27 @@ export function resetStatistics() {
   $('#tariff-card').hidden = true;
   $('#tariff-review').textContent = '';
   $('#tariff-version').textContent = '';
-  $('#stats-period').textContent = '';
   clearBanner('tariff-status');
-  clearBanner('stats-status');
-  $('#stats-content').replaceChildren();
-  $('#stats-report').hidden = true;
   $('#stats-filter').reset();
   $('#tariff-editor').reset();
 }
 
-export async function loadStatistics() {
-  current?.abort();
-  const request = current = new AbortController();
-  const status = $('#stats-status');
-  $('#stats-report').hidden = true;
-  $('#stats-period').textContent = '';
-  setBanner(status, '正在读取模型统计…');
-  const params = new URLSearchParams(new FormData($('#stats-filter')));
-  try {
-    const report = await api('GET','/statistics?' + params, null, request.signal);
-    if (request.signal.aborted) return;
+const statsReader = reportReader({
+  label: '模型统计和积分', status: 'stats-status', refresh: $('#stats-filter [type="submit"]'),
+  clear() {
+    $('#stats-report').hidden = true;
+    $('#stats-period').textContent = '';
+    $('#stats-content').replaceChildren();
+  },
+  render(report) {
     showReport(report);
     $('#stats-report').hidden = false;
-    clearBanner(status);
-  } catch (err) {
-    if (!request.signal.aborted) setBanner(status,'统计读取失败，请重试。' + err.message,{ tone: 'error' });
-  }
+  },
+});
+
+export function loadStatistics() {
+  const params = new URLSearchParams(new FormData($('#stats-filter')));
+  return statsReader.load('/statistics?' + params);
 }
 
 $('#stats-filter').addEventListener('submit', event => { event.preventDefault(); loadStatistics(); });

@@ -1,5 +1,6 @@
+import { reportReader } from './report-reader.js';
 import {
-  $, api, state, el, svgIcon, setBanner, clearBanner, openTab, kindName, number, clock, renderBarChart, syncSegmented,
+  $, state, el, svgIcon, setBanner, clearBanner, openTab, kindName, number, clock, renderBarChart, syncSegmented,
 } from './shared.js';
 import { loadCatalog } from './catalog.js';
 import { routeState, providerNeedsAttention, modelNeedsAttention, modelStatus, routeEligible } from './routing.js';
@@ -9,7 +10,6 @@ const refresh = $('#refresh-overview');
 const activity = $('#overview-activity');
 const catalog = $('#overview-catalog-body');
 const points = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 });
-let request;
 
 // 日期取自服务端计费日。补齐没有任务的日期时，不让浏览器所在时区改变横轴。
 export function calendar(report) {
@@ -74,29 +74,22 @@ function renderActivity(report) {
   });
 }
 
-async function loadActivity() {
-  request?.abort();
-  const current = request = new AbortController();
-  const days = range.value;
-  refresh.disabled = true;
-  setBanner('overview-status', '正在读取任务记录…');
-  activity.hidden = true;
-  $('#overview-period').textContent = '';
-  try {
-    const report = await api('GET', '/statistics?summary=true&days=' + days, null, current.signal);
-    if (current.signal.aborted) return;
+const activityReader = reportReader({
+  label: '任务记录和结算积分', status: 'overview-status', refresh,
+  clear() {
+    activity.hidden = true;
+    activity.replaceChildren();
+    $('#overview-period').textContent = '';
+  },
+  render(report) {
     renderActivity(report);
     $('#overview-period').textContent = report.from_day + ' 至 ' + report.to_day + ' · 按任务受理日统计';
     activity.hidden = false;
-    clearBanner('overview-status');
-  } catch (err) {
-    if (!current.signal.aborted) setBanner('overview-status', '未能读取任务记录。' + err.message, { tone: 'error' });
-  } finally {
-    if (request === current) {
-      request = null;
-      refresh.disabled = false;
-    }
-  }
+  },
+});
+
+function loadActivity() {
+  return activityReader.load('/statistics?summary=true&days=' + range.value);
 }
 
 function modelRow(model) {
@@ -118,6 +111,7 @@ function modelRow(model) {
 
 function renderCatalog() {
   $('#overview-catalog-time').textContent = state.catalogAt ? clock(state.catalogAt) + ' 读取' : '';
+  if (state.catalogBusy && state.catalogAt && !state.catalogError) return;
   catalog.replaceChildren();
   const status = 'overview-catalog-status';
   if (!state.token) return clearBanner(status);
@@ -144,18 +138,12 @@ function loadOverview() {
 }
 
 function resetOverview() {
-  request?.abort();
-  request = null;
+  activityReader.reset();
   range.selectedIndex = 0;
   syncSegmented(range);
-  refresh.disabled = false;
-  activity.hidden = true;
-  activity.replaceChildren();
   catalog.replaceChildren();
-  $('#overview-period').textContent = '';
   $('#overview-catalog-time').textContent = '';
   clearBanner('overview-catalog-status');
-  clearBanner('overview-status');
 }
 
 range.addEventListener('change', loadActivity);

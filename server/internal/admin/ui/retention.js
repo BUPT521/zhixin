@@ -1,6 +1,6 @@
-import { $, api, el, number, compactNumber, percent, kpiCard, renderBarChart, setBanner, clearBanner } from './shared.js';
+import { reportReader } from './report-reader.js';
+import { $, el, number, compactNumber, percent, kpiCard, renderBarChart } from './shared.js';
 
-let retentionRequest;
 const DAY_MS = 86400000;
 const FEATURE_LABELS = Object.freeze({
   library: '学习库',
@@ -30,29 +30,23 @@ export function hasRetentionData(report) {
     || report.versions?.length > 0 || report.platforms?.length > 0;
 }
 
-async function loadRetention() {
-  retentionRequest?.abort();
-  const current = new AbortController();
-  retentionRequest = current;
-  const status = $('#retention-status');
-  $('#retention-period').textContent = '';
-  $('#retention-empty').hidden = true;
-  setBanner(status, '正在读取留存数据…');
-  $('#retention-report').hidden = true;
-  try {
-    const report = await api('GET', '/retention?days=' + $('#retention-days').value, null, current.signal);
-    if (current.signal.aborted) return;
+const retentionReader = reportReader({
+  label: '留存数据', status: 'retention-status', refresh: $('#refresh-retention'),
+  clear() {
+    $('#retention-period').textContent = '';
+    $('#retention-empty').hidden = true;
+    $('#retention-report').hidden = true;
+  },
+  render(report) {
     const available = hasRetentionData(report);
     $('#retention-report').hidden = !available;
     $('#retention-empty').hidden = available;
     renderRetention(report, available);
-    clearBanner(status);
-  } catch (err) {
-    if (current.signal.aborted) return;
-    $('#retention-report').hidden = true;
-    $('#retention-empty').hidden = true;
-    setBanner(status, '读取留存失败，' + err.message, { tone: 'error' });
-  }
+  },
+});
+
+function loadRetention() {
+  return retentionReader.load('/retention?days=' + $('#retention-days').value);
 }
 
 function renderRetention(report, available) {
@@ -295,12 +289,7 @@ function renderRetentionFeatures(report) {
 }
 
 function resetRetention() {
-  retentionRequest?.abort();
-  retentionRequest = null;
-  $('#retention-empty').hidden = true;
-  $('#retention-period').textContent = '';
-  clearBanner('retention-status');
-  $('#retention-report').hidden = true;
+  retentionReader.reset();
 }
 
 export { loadRetention, resetRetention };

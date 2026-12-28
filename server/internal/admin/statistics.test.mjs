@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 class Element extends EventTarget {
   children = [];
-  classList = { remove() {} };
+  classList = { remove() {}, toggle() {} };
   textContent = '';
   append(node) { this.children.push(node); }
   replaceChildren(...nodes) { this.children = nodes; }
@@ -25,6 +25,7 @@ globalThis.document = Object.assign(new EventTarget(), {
   getElementById: id => get('#' + id),
   querySelectorAll: selector => selector === '#tariff-editor input' ? [input] : [],
   createElement: () => new Element(),
+  createElementNS: () => new Element(),
   createTextNode: textContent => Object.assign(new Element(), { textContent }),
 });
 const { showReport, resetStatistics, tariffDirty } = await import('./ui/statistics.js');
@@ -87,4 +88,51 @@ test('切换筛选保留价目草稿，其他管理员发布后提示新价格�
   resetStatistics();
   assert.equal(tariffDirty(), false);
   assert.equal(get('#tariff-card').hidden, true);
+});
+
+test('刷新保留原读数，筛选切换和退出时丢弃旧请求', async t => {
+  const { reportReader } = await import('./ui/report-reader.js');
+  const refresh = new Element();
+  const status = get('#report-status');
+  let value;
+  const reader = reportReader({
+    label: '积分', status, refresh,
+    clear() { value = null; },
+    render(data) { value = data.points; },
+  });
+  let reply = Promise.resolve(Response.json({ points: 12 }));
+  t.mock.method(globalThis, 'fetch', () => reply);
+  await reader.load('/statistics?days=7');
+  assert.equal(value, 12);
+  assert.equal(status.hidden, true);
+
+  const slow = Promise.withResolvers();
+  reply = slow.promise;
+  const failed = reader.load('/statistics?days=7');
+  assert.equal(value, 12);
+  assert.equal(refresh.disabled, true);
+  slow.resolve(Response.json({}, { status: 503 }));
+  await failed;
+  assert.equal(refresh.disabled, false);
+  assert.equal(value, 12);
+  assert.match(status.text(), /上次读取的积分/);
+
+  const prior = Promise.withResolvers();
+  reply = prior.promise;
+  const previous = reader.load('/statistics?days=7');
+  reply = Promise.resolve(Response.json({}, { status: 503 }));
+  await reader.load('/statistics?days=30');
+  prior.resolve(Response.json({ points: 100 }));
+  await previous;
+  assert.equal(value, null);
+  assert.match(status.text(), /未能读取积分/);
+  assert.doesNotMatch(status.text(), /上次/);
+
+  reply = Promise.resolve(Response.json({ points: 0 }));
+  const pending = reader.load('/statistics?days=30');
+  reader.reset();
+  await pending;
+  assert.equal(value, null);
+  assert.equal(status.hidden, true);
+  assert.equal(refresh.disabled, false);
 });
