@@ -205,7 +205,7 @@ Future<void> openDiscussion(
   ),
 );
 
-/// 从首页或外部入口带着文字与图片开一条新讨论；首条消息写进记录后回调调用方清草稿。
+/// 从已有输入框进入时，只有第一条消息写进记录后才清空原处的提问。
 Future<void> openNewDiscussion(
   BuildContext context, {
   String initialText = '',
@@ -216,22 +216,30 @@ Future<void> openNewDiscussion(
   int? pageNo,
   String? planItemId,
   VoidCallback? onSubmitted,
-  HomeDraftHandoff? homeDraft,
-}) => _pushConversation(
-  context,
-  (_) => DiscussionPage(
-    startNew: true,
-    planItemId: planItemId,
-    initialText: initialText,
-    initialDocumentId: initialDocumentId,
-    initialImages: initialImages,
-    autoSend: autoSend,
-    initialMaterialId: materialId,
-    initialPageNo: pageNo,
+  QuestionEntryDraft? draft,
+}) {
+  final resume = draft?.selected != null;
+  final handoff = draft?.handOff(
+    materialId: materialId,
+    pageNo: pageNo,
     onSubmitted: onSubmitted,
-    homeDraft: homeDraft,
-  ),
-);
+  );
+  return _pushConversation(
+    context,
+    (_) => DiscussionPage(
+      startNew: true,
+      planItemId: planItemId,
+      initialText: initialText,
+      initialDocumentId: initialDocumentId,
+      initialImages: initialImages,
+      autoSend: autoSend && !resume,
+      initialMaterialId: resume ? null : materialId,
+      initialPageNo: resume ? null : pageNo,
+      onSubmitted: handoff?.onSubmitted ?? onSubmitted,
+      draftHandoff: handoff,
+    ),
+  );
+}
 
 /// 打开一份材料的详情；可按页码或片段范围定位。
 Future<void> openMaterial(
@@ -277,7 +285,7 @@ Widget sourceReader(
   String? quote,
   bool? verified,
   required int jump,
-  required TextEditingController draft,
+  required QuestionEntryDraft draft,
   required ValueChanged<int> onPage,
 }) => MaterialDetailPage(
   key: ValueKey((id, jump)),

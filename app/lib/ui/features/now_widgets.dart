@@ -10,6 +10,7 @@ import '../design/zhixin_composer.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_icon_button.dart';
 import 'discussion_draft.dart';
+import 'selected_sources.dart';
 import '../shared/copy.dart';
 
 /// 对话首屏的左右页边；比其它页面收一档，方案第 5 节写 20。
@@ -712,7 +713,7 @@ class NowComposerBar extends StatelessWidget {
   final VoidCallback onSend;
   final VoidCallback onAdd;
   final VoidCallback onCamera;
-  final HomeQuestionDraft? selected;
+  final NewQuestionDraft? selected;
   final VoidCallback? onClearSelections;
   final Widget? sourceReview;
   final bool busy;
@@ -756,58 +757,25 @@ class NowComposerBar extends StatelessWidget {
           Row(
             children: [
               if (pending != null)
-                Expanded(flex: 5, child: _selectionRow(context, pending)),
+                Expanded(
+                  flex: 5,
+                  child: DraftSelectionLabel(
+                    text: sourceReview == null
+                        ? '继续编辑 · ${pending.selectionLabel}'
+                        : pending.selectionLabel,
+                    openKey: const ValueKey('now-draft-open'),
+                    clearKey: const ValueKey('now-draft-remove'),
+                    onOpen: busy ? null : onSend,
+                    onClear: busy ? null : onClearSelections,
+                    clearTooltip: sourceReview == null
+                        ? '移除已选内容，保留文字'
+                        : '移除草稿的已选内容，保留文字和查找来源',
+                  ),
+                ),
               if (sourceReview case final review?)
                 Flexible(flex: 4, child: review),
             ],
           ),
-      ],
-    );
-  }
-
-  Widget _selectionRow(BuildContext context, HomeQuestionDraft draft) {
-    final label = [
-      if (draft.images.isNotEmpty) '${draft.images.length} 张图片',
-      if (draft.documents.isNotEmpty) '${draft.documents.length} 份文件',
-      if (draft.tags.isNotEmpty) '${draft.tags.length} 个标签',
-      if (draft.materialId != null) '已选材料',
-    ].join('、');
-    final theme = context.zhixin;
-    return Row(
-      children: [
-        Expanded(
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              key: const ValueKey('now-draft-open'),
-              onTap: busy ? null : onSend,
-              borderRadius: BorderRadius.circular(22),
-              child: Padding(
-                padding: const EdgeInsetsDirectional.only(end: 4),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      sourceReview == null ? '继续编辑 · $label' : label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.text.bodySmall.copyWith(
-                        color: theme.colors.primary,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        ZhixinIconButton(
-          key: const ValueKey('now-draft-remove'),
-          tooltip: sourceReview == null ? '移除已选内容，保留文字' : '移除草稿的已选内容，保留文字和查找来源',
-          onPressed: busy ? null : onClearSelections,
-          icon: FLucideIcons.x,
-        ),
       ],
     );
   }

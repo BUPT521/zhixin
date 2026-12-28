@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../domain/models/source_excerpt.dart';
 import '../design/theme.dart';
+import '../design/zhixin_icon_button.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/workspace_widgets.dart' show GroupCard;
@@ -120,15 +121,39 @@ class SelectedSourcesLabel extends StatelessWidget {
     this.text, {
     super.key,
     required this.onReview,
-    this.compact = false,
+    this.compactCount,
   });
   final String text;
   final VoidCallback? onReview;
-  final bool compact;
+
+  /// 单行输入条太窄时，先省掉装饰图标，保留来源和数量。
+  final int? compactCount;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final count = compactCount;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(FLucideIcons.listChecks, size: 16, color: theme.colors.primary),
+        SizedBox(width: theme.space.xs),
+        Flexible(
+          child: Text(
+            text,
+            style: theme.text.bodySmall,
+            maxLines: count == null ? null : 1,
+            overflow: count == null ? null : TextOverflow.ellipsis,
+          ),
+        ),
+        if (onReview != null)
+          Icon(
+            FLucideIcons.chevronRight,
+            size: 15,
+            color: theme.colors.primary,
+          ),
+      ],
+    );
     return Semantics(
       label: '查看已选来源',
       button: true,
@@ -137,35 +162,95 @@ class SelectedSourcesLabel extends StatelessWidget {
         child: InkWell(
           onTap: onReview,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 40),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  FLucideIcons.listChecks,
-                  size: 16,
-                  color: theme.colors.primary,
-                ),
-                SizedBox(width: theme.space.xs),
-                Flexible(
-                  child: Text(
-                    text,
-                    style: theme.text.bodySmall,
-                    maxLines: compact ? 1 : null,
-                    overflow: compact ? TextOverflow.ellipsis : null,
+            constraints: BoxConstraints(minHeight: count == null ? 40 : 44),
+            child: count == null
+                ? content
+                : LayoutBuilder(
+                    builder: (context, box) {
+                      final unit = MediaQuery.textScalerOf(context)
+                          .scale(theme.text.bodySmall.fontSize!);
+                      if (box.maxWidth >= 36 + unit * text.length) {
+                        return content;
+                      }
+                      return Align(
+                        widthFactor: 1,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '来源 $count',
+                            style: theme.text.bodySmall.copyWith(
+                              color: theme.colors.primary,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                ),
-                if (onReview != null)
-                  Icon(
-                    FLucideIcons.chevronRight,
-                    size: 15,
-                    color: theme.colors.primary,
-                  ),
-              ],
-            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 首页与材料页接回附件、标签或指定材料后，都能继续编辑或单独移除选择。
+class DraftSelectionLabel extends StatelessWidget {
+  const DraftSelectionLabel({
+    super.key,
+    required this.text,
+    required this.onOpen,
+    required this.onClear,
+    required this.clearTooltip,
+    this.openKey,
+    this.clearKey,
+  });
+
+  final String text;
+  final VoidCallback? onOpen;
+  final VoidCallback? onClear;
+  final String clearTooltip;
+  final Key? openKey;
+  final Key? clearKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.zhixin;
+    return Row(
+      children: [
+        Expanded(
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: openKey,
+              onTap: onOpen,
+              borderRadius: BorderRadius.circular(22),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(end: 4),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.text.bodySmall.copyWith(
+                        color: theme.colors.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        ZhixinIconButton(
+          key: clearKey,
+          tooltip: clearTooltip,
+          onPressed: onClear,
+          icon: FLucideIcons.x,
+        ),
+      ],
     );
   }
 }

@@ -59,7 +59,7 @@ class DiscussionChat extends StatefulWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
-    this.homeDraft,
+    this.draftHandoff,
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
@@ -68,21 +68,21 @@ class DiscussionChat extends StatefulWidget {
   final String? planItemId;
   final bool startNew;
 
-  /// 首页或外部入口带进来的文字与图片：进页面时摆进输入区。
+  /// 首页、材料页或外部入口带进来的文字与图片：进页面时摆进输入区。
   final String initialText;
   final String? initialDocumentId;
   final List<XFile> initialImages;
 
-  /// 仅有文字且从首页发送入口进入时自动发出；从分享或拖拽带入时保持为假，由用户确认后发送。
+  /// 从首页或材料页进入且无需核对时自动发出；从分享或拖拽带入时保持为假，由用户确认后发送。
   final bool autoSend;
 
   /// 从材料页“就这一页提问”进入时带上的材料与页码：新讨论按这一页取上下文。
   final String? initialMaterialId;
   final int? initialPageNo;
 
-  /// 首条消息写进记录之后回调，首页用它清空已经转进讨论的草稿。
+  /// 首条消息写进记录之后回调，原入口用它清空已经转进讨论的草稿。
   final VoidCallback? onSubmitted;
-  final HomeDraftHandoff? homeDraft;
+  final DraftHandoff? draftHandoff;
 
   @override
   State<DiscussionChat> createState() => _DiscussionChatState();
@@ -139,7 +139,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       initialText: widget.initialText,
       initialDocumentId: widget.initialDocumentId,
       initialImages: widget.initialImages,
-      homeDraft: widget.homeDraft?.initial,
+      initialDraft: widget.draftHandoff?.initial,
       autoSend: widget.autoSend,
       initialMaterialId: widget.initialMaterialId,
       initialPageNo: widget.initialPageNo,
@@ -592,7 +592,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
           if (!didPop && _controller.manualSearchOpen) {
             _closeSearch();
           } else if (didPop && _controller.conversationId == null) {
-            widget.homeDraft?.onReturn(_controller.draftForHome());
+            widget.draftHandoff?.onReturn(_controller.draftForReturn());
           }
         },
         child: SourcePanes(

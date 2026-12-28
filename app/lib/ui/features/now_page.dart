@@ -79,10 +79,8 @@ class _NowPageState extends State<NowPage>
         FailureReporting<NowPage>,
         WidgetsBindingObserver {
   Timer? _reviewClock;
-  final _input = TextEditingController();
-  int _draftRevision = 0;
-  HomeQuestionDraft? _pending;
-  ValueListenable<int>? _dataVersion;
+  final _draft = QuestionEntryDraft();
+  NewQuestionDraft? get _pending => _draft.selected;
   late final _inputFocus = widget.inputFocus ?? FocusNode();
   final _scroll = ScrollController();
   bool _opening = false;
@@ -114,12 +112,6 @@ class _NowPageState extends State<NowPage>
   @override
   void initState() {
     super.initState();
-    var previousText = _input.text;
-    _input.addListener(() {
-      if (previousText == _input.text) return;
-      previousText = _input.text;
-      _draftRevision++;
-    });
     WidgetsBinding.instance.addObserver(this);
     _reviewClock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted &&
@@ -134,11 +126,7 @@ class _NowPageState extends State<NowPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = AppScope.of(context);
-    if (_dataVersion != scope.dataVersion) {
-      _dataVersion?.removeListener(_resetDraft);
-      if (_dataVersion != null) _resetDraft();
-      _dataVersion = scope.dataVersion..addListener(_resetDraft);
-    }
+    _draft.bindSpace(scope.dataVersion);
     // 未显示的页面不提前订阅，也不在后台读；切到对话时再开始。
     if (_stream == null && isTabActive) _stream = _createStream();
     if (_signedIn == null && scope.dataReady) _loadAccountState();
@@ -148,8 +136,7 @@ class _NowPageState extends State<NowPage>
   void dispose() {
     _reviewClock?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    _dataVersion?.removeListener(_resetDraft);
-    _input.dispose();
+    _draft.dispose();
     if (widget.inputFocus == null) _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
@@ -244,9 +231,9 @@ class _NowPageState extends State<NowPage>
   /// 取消就留在首屏，输入框里的文字原样保留。
   Future<void> _pickForDiscussion() async {
     if (_opening) return;
-    final version = _dataVersion?.value;
+    final version = _draft.spaceVersion;
     final choice = await chooseAttachment(context);
-    if (choice == null || !mounted || _dataVersion?.value != version) return;
+    if (choice == null || !mounted || _draft.spaceVersion != version) return;
     switch (choice) {
       case PhotoAttachment(:final source):
         await _newDiscussion(imageSource: source);
@@ -255,27 +242,15 @@ class _NowPageState extends State<NowPage>
     }
   }
 
-  void _resetDraft() {
-    _draftRevision++;
-    _input.clear();
-    if (_pending != null) setState(() => _pending = null);
-  }
-
-  void _clearSelections() {
-    _draftRevision++;
-    setState(() => _pending = null);
-  }
-
-  /// 同一空间内，首页只接回这一次未发出的问题。返回后即使重写相同文字，
-  /// 晚到的提交也不能清空新草稿。已经有编号的讨论自行保留后续输入。
+  /// 取图或导入期间如果切换了空间，就不再带入刚才的文件。
   Future<void> _newDiscussion({
     ImageSource? imageSource,
     bool pickDocument = false,
   }) async {
     if (_opening) return;
     setState(() => _opening = true);
-    final version = _dataVersion?.value;
-    bool sameSpace() => mounted && _dataVersion?.value == version;
+    final version = _draft.spaceVersion;
+    bool sameSpace() => mounted && _draft.spaceVersion == version;
     try {
       final photos = <XFile>[];
       String? imported;
@@ -292,34 +267,13 @@ class _NowPageState extends State<NowPage>
         if (imported == null || !sameSpace()) return;
       }
       if (!mounted) return;
-      var revision = ++_draftRevision;
-      final pending = _pending;
-      final initial = HomeQuestionDraft(
-        input: _input.value.copyWith(composing: TextRange.empty),
-        images: pending?.images ?? const [],
-        documents: pending?.documents ?? const {},
-        tags: pending?.tags ?? const [],
-        materialId: pending?.materialId,
-        pageNo: pending?.pageNo,
-      );
       FocusManager.instance.primaryFocus?.unfocus();
       await openNewDiscussion(
         context,
         initialDocumentId: imported,
         initialImages: photos,
-        autoSend: !initial.hasSelections && imported == null && photos.isEmpty,
-        homeDraft: (
-          initial: initial,
-          onReturn: (draft) {
-            if (!sameSpace() || revision != _draftRevision) return;
-            _input.value = draft.input;
-            setState(() => _pending = draft.hasSelections ? draft : null);
-            revision = _draftRevision;
-          },
-        ),
-        onSubmitted: () {
-          if (sameSpace() && revision == _draftRevision) _resetDraft();
-        },
+        autoSend: imported == null && photos.isEmpty,
+        draft: _draft,
       );
     } finally {
       if (mounted) setState(() => _opening = false);
@@ -329,7 +283,7 @@ class _NowPageState extends State<NowPage>
   /// 带有未发出的图片、文件或上下文时，先回到讨论核对，不能从首页代发。
   void _sendFromComposer() {
     if (_opening) return;
-    if (_input.text.trim().isEmpty && _pending == null) {
+    if (_draft.input.text.trim().isEmpty && _pending == null) {
       _inputFocus.requestFocus();
       return;
     }
@@ -793,17 +747,17 @@ class _NowPageState extends State<NowPage>
             )
           : null,
       child: ListenableBuilder(
-        listenable: sources,
+        listenable: Listenable.merge([sources, _draft]),
         builder: (context, _) => NowComposerBar(
           maxLines: maxLines,
-          controller: _input,
+          controller: _draft.input,
           focusNode: _inputFocus,
           busy: _opening,
           onSend: _sendFromComposer,
           onAdd: _pickForDiscussion,
           onCamera: _openCamera,
           selected: _pending,
-          onClearSelections: _clearSelections,
+          onClearSelections: _draft.clearSelections,
           sourceReview: sources.isEmpty
               ? null
               : SelectedSourcesLabel(
@@ -814,7 +768,7 @@ class _NowPageState extends State<NowPage>
                   onReview: _opening
                       ? null
                       : () => reviewSelectedSources(context),
-                  compact: true,
+                  compactCount: sources.length,
                 ),
         ),
       ),

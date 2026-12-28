@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../design/theme.dart';
+import 'discussion_draft.dart';
 import 'navigation.dart';
 
 /// 右侧始终保留相同的元素和控制器。窗口变窄时只移除左边的阅读器。
@@ -22,7 +23,7 @@ class SourcePanes extends StatefulWidget {
 
 class SourcePanesState extends State<SourcePanes> {
   // 切换引用时各材料保留自己的提问，关闭当前分栏时一并释放。
-  final _drafts = <String, TextEditingController>{};
+  final _drafts = <String, QuestionEntryDraft>{};
 
   @override
   void dispose() {
@@ -84,7 +85,7 @@ class SourcePanesState extends State<SourcePanes> {
                   quote: _quote,
                   verified: _verified,
                   jump: _jump,
-                  draft: _drafts.putIfAbsent(id, TextEditingController.new),
+                  draft: _drafts.putIfAbsent(id, QuestionEntryDraft.new),
                   onPage: (n) {
                     if (!mounted) return;
                     setState(() {
