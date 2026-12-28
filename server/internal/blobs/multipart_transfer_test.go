@@ -117,10 +117,10 @@ func TestMultipartRestartOutOfOrder(t *testing.T) {
 		}))
 	}
 	const path = "/v1/blobs/uploads"
-	const chunk = 2 << 20
+	const chunk = 5 << 20
 	payload := bytes.Repeat([]byte("abc"), (2*chunk+2)/3)
 	sha := fmt.Sprintf("%x", sha256.Sum256(payload))
-	input := map[string]any{"sha256": sha, "size": len(payload), "multipart": true, "direct": true, "part_size": chunk}
+	input := map[string]any{"sha256": sha, "size": len(payload), "multipart": true, "direct": true, "part_size": 2 << 20}
 	cl := makeClient()
 	start := func() api.BlobUploadState {
 		var state api.BlobUploadState
@@ -147,7 +147,14 @@ func TestMultipartRestartOutOfOrder(t *testing.T) {
 	if len(*state.Parts) != 3 {
 		t.Fatal("parts missing")
 	}
+	for _, part := range *state.Parts {
+		if part.Number < 3 && part.Size != chunk {
+			t.Fatalf("分片 %d 长度为 %d，无法按 S3 规则合并", part.Number, part.Size)
+		}
+	}
 	send((*state.Parts)[1])
+	// 链路恢复后客户端可以提高建议值，已签发的分片布局仍应保留。
+	input["part_size"] = 8 << 20
 	cl = makeClient()
 	resumed := start()
 	if *resumed.UploadId != *state.UploadId || resumed.Offset != chunk || len(*resumed.Parts) != 2 || (*resumed.Parts)[1].Number != 3 {

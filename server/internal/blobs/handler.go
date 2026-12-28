@@ -324,11 +324,12 @@ func (h *Handler) StartUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	opts := uploadOptions{direct: req.Direct != nil && *req.Direct}
 	if req.Multipart != nil && *req.Multipart && opts.direct && schema == 0 {
-		opts.partSize = UploadChunkBytes
+		suggested := int64(UploadChunkBytes)
 		if req.PartSize != nil {
-			opts.partSize = *req.PartSize
+			suggested = *req.PartSize
 		}
-		if opts.partSize < minPartSize || opts.partSize > maxPartSize || (req.Size-1)/opts.partSize >= 10000 {
+		opts.partSize = max(suggested, minS3PartSize)
+		if suggested < minPartSize || suggested > maxPartSize || (req.Size-1)/opts.partSize >= 10000 {
 			httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, "invalid upload part size")
 			return
 		}

@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	minPartSize = 2 << 20
-	maxPartSize = 16 << 20
-	signWindow  = 8
+	minPartSize   = 2 << 20 // 客户端建议值和已有断点的下限。
+	minS3PartSize = 5 << 20 // S3 合并分片时要求末片以外的每片至少为 5 MiB。
+	maxPartSize   = 16 << 20
+	signWindow    = 8
 )
 
 type uploadOptions struct {
