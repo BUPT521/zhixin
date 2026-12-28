@@ -55,27 +55,42 @@ class MaterialFindController extends ChangeNotifier {
   /// 这一份材料已读到的全部页面；材料内查找与滚动定位共用。
   List<MaterialPage> get pages => _pages;
 
-  /// 输入变化：等输入停下来再扫一遍这一份材料，连续输入只留最后一次。
+  /// 光标和选区变化不会重查。输入过新词又撤回时也取消在途的防抖。
   void onInputChanged(String text) {
-    _debounce(() => apply(text));
+    final query = text.trim();
+    if (query == _query) {
+      _debounce.cancel();
+    } else if (query.isEmpty) {
+      clear();
+    } else {
+      _debounce(() => apply(query));
+    }
   }
 
-  /// 立即生效一次查询；空查询撤掉全部命中，也不请求滚动。
+  /// 继续补全时只重读上一次命中的页，但仍在页内重新找全词，
+  /// 避免重复字造成的重叠位置丢失。
   void apply(String text) {
     _debounce.cancel();
-    _query = text.trim();
-    _index = 0;
-    _recompute();
-    notifyListeners();
-    if (_query.isNotEmpty) onJumpRequested?.call();
+    final query = text.trim();
+    if (_query != query) {
+      final narrow =
+          _query.isNotEmpty &&
+          query.toLowerCase().contains(_query.toLowerCase());
+      final matchedPages = narrow
+          ? _matches.map((match) => match.pageNo).toSet()
+          : null;
+      _query = query;
+      _recompute(pages: matchedPages);
+      notifyListeners();
+    }
+    if (current != null) onJumpRequested?.call();
   }
 
-  /// 订阅读到新的页面：重算命中并把当前序号收进范围。
-  ///
-  /// 只在订阅结果的回调里调用，不在 `build` 里调用。
+  /// 订阅更新其他页时保留正在看的那一处。
   void updatePages(List<MaterialPage> pages) {
     _pages = List<MaterialPage>.unmodifiable(pages);
-    _recompute();
+    if (_query.isEmpty) return;
+    _recompute(keepCurrent: true);
     notifyListeners();
   }
 
@@ -96,30 +111,32 @@ class MaterialFindController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _recompute() {
-    _matches = _findIn(_pages, _query);
-    _index = _matches.isEmpty ? 0 : _index.clamp(0, _matches.length - 1);
-  }
-
-  /// 这一份材料里与查询逐字相同的每一处，按页码与位置先后排列。
-  static List<MaterialPageMatch> _findIn(
-    List<MaterialPage> pages,
-    String query,
-  ) {
-    if (query.isEmpty) return const [];
+  void _recompute({Set<int>? pages, bool keepCurrent = false}) {
+    final previous = keepCurrent || pages != null ? current : null;
     final matches = <MaterialPageMatch>[];
-    for (final page in pages) {
-      for (final start in literalOccurrences(page.content, query)) {
-        matches.add(
-          MaterialPageMatch(
-            pageNo: page.pageNo,
-            start: start,
-            length: query.length,
-          ),
-        );
+    var index = 0;
+    if (_query.isNotEmpty) {
+      for (final page in _pages) {
+        if (pages != null && !pages.contains(page.pageNo)) continue;
+        for (final start in literalOccurrences(page.content, _query)) {
+          if (previous != null &&
+              page.pageNo == previous.pageNo &&
+              start <= previous.start &&
+              start + _query.length >= previous.start + previous.length) {
+            index = matches.length;
+          }
+          matches.add(
+            MaterialPageMatch(
+              pageNo: page.pageNo,
+              start: start,
+              length: _query.length,
+            ),
+          );
+        }
       }
     }
-    return matches;
+    _matches = matches;
+    _index = index;
   }
 
   @override

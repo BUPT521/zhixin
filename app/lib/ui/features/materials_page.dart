@@ -193,14 +193,15 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     _find.onInputChanged(text);
   }
 
-  /// 生效这次查询，并把当前一处定位到第一处命中。
+  /// 提交同一个词时回到当前命中。
   void _applyFind(String text) => _find.apply(text);
 
   /// 打开页内查找并聚焦输入框；已经打开时只把焦点放回输入框。
   void _openFind() {
+    if (_askOpen) _collapseAsk();
     if (!_findOpen) setState(() => _findOpen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _findFocus.requestFocus();
+      if (mounted && _findOpen) _findFocus.requestFocus();
     });
   }
 
@@ -429,9 +430,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 
   /// 展开本页下方的输入条并聚焦；已经展开时只把焦点放回输入框。
   void _expandAsk() {
+    if (_findOpen) _closeFind();
     if (!_askOpen) setState(() => _askOpen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _askFocus.requestFocus();
+      if (mounted && _askOpen) _askFocus.requestFocus();
     });
   }
 
@@ -831,10 +833,21 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<int>(
-    valueListenable: AppScope.of(context).dataVersion,
-    builder: (context, version, _) => _reader(context, version),
-  );
+  Widget build(BuildContext context) {
+    final reader = ValueListenableBuilder<int>(
+      valueListenable: AppScope.of(context).dataVersion,
+      builder: (context, version, _) => _reader(context, version),
+    );
+    // 宽屏左栏附属于讨论或题目，不能拦下右栏的返回。
+    if (widget.onPage != null) return reader;
+    return PopScope<Object?>(
+      canPop: !_findOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _findOpen) _closeFind();
+      },
+      child: reader,
+    );
+  }
 
   Widget _reader(BuildContext context, int version) {
     final theme = context.zhixin;
@@ -1583,7 +1596,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     );
   }
 
-  /// 材料内查找：输入框、命中计数与上一处、下一处；没有命中时保留查询并给清除。
+  /// 材料内查找：清空后仍可输入，取消时保留正在看的页。
   Widget _findBar(ZhixinTheme theme, double topInset) {
     final matches = _find.matches;
     final hasQuery = _find.hasQuery;
@@ -1606,16 +1619,19 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                   hint: '在本材料内查找正文',
                   onChanged: _onFindInput,
                   onSubmitted: _applyFind,
-                  onCleared: _find.clear,
+                  clearButtonKey: const ValueKey('material-find-clear'),
+                  onCleared: () {
+                    _find.clear();
+                    _findFocus.requestFocus();
+                  },
                   clearTooltip: '清除查找',
                 ),
               ),
               SizedBox(width: theme.space.xs),
-              ZhixinIconButton(
-                tooltip: '关闭查找',
-                onPressed: _closeFind,
-                icon: FLucideIcons.x,
-                size: forui.FButtonSizeVariant.sm,
+              searchCancelButton(
+                context,
+                key: const ValueKey('material-find-cancel'),
+                onCancel: _closeFind,
               ),
             ],
           ),
@@ -1633,15 +1649,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                       style: theme.text.bodySmall,
                     ),
                   ),
-                  if (matches.isEmpty)
-                    forui.FButton(
-                      variant: forui.FButtonVariant.ghost,
-                      size: forui.FButtonSizeVariant.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: _closeFind,
-                      child: const Text('清除查找'),
-                    )
-                  else ...[
+                  if (matches.isNotEmpty) ...[
                     ZhixinIconButton(
                       tooltip: '上一处',
                       onPressed: () => _stepFind(-1),
