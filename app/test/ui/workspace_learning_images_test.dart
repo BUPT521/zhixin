@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart' as forui;
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart' show ImageSource, XFile;
 import 'package:zhixin/data/cloud/server_client.dart';
@@ -11,6 +13,8 @@ import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/learning_page.dart';
 
 import '../support/fake_server.dart';
+import '../support/ui_harness.dart' show waitFor;
+import 'image_input_support.dart';
 import 'learning_quiz_support.dart';
 import 'workspace_support.dart';
 
@@ -241,6 +245,131 @@ void main() {
     expect(undone.submitted, isFalse);
     expect(undone.imageHashes, attempt.imageHashes, reason: '撤销只回退提交，草稿图片保留');
     expect(tester.takeException(), isNull);
+  });
+
+  Finder enabledWrong() => find
+      .byWidgetPredicate(
+        (widget) =>
+            widget is forui.FButton &&
+            widget.key == const ValueKey('learning-verdict-wrong') &&
+            widget.onPress != null,
+        description: '可以点击“做错了”',
+      )
+      .hitTestable();
+
+  testWidgets('识别时收起图文作答，仍可跳过识别，迟到的内容不改写作答', (tester) async {
+    await openApp(tester);
+    final ocr = Completer<String>();
+    useImageReader(ocr.future);
+    final path = File('${directory.path}/pending-answer.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 14, height: 23)));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '核对作答图片'),
+    ))!;
+    await pushLearning(
+      tester,
+      LearningPage(
+        questionId: id,
+        answerImagePicker: (_, _) async => XFile(path.path),
+      ),
+    );
+    await expandAnswer(tester);
+    await tester.enterText(draftField(), '自己写的最后一步');
+    await tester.tap(find.byKey(const ValueKey('learning-draft-pick-gallery')));
+    await waitFor(tester, find.text('正在识别…'));
+    await tapVisible(tester, find.text('收起作答'));
+    expect(draftText(), findsNothing);
+    expect(find.text('展开作答'), findsOneWidget);
+    expect(find.text('正在识别…'), findsOneWidget);
+    expect(find.text('已自动保存'), findsNothing);
+    expect(enabledWrong(), findsNothing);
+    await preview(tester, 'collapsed-answer-reading');
+    await tester.tap(find.text('跳过'));
+    await waitFor(tester, enabledWrong());
+    expect(find.text('正在识别…'), findsNothing);
+    expect(find.text('已自动保存'), findsOneWidget);
+    await tester.tap(enabledWrong());
+    await waitFor(tester, find.byKey(const ValueKey('learning-receipt')));
+    ocr.complete('不应写入这行');
+    await settle(tester);
+    final saved = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!.single;
+    expect(saved.answerText, '自己写的最后一步');
+    expect(saved.imageHashes, hasLength(1));
+    expect(saved.submitted, isTrue);
+    expect(saved.isCorrect, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('图文作答收起后仍可直接判错，撤销后内容完整且模型没有收到照片', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final server = FakeServer();
+    final ai = QuizTestAi((context, call) => const BuddyReply(text: '不应请求批改'));
+    await openApp(
+      tester,
+      ai: ai,
+      serverClientFactory: (base) =>
+          ServerClient(baseUrl: base, httpClient: server.client),
+    );
+    await loginForModel(tester);
+    final photo = File('${directory.path}/self-rated.jpg')
+      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 11)));
+    final id = (await tester.runAsync(
+      () => scope!.chat.learning.capture(stem: '核对自己写的证明'),
+    ))!;
+    await pushLearning(
+      tester,
+      LearningPage(
+        questionId: id,
+        answerImagePicker: (_, _) async => XFile(photo.path),
+      ),
+    );
+    await expandAnswer(tester);
+    await tester.tap(find.byKey(const ValueKey('learning-draft-pick-gallery')));
+    final image = find.byKey(const ValueKey('learning-draft-image-0'));
+    await waitFor(tester, image);
+    await settle(tester);
+    await tester.enterText(draftField(), '最后一步漏了负号');
+    await tester.pump();
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('learning-answer-toggle')),
+    );
+    expect(draftText(), findsNothing);
+    await waitFor(tester, find.text('请 AI 批改'));
+    expect(find.text('请 AI 批改'), findsOneWidget);
+    // 缩略图可见不代表保存与识别已结束。按用户能点的实际时机核对。
+    final wrong = enabledWrong();
+    await waitFor(tester, wrong);
+    await tester.tap(wrong);
+    await waitFor(tester, find.byKey(const ValueKey('learning-receipt')));
+    await settle(tester);
+    final attempt = (await tester.runAsync(
+      () => scope!.testing.attempts.forQuestion(id),
+    ))!.single;
+    expect(attempt.submitted, isTrue);
+    expect(attempt.isCorrect, isFalse);
+    expect(attempt.answerText, '最后一步漏了负号');
+    expect(attempt.imageHashes, hasLength(1));
+    expect(attempt.modelResult, isNull);
+    expect(ai.contexts, isEmpty);
+    expect(ai.sentImages, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
+    await waitFor(tester, find.byKey(const ValueKey('learning-answer-toggle')));
+    await settle(tester);
+    if (draftText().evaluate().isEmpty) await expandAnswer(tester);
+    expect(
+      tester.widget<EditableText>(draftText()).controller.text,
+      attempt.answerText,
+    );
+    expect(image, findsOneWidget);
+    final restored = (await tester.runAsync(
+      () => scope!.testing.attempts.byId(attempt.id),
+    ))!;
+    expect(restored.submitted, isFalse);
+    expect(restored.imageHashes, attempt.imageHashes);
+    expect(ai.contexts, isEmpty);
   });
 
   testWidgets('历次作答显示作答图片缩略图，点按打开预览', (tester) async {

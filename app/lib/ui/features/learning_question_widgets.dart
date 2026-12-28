@@ -884,6 +884,7 @@ class QuizDraftEditor extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final hasDraft = images.isNotEmpty || controller.text.trim().isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -896,13 +897,27 @@ class QuizDraftEditor extends StatelessWidget {
               key: const ValueKey('learning-answer-toggle'),
               variant: forui.FButtonVariant.secondary,
               prefix: Icon(
-                expanded ? FLucideIcons.chevronUp : FLucideIcons.plus,
+                expanded
+                    ? FLucideIcons.chevronUp
+                    : hasDraft
+                    ? FLucideIcons.chevronDown
+                    : FLucideIcons.plus,
                 size: 18,
               ),
-              label: expanded ? '收起作答' : '添加作答',
+              label: expanded
+                  ? '收起作答'
+                  : hasDraft
+                  ? '展开作答'
+                  : '添加作答',
               onPress: enabled ? onToggle : null,
             ),
-            _SaveStatus(status: status),
+            // 收起后仍能终止识别，避免显示“已自动保存”却不能自判。
+            if (controller.reading && !expanded)
+              ReadingImage(onSkip: controller.stopReading),
+            if (!addingImage || status == DraftSaveStatus.failed)
+              _SaveStatus(status: status)
+            else if (!controller.reading)
+              Text('正在处理图片…', style: _noteStyle(theme)),
           ],
         ),
         if (expanded) ...[

@@ -1,10 +1,6 @@
-import 'dart:io';
-
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:image/image.dart' as img;
-import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:zhixin/ai/llm_client.dart';
 import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/domain/models/buddy_protocol.dart';
@@ -468,76 +464,6 @@ void main() {
     expect((await readQuestion(tester, id)).mastery, QuestionMastery.unrated);
     expect(ai.contexts, isEmpty);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('图文作答收起后仍可直接判错，撤销后内容完整且模型没有收到照片', (tester) async {
-    FlutterSecureStorage.setMockInitialValues({});
-    final server = FakeServer();
-    final ai = QuizTestAi((context, call) => const BuddyReply(text: '不应请求批改'));
-    await openApp(
-      tester,
-      ai: ai,
-      serverClientFactory: (base) =>
-          ServerClient(baseUrl: base, httpClient: server.client),
-    );
-    await loginForModel(tester);
-    final photo = File('${directory.path}/self-rated.jpg')
-      ..writeAsBytesSync(img.encodeJpg(img.Image(width: 8, height: 11)));
-    final id = (await tester.runAsync(
-      () => scope!.chat.learning.capture(stem: '核对自己写的证明'),
-    ))!;
-    await pushLearning(
-      tester,
-      LearningPage(
-        questionId: id,
-        answerImagePicker: (_, _) async => XFile(photo.path),
-      ),
-    );
-    await expandAnswer(tester);
-    await tester.tap(find.byKey(const ValueKey('learning-draft-pick-gallery')));
-    final image = find.byKey(const ValueKey('learning-draft-image-0'));
-    await waitForFinder(tester, image);
-    await settle(tester);
-    await tester.enterText(draftField(), '最后一步漏了负号');
-    await tester.pump();
-    await tapVisible(
-      tester,
-      find.byKey(const ValueKey('learning-answer-toggle')),
-    );
-    expect(draftText(), findsNothing);
-    await waitForFinder(tester, find.text('请 AI 批改'));
-    expect(find.text('请 AI 批改'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('learning-verdict-wrong')));
-    await waitForFinder(tester, find.byKey(const ValueKey('learning-receipt')));
-    await settle(tester);
-    final attempt = (await tester.runAsync(
-      () => scope!.testing.attempts.forQuestion(id),
-    ))!.single;
-    expect(attempt.submitted, isTrue);
-    expect(attempt.isCorrect, isFalse);
-    expect(attempt.answerText, '最后一步漏了负号');
-    expect(attempt.imageHashes, hasLength(1));
-    expect(attempt.modelResult, isNull);
-    expect(ai.contexts, isEmpty);
-    expect(ai.sentImages, isEmpty);
-    await tester.tap(find.byKey(const ValueKey('learning-receipt-undo')));
-    await waitForFinder(
-      tester,
-      find.byKey(const ValueKey('learning-answer-toggle')),
-    );
-    await settle(tester);
-    if (draftText().evaluate().isEmpty) await expandAnswer(tester);
-    expect(
-      tester.widget<EditableText>(draftText()).controller.text,
-      attempt.answerText,
-    );
-    expect(image, findsOneWidget);
-    final restored = (await tester.runAsync(
-      () => scope!.testing.attempts.byId(attempt.id),
-    ))!;
-    expect(restored.submitted, isFalse);
-    expect(restored.imageHashes, attempt.imageHashes);
-    expect(ai.contexts, isEmpty);
   });
 
   testWidgets('批改需要登录时，从账号页返回保留作答，点重试才再次发送', (tester) async {
