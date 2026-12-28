@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/rendering.dart'
-    show RenderSliverMultiBoxAdaptor, ScrollDirection;
+import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:forui/forui.dart' as forui;
 import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
@@ -347,46 +346,36 @@ class BuddyTimeline extends StatefulWidget {
 
 class BuddyTimelineState extends State<BuddyTimeline> {
   Map<Object, int> _indices = const {};
+  final _origin = ValueNotifier<Object?>(null);
 
-  /// 长回答可能占去十几屏。以已排版的边界为起点，只估算尚未排版的部分。
-  /// 卡片和消息共用实际的列表下标，流式回答沿用收尾时的键。
-  double? estimateMessageOffset(String id, ScrollPosition position) {
-    final index =
-        _indices[_successors[id]?.$1 ?? BuddyMessageEntry.identityOf(id)];
-    if (index == null) return null;
-    RenderSliverMultiBoxAdaptor? list;
-    void visit(RenderObject object) {
-      if (list != null) return;
-      if (object is RenderSliverMultiBoxAdaptor) {
-        list = object;
-      } else {
-        object.visitChildren(visit);
-      }
+  Object? _readingOrigin;
+
+  /// 临时查词前记住当前列表的起点。滚动距离只在同一个起点下可复用。
+  void rememberReadingOrigin() => _readingOrigin = _origin.value;
+
+  void restoreReadingOrigin() {
+    _origin.value = _readingOrigin;
+    _readingOrigin = null;
+  }
+
+  /// 跨屏定位从原句向两侧按需排版，普通阅读仍从最新消息开始。
+  bool startAtMessage(String id) {
+    final key = _successors[id]?.$1 ?? BuddyMessageEntry.identityOf(id);
+    final index = _indices[key];
+    if (index == null) return false;
+    final next = index == 0 ? null : key;
+    if (_origin.value == next) {
+      widget.adapter.controller?.jumpTo(0);
+    } else {
+      _origin.value = next;
     }
+    return true;
+  }
 
-    context.findRenderObject()?.visitChildren(visit);
-    final sliver = list;
-    final first = sliver?.firstChild;
-    final last = sliver?.lastChild;
-    if (sliver == null || first == null || last == null) return null;
-    final firstIndex = sliver.indexOf(first);
-    final lastIndex = sliver.indexOf(last);
-    final start = sliver.childScrollOffset(first);
-    final lastStart = sliver.childScrollOffset(last);
-    if (start == null || lastStart == null || !last.hasSize) return null;
-    final end = lastStart + last.size.height;
-    final screen = position.viewportDimension;
-    // 窗口内只有一篇长文时，不能把其余短消息也按整篇长文的高度推算。
-    final stride = ((end - start) / (lastIndex - firstIndex + 1)).clamp(
-      0.0,
-      screen / 3,
-    );
-    final center = index > lastIndex
-        ? end + (index - lastIndex - .5) * stride
-        : start - (firstIndex - index - .5) * stride;
-    return (center - screen / 2)
-        .clamp(position.minScrollExtent, position.maxScrollExtent)
-        .toDouble();
+  bool startAtEnd() {
+    if (_origin.value == null) return false;
+    _origin.value = null;
+    return true;
   }
 
   /// 已经出现过的条目身份；第一次拿到的整屏内容不算新条目。
@@ -504,6 +493,7 @@ class BuddyTimelineState extends State<BuddyTimeline> {
 
   @override
   void dispose() {
+    _origin.dispose();
     _keepAlive.clear();
     super.dispose();
   }
@@ -548,11 +538,11 @@ class BuddyTimelineState extends State<BuddyTimeline> {
 
   /// 列表正在向较早的消息滚动，或者刚打开停在最新处：这时新建的条目都在
   /// 读者上方、以底边为锚，长回答可以先排最后几段再向上补齐。
-  bool _buildsAboveReader() {
+  bool _buildsAboveReader(BuildContext context) {
     if (widget.adapter.revealAll) return false;
-    final controller = widget.adapter.controller;
-    if (controller == null || !controller.hasClients) return false;
-    final position = controller.position;
+    // 切回普通阅读的这一帧，旧视口还没卸载，只读当前消息所属的视口。
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position == null) return false;
     return switch (position.userScrollDirection) {
       ScrollDirection.reverse => true,
       ScrollDirection.idle => position.pixels <= 0.5,
@@ -573,26 +563,50 @@ class BuddyTimelineState extends State<BuddyTimeline> {
       for (var index = 0; index < entries.length; index++)
         _listKeyOf(entries[index]): entries.length - 1 - index,
     };
+    // 从学习库或题目打开旧消息时，第一屏直接排原句，避免先闪过讨论末尾。
+    final initial = adapter.highlightedMessageId;
+    if (_indices.isEmpty && initial != null) {
+      final key = BuddyMessageEntry.identityOf(initial);
+      if ((indices[key] ?? 0) > 0) _origin.value = key;
+    }
     _indices = indices;
     // 输入条换行、附件展开时只有底部留白变化。复用同一个 delegate，
     // 让 SliverList 保留视口里已经构建好的消息和选择区。
-    final delegate = SliverChildBuilderDelegate(
-      (context, index) {
-        if (index == entries.length) return _olderFooter(context);
-        final entry = entries[entries.length - 1 - index];
-        // 条目在布局时才按需建出，这里读到的是此刻的滚动方向。
-        return _entryView(
-          entry,
-          fresh,
-          progressive: !fresh.contains(entry.identity) && _buildsAboveReader(),
+    SliverChildBuilderDelegate range(int start, int step, int count) =>
+        SliverChildBuilderDelegate(
+          (context, local) {
+            final index = start + step * local;
+            if (index == entries.length) return _olderFooter(context);
+            final entry = entries[entries.length - 1 - index];
+            // 条目在布局时才按需建出，这里读到的是此刻的滚动方向。
+            return _entryView(
+              entry,
+              fresh,
+              progressive:
+                  step > 0 &&
+                  !fresh.contains(entry.identity) &&
+                  _buildsAboveReader(context),
+            );
+          },
+          childCount: count,
+          findChildIndexCallback: (key) {
+            final index = key is ValueKey<Object> ? indices[key.value] : null;
+            if (index == null) return null;
+            final local = (index - start) * step;
+            return local >= 0 && local < count ? local : null;
+          },
         );
-      },
-      childCount: entries.length + (adapter.hasOlder ? 1 : 0),
-      findChildIndexCallback: (key) =>
-          key is ValueKey<Object> ? indices[key.value] : null,
-    );
-    Widget buildWithClearance(double bottom) {
-      if (entries.isEmpty) {
+    final count = entries.length + (adapter.hasOlder ? 1 : 0);
+    Widget withClearance(Widget Function(double) content) {
+      if (clearance == null) return content(0);
+      return ValueListenableBuilder<double>(
+        valueListenable: clearance,
+        builder: (context, bottom, _) => content(bottom),
+      );
+    }
+
+    if (entries.isEmpty) {
+      return withClearance((bottom) {
         final empty = adapter.emptyState ?? const SizedBox.shrink();
         return bottom > 0
             ? Padding(
@@ -600,24 +614,58 @@ class BuddyTimelineState extends State<BuddyTimeline> {
                 child: empty,
               )
             : empty;
-      }
-      final space = context.zhixin.space;
-      return ListView.custom(
-        controller: adapter.controller,
-        dragStartBehavior: pageDragStartBehavior,
-        // 倒序列表把最新一条放在偏移 0，打开长讨论时直接落在底部。
-        reverse: true,
-        // 滑动聊天记录时交互式收起键盘，贴合 iOS 消息流体验。
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: EdgeInsets.fromLTRB(0, space.md, 0, space.md + bottom),
-        childrenDelegate: delegate,
-      );
+      });
     }
-
-    if (clearance == null) return buildWithClearance(0.0);
-    return ValueListenableBuilder<double>(
-      valueListenable: clearance,
-      builder: (context, bottom, _) => buildWithClearance(bottom),
+    final space = context.zhixin.space;
+    final delegate = range(0, 1, count);
+    return ValueListenableBuilder<Object?>(
+      valueListenable: _origin,
+      builder: (context, origin, _) {
+        final pivot = indices[origin];
+        if (pivot != null) {
+          // 视口原点在命中行的上沿。较新消息由此向下排，较早消息向上排，
+          // 相隔很远的两处之间不必为了计算高度而构建每条消息。
+          const center = ValueKey('discussion-earlier');
+          final newer = range(pivot, -1, pivot + 1);
+          final older = range(pivot + 1, 1, count - pivot - 1);
+          return withClearance(
+            (bottom) => CustomScrollView(
+              key: ValueKey(origin),
+              controller: adapter.controller,
+              dragStartBehavior: pageDragStartBehavior,
+              reverse: true,
+              center: center,
+              anchor: pivot == count - 1 ? 1 : .6,
+              // 连续定位时只预排视口两边的一小段，用户仍能直接向两边滚动。
+              scrollCacheExtent: const ScrollCacheExtent.viewport(.15),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.only(bottom: space.md + bottom),
+                  sliver: SliverList(delegate: newer),
+                ),
+                SliverPadding(
+                  key: center,
+                  padding: EdgeInsets.only(top: space.md),
+                  sliver: SliverList(delegate: older),
+                ),
+              ],
+            ),
+          );
+        }
+        return withClearance(
+          (bottom) => ListView.custom(
+            controller: adapter.controller,
+            dragStartBehavior: pageDragStartBehavior,
+            // 倒序列表把最新一条放在偏移 0，打开长讨论时直接落在底部。
+            reverse: true,
+            // 滑动聊天记录时交互式收起键盘，贴合 iOS 消息流体验。
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.fromLTRB(0, space.md, 0, space.md + bottom),
+            childrenDelegate: delegate,
+          ),
+        );
+      },
     );
   }
 
