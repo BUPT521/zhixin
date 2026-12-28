@@ -7,11 +7,13 @@ import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:zhixin/domain/models/evidence.dart';
 import 'package:zhixin/domain/models/score.dart';
 import 'package:zhixin/domain/models/search.dart';
+import 'package:zhixin/domain/rules/mastery_rules.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
 import 'package:zhixin/ui/design/theme.dart';
 import 'package:zhixin/ui/design/theme_preference_controller.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 
+import '../support/ui_harness.dart' show waitFor;
 import 'workspace_support.dart';
 
 /// 记录查找的结果行与记录列表一样提供“复查（先不看上次）”。
@@ -165,7 +167,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('提供复查入口时，有作答的命中可以进入先不看上次的复查', (tester) async {
+  testWidgets('从命中行重做后，只更新这一题的评价和复习建议', (tester) async {
     tester.view.physicalSize = const Size(390, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -173,10 +175,20 @@ void main() {
 
     late ({String conversationId, String questionId}) ids;
     var opened = '';
+    var searches = 0;
     await openPage(
       tester,
-      search: searchFor(() => ids),
-      onOpenFreshAttempt: (questionId) async => opened = questionId,
+      search: searchFor(() {
+        searches++;
+        return ids;
+      }),
+      onOpenFreshAttempt: (questionId) async {
+        opened = questionId;
+        await scope!.chat.learning.setMastery(
+          questionId,
+          QuestionMastery.mastered,
+        );
+      },
     );
     ids = (await createRecord(tester))!;
     await search(tester);
@@ -186,43 +198,52 @@ void main() {
       (widget) =>
           widget is ZhixinInteractiveRow && widget.leadingSwipe?.label == '重做',
     );
-    for (var i = 0; i < 40 && ready.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await waitFor(tester, ready);
+    await waitFor(tester, find.textContaining('建议'));
     expect(ready, findsOneWidget);
+    final before = searches;
     await tester.longPress(find.text('二次根式'));
     await tester.pumpAndSettle();
     expect(find.text('重做'), findsOneWidget);
     expect(find.text('清空记录'), findsNothing);
     await tester.tap(find.text('重做'));
-    for (var round = 0; round < 40 && opened.isEmpty; round++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await waitFor(tester, find.text('已掌握'));
+    await tester.pumpAndSettle();
     expect(opened, ids.questionId);
+    expect(find.textContaining('建议'), findsNothing);
+    expect(searches, before);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('没有提供复查入口时结果行不出现这一项', (tester) async {
+  testWidgets('没有重做入口时仍能继续作答，返回原行可见新的掌握度', (tester) async {
     tester.view.physicalSize = const Size(390, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
     late ({String conversationId, String questionId}) ids;
-    await openPage(tester, search: searchFor(() => ids));
+    await openPage(
+      tester,
+      search: searchFor(() => ids),
+      onOpenLearning: (id) async {
+        await scope!.chat.learning.setMastery(id, QuestionMastery.basic);
+      },
+    );
     ids = (await createRecord(tester))!;
     await search(tester);
+    await waitFor(tester, find.textContaining('建议'));
+    final oldDate = tester.widget<Text>(find.textContaining('建议')).data!;
 
     await tester.longPress(find.text('二次根式'));
     await tester.pumpAndSettle();
     expect(find.text('重做'), findsNothing);
     expect(find.text('继续作答'), findsOneWidget);
+    await tester.tap(find.text('继续作答'));
+    await waitFor(tester, find.text('基本掌握'));
+    // 长按菜单的预览留到收起动画结束，之后只能看见更新后的日期。
+    await tester.pumpAndSettle();
+    expect(find.textContaining('建议'), findsOneWidget);
+    expect(find.text(oldDate), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

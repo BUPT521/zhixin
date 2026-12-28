@@ -164,8 +164,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   late List<Tag> _goals = [?widget.initialGoal];
   List<Material> _materials = const [];
 
-  /// 题目行要带掌握度与下次复习日期，只读一次题目与标签，再按编号取用。
-  List<Question> _questions = const [];
+  /// 只保留当前查找已经读到的题目，结果行按编号取用。
+  final Map<String, Question> _questions = {};
   final Set<String> _redoIds = {};
 
   /// 讨论标题与关联题数按本页编号补读，摘录始终取自命中的那条消息。
@@ -192,6 +192,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     // 条件变化时立即失效，防抖期间也不接收旧任务的回写。
     _pendingPage = null;
     if (_searchState.items.isEmpty) {
+      _questions.clear();
       _redoIds.clear();
       _conversations.clear();
     }
@@ -215,8 +216,8 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     if (_scopeOptionsRequested) return;
     _scopeOptionsRequested = true;
     if (_query.text.trim().isNotEmpty) unawaited(_search(_query.text));
-    unawaited(_loadOptions());
     if (widget.preview != null) return;
+    unawaited(_loadOptions());
     unawaited(_readDeveloperMode());
   }
 
@@ -257,31 +258,23 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     super.dispose();
   }
 
-  /// 读筛选面板要列的标签、材料，以及题目行要用的题目与标签名称。
-  ///
-  /// 预览里只读题目范围与讨论需要的部分，选项读不到时仍可查找，不阻塞本次查找。
+  /// 只有单个范围内有筛选面板。“全部”的各组预览直接使用共享的筛选条件。
   Future<void> _loadOptions() async {
     try {
       final scope = AppScope.of(context);
-      final full = widget.preview == null;
-      final needsQuestions = full || widget.range == SearchRange.questions;
-      final (goals, materials, questions) = await (
+      final (goals, materials) = await (
         // 结果行与筛选范围要能认出已暂停或已结束标签的名称；不能把仍持有
         // 题目的标签误写成“标签已删除”。
         scope.study.plan.goals(),
-        full ? scope.library.material.list() : Future.value(const <Material>[]),
-        needsQuestions
-            ? scope.chat.learning.listQuestions()
-            : Future.value(const <Question>[]),
+        scope.library.material.list(),
       ).wait;
       if (!mounted) return;
       // 单范围里结果回来时若还在推入动画里，等动画结束再填，免得滑入途中整页重建。
-      if (widget.preview == null) await context.afterTransition();
+      await context.afterTransition();
       if (!mounted) return;
       setState(() {
         _goals = goals;
         _materials = materials;
-        _questions = questions;
       });
     } catch (_) {
       // 范围选项读取失败时仍可查找，不阻塞本次查找。
@@ -372,10 +365,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
           identical(_pendingPage, pending) &&
           page.items.isNotEmpty) {
         if (widget.range == SearchRange.questions) {
-          unawaited(_ensureQuestionMeta(page.items));
-          if (widget.onOpenFreshAttempt != null) {
-            unawaited(_loadRedoIds(page.items));
-          }
+          await _loadQuestionRows(page.items, page: pending);
         } else if (widget.range == SearchRange.discussions) {
           unawaited(_ensureConversationMeta(page.items));
         }
@@ -427,10 +417,43 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     );
   }
 
-  /// 关键词可能只命中题干。按本页题号批量核对作答与草稿，不逐行查询。
-  Future<void> _loadRedoIds(List<SearchEntry> entries) async {
+  /// 先按本页题号补齐标题、标签与复习建议，避免结果先显示“未命名题目”
+  /// 再改变高度。作答返回时只更新这一行，旧查询的读取不得覆盖当前结果。
+  Future<void> _loadQuestionRows(
+    List<SearchEntry> entries, {
+    Future<PagedResult<SearchEntry>>? page,
+  }) async {
     final ids = entries.map(_questionIdOf).whereType<String>().toSet();
     if (ids.isEmpty) return;
+    List<Question>? questions;
+    try {
+      questions = await AppScope.of(context).chat.learning.questions.byIds(ids);
+    } catch (_) {
+      // 补读失败仍展示命中原文，并允许进入题目页。
+    }
+    if (!mounted ||
+        (page == null
+            ? !_searchState.items.contains(entries.first)
+            : !identical(_pendingPage, page))) {
+      return;
+    }
+    if (questions != null) {
+      for (final id in ids) {
+        _questions.remove(id);
+      }
+      for (final question in questions) {
+        _questions[question.id] = question;
+      }
+      // 新的一页随后由查找状态发布，只有从作答页返回时需要单独刷新。
+      if (page == null) setState(() {});
+    }
+    if (widget.onOpenFreshAttempt != null) {
+      unawaited(_loadRedoIds(entries.first, ids));
+    }
+  }
+
+  /// 关键词可能只命中题干。按本页题号批量核对作答与草稿，不逐行查询。
+  Future<void> _loadRedoIds(SearchEntry first, Set<String> ids) async {
     try {
       final attempts = AppScope.of(context).chat.learning.attempts;
       final (submitted, open) = await (
@@ -438,41 +461,13 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         attempts.openByQuestion(ids),
       ).wait;
       // 分页结果发布后 pending 已清空，依据当前列表是否仍含这一页判断。
-      if (!mounted || !_searchState.items.contains(entries.first)) return;
+      if (!mounted || !_searchState.items.contains(first)) return;
       setState(() {
         _redoIds.removeAll(ids);
         _redoIds.addAll(submitted.keys.where((id) => !open.containsKey(id)));
       });
     } catch (_) {
       // 读取失败时仍可正常打开题目。
-    }
-  }
-
-  /// 题目行要的掌握度、下次复习日期与标签归属：缺哪道题就补读一次题目列表。
-  Future<void> _ensureQuestionMeta(List<SearchEntry> entries) async {
-    final known = {for (final question in _questions) question.id};
-    final missing = <String>{};
-    for (final entry in entries) {
-      for (final hit in entry.hits) {
-        if (hit.kind != EvidenceKind.question &&
-            hit.kind != EvidenceKind.answer) {
-          continue;
-        }
-        final id = hit.location.questionId;
-        if (id != null && !known.contains(id)) missing.add(id);
-      }
-    }
-    if (missing.isEmpty) return;
-    try {
-      final scope = AppScope.of(context);
-      final questions = await scope.chat.learning.listQuestions();
-      final goals = await scope.study.plan.activeGoals();
-      if (!mounted) return;
-      _questions = questions;
-      _goals = goals;
-      setState(() {});
-    } catch (_) {
-      // 题目标识仍在，标题与去向照常可用；元数据缺的只是掌握度与日期。
     }
   }
 
@@ -641,13 +636,22 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       );
       return;
     }
-    if (!mounted) return;
-    if (view.openAttempt != null || !view.hasSubmittedAttempt) {
-      await widget.onOpenLearning(questionId);
-      return;
+    if (!mounted || !_searchState.items.contains(entry)) return;
+    final start = view.openAttempt != null || !view.hasSubmittedAttempt
+        ? widget.onOpenLearning
+        : openFreshAttempt;
+    await _openQuestion(entry, questionId, start);
+  }
+
+  Future<void> _openQuestion(
+    SearchEntry entry,
+    String id,
+    Future<void> Function(String) open,
+  ) async {
+    await open(id);
+    if (mounted && _searchState.items.contains(entry)) {
+      await _loadQuestionRows([entry]);
     }
-    await openFreshAttempt(questionId);
-    if (mounted) unawaited(_loadRedoIds([entry]));
   }
 
   String get _scopeLabel {
@@ -831,13 +835,6 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
       fontWeight: FontWeight.w600,
     ),
   );
-
-  Question? _questionById(String id) {
-    for (final question in _questions) {
-      if (question.id == id) return question;
-    }
-    return null;
-  }
 
   /// 正文命中时先读摘录，再看材料名与页码。摘录已经按命中位置截短，
   /// 再按行数截断会藏住末尾的原话，还会让读者少看到带入回答的一部分。
@@ -1166,7 +1163,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         .where((hit) => hit.kind == EvidenceKind.question)
         .firstOrNull;
     final questionId = _questionIdOf(entry);
-    final meta = questionId == null ? null : _questionById(questionId);
+    final meta = _questions[questionId];
     // 只有作答命中时，仍补上原题标题，便于分清不同题目的相似回答。
     final title = (questionHit?.title.trim().isNotEmpty ?? false)
         ? questionHit!.title.trim()
@@ -1194,12 +1191,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     final conversationId = _conversationIdOf(entry);
     final open = questionId == null
         ? null
-        : () async {
-            await widget.onOpenLearning(questionId);
-            if (mounted && widget.onOpenFreshAttempt != null) {
-              unawaited(_loadRedoIds([entry]));
-            }
-          };
+        : () => _openQuestion(entry, questionId, widget.onOpenLearning);
     Future<void> review() async {
       if (questionId == null ||
           !await _questionStillCurrent(entry) ||
@@ -1374,7 +1366,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     final scope = AppScope.of(context);
     void changed() {
       if (!mounted) return;
-      unawaited(_loadOptions());
+      if (widget.preview == null) unawaited(_loadOptions());
       unawaited(_refreshResults());
     }
 

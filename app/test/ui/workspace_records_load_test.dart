@@ -393,7 +393,7 @@ void main() {
 
     // 点重试：按当前关键词重查，这次读到结果。
     await tester.tap(find.widgetWithText(forui.FButton, '重试'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(queries, ['甲', '甲']);
     expect(find.text('甲 的题干'), findsOneWidget);
 

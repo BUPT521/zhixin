@@ -42,6 +42,23 @@ void main() {
     scope: scope,
   )).items;
 
+  test('查找结果只补读本页题目，保留顺序、标签和复习日期', () async {
+    final tag = await tags.createGoal(title: '课后练习');
+    final date = DateTime.utc(2027, 1, 2);
+    final first = await questions.create(
+      stem: '计算第一次抽到红球的概率。',
+      nextReviewAt: date,
+      goalId: tag,
+    );
+    await questions.create(stem: '本页以外的例题。');
+    final last = await questions.create(stem: '如果第一次没有放回呢？');
+    final rows = await questions.byIds({last, 'missing', first});
+    expect(rows.map((row) => row.id), [last, first]);
+    expect(rows.last.tagNames, contains('课后练习'));
+    expect(rows.last.nextReviewAt, date);
+    expect(await questions.byIds({}), isEmpty);
+  });
+
   test('同词在两题、多次提交及反馈里出现时，一题一行且每段原话各有归属', () async {
     final tag = await tags.createGoal(title: '错题复习');
     final id = await questions.create(

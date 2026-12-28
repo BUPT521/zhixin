@@ -121,7 +121,8 @@ void main() {
     pending['乙']!.complete(
       PagedResult(items: [entry('b', '乙的结果')], nextOffset: 1),
     );
-    await tester.pumpAndSettle();
+    // 标题和掌握度随命中一同显示，需要等本页题目读取完成。
+    await settle(tester);
     expect(find.text('乙的结果'), findsOneWidget);
 
     // 早发起的请求晚回来，不再覆盖已经显示的最后一次结果。
@@ -163,7 +164,7 @@ void main() {
     pending['甲']!.complete(
       PagedResult(items: [entry('a', '甲的新结果')], nextOffset: 1),
     );
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('甲的新结果'), findsOneWidget);
     expect(find.byType(InlineNotice), findsNothing);
     expect(tester.takeException(), isNull);
