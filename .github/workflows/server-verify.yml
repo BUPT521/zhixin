@@ -38,6 +38,13 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
 
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+
+      - name: 管理后台交互测试
+        run: node --test internal/admin/*.test.mjs
+
       # 备份演练连的是 PostgreSQL 17 服务容器：Ubuntu 自带的 pg_dump 是 16，不能导出
       # 更高版本的库，所以从 PGDG 装同版本客户端；python3-cryptography 供
       # backup_crypt.py 与 Python 单元测试使用。

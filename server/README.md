@@ -379,7 +379,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 ## 管理后台
 
-设置 `ZHIXIN_ADMIN_TOKEN`（至少 32 个字符，可以用 `openssl rand -base64 32` 生成）之后，浏览器打开 `<服务地址>/admin/`，输入这个令牌即可管理模型来源与路由，查看用量、留存、错误上报、账号与积分，查看并删除反馈，以及配置 PDF 精细解析、模型预算、同步与备份、限流和注册域名；没有设置时整个 `/admin` 返回 404。页面与脚本编进可执行文件，管理令牌只保存在浏览器标签页的 `sessionStorage` 里。页面上能做的事都对应 `/admin/v1/` 下的接口，契约写在 `openapi.yaml` 的 `admin` 标签下，用 `Authorization: Bearer <管理令牌>` 调用：
+设置 `ZHIXIN_ADMIN_TOKEN`（至少 32 个字符，可以用 `openssl rand -base64 32` 生成）之后，浏览器打开 `<服务地址>/admin/`，输入这个令牌即可管理模型来源与路由，查看用量、留存、错误上报、账号与积分，查看并删除反馈，以及配置 PDF 精细解析、模型预算、同步与备份、限流和注册域名；没有设置时整个 `/admin` 返回 404。[后台页面、脚本与样式](internal/admin/ui)随可执行文件发布。管理令牌只保存在浏览器标签页的 `sessionStorage` 里。页面上能做的事都对应 `/admin/v1/` 下的接口，契约写在 `openapi.yaml` 的 `admin` 标签下，用 `Authorization: Bearer <管理令牌>` 调用：
 
 | 接口 | 用途 |
 |---|---|
@@ -740,13 +740,14 @@ curl -X POST localhost:8080/v1/telemetry/active \
 
 2026 年 11 月 15 日用 PostgreSQL 17 与从 `RELEASE.2025-10-15T17-29-55Z` 构建的 MinIO 本地联调，服务端为 `9bf7474`。附件校验哈希，重复上传只保留一个对象，另一账号无法读取。约 18 MiB 的备份可上传并逐字节下载，保留两份时最旧对象会清理。删除备份和删除账号后直接列出 bucket，确认相应对象已清除。
 
-提交前先设置指向可重建表的专用测试库的 `ZHIXIN_TEST_DATABASE_URL`，再执行与 CI 相同的检查，步骤见 [server-verify.yml](../.github/workflows/server-verify.yml)。
+管理后台交互测试使用 Node.js 24 的内置测试工具，无需安装前端依赖。提交前先设置指向可重建表的专用测试库的 `ZHIXIN_TEST_DATABASE_URL`，再执行与 CI 相同的检查，步骤见 [server-verify.yml](../.github/workflows/server-verify.yml)。
 
 ```bash
 export ZHIXIN_TEST_DATABASE_URL='postgres://user:password@127.0.0.1:5432/zhixin_test?sslmode=disable'  # 指向专用测试库
 gofmt -l .                 # 应当没有输出
 go mod tidy -diff
 go vet ./...
+node --test internal/admin/*.test.mjs
 go tool sqlc generate
 git diff --exit-code -- internal/store/db
 go tool oapi-codegen -config api/cfg.yaml api/openapi.yaml
