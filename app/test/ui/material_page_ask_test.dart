@@ -294,7 +294,8 @@ void main() {
     await pumpUntil(tester, find.text('1 / 3 页'));
     TextEditingController draft() => tester
         .widget<MaterialDetailPage>(find.byType(MaterialDetailPage))
-        .draft!;
+        .draft!
+        .input;
     final panes = tester.state<SourcePanesState>(find.byType(SourcePanes));
     draft().text = '第一份材料的问题';
     expect(panes.locate(second, 2), isTrue);

@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../domain/models/conversation.dart';
 import '../../domain/models/question.dart';
-import '../../domain/models/study.dart';
 import '../../domain/models/write_result.dart';
 import '../shared/failure_feedback.dart';
 import 'tag_picker.dart';
@@ -17,17 +16,10 @@ import '../design/zhixin_toast.dart';
 /// 与提示文案不完全一样。动作放在这里之后，页面只把记录编号与显示名称传进来，
 /// 写入成功之后按 [onChanged] 通知调用方重读自己的一份数据。
 class RecordActions {
-  const RecordActions({
-    required this.context,
-    required this.goals,
-    this.onChanged,
-  });
+  const RecordActions({required this.context, this.onChanged});
 
   /// 页面传进来的上下文；对话框与提示都从这里取主题。
   final BuildContext context;
-
-  /// 改归属时列出的标签。
-  final List<Tag> goals;
 
   /// 写入成功之后的回调；记录页由订阅带回重读，查找页据此按当前条件重查。
   final VoidCallback? onChanged;

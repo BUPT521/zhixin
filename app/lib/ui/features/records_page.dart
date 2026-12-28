@@ -1570,10 +1570,8 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  Future<void> _moveQuestionGoal(Question question) => RecordActions(
-    context: context,
-    goals: _goals,
-  ).changeQuestionTags(question);
+  Future<void> _moveQuestionGoal(Question question) =>
+      RecordActions(context: context).changeQuestionTags(question);
 
   /// 材料页签：类型筛选、导入进度与说明，下面按行列出材料与阅读进度。
   Widget _materialsTab(ZhixinTheme theme) {
@@ -2429,15 +2427,13 @@ class _RecordsPageState extends State<RecordsPage>
   );
 
   Future<void> _changeGoal(ConversationRecord record) async {
-    await RecordActions(context: context, goals: _goals).changeGoal(record.id);
+    await RecordActions(context: context).changeGoal(record.id);
   }
 
   /// 清空一条学习记录；消息与作答一起删除。
   Future<void> _clear(ConversationRecord record) async {
-    await RecordActions(
-      context: context,
-      goals: _goals,
-    ).clear(conversationId: record.id, title: _discussionTitle(record));
+    await RecordActions(context: context)
+        .clear(conversationId: record.id, title: _discussionTitle(record));
   }
 
   /// 删除题目：题目移入回收站，历史作答与标签关联保留在库里。

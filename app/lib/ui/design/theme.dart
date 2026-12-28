@@ -25,6 +25,11 @@ part 'theme_material.dart';
 @visibleForTesting
 String? debugPreviewFontFamily;
 
+// 测试引擎缺少系统回退字体，中文预览字体也未必包含数学上下标。
+// 预览使用已经加载的 Inter 补齐字形，设备继续使用系统字体。
+List<String>? get _previewFallback =>
+    debugPreviewFontFamily == null ? null : const ['packages/forui/Inter'];
+
 /// 应用的两套外观：色值与字号只在这一组文件里定义一次，Forui 主题、页面读到的
 /// 字号与颜色、回答正文的 Markdown 主题都从同一份生成。
 ///

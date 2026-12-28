@@ -59,7 +59,7 @@ class DiscussionChat extends StatefulWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
-    this.homeDraft,
+    this.draftHandoff,
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
@@ -68,28 +68,29 @@ class DiscussionChat extends StatefulWidget {
   final String? planItemId;
   final bool startNew;
 
-  /// 首页或外部入口带进来的文字与图片：进页面时摆进输入区。
+  /// 首页、材料页或外部入口带进来的文字与图片：进页面时摆进输入区。
   final String initialText;
   final String? initialDocumentId;
   final List<XFile> initialImages;
 
-  /// 仅有文字且从首页发送入口进入时自动发出；从分享或拖拽带入时保持为假，由用户确认后发送。
+  /// 从首页或材料页进入且无需核对时自动发出；从分享或拖拽带入时保持为假，由用户确认后发送。
   final bool autoSend;
 
   /// 从材料页“就这一页提问”进入时带上的材料与页码：新讨论按这一页取上下文。
   final String? initialMaterialId;
   final int? initialPageNo;
 
-  /// 首条消息写进记录之后回调，首页用它清空已经转进讨论的草稿。
+  /// 首条消息写进记录之后回调，原入口用它清空已经转进讨论的草稿。
   final VoidCallback? onSubmitted;
-  final HomeDraftHandoff? homeDraft;
+  final DraftHandoff? draftHandoff;
 
   @override
   State<DiscussionChat> createState() => _DiscussionChatState();
 }
 
 class _DiscussionChatState extends State<DiscussionChat> {
-  final ScrollController _scroll = ScrollController();
+  // 跨屏查找会改变列表的零点，关闭查找时按进入前保存的位置还原。
+  final ScrollController _scroll = ScrollController(keepScrollOffset: false);
   final _timeline = GlobalKey<BuddyTimelineState>();
   final Map<String, GlobalKey> _messageKeys = {};
   final ValueNotifier<bool> _showScrollToBottom = ValueNotifier<bool>(false);
@@ -138,7 +139,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
       initialText: widget.initialText,
       initialDocumentId: widget.initialDocumentId,
       initialImages: widget.initialImages,
-      homeDraft: widget.homeDraft?.initial,
+      initialDraft: widget.draftHandoff?.initial,
       autoSend: widget.autoSend,
       initialMaterialId: widget.initialMaterialId,
       initialPageNo: widget.initialPageNo,
@@ -159,18 +160,23 @@ class _DiscussionChatState extends State<DiscussionChat> {
 
   bool get _isNearBottom {
     if (!_scroll.hasClients) return true;
-    return _scroll.position.pixels <= 80;
+    return _scroll.position.extentBefore <= 80;
   }
 
   GlobalKey _messageKey(String messageId) =>
       _messageKeys.putIfAbsent(messageId, GlobalKey.new);
 
-  void _onScroll() {
+  void _updateScrollButton() {
     if (!_scroll.hasClients) return;
-    final farFromBottom = _scroll.position.pixels > 240;
+    final farFromBottom = _scroll.position.extentBefore > 240;
     if (_showScrollToBottom.value != farFromBottom) {
       _showScrollToBottom.value = farFromBottom;
     }
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    _updateScrollButton();
     if (_controller.search.open ||
         _controller.loadingOlder ||
         !_controller.hasOlderMessages ||
@@ -181,6 +187,12 @@ class _DiscussionChatState extends State<DiscussionChat> {
   }
 
   void _jumpToEnd() {
+    if (_timeline.currentState?.startAtEnd() == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateScrollButton();
+      });
+      return;
+    }
     final motion = context.zhixin.motion;
     final duration = context.motionOf(motion.standard);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -194,6 +206,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
   }
 
   void _jumpToBottomImmediate() {
+    _timeline.currentState?.startAtEnd();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       _scroll.jumpTo(0);
@@ -275,6 +288,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
             .clamp(position.minScrollExtent, position.maxScrollExtent)
             .toDouble(),
       );
+      _updateScrollButton();
     });
   }
 
@@ -296,10 +310,21 @@ class _DiscussionChatState extends State<DiscussionChat> {
         hit.id,
         duration: context.motionOf(context.zhixin.motion.standard),
         curve: context.zhixin.motion.move,
-        attemptsLeft: 8,
         byPage: true,
       );
     }
+  }
+
+  void _openSearch() {
+    _timeline.currentState?.rememberReadingOrigin();
+    _controller.openSearch();
+  }
+
+  void _closeSearch() {
+    if (_controller.manualSearchOpen) {
+      _timeline.currentState?.restoreReadingOrigin();
+    }
+    _controller.closeSearch();
   }
 
   void _revealSearchHit() {
@@ -307,29 +332,39 @@ class _DiscussionChatState extends State<DiscussionChat> {
     if (id == null) return;
     final motion = context.zhixin.motion;
     final duration = context.motionOf(motion.standard);
-    _revealAttempt(id, duration: duration, curve: motion.move, attemptsLeft: 8);
+    _revealAttempt(id, duration: duration, curve: motion.move);
   }
 
-  /// 在倒序列表里，偏移增加时命中行向下移动。原句已能读到时，继续输入不挪动正文。
-  bool _revealPhrase(BuildContext target, Duration duration, Curve curve) {
-    if (_controller.highlightedPhrase == null || !_scroll.hasClients) {
-      return false;
-    }
+  /// 以实际视口为准，倒序列表的偏移增加时，原句向下移动。材料页和题目
+  /// 可能只提供消息编号，此时短消息完整显示，长回答从开头读起。
+  void _revealContent(
+    BuildContext target,
+    Duration duration,
+    Curve curve, {
+    required bool byPage,
+  }) {
+    if (!_scroll.hasClients) return;
     final position = _scroll.position;
     final viewport = position.context.notificationContext?.findRenderObject();
     final message = target.findRenderObject();
     final visible = position.viewportDimension - _composerClearance.value;
-    if (viewport == null || message == null || visible <= 0) return false;
-    final y = currentMatchTop(message, viewport: viewport);
-    if (y == null) return false;
-    if (!position.isScrollingNotifier.value &&
-        y >= visible * .1 &&
-        y <= visible * .7) {
-      return true;
-    }
-    final offset = (position.pixels + visible * .4 - y)
+    if (viewport == null || message is! RenderBox || visible <= 0) return;
+    final phrase = !byPage && _controller.highlightedPhrase != null
+        ? currentMatchTop(message, viewport: viewport)
+        : null;
+    final top =
+        phrase ?? message.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    final readable = phrase != null
+        ? top >= visible * .1 && top <= visible * .7
+        : top >= 0 && top + message.size.height <= visible;
+    if (!position.isScrollingNotifier.value && readable) return;
+    final wanted = phrase != null
+        ? visible * .4
+        : (visible - message.size.height).clamp(0, visible) / 2;
+    final offset = (position.pixels + wanted - top)
         .clamp(position.minScrollExtent, position.maxScrollExtent)
         .toDouble();
+    if ((offset - position.pixels).abs() < 0.5) return;
     // 远处的命中直接定位，避免在一次短动画里滚过数屏正文。
     if (duration == Duration.zero ||
         (offset - position.pixels).abs() > visible) {
@@ -337,14 +372,13 @@ class _DiscussionChatState extends State<DiscussionChat> {
     } else {
       _scroll.animateTo(offset, duration: duration, curve: curve);
     }
-    return true;
   }
 
   void _revealAttempt(
     String id, {
     required Duration duration,
     required Curve curve,
-    required int attemptsLeft,
+    bool positioned = false,
     bool byPage = false,
   }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -357,37 +391,28 @@ class _DiscussionChatState extends State<DiscussionChat> {
       }
       final target = _messageKeys[id]?.currentContext;
       if (target != null && _onStage(target)) {
-        if (!byPage && _revealPhrase(target, duration, curve)) return;
-        Scrollable.ensureVisible(
-          target,
-          alignment: 0.5,
-          duration: duration,
-          curve: curve,
-        );
+        _updateScrollButton();
+        _revealContent(target, duration, curve, byPage: byPage);
         return;
       }
-      if (attemptsLeft <= 0 || !_scroll.hasClients) return;
-      final position = _scroll.position;
-      final offset = _timeline.currentState?.estimateMessageOffset(
-        id,
-        position,
-      );
-      if (offset == null || (position.pixels - offset).abs() <= 1.0) return;
-      _scroll.jumpTo(offset);
-      _revealAttempt(
-        id,
-        duration: duration,
-        curve: curve,
-        attemptsLeft: attemptsLeft - 1,
-        byPage: byPage,
-      );
+      if (positioned || !_scroll.hasClients) return;
+      if (_timeline.currentState?.startAtMessage(id) == true) {
+        // 下一帧目标行已经在视口内，只需定位到段内的原句。
+        _revealAttempt(
+          id,
+          duration: duration,
+          curve: curve,
+          positioned: true,
+          byPage: byPage,
+        );
+      }
     });
   }
 
   /// 这条消息此刻是否排在列表里。
   ///
   /// 时间线会留住滑出视口的长消息，它们仍然挂着、拿得到上下文，但位置停在
-  /// 上次排版的旧值；按旧值定位会滚错地方，这种情况按估算位置逐步靠近。
+  /// 上次排版的旧值。离开视口的消息需要从它本身开始排版。
   static bool _onStage(BuildContext target) {
     RenderObject? node = target.findRenderObject();
     while (node != null) {
@@ -419,7 +444,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
     if (!mounted ||
         !_controller.reply.streaming ||
         !_scroll.hasClients ||
-        _scroll.position.pixels <= 0.5 ||
+        _scroll.position.extentBefore <= 0.5 ||
         _scroll.position.isScrollingNotifier.value ||
         !_isNearBottom ||
         _followScheduled ||
@@ -437,13 +462,19 @@ class _DiscussionChatState extends State<DiscussionChat> {
         return;
       }
       final position = _scroll.position;
-      if (position.pixels <= 0.5 || position.isScrollingNotifier.value) return;
+      if (position.extentBefore <= 0.5 || position.isScrollingNotifier.value) {
+        return;
+      }
       final motion = context.zhixin.motion;
       final duration = context.motionOf(motion.fast);
       if (duration == Duration.zero) {
-        _scroll.jumpTo(0);
+        _scroll.jumpTo(position.minScrollExtent);
       } else {
-        _scroll.animateTo(0, duration: duration, curve: motion.move);
+        _scroll.animateTo(
+          position.minScrollExtent,
+          duration: duration,
+          curve: motion.move,
+        );
       }
     });
   }
@@ -559,9 +590,9 @@ class _DiscussionChatState extends State<DiscussionChat> {
         canPop: !_controller.manualSearchOpen,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop && _controller.manualSearchOpen) {
-            _controller.closeSearch();
+            _closeSearch();
           } else if (didPop && _controller.conversationId == null) {
-            widget.homeDraft?.onReturn(_controller.draftForHome());
+            widget.draftHandoff?.onReturn(_controller.draftForReturn());
           }
         },
         child: SourcePanes(
@@ -644,7 +675,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                         );
                       }
                     },
-                    onOpenSearch: _controller.openSearch,
+                    onOpenSearch: _openSearch,
                     searchOpen: _controller.search.open,
                   ),
                 ),
@@ -694,7 +725,7 @@ class _DiscussionChatState extends State<DiscussionChat> {
                                     onPrevious: () => search.step(-1),
                                     onNext: () => search.step(1),
                                     onRetry: search.retry,
-                                    onClose: _controller.closeSearch,
+                                    onClose: _closeSearch,
                                   ),
                                 );
                               },

@@ -163,6 +163,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('回收站内容较多时按标题与类型一起查找，移动光标和清空都不用重读', (tester) async {
+    await openApp(tester, size: const Size(320, 820));
+    final trash = _ManyEntries();
+    replaceTrash(trash);
+    await openMineEntry(tester, '回收站');
+    final search = find.descendant(
+      of: find.byKey(const ValueKey('trash-query')),
+      matching: find.byType(EditableText),
+    );
+    expect(search, findsOneWidget);
+    await tester.enterText(search, '  xUnit ');
+    await settle(tester);
+    expect(find.text('Xunit 讨论'), findsOneWidget);
+    expect(find.text('xUnit 讲义'), findsOneWidget);
+    expect(find.text('普通题目 0'), findsNothing);
+    await preview(tester, 'trash-filter');
+    final input = tester.widget<EditableText>(search).controller;
+    input.selection = const TextSelection.collapsed(offset: 3);
+    await tester.tap(find.widgetWithText(ZhixinChip, '材料'));
+    await settle(tester);
+    expect(input.selection.baseOffset, 3);
+    expect(find.text('Xunit 讨论'), findsNothing);
+    expect(find.text('xUnit 讲义'), findsOneWidget);
+    await tester.enterText(search, '不存在');
+    await settle(tester);
+    expect(find.text('没有匹配的标题'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('trash-query-clear')));
+    await settle(tester);
+    expect(input.text, isEmpty);
+    expect(find.text('xUnit 讲义'), findsOneWidget);
+    expect(find.text('Xunit 讨论'), findsNothing);
+    await tester.tap(find.widgetWithText(ZhixinChip, '全部'));
+    await settle(tester);
+    expect(find.text('普通题目 0'), findsOneWidget);
+    expect(trash.reads, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('缺少附件的条目说明缺几个并禁用还原', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
@@ -225,6 +263,28 @@ void main() {
     await settle(tester);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _ManyEntries extends Fake implements TrashService {
+  int reads = 0;
+
+  @override
+  Future<List<TrashEntry>> entries() async {
+    reads++;
+    TrashEntry item(TrashKind kind, String title) => TrashEntry(
+      kind: kind,
+      id: title,
+      title: title,
+      detail: kind.label,
+      deletedAt: DateTime(2026, 12, 22, 10, 35),
+      missingAttachments: const [],
+    );
+    return [
+      for (var i = 0; i < 250; i++) item(TrashKind.question, '普通题目 $i'),
+      item(TrashKind.conversation, 'Xunit 讨论'),
+      item(TrashKind.material, 'xUnit 讲义'),
+    ];
+  }
 }
 
 class _RetryTrash extends Fake implements TrashService {

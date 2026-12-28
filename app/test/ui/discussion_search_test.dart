@@ -83,13 +83,22 @@ void main() {
     }))!;
   }
 
-  Future<void> openDiscussion(WidgetTester tester, String id) async {
+  Future<void> openDiscussion(
+    WidgetTester tester,
+    String id, {
+    String? initialMessageId,
+    DiscussionMatch? initialMatch,
+  }) async {
     final navigator = tester.state<NavigatorState>(
       find.byType(Navigator).first,
     );
     navigator.push(
       MaterialPageRoute<void>(
-        builder: (_) => DiscussionPage(conversationId: id),
+        builder: (_) => DiscussionPage(
+          conversationId: id,
+          initialMessageId: initialMessageId,
+          initialMatch: initialMatch,
+        ),
       ),
     );
     await settle(tester);
@@ -121,13 +130,27 @@ void main() {
       .where((message) => message.highlighted)
       .toList(growable: false);
 
-  double listOffset(WidgetTester tester) {
-    final list = tester.widget<ListView>(find.byType(ListView).first);
-    return list.controller!.offset;
+  // 记录重建过的消息，连同只出现一帧的中间内容。按正文去重，不以耗时作断言。
+  Future<Set<String>> builtDuring(Future<void> Function() action) async {
+    final built = <String>{};
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, initial) {
+      previous?.call(element, initial);
+      final widget = element.widget;
+      if (widget is DiscussionMessage) built.add(widget.message.content);
+    };
+    try {
+      await action();
+      return built;
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
   }
 
   BuddyTimelineAdapter timeline(WidgetTester tester) =>
       tester.widget<BuddyTimeline>(find.byType(BuddyTimeline)).adapter;
+
+  double listOffset(WidgetTester tester) => timeline(tester).controller!.offset;
 
   List<ChatMessage> shown(WidgetTester tester) =>
       timeline(tester).entries
@@ -424,10 +447,98 @@ void main() {
     }
 
     await check(19);
+    final forward = await builtDuring(() async {
+      await tester.tap(find.byKey(const ValueKey('discussion-search-next')));
+      await check(49);
+    });
+    expect(forward.length, lessThan(30));
+    expect(forward, isNot(contains('继续第 33 步。')));
+    expect(forward.any((s) => s.startsWith('从单位换算开始')), isFalse);
+    final back = await builtDuring(() async {
+      await tester.tap(
+        find.byKey(const ValueKey('discussion-search-previous')),
+      );
+      await check(19);
+    });
+    expect(back.length, lessThan(30));
+    expect(back, isNot(contains('继续第 37 步。')));
+
+    // 向两边翻阅时顺序不变，跳转中省略排版的长回答仍能读到。
+    Finder message(String prefix) => find.byWidgetPredicate(
+      (w) => w is DiscussionMessage && w.message.content.startsWith(prefix),
+    );
+    final center = tester.getCenter(message('算到第 19 步')).dy;
+    expect(tester.getCenter(message('继续第 18 步。')).dy, lessThan(center));
+    expect(tester.getCenter(message('继续第 20 步。')).dy, greaterThan(center));
+    final long = message('从单位换算开始');
+    final list = find.byType(BuddyTimeline);
+    for (var i = 0; i < 6 && long.evaluate().isEmpty; i++) {
+      await tester.drag(list, const Offset(0, -255));
+      await settle(tester);
+    }
+    expect(long, findsOneWidget);
+    expect(
+      tester.getSize(long).height,
+      greaterThan(tester.getSize(list).height),
+    );
+    await tester.tap(find.bySemanticsLabel('回到底部'));
+    await settle(tester);
+    expect(message('继续第 67 步。').hitTestable(), findsOneWidget);
+    expect(find.bySemanticsLabel('回到底部'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('discussion-search-next')));
     await check(49);
-    await tester.tap(find.byKey(const ValueKey('discussion-search-previous')));
-    await check(19);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('关闭学习库查找就地阅读，再临时查词能回到这段原文', (tester) async {
+    await openApp(tester, size: const Size(390, 800));
+    final id = await seedConversation(tester, [
+      for (var i = 0; i < 82; i++)
+        if (i == 18 || i == 65)
+          (MessageRole.user, '第 $i 步的阻力方向对吗？')
+        else if (i == 41)
+          (MessageRole.assistant, '逐步分析受力情况。' * 260)
+        else
+          (MessageRole.user, '计算第 $i 步。'),
+    ]);
+    final messages = (await tester.runAsync(
+      () => scope!.testing.conversations.messages(id),
+    ))!;
+    final anchor = messages[18].id;
+    final target = find.byWidgetPredicate(
+      (w) => w is DiscussionMessage && w.message.id == anchor && w.highlighted,
+    );
+    final opened = await builtDuring(() async {
+      await openDiscussion(
+        tester,
+        id,
+        initialMessageId: anchor,
+        initialMatch: (text: '阻力', multiple: true),
+      );
+      await waitFor(tester, target);
+      await settle(tester);
+    });
+    expect(target.hitTestable(), findsOneWidget);
+    expect(opened, isNot(contains(messages.last.content)));
+    final closed = await builtDuring(() async {
+      await tester.tap(find.byKey(const ValueKey('discussion-search-close')));
+      await settle(tester);
+    });
+    expect(target.hitTestable(), findsOneWidget);
+    expect(closed, isNot(contains(messages[41].content)));
+    expect(closed, isNot(contains(messages.last.content)));
+    await tester.drag(find.byType(BuddyTimeline), const Offset(0, -95));
+    await settle(tester);
+    final reading = tester.getCenter(target).dy;
+    await openSearch(tester);
+    await typeQuery(tester, '计算第 72 步');
+    await waitFor(tester, find.text('第 1 处 / 共 1 处'));
+    await settle(tester);
+    expect(highlighted(tester).single.message.id, messages[72].id);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(target.hitTestable(), findsOneWidget);
+    expect(tester.getCenter(target).dy, closeTo(reading, 1));
     expect(tester.takeException(), isNull);
   });
 

@@ -288,7 +288,16 @@ void main() {
     await tester.tap(detail(secondAnswer));
     await waitFor(tester, detail('当时的判断 · 答对'));
     await back(tester);
+    // 同一关键词刷新时保留旧列表，等来源核对和重查完成，再核对剩下的那次作答。
+    await waitForGone(tester, find.textContaining('共 2 处'));
     expect(find.textContaining('共 2 处'), findsNothing);
+    expect(row(seed.id), findsOneWidget);
+    expect(find.text(firstAnswer), findsNothing);
+    expect(find.text(secondAnswer), findsOneWidget);
+    await tester.tap(row(seed.id));
+    await waitFor(tester, detail('当时的判断 · 答对'));
+    expect(detail(secondAnswer), findsOneWidget);
+    await back(tester);
     expect(
       await tester.runAsync(() => scope!.testing.attempts.openFor(seed.id)),
       isNull,

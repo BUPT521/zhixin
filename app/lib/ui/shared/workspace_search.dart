@@ -113,3 +113,40 @@ class ZhixinSearchField extends StatelessWidget {
     );
   }
 }
+
+/// 清空只移除输入，取消才离开查找。页内查找与独立查找页沿用同一按钮。
+Widget searchCancelButton(
+  BuildContext context, {
+  required Key key,
+  required VoidCallback onCancel,
+}) {
+  final theme = context.zhixin;
+  return forui.FButton(
+    key: key,
+    variant: forui.FButtonVariant.ghost,
+    size: forui.FButtonSizeVariant.sm,
+    mainAxisSize: MainAxisSize.min,
+    onPress: onCancel,
+    style: forui.FButtonStyleDelta.delta(
+      decoration: .delta([
+        .all(const forui.DecorationDelta.value(BoxDecoration())),
+      ]),
+      contentStyle: .delta(
+        padding: const .value(
+          EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        ),
+        textStyle: .delta([
+          .all(
+            forui.TextStyleDelta.value(
+              theme.text.control.copyWith(
+                fontWeight: FontWeight.w500,
+                color: theme.colors.primary,
+              ),
+            ),
+          ),
+        ]),
+      ),
+    ),
+    child: const Text('取消'),
+  );
+}

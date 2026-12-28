@@ -1,5 +1,8 @@
 import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:zhixin/ui/features/trash_page.dart';
+import 'package:zhixin/ui/features/discussion_page.dart';
+import 'package:zhixin/ui/features/learning_page.dart';
+import 'package:zhixin/domain/models/chat_message.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
@@ -95,7 +98,17 @@ void main() {
     expect(find.text('回收站是空的'), findsOneWidget);
   });
 
-  testWidgets('材料详情删除之后进入回收站', (tester) async {
+  Future<void> restoreAndOpen(WidgetTester tester) async {
+    await tester.tap(find.widgetWithText(forui.FButton, '还原').first);
+    final open = find.widgetWithText(forui.FButton, '打开');
+    await pumpUntil(tester, open);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(TrashPage), findsOneWidget);
+    await tester.tap(open);
+    await settle(tester);
+  }
+
+  testWidgets('材料从回收站还原后可以直接打开，返回仍在回收站', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
     await tester.runAsync(() async {
       final id = await scope!.library.material.create(
@@ -132,6 +145,11 @@ void main() {
     final left = await tester.runAsync(() => scope!.data.trash.entries());
     expect(left, hasLength(1));
     expect(left!.single.detail, '1 页');
+    await restoreAndOpen(tester);
+    await pumpUntil(tester, find.text('一页原文。'));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('回收站是空的'), findsOneWidget);
   });
 
   testWidgets('题目删除之后进入回收站，还原后回到题目页', (tester) async {
@@ -151,12 +169,42 @@ void main() {
 
     await openMineEntry(tester, '回收站');
     expect(find.text('待删例题'), findsOneWidget);
-    await tester.tap(find.widgetWithText(forui.FButton, '还原').first);
+    await restoreAndOpen(tester);
+    await pumpUntil(tester, find.byType(LearningPage));
+    final page = tester.widget<LearningPage>(find.byType(LearningPage));
+    expect(page.startFreshAttempt, isFalse);
+    expect(find.text('待删例题'), findsWidgets);
+    await tester.binding.handlePopRoute();
     await settle(tester);
+    expect(find.byType(TrashPage), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('zhixin-header-back')));
     await settle(tester);
     await tester.tap(find.text(tabLearning).last);
     await settle(tester);
     await pumpUntil(tester, find.text('待删例题'));
+  });
+
+  testWidgets('还原同名讨论时打开刚刚选中的记录，返回可继续还原', (tester) async {
+    await openApp(tester, size: const Size(390, 1170));
+    await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      for (final text in ['复习导数', '复习极限']) {
+        final id = await repo.create(title: '高等数学');
+        await repo.append(id, role: MessageRole.user, content: text);
+        await repo.delete(id);
+      }
+    });
+    await openMineEntry(tester, '回收站');
+    final entries = (await tester.runAsync(() => scope!.data.trash.entries()))!;
+    expect(entries, hasLength(2));
+    expect(find.text('高等数学'), findsNWidgets(2));
+    await restoreAndOpen(tester);
+    final opened = tester.widget<DiscussionPage>(find.byType(DiscussionPage));
+    expect(opened.conversationId, entries.first.id);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('高等数学'), findsOneWidget);
+    expect(find.text('还原'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

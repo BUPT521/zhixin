@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import 'failure_feedback.dart';
@@ -285,33 +284,10 @@ class _SearchTopBar extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                forui.FButton(
+                searchCancelButton(
+                  context,
                   key: const ValueKey('search-cancel'),
-                  variant: forui.FButtonVariant.ghost,
-                  size: forui.FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: onCancel,
-                  style: forui.FButtonStyleDelta.delta(
-                    decoration: .delta([
-                      .all(const forui.DecorationDelta.value(BoxDecoration())),
-                    ]),
-                    contentStyle: .delta(
-                      padding: const .value(
-                        EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      ),
-                      textStyle: .delta([
-                        .all(
-                          forui.TextStyleDelta.value(
-                            theme.text.control.copyWith(
-                              fontWeight: FontWeight.w500,
-                              color: theme.colors.primary,
-                            ),
-                          ),
-                        ),
-                      ]),
-                    ),
-                  ),
-                  child: const Text('取消'),
+                  onCancel: onCancel,
                 ),
               ],
             ),

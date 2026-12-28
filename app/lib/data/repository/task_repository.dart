@@ -108,8 +108,11 @@ class TaskRepository {
   }
 
   /// 没有任何活跃关联的标签主键；选择器把它们排在末尾并允许删除。
-  Future<Set<String>> unusedTagIds() async {
-    final rows = await _db.selectGenerated((db) => db.unusedTagIds().get());
+  Future<Set<String>> unusedTagIds({WriteTransaction? transaction}) async {
+    final rows = await writeExecutor(
+      transaction,
+      _db,
+    ).selectGenerated((db) => db.unusedTagIds().get());
 
     return rows.toSet();
   }

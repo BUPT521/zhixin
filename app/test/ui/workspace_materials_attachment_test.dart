@@ -16,9 +16,12 @@ import 'package:zhixin/domain/rules/content_identity.dart';
 import 'package:zhixin/ui/design/zhixin_sheet_options.dart';
 import 'package:zhixin/ui/features/attachment_entry.dart';
 import 'package:zhixin/ui/features/discussion_card_actions.dart';
+import 'package:zhixin/ui/features/discussion_draft.dart';
 import 'package:zhixin/ui/features/discussion_page.dart';
 import 'package:zhixin/ui/features/discussion_stream.dart';
+import 'package:zhixin/ui/features/material_page_widgets.dart';
 import 'package:zhixin/ui/features/material_picker.dart';
+import 'package:zhixin/ui/features/navigation.dart' show openMaterial;
 
 import '../support/docx_fixture.dart';
 import '../support/pptx_fixture.dart';
@@ -241,6 +244,197 @@ void main() {
     expect(tester.widget<EditableText>(home).controller.text, isEmpty);
     expect(find.byKey(const ValueKey('now-draft-open')), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  Future<String> startAsk(WidgetTester tester) async {
+    final id = (await tester.runAsync(() async {
+      final material = scope!.library.material;
+      final id = await material.create(title: '高等数学讲义');
+      await material.addPage(materialId: id, pageNo: 1, content: '一阶导数');
+      await material.addPage(materialId: id, pageNo: 2, content: '泰勒公式与余项');
+      return id;
+    }))!;
+    unawaited(
+      openMaterial(tester.element(find.byType(Navigator).first), id, pageNo: 2),
+    );
+    await waitFor(tester, find.text('就这一页提问'));
+    await settle(tester);
+    await tester.tap(find.text('就这一页提问'));
+    await settle(tester);
+    return id;
+  }
+
+  Finder materialInput() => find.descendant(
+    of: find.byType(MaterialAskComposer),
+    matching: editableFields(),
+  );
+
+  Finder discussionInput() => find.descendant(
+    of: find.byType(DiscussionPage),
+    matching: editableFields(),
+  );
+
+  testWidgets('带着已选原文就这一页提问，返回接着改，确认后才发送一次', (tester) async {
+    final ai = DelayedHelpAi()..resume.complete();
+    await openApp(tester, ai: ai);
+    final source = (await tester.runAsync(() async {
+      final repo = scope!.testing.conversations;
+      final conversation = await repo.create();
+      return repo.append(
+        conversation,
+        role: MessageRole.user,
+        content: '上次我只展开到二阶',
+      );
+    }))!;
+    scope!.broughtSources.add('message/${source.id}');
+    final id = await startAsk(tester);
+    final field = materialInput();
+    final chat = discussionInput();
+    await tester.enterText(field, '为什么还要余项？');
+    await tester.pump();
+    final entry = tester.widget<EditableText>(field);
+    entry.controller.selection = const TextSelection.collapsed(offset: 3);
+    expect(entry.textInputAction, TextInputAction.go);
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await waitFor(tester, find.text('上次我只展开到二阶'));
+    await settle(tester);
+    expect(ai.entered.isCompleted, isFalse);
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 2 页'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(chat).controller.selection.baseOffset,
+      3,
+    );
+    const revised = '这里的余项可以如何估计？';
+    await tester.enterText(chat, revised);
+    const caret = TextSelection.collapsed(offset: 4);
+    tester.widget<EditableText>(chat).controller.selection = caret;
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    final returned = tester.widget<EditableText>(field);
+    expect(returned.controller.text, revised);
+    expect(returned.controller.selection, caret);
+    expect(returned.textInputAction, TextInputAction.go);
+    expect(find.bySemanticsLabel('查看并继续编辑'), findsOneWidget);
+    expect(scope!.broughtSources.length, 1);
+    await preview(tester, 'material-ask-return');
+    expect(ai.entered.isCompleted, isFalse);
+    final drafts = await tester.runAsync(
+      () => scope!.chat.discussion.records(),
+    );
+    expect(drafts!.single.id, source.conversationId);
+    await tester.tap(find.bySemanticsLabel('查看并继续编辑'));
+    await waitFor(tester, find.text('上次我只展开到二阶'));
+    await settle(tester);
+    expect(tester.widget<EditableText>(chat).controller.text, revised);
+    expect(tester.widget<EditableText>(chat).controller.selection, caret);
+    await tester.tap(find.text('不带入'));
+    await settle(tester);
+    expect(ai.entered.isCompleted, isFalse);
+    await tester.tap(find.bySemanticsLabel('发送'));
+    await waitFor(
+      tester,
+      find.textContaining('恢复之后才回来的提示', findRichText: true),
+    );
+    expect(ai.entered.isCompleted, isTrue);
+    await tester.runAsync(() async {
+      final records = await scope!.chat.discussion.records();
+      final saved = records.where((r) => r.id != source.conversationId).single;
+      expect(saved.materialId, id);
+      expect(saved.pageNo, 2);
+      final messages = await scope!.testing.conversations.messages(saved.id);
+      expect(
+        messages.where((m) => m.role == MessageRole.user).single.content,
+        revised,
+      );
+    });
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('就这一页提问'), findsOneWidget);
+    expect(find.text('第 2 页'), findsOneWidget);
+    expect(scope!.broughtSources.isEmpty, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('材料页窄屏大字有键盘时，先核对或撤下查找来源，草稿留在本页', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.view.resetViewInsets);
+    await openApp(tester, size: const Size(320, 740));
+    await startAsk(tester);
+    final field = materialInput();
+    await tester.enterText(field, '怎么估计');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 284);
+    final question = await tester.runAsync(
+      () => scope!.testing.questions.create(stem: '余项会不会大于一？'),
+    );
+    final identity = 'question/$question';
+    scope!.broughtSources.add(identity);
+    await settle(tester);
+    expect(
+      tester.widget<EditableText>(field).textInputAction,
+      TextInputAction.go,
+    );
+    expect(find.bySemanticsLabel('关于《高等数学讲义》第 2 页'), findsOneWidget);
+    final source = find.byKey(const ValueKey('material-review-sources'));
+    expect(find.text('来源 1'), findsOneWidget);
+    expect(tester.getBottomLeft(field).dy, lessThanOrEqualTo(456));
+    expect(tester.getSize(source).width, greaterThanOrEqualTo(44));
+    expect(find.text('泰勒公式与余项').hitTestable(), findsOneWidget);
+    await preview(tester, 'material-ask-narrow');
+    await tester.tap(source);
+    tester.view.resetViewInsets();
+    final remove = find.byKey(ValueKey('selected-remove-$identity'));
+    await waitFor(tester, remove);
+    await settle(tester);
+    await tester.tap(remove);
+    await settle(tester);
+    expect(scope!.broughtSources.isEmpty, isTrue);
+    expect(tester.widget<EditableText>(field).controller.text, '怎么估计');
+    expect(
+      tester.widget<EditableText>(field).textInputAction,
+      TextInputAction.send,
+    );
+    expect(find.byType(DiscussionPage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('未发送就改选了材料、附件或页码，返回后保留选择，旧回执不能清空重写的草稿', () {
+    final draft = QuestionEntryDraft();
+    final space = ValueNotifier(0);
+    addTearDown(space.dispose);
+    addTearDown(draft.dispose);
+    draft.bindSpace(space);
+    draft.input.text = '比较两个例子';
+    final first = draft.handOff(materialId: 'source', pageNo: 2);
+    first.onReturn(
+      NewQuestionDraft(
+        input: draft.input.value,
+        images: [XFile('example.png')],
+        documents: const {'notes'},
+        tags: const [],
+        materialId: 'other',
+        pageNo: 5,
+      ),
+    );
+    final retry = draft.handOff(materialId: 'source', pageNo: 3);
+    expect(retry.initial.materialId, 'other');
+    expect(retry.initial.pageNo, 5);
+    expect(retry.initial.images.single.path, 'example.png');
+    expect(retry.initial.documents.single, 'notes');
+    first.onSubmitted();
+    expect(draft.input.text, '比较两个例子');
+    retry.onReturn(retry.initial);
+    draft.input.clear();
+    draft.input.text = '比较两个例子';
+    retry.onSubmitted();
+    expect(draft.input.text, '比较两个例子');
+    expect(draft.selected, isNotNull);
+    final prior = draft.handOff(materialId: 'source', pageNo: 3);
+    space.value++;
+    prior.onReturn(prior.initial);
+    expect(draft.input.text, isEmpty);
+    expect(draft.selected, isNull);
   });
 
   testWidgets('换库后首页和已打开的预览均不向新空间带入旧问题', (tester) async {

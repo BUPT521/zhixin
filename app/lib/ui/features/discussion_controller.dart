@@ -292,7 +292,7 @@ class DiscussionController extends ChangeNotifier {
     if (!_disposed) _streamNotifier.value = next;
   }
 
-  HomeQuestionDraft draftForHome() => HomeQuestionDraft(
+  NewQuestionDraft draftForReturn() => NewQuestionDraft(
     input: input.value.copyWith(composing: TextRange.empty),
     images: List.unmodifiable(attachments.picked),
     documents: Set.unmodifiable(attachments.documents),
@@ -310,7 +310,7 @@ class DiscussionController extends ChangeNotifier {
     required String initialText,
     String? initialDocumentId,
     required List<XFile> initialImages,
-    HomeQuestionDraft? homeDraft,
+    NewQuestionDraft? initialDraft,
     bool autoSend = true,
     String? initialMaterialId,
     int? initialPageNo,
@@ -326,17 +326,18 @@ class DiscussionController extends ChangeNotifier {
         autoSend &&
         !composerBusy &&
         !_draft.hasContent &&
-        homeDraft?.hasSelections != true &&
+        initialDraft?.hasSelections != true &&
         AppScope.of(context).broughtSources.isEmpty &&
         initialDocumentId == null;
     if (!composerBusy) {
-      if (homeDraft != null) {
-        _pendingTags = homeDraft.tags;
-        attachments.documents.addAll(homeDraft.documents);
+      if (initialDraft != null) {
+        _pendingTags = initialDraft.tags;
+        attachments.documents.addAll(initialDraft.documents);
       }
       if (initialDocumentId != null) attachments.addSource(initialDocumentId);
       if (input.text.isEmpty) {
-        input.value = homeDraft?.input ?? TextEditingValue(text: initialText);
+        input.value =
+            initialDraft?.input ?? TextEditingValue(text: initialText);
       }
     }
     _context = context;
@@ -347,8 +348,8 @@ class DiscussionController extends ChangeNotifier {
       if (initialMatch.multiple) _initialSearchQuery = initialMatch.text;
     }
     _searchHistory = _initialSearchQuery != null;
-    _materialId = initialMaterialId ?? homeDraft?.materialId ?? _materialId;
-    _pageNo = initialPageNo ?? homeDraft?.pageNo ?? _pageNo;
+    _materialId = initialMaterialId ?? initialDraft?.materialId ?? _materialId;
+    _pageNo = initialPageNo ?? initialDraft?.pageNo ?? _pageNo;
 
     _search = DiscussionSearch(
       input: TextEditingController(),
@@ -368,7 +369,7 @@ class DiscussionController extends ChangeNotifier {
     }
     _initialLogin = readConfigured(context);
 
-    final images = [...?homeDraft?.images, ...initialImages];
+    final images = [...?initialDraft?.images, ...initialImages];
     if (images.isNotEmpty) {
       // 图片已经在首页或分享面板取好，这里只摆进输入区；文字与图片由用户确认后再发。
       if (!composerBusy && attachments.picked.isEmpty) {

@@ -28,6 +28,7 @@ import '../shared/format.dart';
 import '../shared/image_preview.dart' show CachedImageFile, showImagePreview;
 import '../shared/live_view.dart';
 import '../shared/refine_notice.dart';
+import 'discussion_draft.dart';
 import 'discussion_message.dart' show CitationStrip;
 import 'material_find_controller.dart';
 import 'material_markdown_highlight.dart';
@@ -36,6 +37,7 @@ import 'material_page_widgets.dart';
 import 'material_pdf_view.dart';
 import 'materials_list.dart';
 import 'navigation.dart';
+import 'selected_sources.dart';
 import '../shared/undo_feedback.dart';
 import '../design/zhixin_dialog.dart';
 import '../shared/workspace_widgets.dart';
@@ -86,7 +88,7 @@ class MaterialDetailPage extends StatefulWidget {
   final String? citationQuote;
   final bool? citationVerified;
   final ValueChanged<int>? onPage;
-  final TextEditingController? draft;
+  final QuestionEntryDraft? draft;
 
   @override
   State<MaterialDetailPage> createState() => _MaterialDetailPageState();
@@ -116,8 +118,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   final ScrollController _scroll = ScrollController();
 
   /// 就这一页提问的输入框；展开时聚焦，问题写入讨论后清空并收起。
-  late final TextEditingController _askField =
-      widget.draft ?? TextEditingController();
+  late final _ask = widget.draft ?? QuestionEntryDraft();
   final FocusNode _askFocus = FocusNode();
 
   /// 当前显示的页码；首读后按显式定位、上次读到哪一页、第一页的顺序确定。
@@ -160,6 +161,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _ask.bindSpace(AppScope.of(context).dataVersion);
     if (_started) return;
     _started = true;
     AppScope.of(context).recordTelemetryFeature('materials');
@@ -178,7 +180,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     _find.dispose();
     _findField.dispose();
     _findFocus.dispose();
-    if (widget.draft == null) _askField.dispose();
+    if (widget.draft == null) _ask.dispose();
     _askFocus.dispose();
     _scroll.dispose();
     super.dispose();
@@ -193,14 +195,15 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     _find.onInputChanged(text);
   }
 
-  /// 生效这次查询，并把当前一处定位到第一处命中。
+  /// 提交同一个词时回到当前命中。
   void _applyFind(String text) => _find.apply(text);
 
   /// 打开页内查找并聚焦输入框；已经打开时只把焦点放回输入框。
   void _openFind() {
+    if (_askOpen) _collapseAsk();
     if (!_findOpen) setState(() => _findOpen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _findFocus.requestFocus();
+      if (mounted && _findOpen) _findFocus.requestFocus();
     });
   }
 
@@ -429,9 +432,10 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
 
   /// 展开本页下方的输入条并聚焦；已经展开时只把焦点放回输入框。
   void _expandAsk() {
+    if (_findOpen) _closeFind();
     if (!_askOpen) setState(() => _askOpen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _askFocus.requestFocus();
+      if (mounted && _askOpen) _askFocus.requestFocus();
     });
   }
 
@@ -441,25 +445,23 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     if (_askOpen) setState(() => _askOpen = false);
   }
 
-  /// 发送这一页的问题：进入新建的讨论并自动发出，首条消息带当前材料与页码。
+  /// 只问本页时直接发送。另有摘录、附件或改选的材料时先进入讨论核对。
   Future<void> _sendAsk(Material material, int pageNo) async {
-    final draft = _askField.text;
-    final text = draft.trim();
-    if (text.isEmpty || _openingDiscussion || !mounted) return;
+    if (_openingDiscussion || !mounted) return;
+    if (_ask.input.text.trim().isEmpty && _ask.selected == null) return;
+    final sources = AppScope.of(context).broughtSources;
     _openingDiscussion = true;
     _askFocus.unfocus();
     try {
       await openNewDiscussion(
         Navigator.of(context, rootNavigator: true).context,
-        initialText: text,
-        autoSend: true,
+        draft: _ask,
+        autoSend: sources.isEmpty,
         materialId: material.id,
         pageNo: pageNo,
         planItemId: widget.planItemId,
         onSubmitted: () {
-          if (!mounted || _askField.text != draft) return;
-          _askField.clear();
-          _collapseAsk();
+          if (mounted) _collapseAsk();
         },
       );
     } finally {
@@ -831,10 +833,21 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<int>(
-    valueListenable: AppScope.of(context).dataVersion,
-    builder: (context, version, _) => _reader(context, version),
-  );
+  Widget build(BuildContext context) {
+    final reader = ValueListenableBuilder<int>(
+      valueListenable: AppScope.of(context).dataVersion,
+      builder: (context, version, _) => _reader(context, version),
+    );
+    // 宽屏左栏附属于讨论或题目，不能拦下右栏的返回。
+    if (widget.onPage != null) return reader;
+    return PopScope<Object?>(
+      canPop: !_findOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _findOpen) _closeFind();
+      },
+      child: reader,
+    );
+  }
 
   Widget _reader(BuildContext context, int version) {
     final theme = context.zhixin;
@@ -1048,6 +1061,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     final scrollBottomPadding = _askOpen
         ? theme.space.xl
         : scrubberOccupancy + theme.space.md;
+    final sources = AppScope.of(context).broughtSources;
     return Stack(
       children: [
         Padding(
@@ -1082,12 +1096,25 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 ),
               ),
               if (_askOpen)
-                MaterialAskComposer(
-                  controller: _askField,
-                  focusNode: _askFocus,
-                  source: (title: material.title, pageNo: pageNo),
-                  onSend: () => _sendAsk(material, pageNo),
-                  onCollapse: _collapseAsk,
+                ListenableBuilder(
+                  listenable: Listenable.merge([sources, _ask]),
+                  builder: (context, _) => MaterialAskComposer(
+                    controller: _ask.input,
+                    focusNode: _askFocus,
+                    source: (title: material.title, pageNo: pageNo),
+                    selections: _ask.selected?.selectionLabel,
+                    onClearSelections: _ask.clearSelections,
+                    sourceReview: sources.isEmpty
+                        ? null
+                        : SelectedSourcesLabel(
+                            '${sources.length} 条来源',
+                            key: const ValueKey('material-review-sources'),
+                            onReview: () => reviewSelectedSources(context),
+                            compactCount: sources.length,
+                          ),
+                    onSend: () => _sendAsk(material, pageNo),
+                    onCollapse: _collapseAsk,
+                  ),
                 ),
             ],
           ),
@@ -1106,7 +1133,8 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                 onPreviewPage: _previewPage,
                 onCommitPage: _commitPage,
                 onAsk: _askOpen ? null : _expandAsk,
-                hasDraft: _askField.text.trim().isNotEmpty,
+                hasDraft:
+                    _ask.input.text.trim().isNotEmpty || _ask.selected != null,
               ),
             ),
           ),
@@ -1583,7 +1611,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     );
   }
 
-  /// 材料内查找：输入框、命中计数与上一处、下一处；没有命中时保留查询并给清除。
+  /// 材料内查找：清空后仍可输入，取消时保留正在看的页。
   Widget _findBar(ZhixinTheme theme, double topInset) {
     final matches = _find.matches;
     final hasQuery = _find.hasQuery;
@@ -1606,16 +1634,19 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                   hint: '在本材料内查找正文',
                   onChanged: _onFindInput,
                   onSubmitted: _applyFind,
-                  onCleared: _find.clear,
+                  clearButtonKey: const ValueKey('material-find-clear'),
+                  onCleared: () {
+                    _find.clear();
+                    _findFocus.requestFocus();
+                  },
                   clearTooltip: '清除查找',
                 ),
               ),
               SizedBox(width: theme.space.xs),
-              ZhixinIconButton(
-                tooltip: '关闭查找',
-                onPressed: _closeFind,
-                icon: FLucideIcons.x,
-                size: forui.FButtonSizeVariant.sm,
+              searchCancelButton(
+                context,
+                key: const ValueKey('material-find-cancel'),
+                onCancel: _closeFind,
               ),
             ],
           ),
@@ -1633,15 +1664,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
                       style: theme.text.bodySmall,
                     ),
                   ),
-                  if (matches.isEmpty)
-                    forui.FButton(
-                      variant: forui.FButtonVariant.ghost,
-                      size: forui.FButtonSizeVariant.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: _closeFind,
-                      child: const Text('清除查找'),
-                    )
-                  else ...[
+                  if (matches.isNotEmpty) ...[
                     ZhixinIconButton(
                       tooltip: '上一处',
                       onPressed: () => _stepFind(-1),

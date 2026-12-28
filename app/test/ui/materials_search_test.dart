@@ -5,7 +5,8 @@ import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/app.dart';
 import 'package:zhixin/app_scope.dart';
 import 'package:zhixin/ui/design/zhixin_header.dart';
-import 'package:zhixin/ui/design/zhixin_icon_button.dart';
+import 'package:zhixin/domain/models/material.dart' as study;
+import 'package:zhixin/ui/features/material_find_controller.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
 
 import '../support/app_settle.dart';
@@ -79,6 +80,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('页内查找时移动光标或补全词语保留当前这句，更新其他页也不会改选', (tester) async {
+    final find = MaterialFindController();
+    addTearDown(find.dispose);
+    var jumps = 0;
+    find.onJumpRequested = () => jumps++;
+    study.MaterialPage page(int no, String text) => study.MaterialPage(
+      id: 'page-$no',
+      materialId: 'm',
+      pageNo: no,
+      content: text,
+    );
+    final last = page(3, '看导数的图像，再看导数的定义。');
+    find.updatePages([page(1, '导数的定义'), page(2, '积分'), last]);
+    find.apply('导数');
+    find.step(2);
+    final matches = find.matches;
+    expect(find.current?.pageNo, 3);
+    final start = find.current!.start;
+    find.onInputChanged('导数');
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(find.matches, same(matches));
+    expect(find.current?.start, start);
+    expect(jumps, 2);
+
+    find.onInputChanged('导数的');
+    find.apply('  导数的定义 ');
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(find.matches.length, 2);
+    expect(find.current?.start, start);
+    expect(find.current?.pageNo, 3);
+    expect(find.index, 1);
+    expect(jumps, 3);
+
+    find.updatePages([page(1, '导数的定义'), page(2, '导数的定义与积分'), last]);
+    expect(find.matches.length, 3);
+    expect(find.index, 2);
+    expect(find.current?.pageNo, 3);
+    expect(jumps, 3);
+    find.onInputChanged('积分');
+    find.onInputChanged('');
+    expect(find.hasQuery, isFalse);
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(find.matches, isEmpty);
+    expect(jumps, 3);
+    find.apply('积分');
+    expect(find.current?.pageNo, 2);
+    expect(find.index, 0);
+  });
+
   testWidgets('材料详情可以在本材料内搜索正文并上一处、下一处定位', (tester) async {
     await openApp(tester);
     await tester.runAsync(() async {
@@ -116,9 +166,7 @@ void main() {
       find.byKey(const ValueKey('material-find-entry')),
     );
     final closeRect = tester.getRect(
-      find.byWidgetPredicate(
-        (widget) => widget is ZhixinIconButton && widget.tooltip == '关闭查找',
-      ),
+      find.byKey(const ValueKey('material-find-cancel')),
     );
     expect(closeRect.left - entryRect.right, greaterThanOrEqualTo(4));
 
@@ -160,10 +208,22 @@ void main() {
     expect(top, greaterThan(0));
     expect(top, lessThan(1400));
 
-    // 上一处回到第 3 处，仍在第 3 页。
+    // 再次提交同一个词或移动光标，不应从第三页跳回第一页。
+    await tester.showKeyboard(findField);
+    final controller = tester.widget<EditableText>(findField).controller;
+    controller.selection = const TextSelection.collapsed(offset: 1);
+    await settle(tester);
+    expect(find.text('第 4 处 / 共 4 处'), findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await settle(tester);
+    expect(find.text('第 4 处 / 共 4 处'), findsOneWidget);
+
+    // 第一页有两处，第 3 处在第 2 页。
     await tester.tap(find.byIcon(FLucideIcons.chevronUp));
     await settle(tester);
     expect(find.text('第 3 处 / 共 4 处'), findsOneWidget);
+    expect(find.text('2 / 3 页'), findsOneWidget);
+    expect(find.text('求导法则：常数的导数为零。'), findsOneWidget);
 
     // 搜不到时保留查询并给清除，清除之后正文回到不带高亮的原样。
     final query = '不存在的词' * 80;
@@ -171,11 +231,30 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await pumpUntil(tester, find.text('没有找到匹配的正文'));
     expect(tester.widget<EditableText>(findField).controller.text, query);
-    expect(find.text('清除查找'), findsOneWidget);
-    await tester.tap(find.text('清除查找'));
+    await tester.tap(find.byKey(const ValueKey('material-find-clear')));
     await settle(tester);
     expect(find.textContaining('共 4 处'), findsNothing);
+    expect(find.text('没有找到匹配的正文'), findsNothing);
+    expect(controller.text, isEmpty);
+    expect(tester.widget<EditableText>(findField).focusNode.hasFocus, isTrue);
+    expect(find.text('2 / 3 页'), findsOneWidget);
+    await tester.enterText(findField, '几何意义');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await pumpUntil(tester, find.text('第 1 处 / 共 1 处'));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
     expect(find.byKey(const ValueKey('material-find-entry')), findsNothing);
+    expect(find.text('3 / 3 页'), findsOneWidget);
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is ZhixinHeaderAction && widget.tooltip == '页内查找',
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('material-find-cancel')));
+    await settle(tester);
+    expect(findField, findsNothing);
+    expect(find.text('3 / 3 页'), findsOneWidget);
     // 清除查找之后正文回到不带高亮的原样，选中交给列表外层的同一个选择区。
     expect(find.byType(SelectionArea), findsWidgets);
     final plain = tester

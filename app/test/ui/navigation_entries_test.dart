@@ -7,6 +7,7 @@ import 'package:zhixin/ui/features/account_page.dart';
 import 'package:zhixin/ui/features/camera_capture_page.dart';
 import 'package:zhixin/ui/features/cloud_backup_page.dart';
 import 'package:zhixin/ui/features/developer_page.dart';
+import 'package:zhixin/ui/features/discussion_draft.dart';
 import 'package:zhixin/ui/features/embedding_settings_page.dart';
 import 'package:zhixin/ui/features/feedback_page.dart';
 import 'package:zhixin/ui/features/legal_document.dart';
@@ -157,7 +158,7 @@ void main() {
     expect(materialDetailPane('m-1'), isA<SpaceSwitchGuard>());
     expect(discussionDetailPane('c-1'), isA<SpaceSwitchGuard>());
 
-    final draft = TextEditingController();
+    final draft = QuestionEntryDraft();
     addTearDown(draft.dispose);
     var jumped = 0;
     final reader = sourceReader(

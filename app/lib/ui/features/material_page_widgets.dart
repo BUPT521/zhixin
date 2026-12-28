@@ -18,6 +18,7 @@ import '../shared/markdown_extensions.dart';
 import '../shared/markdown_text.dart';
 import '../shared/voice_question.dart';
 import '../shared/workspace_widgets.dart';
+import 'selected_sources.dart';
 
 /// 阅读页页首：细体等宽的大号页码“41 / 120 页”，右侧是引用的核对状态。
 ///
@@ -308,6 +309,9 @@ class MaterialAskComposer extends StatelessWidget {
     required this.source,
     required this.onSend,
     required this.onCollapse,
+    this.selections,
+    this.onClearSelections,
+    this.sourceReview,
   });
 
   final TextEditingController controller;
@@ -318,10 +322,14 @@ class MaterialAskComposer extends StatelessWidget {
 
   final VoidCallback onSend;
   final VoidCallback onCollapse;
+  final String? selections;
+  final VoidCallback? onClearSelections;
+  final Widget? sourceReview;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final review = selections != null || sourceReview != null;
     return Padding(
       key: const ValueKey('material-ask-panel'),
       padding: EdgeInsets.fromLTRB(
@@ -335,11 +343,21 @@ class MaterialAskComposer extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: ComposerPageLabel(
-                  key: const ValueKey('material-ask-context'),
-                  source: source,
-                ),
+                flex: 5,
+                child: selections == null
+                    ? ComposerPageLabel(
+                        key: const ValueKey('material-ask-context'),
+                        source: source,
+                      )
+                    : DraftSelectionLabel(
+                        text: selections!,
+                        onOpen: onSend,
+                        onClear: onClearSelections,
+                        clearTooltip: '移除草稿附件和标签，恢复当前页，保留文字和查找来源',
+                      ),
               ),
+              if (sourceReview case final label?)
+                Flexible(flex: 4, child: label),
               TextButton(
                 onPressed: onCollapse,
                 style: TextButton.styleFrom(
@@ -358,15 +376,20 @@ class MaterialAskComposer extends StatelessWidget {
           voiceInput: VoiceQuestionButton(
             controller: controller,
             onSend: onSend,
-            contextLabel: '关于《${source.title}》第 ${source.pageNo} 页',
+            review: review,
+            contextLabel: review
+                ? '已有待发内容，转写后请核对再发送。'
+                : '关于《${source.title}》第 ${source.pageNo} 页',
           ),
           controller: controller,
           focusNode: focusNode,
           maxLines: 4,
-          requireText: true,
-          textInputAction: TextInputAction.send,
+          requireText: selections == null,
+          sendIcon: review ? FLucideIcons.arrowRight : FLucideIcons.arrowUp,
+          sendTooltip: review ? '查看并继续编辑' : '发送',
+          textInputAction: review ? TextInputAction.go : TextInputAction.send,
           onSubmit: (value) {
-            if (value.trim().isNotEmpty) onSend();
+            if (value.trim().isNotEmpty || selections != null) onSend();
           },
           onSend: onSend,
         ),

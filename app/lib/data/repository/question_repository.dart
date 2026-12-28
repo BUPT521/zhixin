@@ -146,6 +146,15 @@ class QuestionRepository {
     return relationsFor(rows.map(fromRow).toList(growable: false));
   }
 
+  /// 按结果页的顺序读取这一批题目和关联，省略已删除的题目。
+  Future<List<Question>> byIds(Set<String> ids) async {
+    if (ids.isEmpty) return const [];
+    final rows = await _db.selectGenerated(
+      (db) => db.questionsByCandidateIds(jsonEncode(ids.toList())).get(),
+    );
+    return relationsFor(rows.map(fromRow).toList(growable: false));
+  }
+
   /// 只为实际命中的题目读取参考解法、标签与来源。两步查询共用同一段读锁。
   Future<List<Question>> duplicateCandidates({
     required bool Function(String)? matchesStem,

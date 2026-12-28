@@ -18,17 +18,23 @@ class GoalDraft {
 ///
 /// 放在共用层：多选标签选择器与学习库都要打开它，设计层与共用层不能反向
 /// 依赖功能层。
-Future<GoalDraft?> showGoalDialog(BuildContext context, {Tag? initial}) {
+Future<GoalDraft?> showGoalDialog(
+  BuildContext context, {
+  Tag? initial,
+  String suggestedTitle = '',
+}) {
   return showZhixinDialog<GoalDraft>(
     context: context,
-    builder: (_) => _GoalDialog(initial: initial),
+    builder: (_) =>
+        _GoalDialog(initial: initial, suggestedTitle: suggestedTitle),
   );
 }
 
 class _GoalDialog extends StatefulWidget {
-  const _GoalDialog({this.initial});
+  const _GoalDialog({this.initial, required this.suggestedTitle});
 
   final Tag? initial;
+  final String suggestedTitle;
 
   @override
   State<_GoalDialog> createState() => _GoalDialogState();
@@ -45,8 +51,12 @@ class _GoalDialogState extends State<_GoalDialog> {
   void initState() {
     super.initState();
     final initial = widget.initial;
+    final title = initial?.title ?? widget.suggestedTitle;
+    _title.value = TextEditingValue(
+      text: title,
+      selection: TextSelection.collapsed(offset: title.length),
+    );
     if (initial == null) return;
-    _title.text = initial.title;
     _due = initial.targetDate == null
         ? null
         : DateTime.tryParse(initial.targetDate!);

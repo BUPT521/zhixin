@@ -262,18 +262,106 @@ void main() {
     await clearToasts(tester);
   });
 
-  testWidgets('未使用标签可以就地删除，确认之后库里与页面里都不再有它', (tester) async {
+  testWidgets('查不到标签时沿用搜索词，取消仍可继续查找，修改名称后连同原选择一起保存', (tester) async {
     await openScope(tester);
-    final created = (await tester.runAsync(
-      () => scope!.study.plan.createTag(title: '旧标签'),
+    final original = (await tester.runAsync(
+      () => scope!.study.plan.createTag(title: '数学'),
     ))!;
+    await pushHost(tester, {
+      '打开标签': (context) async {
+        picked = await showTagPickerFor(
+          context,
+          selected: [Tag(id: original.id, title: '数学')],
+        );
+      },
+    });
+    await tester.tap(find.text('打开标签'));
+    await settlePlan(tester);
+    final query = find.byKey(const ValueKey('tag-picker-search'));
+    await tester.enterText(query, '  Taylor 展开  ');
+    await tester.pumpAndSettle();
+    final create = find.byKey(const ValueKey('tag-picker-create'));
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    final title = find.descendant(
+      of: find.widgetWithText(forui.FTextField, '标签名称'),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(title).controller.text, 'Taylor 展开');
+    expect(find.text('修改标签'), findsNothing);
+    await tester.tap(find.text('取消').last);
+    await settlePlan(tester);
+    expect(find.text('  Taylor 展开  '), findsOneWidget);
+    expect(find.text('保存（已选 1 个）'), findsOneWidget);
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    await tester.enterText(title, 'Taylor 展开式');
+    await tester.tap(find.text('保存'));
+    await settlePlan(tester);
+    expect(find.text('Taylor 展开式'), findsOneWidget);
+    expect(find.text('保存（已选 2 个）'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
+    await settlePlan(tester);
+    expect(picked!.map((tag) => tag.title), ['数学', 'Taylor 展开式']);
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('同名标签只选中一次，保留已存名称、常用状态与截止日期', (tester) async {
+    await openScope(tester);
+    await tester.runAsync(
+      () => scope!.study.plan.addGoal(
+        title: 'Taylor 展开',
+        targetDate: '2028-06-18',
+      ),
+    );
+    final original = (await tester.runAsync(() => scope!.study.plan.allTags()))!
+        .single;
     await pushHost(tester, {
       '打开标签': (context) async {
         picked = await showTagPickerFor(context, selected: const []);
       },
     });
-
     await tester.tap(find.text('打开标签'));
+    await settlePlan(tester);
+    await tester.tap(find.byKey(const ValueKey('tag-picker-create')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.widgetWithText(forui.FTextField, '标签名称'),
+        matching: find.byType(EditableText),
+      ),
+      'taylor   展开',
+    );
+    await tester.tap(find.text('保存'));
+    await settlePlan(tester);
+    expect(
+      find.byKey(ValueKey('tag-picker-option-${original.id}')),
+      findsOneWidget,
+    );
+    expect(find.text('保存（已选 1 个）'), findsOneWidget);
+    await clearToasts(tester);
+    await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
+    await settlePlan(tester);
+    expect(picked!.single.id, original.id);
+    expect(picked!.single.title, original.title);
+    expect(picked!.single.isPinned, isTrue);
+    expect(picked!.single.targetDate, '2028-06-18');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('删除未使用标签时撤销，恢复原来的勾选，不用重新打开页面', (tester) async {
+    // 真实应用的提示会为底部保存操作留出位置，撤销后应能立即继续保存。
+    await openApp(tester, size: const Size(390, 844));
+    final created = (await tester.runAsync(
+      () => scope!.study.plan.createTag(title: '旧标签'),
+    ))!;
+    final host = tester.state<NavigatorState>(find.byType(Navigator).first);
+    final selected = showTagPickerFor(
+      host.overlay!.context,
+      selected: const [],
+    );
+    await waitFor(tester, find.byKey(const ValueKey('tag-picker-save')));
     await settlePlan(tester);
     expect(find.text('未使用标签'), findsOneWidget);
     expect(find.text('未被使用，可删除。'), findsNothing);
@@ -304,10 +392,64 @@ void main() {
       findsNothing,
     );
     expect(find.text('保存（已选 0 个）'), findsOneWidget);
-    final remaining = await tester.runAsync(
-      () => scope!.study.plan.activeGoals(),
-    );
+    final remaining = await tester.runAsync(() => scope!.study.plan.allTags());
     expect(remaining, isEmpty);
+    await tester.tap(find.widgetWithText(forui.FButton, '撤销'));
+    await settlePlan(tester);
+    expect(option, findsOneWidget);
+    expect(find.text('保存（已选 1 个）'), findsOneWidget);
+    final restored = await tester.runAsync(() => scope!.study.plan.allTags());
+    expect(restored!.single.id, created.id);
+    final save = find.byKey(const ValueKey('tag-picker-save'));
+    expect(save.hitTestable(), findsOneWidget);
+    await tester.tap(save);
+    await settlePlan(tester);
+    expect((await selected)?.single.id, created.id);
+    expect(tester.takeException(), isNull);
+    await clearToasts(tester);
+  });
+
+  testWidgets('确认删除前标签已关联到题目，保留标签和关联', (tester) async {
+    await openScope(tester);
+    final created = (await tester.runAsync(
+      () => scope!.study.plan.createTag(title: '新用上的标签'),
+    ))!;
+    await pushHost(tester, {
+      '打开标签': (context) async {
+        picked = await showTagPickerFor(context, selected: const []);
+      },
+    });
+    await tester.tap(find.text('打开标签'));
+    await settlePlan(tester);
+    await tester.tap(find.byKey(ValueKey('tag-picker-delete-${created.id}')));
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => scope!.chat.learning.capture(
+        stem: '在别处关联',
+        tagNames: const ['新用上的标签'],
+      ),
+    );
+    expect(
+      await tester.runAsync(() => scope!.study.plan.unusedTagIds()),
+      isEmpty,
+    );
+    await tester.tap(find.text('删除').last);
+    await settlePlan(tester);
+    final remaining = await tester.runAsync(() => scope!.study.plan.allTags());
+    expect(remaining!.single.id, created.id);
+    expect(
+      await tester.runAsync(() => scope!.study.plan.unusedTagIds()),
+      isEmpty,
+    );
+    expect(find.textContaining('标签已在使用'), findsOneWidget);
+    expect(
+      find.byKey(ValueKey('tag-picker-option-${created.id}')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey('tag-picker-delete-${created.id}')),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
     await clearToasts(tester);
   });
@@ -465,6 +607,8 @@ class _FailingPlan extends PlanService {
       : super.createTag(title: title, targetDate: targetDate, pinned: pinned);
 
   @override
-  Future<WriteResult> deleteGoal(String id) =>
-      failing.contains('deleteGoal') ? _fail() : super.deleteGoal(id);
+  Future<WriteResult> deleteGoal(String id, {bool onlyIfUnused = false}) =>
+      failing.contains('deleteGoal')
+      ? _fail()
+      : super.deleteGoal(id, onlyIfUnused: onlyIfUnused);
 }

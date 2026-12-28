@@ -166,6 +166,65 @@ void main() {
     await clearToasts(tester);
   });
 
+  testWidgets('按名称缩小范围时不改原话，取消保留光标，下次打开能选刚加入的讲义', (tester) async {
+    await openApp(tester, size: const Size(360, 730));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 10; i++) {
+        await scope!.testing.materials.create(title: '习题集 $i');
+      }
+      final book = await scope!.testing.materials.create(title: '概率论讲义');
+      await scope!.testing.materials.addPage(
+        materialId: book,
+        pageNo: 1,
+        content: '条件概率要先确定样本空间。',
+      );
+    });
+    await openSearch(tester, SearchRange.materials);
+    await searchKeyword(tester, SearchRange.materials, '条件概率');
+    await pumpUntil(tester, find.text('概率论讲义 · 第 1 页'));
+    final outer = tester
+        .widget<EditableText>(fieldIn(SearchRange.materials))
+        .controller;
+    outer.selection = const TextSelection.collapsed(offset: 2);
+    final original = outer.value;
+    final filter = find.byKey(const ValueKey('records-search-filter-entry'));
+    final keyword = find.descendant(
+      of: find.byKey(const ValueKey('records-search-filter-query')),
+      matching: find.byType(EditableText),
+    );
+    Future<void> narrow() async {
+      await tester.tap(filter);
+      await pumpUntil(tester, keyword);
+      await tester.pumpAndSettle();
+      await tester.enterText(keyword, '讲义');
+      await tester.pumpAndSettle();
+    }
+
+    await narrow();
+    expect(find.text('概率论讲义'), findsOneWidget);
+    expect(find.text('习题集 0'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await waitSheetClosed(tester);
+    expect(outer.value, original);
+    expect(find.text('概率论讲义 · 第 1 页'), findsOneWidget);
+
+    await tester.runAsync(() async {
+      final book = await scope!.testing.materials.create(title: '补充讲义');
+      await scope!.testing.materials.addPage(
+        materialId: book,
+        pageNo: 1,
+        content: '条件概率的例题。',
+      );
+    });
+    await narrow();
+    await tester.tap(find.text('补充讲义'));
+    await waitSheetClosed(tester);
+    await pumpUntil(tester, find.text('补充讲义 · 第 1 页'));
+    expect(find.text('材料：补充讲义'), findsOneWidget);
+    expect(find.text('概率论讲义 · 第 1 页'), findsNothing);
+    expect(outer.value, original);
+  });
+
   testWidgets('范围筛选把题目与材料限定在选定的标签或材料里', (tester) async {
     await openApp(tester, size: const Size(390, 1400));
 
@@ -235,7 +294,7 @@ void main() {
 
     // 面板按当前的标签与材料生成，默认落在本机全部记录。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('本机全部记录'), findsOneWidget);
     expect(find.text('概率论期末'), findsWidgets);
     expect(find.text('线性代数作业'), findsWidgets);
@@ -249,7 +308,7 @@ void main() {
     expect(find.text('条件概率的方法是什么'), findsOneWidget);
     expect(find.text('矩阵的秩的方法是什么'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
-    await tester.pumpAndSettle();
+    await settle(tester);
 
     // 选标签之后面板收起，条件写在筛选胶囊上，结果只留下这门标签的题目。
     await tester.tap(find.text('线性代数作业').last);
@@ -264,7 +323,7 @@ void main() {
 
     // 回到本机全部记录：胶囊回到未选中，两道题重新出现。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
-    await tester.pumpAndSettle();
+    await settle(tester);
     await tester.tap(find.text('本机全部记录'));
     // 等面板收起再切范围：面板还在退场时会挡住范围胶囊。
     await waitSheetClosed(tester);
@@ -290,7 +349,7 @@ void main() {
 
     // 材料范围里按标签与材料筛选，结果只留下对应的一份材料页。
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
-    await tester.pumpAndSettle();
+    await settle(tester);
     await tester.tap(find.text('线性代数作业').last);
     await waitSheetClosed(tester);
     await pumpUntil(tester, find.text('标签：线性代数作业'));
@@ -300,7 +359,7 @@ void main() {
     expect(find.text('线性代数讲义 · 第 2 页'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
-    await tester.pumpAndSettle();
+    await settle(tester);
     await tester.tap(find.text('概率论讲义').last);
     await waitSheetClosed(tester);
     await pumpUntil(tester, find.text('材料：概率论讲义'));
@@ -309,7 +368,7 @@ void main() {
     expect(find.text('概率论讲义 · 第 1 页'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
-    await tester.pumpAndSettle();
+    await settle(tester);
     await tester.tap(find.text('本机全部记录'));
     await waitSheetClosed(tester);
     await pumpUntilGone(
@@ -385,6 +444,7 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey('records-search-filter-entry')),
       );
+      await pumpUntil(tester, find.byKey(option));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(option));
       await waitSheetClosed(tester);
@@ -572,7 +632,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.byKey(const ValueKey('records-search-filter-entry')));
-    await tester.pumpAndSettle();
+    await settle(tester);
 
     expect(find.text('本机全部记录'), findsOneWidget);
     expect(tester.testTextInput.isVisible, isFalse);

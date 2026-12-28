@@ -24,7 +24,7 @@ class DiscussionPage extends StatelessWidget {
     this.initialMaterialId,
     this.initialPageNo,
     this.onSubmitted,
-    this.homeDraft,
+    this.draftHandoff,
   }) : assert(conversationId != null || startNew, '打开讨论要给出记录编号，或者明确说这是新讨论');
 
   final String? conversationId;
@@ -33,7 +33,7 @@ class DiscussionPage extends StatelessWidget {
   final String? planItemId;
   final bool startNew;
 
-  /// 首页或外部入口带进来的文字与图片：进页面时先摆进输入区。
+  /// 首页、材料页或外部入口带进来的文字与图片：进页面时先摆进输入区。
   final String initialText;
   final String? initialDocumentId;
   final List<XFile> initialImages;
@@ -44,9 +44,9 @@ class DiscussionPage extends StatelessWidget {
   final String? initialMaterialId;
   final int? initialPageNo;
 
-  /// 首条消息写进记录之后回调，首页用它清空已经转进讨论的草稿。
+  /// 首条消息写进记录之后回调，原入口用它清空已经转进讨论的草稿。
   final VoidCallback? onSubmitted;
-  final HomeDraftHandoff? homeDraft;
+  final DraftHandoff? draftHandoff;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +63,7 @@ class DiscussionPage extends StatelessWidget {
       initialMaterialId: initialMaterialId,
       initialPageNo: initialPageNo,
       onSubmitted: onSubmitted,
-      homeDraft: homeDraft,
+      draftHandoff: draftHandoff,
     );
   }
 }
