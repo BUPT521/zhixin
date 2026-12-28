@@ -550,6 +550,9 @@ button, input, select, textarea {
   font-size: 14px;
 }
 
+/* 登录令牌已有显隐按钮，Edge 默认还会在输入框内显示一个。 */
+#token::-ms-reveal { display: none; }
+
 .input-trailing-btn {
   width: 38px;
   height: 38px;
@@ -1150,17 +1153,17 @@ button:disabled {
 }
 
 /* 内容区 */
+.panel, .report-stack {
+  display: flex;
+  flex-direction: column;
+}
+
 .panel {
-  display: grid;
   gap: 18px;
   animation: zhixin-fade-up var(--t-std) var(--ease-enter);
 }
 
-.report-stack {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: inherit;
-}
+.report-stack { gap: inherit; }
 
 .panel-head {
   display: flex;
@@ -3144,7 +3147,6 @@ table.grid.errors-table tbody tr:hover { background: var(--card); }
 
 /* 运营报表 */
 .tariff-fields input { width: 100%; min-width: 0; }
-#tab-key-usage, #tab-retention { grid-template-columns: minmax(0, 1fr); }
 #key-usage-summary { overflow-wrap: anywhere; }
 .key-controls, .key-order { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .key-order button { white-space: nowrap; }

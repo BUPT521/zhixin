@@ -17,7 +17,10 @@
   transform: translateY(-180%);
 }
 .skip-link:focus { transform: none; }
-html { scroll-padding-top: calc(var(--bar) + 16px); }
+html {
+  scroll-padding-top: calc(var(--bar) + 16px);
+  scrollbar-gutter: stable;
+}
 body:has(dialog[open]) { overflow: hidden; }
 [data-icon] { display: inline-flex; flex-shrink: 0; }
 .topbar {
@@ -69,15 +72,13 @@ body:has(dialog[open]) { overflow: hidden; }
 .session { padding-left: 10px; border-left: 1px solid var(--border); }
 .health-pill:hover, .icon-pill:hover, #logout:hover { background: var(--pressed); }
 .workspace {
-  display: grid;
-  grid-template-columns: var(--rail) minmax(0, 1fr);
-  align-items: start;
+  padding-left: var(--rail);
   min-height: calc(100dvh - var(--bar));
 }
 .sidebar-wrap {
-  position: sticky;
-  top: var(--bar);
-  height: calc(100dvh - var(--bar));
+  position: fixed;
+  inset: var(--bar) auto 0 0;
+  width: var(--rail);
   overflow-y: auto;
   background: var(--card);
   border-right: 1px solid var(--border);
@@ -129,13 +130,12 @@ body:has(dialog[open]) { overflow: hidden; }
   width: min(100%, 1440px);
   margin: 0 auto;
   padding: 30px var(--inset) 60px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 20px;
   outline: none;
 }
 .main-stage, .panel, .panel > *, .overview-head > *, .activity-detail > * { min-width: 0; }
-.panel { grid-template-columns: minmax(0, 1fr); }
 .panel-title { font-size: 25px; }
 .main-stage .panel-head { align-items: center; }
 .panel-actions { row-gap: 8px; }
@@ -260,6 +260,17 @@ body:has(#sign-in:not([hidden])) .topbar { background: transparent; border-color
   .outcome { gap: 4px; }
   .overview-stat { padding: 0 12px; }
 }
+/* 矮窗口先收紧组间留白，空间仍然不足时侧栏可以独立滚动。 */
+@media (max-height: 800px) {
+  .tabs { gap: 2px; padding-block: 12px; }
+  .tab-group { margin-block: 10px 2px; }
+  .tabs [role="tab"] { padding-block: 9px; }
+}
+@media (max-height: 650px) {
+  .tabs { gap: 0; padding-block: 4px; }
+  .tab-group { margin-block: 5px 0; }
+  .tabs [role="tab"] { padding-block: 7px; }
+}
 @media (max-width: 900px) {
   .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 20px; }
   .overview-stat:nth-child(odd) { border: 0; padding-left: 0; }
@@ -278,7 +289,7 @@ body:has(#sign-in:not([hidden])) .topbar { background: transparent; border-color
   .icon-pill svg { width: 18px; height: 18px; }
   .icon-pill .appearance-swatch-dot { display: none; }
   .session { border: none; padding: 0; }
-  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .workspace { padding-left: 0; }
   .sidebar-wrap { display: none; }
   .main-stage { padding: 20px var(--inset) calc(104px + env(safe-area-inset-bottom, 0px)); }
   .main-stage .panel-head { gap: 12px; }
