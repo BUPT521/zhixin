@@ -220,13 +220,13 @@ body:has(#sign-in:not([hidden])) .topbar { background: transparent; border-color
 }
 .outcome strong { color: var(--ink); margin-left: auto; font-size: 16px; font-variant-numeric: tabular-nums; }
 .outcome i { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
-.swatch-complete { background-color: var(--chart-chat); }
+.swatch-complete { background-color: var(--chart-primary); }
 .swatch-failed { background-color: var(--att); }
 .swatch-canceled { background-color: var(--muted); }
-.swatch-pending { background-color: var(--chart-emb); }
+.swatch-pending { background-color: var(--chart-pending); }
 .chart-bar-failed { fill: var(--att); }
 .chart-bar-canceled { fill: var(--muted); }
-.chart-bar-pending { fill: var(--chart-emb); }
+.chart-bar-pending { fill: var(--chart-pending); }
 .chart-tooltip { max-width: calc(100% - 16px); white-space: pre-line; }
 #overview-catalog-body { display: grid; grid-template-columns: minmax(0, 1fr); }
 #overview-catalog-body:empty { display: none; }
