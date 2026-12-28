@@ -212,17 +212,19 @@ function emptyCard({ icon = 'info', title, desc = '', action = null } = {}) {
 // 悬停提示与点击选中日期。
 const charts = new WeakMap();
 const chartObserver = new ResizeObserver(entries => {
-  for (const { target, contentRect } of entries) {
+  for (const { target } of entries) {
     if (!target.isConnected) {
       chartObserver.unobserve(target);
       continue;
     }
-    const chart = charts.get(target);
-    const width = Math.round(contentRect.width);
-    if (chart && width > 0 && width !== chart.width) {
+    // 图表高度随宽度变化。在下一帧按容器的实际宽度绘制，避免在本轮测量时改变尺寸。
+    requestAnimationFrame(() => {
+      const chart = charts.get(target);
+      const width = target.clientWidth;
+      if (!chart || !width || width === chart.width) return;
       chart.width = width;
       drawBars(target, width, chart.options);
-    }
+    });
   }
 });
 
@@ -233,7 +235,7 @@ function renderBarChart(container, options) {
   drawBars(container, width || 560, options);
 }
 
-function drawBars(container, width, {
+function drawBars(container, measuredWidth, {
   days,
   series,
   stacked = true,
@@ -243,9 +245,12 @@ function drawBars(container, width, {
   label = '每日趋势图',
   tooltipText = (day) => day.label,
 }) {
+  const focusedDay = container.querySelector('.chart-day-col:focus')?.dataset.day;
   container.replaceChildren();
   if (!days.length) return;
 
+  // 断点切换时容器可能短暂窄于坐标轴。保留首尾日期的绘图空间，SVG 随容器缩放。
+  const width = Math.max(160, measuredWidth);
   const height = width < 480 ? 176 : 212;
   const pad = { top: 14, right: 18, bottom: 28, left: 38 };
   const plotW = width - pad.left - pad.right;
@@ -281,11 +286,12 @@ function drawBars(container, width, {
   }
 
   const colW = plotW / days.length;
+  const inset = Math.min(1, colW * 0.1);
   const labelStep = Math.ceil(46 / colW);
   const intervals = Math.max(1, Math.floor((days.length - 1) / labelStep));
   const labels = new Set([0]);
   for (let i = 1; i <= intervals; i++) labels.add(Math.round(i * (days.length - 1) / intervals));
-  const tabIndex = Math.max(0, days.findIndex(day => day.day === selectedDay));
+  const tabIndex = Math.max(0, days.findIndex(day => day.day === (focusedDay ?? selectedDay)));
 
   days.forEach((d, idx) => {
     const x0 = pad.left + idx * colW;
@@ -300,9 +306,9 @@ function drawBars(container, width, {
 
     g.append(svgEl('rect', {
       class: 'chart-bar-bg',
-      x: x0 + 1,
+      x: x0 + inset,
       y: pad.top,
-      width: Math.max(1, colW - 2),
+      width: colW - 2 * inset,
       height: plotH,
       rx: 6,
     }));
@@ -399,6 +405,7 @@ function drawBars(container, width, {
   });
 
   container.append(svg, tooltip);
+  if (focusedDay) svg.querySelector('[tabindex="0"]').focus({ preventScroll: true });
 }
 
 // ---- ZhixinSegmented（与 select 双向同步的滑动胶囊） ----

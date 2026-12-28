@@ -235,8 +235,6 @@ function addRouteRow(route, group) {
       }, '移除'),
     ),
   );
-  const limits = row.querySelector('.route-limits');
-  limits.addEventListener('invalid', () => { limits.open = true; }, true);
   group.querySelector('.route-edit-members').append(row);
   return row;
 }
@@ -466,9 +464,16 @@ function checkModelName() {
 
 $('#model-form').elements.name.addEventListener('input', checkModelName);
 
-$('#model-form').addEventListener('submit', async (event) => {
+// 浏览器校验时必须能聚焦出错的输入框，先展开包含错误的路由限制。
+const modelForm = $('#model-form');
+modelForm.noValidate = true;
+modelForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
+  for (const limits of form.querySelectorAll('.route-limits:not([open])')) {
+    if (limits.querySelector(':invalid')) limits.open = true;
+  }
+  if (!form.reportValidity()) return;
   const f = form.elements;
   const name = f.name.value.trim();
   const kind = f.kind.value;

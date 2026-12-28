@@ -162,9 +162,12 @@ function modelActions(m) {
   });
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape') { menu.open = false; trigger.focus(); }
-  });
-  menu.addEventListener('focusout', event => {
-    if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+    // WebKit 点击按钮时可能先将焦点移到菜单外，按钮收到点击之前须保留菜单。
+    if (event.key === 'Tab') {
+      requestAnimationFrame(() => {
+        if (!menu.contains(document.activeElement)) menu.open = false;
+      });
+    }
   });
   return menu;
 }

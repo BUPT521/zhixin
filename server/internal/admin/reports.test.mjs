@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-globalThis.ResizeObserver = class {};
+class ChartNode extends EventTarget {
+  attrs = {};
+  children = [];
+  setAttribute(name, value) { this.attrs[name] = value; }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; }
+  querySelector() { return null; }
+}
+globalThis.ResizeObserver = class { observe() {} };
 globalThis.document = Object.assign(new EventTarget(), {
   querySelector: () => new EventTarget(),
   querySelectorAll: () => [],
+  createElement: () => new ChartNode(),
+  createElementNS: () => new ChartNode(),
 });
+const { renderBarChart } = await import('./ui/shared.js');
 const { usagePoints, usageSummary } = await import('./ui/key-usage.js');
 const { featureRate, hasRetentionData } = await import('./ui/retention.js');
 
@@ -45,4 +56,26 @@ test('没有匿名安装时仍可核对登录账号，缺失或不完整的功�
   assert.equal(featureRate(6, 5), '上报不完整');
   assert.equal(featureRate(0, 5), '0%');
   assert.equal(featureRate(1, 4), '25%');
+});
+
+test('从桌面缩至窄屏时，180 天的每根柱和高亮都在当天范围内', () => {
+  const days = Array.from({ length: 180 }, (_, i) => ({ day: String(i), users: 1, devices: 2 }));
+  const series = [{ key: 'users' }, { key: 'devices' }];
+  for (const clientWidth of [23, 305, 960]) {
+    for (const stacked of [true, false]) {
+      const container = Object.assign(new ChartNode(), { clientWidth });
+      renderBarChart(container, { days, series, stacked });
+      const columns = container.children[0].children.filter(node => node.attrs['data-day']);
+      assert.equal(columns.length, days.length);
+      for (const col of columns) {
+        const { x, width } = col.children.at(-1).attrs;
+        assert.ok(Number(width) > 0);
+        for (const { attrs } of col.children.slice(0, -1)) {
+          assert.ok(Number(attrs.width) > 0);
+          assert.ok(Number(attrs.x) >= Number(x));
+          assert.ok(Number(attrs.x) + Number(attrs.width) <= Number(x) + Number(width));
+        }
+      }
+    }
+  }
 });
