@@ -2,13 +2,18 @@ package llmproxy
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/config"
@@ -218,48 +223,86 @@ func TestStreamBindsRouteAfterFirstOutput(t *testing.T) {
 	}
 }
 
-// TestStreamPreludeTimeoutSwitches 核对只发开场事件、迟迟没有正文的来源在首字
-// 时限之后被换掉：等待从发起请求时开始算，响应头早到也不延长它。
+// preludeCharges 保留每次尝试的结算金额，避免只核对最后一次结算。
+type preludeCharges struct {
+	stubPDFQuota
+	units []int64
+}
+
+func (q *preludeCharges) Settle(_ context.Context, _, _ string, _ Kind, _ string, _, actual int64, _ Usage, _ SettleAttempt) error {
+	q.units = append(q.units, actual)
+	return nil
+}
+
+// 首字时限从发起请求开始。响应头和开场事件已用去 40 ms，不能再等完整的 100 ms。
+// 用管道和虚拟时钟观察请求取消，避免将网络关闭通知的延迟计入首字时间。
 func TestStreamPreludeTimeoutSwitches(t *testing.T) {
-	// 只计主来源等待取消的时间，鉴权和备用来源返回正文不占首字时限。
-	canceled := make(chan time.Duration, 1)
-	primary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, sseEvent(`{"type":"response.created"}`))
-		w.(http.Flusher).Flush()
-		select {
-		case <-r.Context().Done():
-			canceled <- time.Since(start)
-		case <-time.After(800 * time.Millisecond):
-			// 若代理等到正文才结束主请求，不能靠主来源自行断流触发备用。
-			fmt.Fprint(w, sseEvent(`{"type":"response.output_text.delta","delta":"迟"}`))
+	synctest.Test(t, func(t *testing.T) {
+		cfg := baseConfig()
+		cfg.FirstOutputTimeout = 100 * time.Millisecond
+		price := microYuanScale
+		route := func(id string, priority int) Route {
+			return Route{ProviderID: id, UpstreamModel: id, Priority: priority, Enabled: true, Weight: 1,
+				InputPrice: &price, CachedInputPrice: &price, OutputPrice: &price}
+		}
+		catalog := &failingReloadCatalog{
+			providers: []ProviderRecord{
+				{ID: "primary", BaseURL: "https://primary.invalid", Enabled: true},
+				{ID: "backup", BaseURL: "https://backup.invalid", Enabled: true},
+			},
+			models: []ModelRecord{{Name: "m", Kind: KindChat, Enabled: true, Routes: []Route{
+				route("primary", 1), route("backup", 2),
+			}}},
+		}
+		log := slog.New(slog.DiscardHandler)
+		router := NewRouter(catalog, nil, log)
+		if err := router.Reload(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		charges := &preludeCharges{}
+		proxy := NewRoutedHandler(cfg, router, charges, nil, time.UTC, log)
+		var requests []string
+		var canceled time.Duration
+		proxy.client.Transport = testRoundTripper(func(r *http.Request) (*http.Response, error) {
+			_ = r.Body.Close()
+			requests = append(requests, r.URL.Host)
+			if r.URL.Host == "backup.invalid" {
+				rec := httptest.NewRecorder()
+				streamReply("备").ServeHTTP(rec, r)
+				return rec.Result(), nil
+			}
+			start := time.Now()
+			time.Sleep(40 * time.Millisecond)
+			rd, wr := io.Pipe()
+			go func() {
+				defer wr.Close()
+				if _, err := io.WriteString(wr, sseEvent(`{"type":"response.created"}`)); err != nil {
+					t.Error(err)
+					return
+				}
+				select {
+				case <-r.Context().Done():
+					canceled = time.Since(start)
+				case <-time.After(800 * time.Millisecond):
+					io.WriteString(wr, sseEvent(`{"type":"response.output_text.delta","delta":"迟"}`))
+				}
+			}()
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: rd}, nil
+		})
+
+		budget := int64(5000)
+		resp := callResponses(t.Context(), proxy, string(chatBody(true)), RequestOptions{RoundBudgetMs: &budget})
+		synctest.Wait()
+		if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), "备") || strings.Contains(resp.Body.String(), "response.created") {
+			t.Fatalf("应只交付备用来源的回答，得到 %d %q", resp.Code, resp.Body.String())
+		}
+		if canceled != cfg.FirstOutputTimeout || !slices.Equal(requests, []string{"primary.invalid", "backup.invalid"}) {
+			t.Fatalf("主来源应在首字时限到达时取消，再换到备用来源，实际 %v %v", canceled, requests)
+		}
+		if !slices.Equal(charges.units, []int64{0, 49 + 1*2}) {
+			t.Fatalf("只应对交付的备用回答计费，得到 %v", charges.units)
 		}
 	})
-	env, primaryHits, backupHits := newPreludeTestServer(t, 100*time.Millisecond, primary, streamReply("备"))
-	token := signIn(t, env.authSvc, "prelude-timeout@b.cn")
-
-	resp := env.c.Do(http.MethodPost, "/v1/llm/responses", token,
-		bytes.NewReader(chatBody(true)), roundBudgetHeaders(5000))
-	body := testutil.ReadBody(t, resp)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "备") {
-		t.Fatalf("首字时限之后应换到备用来源，得到 %d %q", resp.StatusCode, body)
-	}
-	if primaryHits.Load() != 1 {
-		t.Fatalf("主来源应被调用一次，实际 %d 次", primaryHits.Load())
-	}
-	select {
-	case elapsed := <-canceled:
-		if elapsed > 500*time.Millisecond {
-			t.Fatalf("主来源等待取消用了 %v", elapsed)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("未收到主来源请求的取消通知")
-	}
-	if backupHits.Load() != 1 {
-		t.Fatalf("备用来源应被调用一次，实际 %d 次", backupHits.Load())
-	}
-	checkChatPoints(t, env, token, 49+1*2)
 }
 
 // TestCandidatesExhaustedProblem 核对没有任何来源交付有效输出时的返回：502
