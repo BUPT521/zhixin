@@ -2,11 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 import 'package:zhixin/app_scope.dart';
-import 'package:zhixin/application/paged_result.dart';
+import 'package:zhixin/application/search_service.dart';
 import 'package:zhixin/domain/models/chat_message.dart';
-import 'package:zhixin/domain/models/evidence.dart';
-import 'package:zhixin/domain/models/score.dart';
-import 'package:zhixin/domain/models/search.dart';
 import 'package:zhixin/domain/rules/mastery_rules.dart';
 import 'package:zhixin/ui/features/records_search_panel.dart';
 import 'package:zhixin/ui/design/theme.dart';
@@ -23,62 +20,24 @@ import 'workspace_support.dart';
 void main() {
   registerWorkspaceTests();
 
-  EvidenceHit hit(
-    EvidenceKind kind,
-    String conversationId,
-    String questionId,
-    String title,
-    String snippet,
-  ) {
-    return EvidenceHit(
-      kind: kind,
-      identity: '${kind.name}/$questionId',
-      title: title,
-      snippet: snippet,
-      matchedText: snippet,
-      literal: true,
-      score: Score.clamp(0.5),
-      location: EvidenceLocation(
-        conversationId: conversationId,
-        questionId: questionId,
-      ),
-    );
-  }
-
-  SearchEntry entry(String conversationId, String questionId) {
-    return SearchEntry(
-      key: 'question/$questionId',
-      hits: [
-        hit(
-          EvidenceKind.question,
-          conversationId,
-          questionId,
-          '二次根式',
-          '化简二次根式',
-        ),
-        hit(EvidenceKind.answer, conversationId, questionId, '二次根式', '已经作答过一次'),
-      ],
-      localRank: 1,
-    );
-  }
-
-  /// 查找读法：固定返回这一条记录，不读本机检索。
-  ///
-  /// 记录编号在页面挂上之后才建出来，因此这里取一个闭包，等第一次查找时再取。
-  RecordsSearchRunner searchFor(
-    ({String conversationId, String questionId}) Function() ids,
-  ) {
+  /// 按真实题干查找，核对原文、更新时间和重查次数。
+  RecordsSearchRunner searchFor(VoidCallback onSearch) {
+    SearchService service() => scope!.library.search;
     return (
-      String query, {
-      required EvidenceScope scope,
-      required int offset,
-      required int pageSize,
-      required List<EvidenceHit> semanticHits,
-    }) async {
-      final pair = ids();
-      return PagedResult(
-        items: [entry(pair.conversationId, pair.questionId)],
-        nextOffset: 1,
+      query, {
+      required scope,
+      required offset,
+      required pageSize,
+      required semanticHits,
+    }) {
+      onSearch();
+      return service().searchGroupPage(
+        query,
+        kind: RecordSearchKind.question,
+        scope: scope,
+        offset: offset,
+        pageSize: pageSize,
+        semanticHits: semanticHits,
       );
     };
   }
@@ -112,7 +71,7 @@ void main() {
 
   Future<void> openPage(
     WidgetTester tester, {
-    required RecordsSearchRunner search,
+    RecordsSearchRunner? search,
     Future<void> Function(String questionId)? onOpenLearning,
     Future<void> Function(String questionId)? onOpenFreshAttempt,
   }) async {
@@ -178,10 +137,7 @@ void main() {
     var searches = 0;
     await openPage(
       tester,
-      search: searchFor(() {
-        searches++;
-        return ids;
-      }),
+      search: searchFor(() => searches++),
       onOpenFreshAttempt: (questionId) async {
         opened = questionId;
         await scope!.chat.learning.setMastery(
@@ -202,7 +158,7 @@ void main() {
     await waitFor(tester, find.textContaining('建议'));
     expect(ready, findsOneWidget);
     final before = searches;
-    await tester.longPress(find.text('二次根式'));
+    await tester.longPress(find.text('化简二次根式'));
     await tester.pumpAndSettle();
     expect(find.text('重做'), findsOneWidget);
     expect(find.text('清空记录'), findsNothing);
@@ -221,20 +177,24 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    late ({String conversationId, String questionId}) ids;
+    var opens = 0;
+    var searches = 0;
     await openPage(
       tester,
-      search: searchFor(() => ids),
+      search: searchFor(() => searches++),
       onOpenLearning: (id) async {
-        await scope!.chat.learning.setMastery(id, QuestionMastery.basic);
+        opens++;
+        if (opens == 1) {
+          await scope!.chat.learning.setMastery(id, QuestionMastery.basic);
+        }
       },
     );
-    ids = (await createRecord(tester))!;
+    await createRecord(tester);
     await search(tester);
     await waitFor(tester, find.textContaining('建议'));
     final oldDate = tester.widget<Text>(find.textContaining('建议')).data!;
 
-    await tester.longPress(find.text('二次根式'));
+    await tester.longPress(find.text('化简二次根式'));
     await tester.pumpAndSettle();
     expect(find.text('重做'), findsNothing);
     expect(find.text('继续作答'), findsOneWidget);
@@ -244,6 +204,50 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('建议'), findsOneWidget);
     expect(find.text(oldDate), findsNothing);
+    // 评价会改变题目更新时间。原文未改时，接着点同一句仍应一次打开。
+    final before = searches;
+    await tester.tap(find.text('化简二次根式'));
+    await settle(tester);
+    expect(opens, 2);
+    await tester.longPress(find.text('化简二次根式'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('加入本次回答'));
+    await settle(tester);
+    final selected = scope!.broughtSources.beginSend();
+    final source = await tester.runAsync(
+      () => scope!.library.search.evidence.repository.currentByIdentity(
+        selected.identities.single,
+      ),
+    );
+    expect(selected.sources.values.single!.resolve(source!)?.snippet, '化简二次根式');
+    expect(searches, before);
     expect(tester.takeException(), isNull);
   });
+
+  for (final delete in [true, false]) {
+    testWidgets('从菜单继续作答后${delete ? '删除题目' : '修改题干'}，返回不再保留失效命中', (
+      tester,
+    ) async {
+      await openPage(
+        tester,
+        onOpenLearning: (id) async {
+          if (delete) {
+            await scope!.chat.learning.deleteQuestion(id);
+          } else {
+            await scope!.chat.learning.updateQuestionContent(id, stem: '计算平方和');
+          }
+        },
+      );
+      await createRecord(tester);
+      await search(tester);
+      await waitFor(tester, find.text('化简二次根式'));
+      await tester.longPress(find.text('化简二次根式'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('继续作答'));
+      await settle(tester);
+      expect(find.text('化简二次根式'), findsNothing);
+      expect(find.textContaining('题目里没有找到‘根式’'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

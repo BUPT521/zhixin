@@ -611,7 +611,7 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
     Future<void> Function(String) open,
   ) async {
     await open(id);
-    if (mounted && _searchState.items.contains(entry)) {
+    if (await _currentQuestionSources(entry) != null) {
       await _loadQuestionRows([entry]);
     }
   }
@@ -1074,28 +1074,26 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
   }
 
   /// 点按和返回时都核对这一题。范围、库或查询已经改变时不再使用旧结果。
-  Future<bool> _questionStillCurrent(SearchEntry entry) async {
-    if (!mounted || !_searchState.items.contains(entry)) return false;
+  Future<List<EvidenceHit>?> _currentQuestionSources(SearchEntry entry) async {
+    if (!mounted || !_searchState.items.contains(entry)) return null;
     final scope = AppScope.of(context);
     final version = scope.dataVersion.value;
+    List<EvidenceHit>? current;
     try {
-      if (await scope.library.search.questionSourcesCurrent(
+      current = await scope.library.search.currentQuestionSources(
         entry,
         scope: _scope,
-      )) {
-        return mounted &&
-            scope.dataVersion.value == version &&
-            _searchState.items.contains(entry);
-      }
+      );
     } catch (_) {
       // 批量核对失败后沿用查找页的错误与重试。
     }
-    if (mounted &&
-        scope.dataVersion.value == version &&
-        _searchState.items.contains(entry)) {
-      await _refreshResults();
+    if (!mounted ||
+        scope.dataVersion.value != version ||
+        !_searchState.items.contains(entry)) {
+      return null;
     }
-    return false;
+    if (current == null) await _refreshResults();
+    return current;
   }
 
   /// 每题一行，直接给出匹配处的原句与出处，原题仍可从作答或解法进入。
@@ -1145,33 +1143,30 @@ class _RecordsSearchPanelState extends State<RecordsSearchPanel> {
         ? null
         : () => _openQuestion(entry, questionId, widget.onOpenLearning);
     Future<void> review() async {
-      if (questionId == null ||
-          !await _questionStillCurrent(entry) ||
-          !context.mounted) {
-        return;
-      }
+      if (questionId == null) return;
+      final current = await _currentQuestionSources(entry);
+      if (current == null || !context.mounted) return;
       final goToQuestion = await reviewQuestionMatches(
         context,
         questionId,
-        matches,
+        questionMatches(current, _appliedQuery),
         query,
       );
       if (goToQuestion && mounted && _searchState.items.contains(entry)) {
         await open!();
+      } else {
+        await _currentQuestionSources(entry);
       }
-      await _questionStillCurrent(entry);
     }
 
     Future<void> bringMatch() async {
-      if (questionId == null ||
-          !await _questionStillCurrent(entry) ||
-          !context.mounted) {
-        return;
-      }
+      if (questionId == null) return;
+      final current = await _currentQuestionSources(entry);
+      if (current == null || !context.mounted) return;
       final match = await selectQuestionMatch(
         context,
         questionId,
-        matches,
+        questionMatches(current, _appliedQuery),
         query,
         title: '选择带入的原文',
       );

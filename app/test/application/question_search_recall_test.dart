@@ -113,21 +113,21 @@ void main() {
       expect(current!.questionFields, hit.questionFields);
       expect(hit.copyWith(semantic: true).questionFields, hit.questionFields);
     }
-    expect(await service.questionSourcesCurrent(entry, scope: all), isTrue);
+    expect(await service.currentQuestionSources(entry, scope: all), isNotNull);
     expect(
-      await service.questionSourcesCurrent(
+      await service.currentQuestionSources(
         entry,
         scope: EvidenceScope.userGoal(tag),
       ),
-      isTrue,
+      isNotNull,
     );
     await questions.setGoal(id, null);
     expect(
-      await service.questionSourcesCurrent(
+      await service.currentQuestionSources(
         entry,
         scope: EvidenceScope.userGoal(tag),
       ),
-      isFalse,
+      isNull,
     );
   });
 
@@ -170,7 +170,7 @@ void main() {
     );
     final fresh = (await search('复合函数')).single;
     expect(fresh.hits.single.sourceVersion, entry.hits.single.sourceVersion);
-    expect(await service.questionSourcesCurrent(entry, scope: all), isFalse);
+    expect(await service.currentQuestionSources(entry, scope: all), isNull);
     expect(
       questionMatches(fresh.hits, '复合函数').single.field,
       QuestionField.feedback,
@@ -212,12 +212,12 @@ void main() {
         ),
       ],
     );
-    expect(await service.questionSourcesCurrent(foreign, scope: all), isFalse);
+    expect(await service.currentQuestionSources(foreign, scope: all), isNull);
     await attempts.delete(attempt.id);
-    expect(await service.questionSourcesCurrent(entry, scope: all), isFalse);
+    expect(await service.currentQuestionSources(entry, scope: all), isNull);
     expect(await search('不定积分'), isEmpty);
     await attempts.restore(attempt.id);
-    expect(await service.questionSourcesCurrent(entry, scope: all), isTrue);
+    expect(await service.currentQuestionSources(entry, scope: all), isNotNull);
     await questions.delete(id);
     expect(await search('不定积分'), isEmpty);
     await questions.restore(id);
@@ -230,7 +230,7 @@ void main() {
       result: AttemptModelResult.partial,
       feedback: '还要写常数项。',
     );
-    expect(await service.questionSourcesCurrent(entry, scope: all), isFalse);
+    expect(await service.currentQuestionSources(entry, scope: all), isNull);
     expect(
       questionMatches((await search('常数项')).single.hits, '常数项').single.field,
       QuestionField.feedback,

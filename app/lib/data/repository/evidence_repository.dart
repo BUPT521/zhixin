@@ -361,6 +361,31 @@ class EvidenceRepository {
     return _currentHit(hit, rows);
   }
 
+  Future<(_CurrentRows, Set<String>)> _scopedRows(
+    List<EvidenceHit> candidates,
+    EvidenceScope scope,
+  ) async {
+    final rows = await _currentRows(candidates);
+    final inScope = await _db.selectGenerated(
+      (db) => hitsInScope(db, candidates, scope),
+    );
+    return (rows, inScope);
+  }
+
+  /// 回看时读取当前原文，调用方仍需核对显示过的字段和出处。索引候选必须
+  /// 使用 [verify]，不能以当前版本替换候选的版本。
+  Future<List<EvidenceHit>> currentInScope(
+    List<EvidenceHit> hits, {
+    required EvidenceScope scope,
+  }) async {
+    if (hits.isEmpty) return const [];
+    final (rows, inScope) = await _scopedRows(hits, scope);
+    return [
+      for (final hit in hits)
+        if (inScope.contains(hit.identity)) ?_currentHit(hit, rows),
+    ];
+  }
+
   /// 成批核对检索候选：按来源种类一次读回当前行，再逐条比版本与范围。
   ///
   /// 语义索引会落后于业务库，候选在使用之前必须核对：记录已删除、内容或更新
@@ -378,10 +403,7 @@ class EvidenceRepository {
     required int limit,
   }) async {
     if (candidates.isEmpty) return (hits: const <EvidenceHit>[], rejected: 0);
-    final rows = await _currentRows(candidates);
-    final inScope = await _db.selectGenerated(
-      (db) => hitsInScope(db, candidates, scope),
-    );
+    final (rows, inScope) = await _scopedRows(candidates, scope);
     final hits = <EvidenceHit>[];
     var rejected = 0;
     final seen = <String>{};

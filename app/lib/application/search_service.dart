@@ -60,32 +60,40 @@ class SearchService {
   static const _initialWindow = 800;
   static const _largestWindow = _initialWindow * 4 * 4;
 
-  /// 一题可能命中多次提交。整组只读一次，并核对原文归属，避免相同文字从作答
-  /// 移到反馈后，查找页仍然署名为用户。
-  Future<bool> questionSourcesCurrent(
+  /// 评价和复习时间也会更新题目的版本。仅当这道题的原文、署名和出处
+  /// 都未变时才沿用已显示的摘录，带入回答时须使用刚核对过的版本。
+  Future<List<EvidenceHit>?> currentQuestionSources(
     SearchEntry entry, {
     required EvidenceScope scope,
   }) async {
     final hits = entry.hits;
-    if (hits.isEmpty) return false;
-    final current = await evidence.repository.verify(
+    if (hits.isEmpty) return null;
+    final current = await evidence.repository.currentInScope(
       hits,
       scope: scope,
-      limit: hits.length,
     );
-    if (current.hits.length != hits.length) return false;
+    if (current.length != hits.length) return null;
     for (final (index, hit) in hits.indexed) {
-      final fresh = current.hits[index];
-      if (hit.location.questionId != fresh.location.questionId ||
+      final fresh = current[index];
+      if (hit.kind != fresh.kind ||
+          (hit.kind != EvidenceKind.question &&
+              hit.sourceVersion != fresh.sourceVersion) ||
+          hit.title != fresh.title ||
+          hit.text != fresh.text ||
+          hit.location.questionId != fresh.location.questionId ||
           hit.location.attemptId != fresh.location.attemptId ||
+          hit.location.conversationId != fresh.location.conversationId ||
+          hit.location.messageId != fresh.location.messageId ||
+          hit.location.materialId != fresh.location.materialId ||
+          hit.location.pageNo != fresh.location.pageNo ||
           hit.questionFields.length != fresh.questionFields.length ||
           hit.questionFields.entries.any(
             (field) => fresh.questionFields[field.key] != field.value,
           )) {
-        return false;
+        return null;
       }
     }
-    return true;
+    return current;
   }
 
   /// 读完原文返回查找页时，核对刚刚打开的摘录与出处是否仍然有效。
