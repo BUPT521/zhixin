@@ -5,6 +5,7 @@ import 'package:zhixin/ui/shared/copy.dart';
 import 'package:zhixin/application/context_service.dart';
 import 'package:zhixin/data/db/sql.dart';
 import 'package:zhixin/ui/features/now_page.dart';
+import 'package:zhixin/ui/features/now_widgets.dart' show NowTodoRow;
 import 'package:zhixin/ui/features/records_page.dart';
 import 'package:zhixin/ui/design/zhixin_bottom_bar.dart';
 import 'package:zhixin/ui/design/zhixin_composer.dart';
@@ -156,8 +157,15 @@ void main() {
       of: find.byType(NowPage),
       matching: find.byType(ComposerFrame),
     );
-    final frame = tester.widget<ComposerFrame>(composerFinder);
-    expect(frame.glass, isFalse);
+    final panel = tester.widget<AnimatedContainer>(
+      find
+          .descendant(
+            of: composerFinder,
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+    expect((panel.decoration! as ShapeDecoration).shadows, isNull);
 
     final initialComposer = tester.getRect(composerFinder);
     final bottomBar = tester.getRect(find.byType(ZhixinBottomBar));
@@ -256,7 +264,7 @@ void main() {
     // 等步长推进（每 20 点）时相邻两段位移差平稳，没有折角处的速度跳变。
     expect(maxStepJump, lessThan(8.0));
 
-    // 键盘落下：输入条按自己的节奏回落，落后于键盘但不跳变，也不落到键盘下面。
+    // 键盘落下：每一帧都沿用抬升时的曲线，键盘收起时就回到停靠位。
     var last = tester.getRect(composer).bottom;
     for (final keyboard in const [
       300.0,
@@ -274,16 +282,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       final bottom = tester.getRect(composer).bottom;
       expect(bottom, greaterThanOrEqualTo(last - 0.01), reason: '回落途中不往回弹');
-      expect(bottom, lessThanOrEqualTo(expectedBottom(keyboard) + 0.01));
+      expect(bottom, closeTo(expectedBottom(keyboard), 0.01));
       last = bottom;
     }
-    expect(last, lessThan(resting.bottom - 20), reason: '键盘已收完，输入条还在回落');
-    for (var i = 0; i < 40; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
-      final bottom = tester.getRect(composer).bottom;
-      expect(bottom, greaterThanOrEqualTo(last - 0.01));
-      last = bottom;
-    }
+    expect(last, closeTo(resting.bottom, 0.01));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getRect(composer), resting);
 
     // 回落途中键盘重新升起：位置连续，最后仍贴在键盘上沿。
     tester.view.viewInsets = const FakeViewPadding(bottom: 364);
@@ -312,6 +316,29 @@ void main() {
         .focusNode;
     expect(inputFocus?.hasFocus, isTrue);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('收起键盘后再次点提问会唤起输入法，保留草稿和选区', (tester) async {
+    await openApp(tester, size: const Size(360, 800));
+    final ask = find.byKey(const ValueKey('now-start-ask'));
+    await tester.tap(ask);
+    await settle(tester);
+    final editor = tester.state<EditableTextState>(editableFields().first);
+    final input = editor.widget.controller;
+    input.value = const TextEditingValue(
+      text: '先求导再比较',
+      selection: TextSelection.collapsed(offset: 3),
+    );
+    await tester.pump();
+    tester.testTextInput.hide();
+    await tester.pump();
+    expect(editor.widget.focusNode.hasPrimaryFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(ask);
+    await settle(tester);
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(input.text, '先求导再比较');
+    expect(input.selection.baseOffset, 3);
   });
 
   testWidgets('小屏大字下三项起步动作直接可见，弹出键盘后仍可用', (tester) async {
@@ -434,6 +461,95 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final scale in [1.5, 2.0]) {
+    testWidgets('568×320 横屏放大 $scale 倍可看全三项入口、继续提问并滚到完整待办', (tester) async {
+      const safe = FakeViewPadding(left: 48, bottom: 24);
+      tester.view.viewPadding = safe;
+      tester.view.padding = safe;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetViewInsets);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await openApp(
+        tester,
+        size: const Size(568, 320),
+        clock: () => DateTime(2026, 11, 10),
+      );
+
+      final scroll = find.byKey(const PageStorageKey('now-scroll'));
+      final note = find.byKey(const ValueKey('now-signed-out-note'));
+      final frame = find.byType(ComposerFrame);
+      final input = editableFields().first;
+      void checkVisible(Finder entry) {
+        final viewport = tester.getRect(scroll);
+        final bounds = tester.getRect(entry);
+        expect(bounds.top, greaterThanOrEqualTo(viewport.top));
+        expect(bounds.bottom, lessThanOrEqualTo(viewport.bottom));
+        expect(bounds.height, greaterThanOrEqualTo(44));
+        expect(entry.hitTestable(), findsOneWidget);
+      }
+
+      void checkActions(String group) {
+        for (final action in ['ask', 'photo', 'import']) {
+          checkVisible(find.byKey(ValueKey('now-$group-$action')));
+        }
+        expect(tester.getRect(note).left, greaterThanOrEqualTo(48));
+        expect(
+          tester.getRect(note).right,
+          lessThan(tester.getRect(frame).left),
+        );
+        expect(
+          tester.getRect(scroll).bottom,
+          lessThanOrEqualTo(tester.getRect(frame).top),
+        );
+        expect(find.bySemanticsLabel('登录与知新对话').hitTestable(), findsOneWidget);
+        expect(find.byType(ZhixinBottomBar), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+
+      checkActions('start');
+      expect(find.bySemanticsLabel('直接问一个问题'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('now-start-ask')));
+      await tester.enterText(input, 'Draft');
+      final editor = tester.state<EditableTextState>(input);
+      tester.view.padding = const FakeViewPadding(left: 48);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 152);
+      await settle(tester);
+      expect(note, findsNothing);
+      expect(tester.state<EditableTextState>(input), same(editor));
+      expect(editor.widget.focusNode.hasFocus, isTrue);
+      expect(tester.getRect(frame).bottom, lessThanOrEqualTo(320 - 152));
+      expect(
+        find.byKey(const ValueKey('now-composer-send')).hitTestable(),
+        findsOneWidget,
+      );
+      tester.view.resetViewInsets();
+      tester.view.padding = safe;
+      await settle(tester);
+      checkActions('start');
+      expect(tester.state<EditableTextState>(input), same(editor));
+      expect(editor.widget.focusNode.hasFocus, isTrue);
+      expect(editor.widget.controller.text, 'Draft');
+
+      await tester.runAsync(
+        () => scope!.testing.tasks.createItem(
+          title: 'PlanH',
+          startAt: DateTime(2026, 11, 11, 9, 30),
+        ),
+      );
+      await waitFor(tester, find.text('PlanH'));
+      await settle(tester);
+      checkActions('guide');
+      await tester.drag(scroll, const Offset(0, -220));
+      await settle(tester);
+      checkVisible(find.byType(NowTodoRow));
+      expect(find.text('明天 09:30').hitTestable(), findsOneWidget);
+      expect(editor.widget.controller.text, 'Draft');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final (size, scale) in const [
     (Size(320, 640), 1.6),
     (Size(360, 640), 1.6),
@@ -473,7 +589,7 @@ void main() {
     const text = '为什么函数在这里不可导？';
     await tester.enterText(editableFields().first, text);
     await settle(tester);
-    final login = find.bySemanticsLabel('登录后使用在线讲解');
+    final login = find.bySemanticsLabel('登录与知新对话');
     await tester.tap(login);
     await waitFor(tester, find.text('还没有账号？注册'));
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();

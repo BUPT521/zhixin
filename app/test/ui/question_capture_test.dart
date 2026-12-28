@@ -14,6 +14,7 @@ import 'package:zhixin/domain/models/question.dart';
 import 'package:zhixin/ui/features/capture_entry.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/features/image_material_dialog.dart';
+import 'package:zhixin/ui/features/material_save_as.dart';
 import 'package:zhixin/ui/features/image_text_controller.dart';
 import 'package:zhixin/ui/features/image_input_bar.dart';
 import 'package:zhixin/ui/features/materials_list.dart' show addMaterialPage;
@@ -396,10 +397,9 @@ void main() {
     useImageReader(Future.value('纸上的笔记'));
     final context = tester.element(find.text('笔记入口'));
     final service = scope!.library.material;
-    final result = showZhixinDialog<String>(
+    final result = showZhixinDialog<ImportedMaterial>(
       context: context,
       builder: (_) => ImageMaterialDialog(
-        note: true,
         goals: const [],
         expectedEpoch: service.dataEpoch,
       ),
@@ -422,13 +422,19 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    await waitFor(tester, find.text('材料'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('材料'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('笔记').last);
+    await tester.pumpAndSettle();
     await addPagePhoto('material-page-pick-gallery');
     await submit(tester);
     await pumpUntil(
       tester,
       () => find.byType(forui.FDialog).evaluate().isEmpty,
     );
-    final id = await result;
+    final id = (await result)?.id;
     final note = (await tester.runAsync(() => service.list()))!.single;
     expect(note.id, id);
     expect(note.title, '纸上的笔记');

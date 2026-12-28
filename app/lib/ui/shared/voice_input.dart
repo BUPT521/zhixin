@@ -71,7 +71,17 @@ class VoiceInputButton extends StatefulWidget {
     required this.controller,
     this.enabled = true,
     this.createSession,
-  });
+  }) : _draft = false;
+
+  /// 空的提问框直接接收转写结果。这里只编辑草稿，不持有发送回调。
+  const VoiceInputButton.draft({
+    super.key,
+    required this.controller,
+    this.enabled = true,
+    this.createSession,
+  }) : _draft = true;
+
+  final bool _draft;
 
   final TextEditingController controller;
   final bool enabled;
@@ -93,6 +103,7 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
   Future<void> _open() async {
     if (_session != null || !widget.enabled) return;
     final scope = AppScope.maybeOf(context);
+    final version = scope?.dataVersion.value;
     final factory = widget.createSession;
     if (factory == null && (scope == null || !scope.networkAllowed)) {
       showToast(context, '开启联网并登录后可使用语音输入');
@@ -100,6 +111,7 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
     }
     final controller = widget.controller;
     final draft = controller.value;
+    if (widget._draft && draft.text.isNotEmpty) return;
     final selection = draft.selection;
     final range = selection.isValid && selection.end <= draft.text.length
         ? selection
@@ -108,6 +120,7 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
         factory?.call() ??
         VoiceSession.forAccount(scope!.accountServices.account);
     final session = create();
+    FocusScope.of(context).unfocus();
     try {
       final text = await showZhixinDialog<String>(
         context: context,
@@ -115,6 +128,7 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
         builder: (_) => _VoiceDialog(
           session: session,
           replace: !range.isCollapsed,
+          paragraph: widget._draft,
           retry: create,
         ),
       );
@@ -126,7 +140,9 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
       }
       if (!widget.enabled ||
           controller != widget.controller ||
-          controller.text != draft.text) {
+          controller.text != draft.text ||
+          version != scope?.dataVersion.value ||
+          ModalRoute.isCurrentOf(context) == false) {
         showToast(context, '原文已变动，未插入语音文字');
         return;
       }
@@ -146,11 +162,18 @@ class _VoiceInputButtonState extends State<VoiceInputButton> {
         widget.createSession == null) {
       return const SizedBox.shrink();
     }
-    return ZhixinIconButton(
+    final button = ZhixinIconButton(
       tooltip: '语音输入',
       icon: FLucideIcons.mic,
       iconSize: 19,
       onPressed: widget.enabled ? _open : null,
+    );
+    if (!widget._draft) return button;
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: widget.controller,
+      child: button,
+      builder: (_, value, child) =>
+          value.text.isEmpty ? child! : const SizedBox.shrink(),
     );
   }
 }
@@ -223,14 +246,14 @@ class _VoiceDialogState extends State<_VoiceDialog>
         final phase = session.phase;
         final theme = context.zhixin;
         final title = switch (phase) {
-          VoicePhase.idle => widget.paragraph ? '语音记录' : '语音输入',
+          VoicePhase.idle ||
+          VoicePhase.failed => widget.paragraph ? '语音转录' : '语音输入',
           VoicePhase.preparing || VoicePhase.permission => '正在检查语音服务…',
           VoicePhase.connecting => '正在准备麦克风…',
           VoicePhase.listening when session.seconds >= 50 =>
             '还剩 ${60 - session.seconds} 秒',
           VoicePhase.listening => '正在听 · ${session.seconds} 秒',
           VoicePhase.finishing => '正在确认文字…',
-          VoicePhase.failed => '语音输入中断',
           VoicePhase.done => '核对文字',
         };
         return ZhixinDialogLayout(
@@ -239,17 +262,49 @@ class _VoiceDialogState extends State<_VoiceDialog>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (phase == VoicePhase.idle)
-                const Text('开始后，知新会将这段录音实时发送给火山引擎豆包转成文字。最长 60 秒，不扣积分。知新不保存录音。')
-              else if (phase == VoicePhase.connecting ||
-                  phase == VoicePhase.preparing)
-                const Text('看到“正在听”后再说话。')
-              else if (session.text.isNotEmpty)
-                Text(
-                  session.active && session.text.characters.length > 80
-                      ? '…${session.text.characters.takeLast(80)}'
-                      : session.text,
-                  style: theme.text.bodyLarge,
+              if (session.error == null || session.text.isNotEmpty)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight:
+                        MediaQuery.textScalerOf(context)
+                            .scale(theme.text.bodySmall.fontSize!) *
+                        4.5,
+                  ),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (phase == VoicePhase.idle)
+                          Text(
+                            '麦克风录音由火山引擎豆包实时转写，每段最多 60 秒。知新不保存录音。',
+                            style: theme.text.bodySmall.copyWith(
+                              color: theme.colors.onSurfaceVariant,
+                            ),
+                          )
+                        else if (session.active &&
+                            (widget.paragraph || session.text.isEmpty))
+                          Icon(
+                            FLucideIcons.mic,
+                            size: 28,
+                            color: theme.colors.primary,
+                          )
+                        else if (session.text.isNotEmpty)
+                          Text(
+                            session.active &&
+                                    session.text.characters.length > 80
+                                ? '…${session.text.characters.takeLast(80)}'
+                                : session.text,
+                            style: theme.text.bodyLarge,
+                            maxLines: session.active ? 2 : null,
+                            overflow: session.active
+                                ? TextOverflow.ellipsis
+                                : null,
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
               if (session.error case final message?) ...[
                 if (session.text.isNotEmpty) SizedBox(height: theme.space.sm),

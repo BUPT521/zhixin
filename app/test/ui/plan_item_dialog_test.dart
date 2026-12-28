@@ -69,7 +69,7 @@ void main() {
       await tester.pumpAndSettle();
       final state = tester.state<EditableTextState>(titleField());
       await tester.enterText(titleField(), '核对公式');
-      final keyboard = tall ? 282.0 : 172.0;
+      final keyboard = tall ? 282.0 : 239.0;
       tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
       tester.view.padding = FakeViewPadding(
         top: padding.top,
@@ -80,8 +80,7 @@ void main() {
       expect(tester.state<EditableTextState>(titleField()), same(state));
       expect(state.widget.focusNode.hasFocus, isTrue);
       expect(state.widget.controller.text, '核对公式');
-      await tester.ensureVisible(titleField());
-      await tester.pumpAndSettle();
+
       final scroll = find
           .ancestor(
             of: titleField(),

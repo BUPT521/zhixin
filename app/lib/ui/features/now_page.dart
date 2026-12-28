@@ -12,6 +12,7 @@ import '../../application/todo_merge.dart';
 import '../../domain/models/conversation.dart';
 import '../../domain/models/study.dart';
 import '../design/keyboard_inset.dart';
+import '../design/zhixin_composer.dart' show requestComposerKeyboard;
 import '../design/theme.dart';
 import '../design/zhixin_header.dart' show PageWidthScope;
 import '../design/zhixin_toast.dart';
@@ -284,7 +285,7 @@ class _NowPageState extends State<NowPage>
   void _sendFromComposer() {
     if (_opening) return;
     if (_draft.input.text.trim().isEmpty && _pending == null) {
-      _inputFocus.requestFocus();
+      requestComposerKeyboard(_inputFocus);
       return;
     }
     unawaited(_newDiscussion());
@@ -292,7 +293,7 @@ class _NowPageState extends State<NowPage>
 
   /// 提问入口只聚焦输入条，保留首屏正在编辑的文字。
   void _focusComposer() {
-    _inputFocus.requestFocus();
+    requestComposerKeyboard(_inputFocus);
   }
 
   /// 输入条相机入口：直接拍题并带当前草稿进入新讨论。
@@ -314,8 +315,6 @@ class _NowPageState extends State<NowPage>
           _homeBody(context, theme, home ?? _lastHome),
     );
     final composer = _floatingComposer(
-      theme,
-      compact: compact,
       maxLines: shortBody
           ? 1
           : compact
@@ -394,7 +393,12 @@ class _NowPageState extends State<NowPage>
       else if (!home.libraryEmpty)
         _todoAndRecent(theme, home, now),
     ];
-    const padding = EdgeInsets.fromLTRB(nowPageInset, 4, nowPageInset, 12);
+    final padding = EdgeInsets.fromLTRB(
+      nowPageInset,
+      4,
+      nowPageInset,
+      nowShortLandscape(context) ? 4 : 12,
+    );
     final scaler = MediaQuery.textScalerOf(context);
     final greetingHeight = scaler.scale(theme.text.bodyLarge.fontSize!) * 1.5;
     final shortScreen = MediaQuery.sizeOf(context).height < 480;
@@ -707,43 +711,29 @@ class _NowPageState extends State<NowPage>
     );
   }
 
-  /// 悬浮在底栏上方的提问输入条：停靠在底栏上方，键盘升起时平滑贴合键盘上沿，
-  /// 键盘收起时按自己的节奏落回停靠位。
-  Widget _floatingComposer(
-    ZhixinTheme theme, {
-    required bool compact,
-    required int maxLines,
-  }) {
+  /// 输入条在底栏和键盘上方之间随系统键盘移动。
+  Widget _floatingComposer({required int maxLines}) {
     final sources = AppScope.of(context).broughtSources;
     return _KeyboardRidingComposer(
       activeTab: widget.activeTab,
       tabIndex: widget.tabIndex,
-      compact: compact,
       note: _signedIn == false
-          ? Row(
+          ? Center(
               key: const ValueKey('now-signed-out-note'),
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Flexible(
-                  child: Text(
-                    '提问仅存本机',
-                    style: theme.text.caption.copyWith(
-                      color: theme.colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                NowTextLink(
-                  label: '登录',
-                  semanticsLabel: '登录后使用在线讲解',
-                  onPressed: _opening
-                      ? null
-                      : () async {
-                          _inputFocus.unfocus();
-                          await openAccount(context);
-                          if (mounted) _loadAccountState();
-                        },
-                ),
-              ],
+              widthFactor: 1,
+              heightFactor: 1,
+              child: NowTextLink(
+                label: '登录与知新对话',
+                semanticsLabel: '登录与知新对话',
+                centered: true,
+                onPressed: _opening
+                    ? null
+                    : () async {
+                        _inputFocus.unfocus();
+                        await openAccount(context);
+                        if (mounted) _loadAccountState();
+                      },
+              ),
             )
           : null,
       child: ListenableBuilder(
@@ -803,185 +793,83 @@ double smoothComposerBottom({
   return restingBottom + blend * t * t * t * (2 - t);
 }
 
-/// 键盘收起时输入条自己回落的时长，比系统键盘的收起动画长一些，落位更缓。
-const Duration _composerFallDuration = Duration(milliseconds: 420);
-
-/// 首屏输入条在键盘起落时的纵向定位。
-///
-/// 键盘升起时位置由 [smoothComposerBottom] 逐帧决定；收起时输入条不逐帧贴着键盘，
-/// 而是从当时的位置按 [_composerFallDuration] 与自己的曲线落回停靠位。
-/// 底边距只补足外层键盘让位以外的距离，输入区的实高同时决定列表可用高度。
-class _KeyboardRidingComposer extends StatefulWidget {
+/// 用同一帧键盘位置计算底部留白和提示位置，收起时不再额外播放动画。
+class _KeyboardRidingComposer extends StatelessWidget {
   const _KeyboardRidingComposer({
     required this.activeTab,
     required this.tabIndex,
-    required this.compact,
     required this.note,
     required this.child,
   });
 
   final ValueListenable<int> activeTab;
   final int tabIndex;
-  final bool compact;
   final Widget? note;
   final Widget child;
 
   @override
-  State<_KeyboardRidingComposer> createState() =>
-      _KeyboardRidingComposerState();
-}
-
-class _KeyboardRidingComposerState extends State<_KeyboardRidingComposer>
-    with SingleTickerProviderStateMixin {
-  /// 回落的进度：1 表示已经落到目标位置，没有回落在进行。
-  late final AnimationController _fall = AnimationController(
-    vsync: this,
-    duration: _composerFallDuration,
-    value: 1,
-  )..addStatusListener(_onFallStatus);
-
-  /// 这次回落开始时输入条底边的位置。
-  double _fallFrom = 0;
-
-  /// 键盘正在下降；上升时清掉，下一次下降重新从当时的位置开始回落。
-  bool _falling = false;
-
-  double _keyboardHeight = 0;
-  double _viewPaddingBottom = 0;
-  double _targetBottom = 0;
-  bool _isActiveTab = false;
-  bool _showingNote = false;
-
-  bool get _shouldShowNote =>
-      _keyboardHeight == 0 &&
-      (widget.compact || _fall.isCompleted) &&
-      widget.note != null;
-
-  @override
-  void initState() {
-    super.initState();
-    _isActiveTab = widget.activeTab.value == widget.tabIndex;
-    widget.activeTab.addListener(_onActiveTabChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant _KeyboardRidingComposer oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.activeTab, widget.activeTab)) {
-      oldWidget.activeTab.removeListener(_onActiveTabChanged);
-      widget.activeTab.addListener(_onActiveTabChanged);
-    }
-    final nextActive = widget.activeTab.value == widget.tabIndex;
-    if (nextActive != _isActiveTab) _isActiveTab = nextActive;
-    _showingNote = _shouldShowNote;
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final scope = KeyboardInsetScope.maybeOf(context);
-    final reduceMotion = context.reduceMotion;
-    final viewPaddingBottom = MediaQuery.viewPaddingOf(context).bottom;
-    final gap = context.zhixin.space.sm;
-    final keyboardHeight =
-        scope?.height ?? MediaQuery.viewInsetsOf(context).bottom;
-    final restingBottom =
-        scope?.restingBottom ?? MediaQuery.paddingOf(context).bottom;
-    final previousHeight = _keyboardHeight;
-    final previousBottom = _bottom;
-    _viewPaddingBottom = viewPaddingBottom;
-    _keyboardHeight = keyboardHeight;
-    _targetBottom = smoothComposerBottom(
-      keyboardHeight: keyboardHeight,
-      restingBottom: restingBottom,
-      gap: gap,
-      reduceMotion: reduceMotion,
-    );
-    if (keyboardHeight > previousHeight) {
-      _falling = false;
-    } else if (keyboardHeight < previousHeight && !_falling) {
-      _falling = true;
-      _fallFrom = previousBottom;
-      if (widget.compact || reduceMotion) {
-        // 先同步目标可见性，避免 _fall.value = 1 同步回调触发 setState。
-        _showingNote = _keyboardHeight == 0 && widget.note != null;
-        _fall.value = 1;
-      } else {
-        _fall.forward(from: 0);
-      }
-    }
-    _showingNote = _shouldShowNote;
-  }
-
-  @override
-  void dispose() {
-    widget.activeTab.removeListener(_onActiveTabChanged);
-    _fall.removeStatusListener(_onFallStatus);
-    _fall.dispose();
-    super.dispose();
-  }
-
-  void _onActiveTabChanged() {
-    final next = widget.activeTab.value == widget.tabIndex;
-    if (next == _isActiveTab || !mounted) return;
-    setState(() => _isActiveTab = next);
-  }
-
-  void _onFallStatus(AnimationStatus status) {
-    if (status != AnimationStatus.completed || !mounted) return;
-    final next = _shouldShowNote;
-    if (next != _showingNote) {
-      setState(() => _showingNote = next);
-    }
-  }
-
-  /// 输入条底边当前的位置：回落期间从起点按自己的曲线走向目标，不低于目标，
-  /// 因此不会落到键盘下面；键盘中途重新升起时由目标位置接管，不跳变。
-  double get _bottom {
-    if (widget.compact || _fall.isCompleted) return _targetBottom;
-    final progress = const ZhixinMotion().move.transform(_fall.value);
-    return math.max(
-      _targetBottom,
-      _fallFrom + (_targetBottom - _fallFrom) * progress,
-    );
-  }
-
-  double _extraAboveSafe(double bottom) =>
-      math.max(0.0, bottom - math.max(_viewPaddingBottom, _keyboardHeight));
-
-  @override
   Widget build(BuildContext context) {
+    final scope = KeyboardInsetScope.maybeOf(context);
+    final keyboard = scope?.height ?? MediaQuery.viewInsetsOf(context).bottom;
+    final bottom = smoothComposerBottom(
+      keyboardHeight: keyboard,
+      restingBottom:
+          scope?.restingBottom ?? MediaQuery.paddingOf(context).bottom,
+      gap: context.zhixin.space.sm,
+      reduceMotion: context.reduceMotion,
+    );
+    final viewPadding = MediaQuery.viewPaddingOf(context).bottom;
+    final showingNote = keyboard == 0 && note != null;
     // 提示只在停靠位显示，并固定占用首槽：输入框始终留在第二槽，说明显隐时
     // 不卸载输入条子树，避免焦点与输入法连接中断。
-    final stableContent = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _showingNote ? widget.note! : const SizedBox.shrink(),
-        widget.child,
-      ],
-    );
-    return AnimatedBuilder(
-      animation: _fall,
-      child: RepaintBoundary(child: stableContent),
-      builder: (context, boundary) {
-        final currentBottom = _bottom;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            nowPageInset,
-            0,
-            nowPageInset,
-            math.max(0.0, currentBottom - _keyboardHeight),
-          ),
-          child: ZhixinToastClearance(
-            active: _isActiveTab,
-            ridesAboveKeyboard: true,
-            includesBottomPadding: false,
-            extraClearanceAboveSafe: _extraAboveSafe(currentBottom),
-            child: boundary!,
-          ),
+    final stableContent = LayoutBuilder(
+      builder: (context, bounds) {
+        // 矮横屏按扣过安全区和页边距的实际宽度排。说明含七个字，输入条要
+        // 留下添加、语音、拍题三个按钮、边距及至少两个全角字的位置。
+        final theme = context.zhixin;
+        final scaler = MediaQuery.textScalerOf(context);
+        final noteWidth = 7 * scaler.scale(theme.text.caption.fontSize!) + 16;
+        final inputWidth =
+            3 * 44 + 24 + 2 * scaler.scale(theme.text.control.fontSize!);
+        final inline =
+            showingNote &&
+            nowShortLandscape(context) &&
+            bounds.maxWidth >= noteWidth + theme.space.md + inputWidth;
+        return Flex(
+          direction: inline ? Axis.horizontal : Axis.vertical,
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: inline
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.stretch,
+          spacing: inline ? theme.space.md : 0,
+          children: [
+            showingNote ? note! : const SizedBox.shrink(),
+            Expanded(flex: inline ? 1 : 0, child: child),
+          ],
         );
       },
+    );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        nowPageInset,
+        showingNote || nowShortLandscape(context) ? 0 : 8,
+        nowPageInset,
+        math.max(0.0, bottom - keyboard),
+      ),
+      child: ValueListenableBuilder<int>(
+        valueListenable: activeTab,
+        child: RepaintBoundary(child: stableContent),
+        builder: (context, current, boundary) => ZhixinToastClearance(
+          active: current == tabIndex,
+          ridesAboveKeyboard: true,
+          includesBottomPadding: false,
+          extraClearanceAboveSafe: math.max(
+            0.0,
+            bottom - math.max(viewPadding, keyboard),
+          ),
+          child: boundary!,
+        ),
+      ),
     );
   }
 }

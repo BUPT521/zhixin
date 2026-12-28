@@ -362,16 +362,16 @@ void main() {
     });
   });
 
-  testWidgets('先在本机用直接到外观，返回回到登录页', (tester) async {
+  testWidgets('暂不登录直接到外观，返回回到登录页', (tester) async {
     await openApp(tester);
     await agreeInConsent(tester);
 
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
     await tester.runAsync(() async {
       final record = await OnboardingStore(directory.path).read();
       expect(record.stage, OnboardingStage.appearance);
-      expect(record.agreed, isTrue, reason: '先在本机用只是这次不登录，同意状态不动');
+      expect(record.agreed, isTrue, reason: '暂不登录只是这次不登录，同意状态不动');
       expect(record.termsVersion, kTermsVersion);
     });
 
@@ -385,7 +385,7 @@ void main() {
     await agreeInConsent(tester);
     expect(find.text('登录'), findsWidgets);
 
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
     expect(find.widgetWithText(forui.FButton, '上一步'), findsOneWidget);
     expect(
@@ -399,7 +399,7 @@ void main() {
     await settle(tester);
     expect(find.text('登录'), findsWidgets, reason: '上一步回到登录页');
 
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
     expect(find.text('选择外观'), findsOneWidget);
   });
@@ -414,7 +414,7 @@ void main() {
       return tester.startGesture(topLeft + Offset(x, 60));
     }
 
-    // 登录页往前划与“先在本机用”相同：松手翻到外观。
+    // 登录页往前划与“暂不登录”相同：松手翻到外观。
     final loginDx = tester.getTopLeft(find.text('登录').first).dx;
     final forward = await startSwipe(x: 320);
     await forward.moveBy(const Offset(-60, 0));
@@ -479,14 +479,14 @@ void main() {
     await openApp(tester);
     await agreeInConsent(tester);
 
-    // “先在本机用”在底栏右侧，底栏有没有跟着键盘动看它的位置。
+    // “暂不登录”在底栏右侧，底栏有没有跟着键盘动看它的位置。
     final button = find.widgetWithText(
       forui.FButton,
-      '先在本机用',
+      '暂不登录',
       skipOffstage: false,
     );
     final before = tester.getRect(button);
-    expect(find.semantics.byLabel('先在本机用'), findsOne);
+    expect(find.semantics.byLabel('暂不登录'), findsOne);
     // 键盘收起时滚动区在底栏上方结束；键盘弹出之后它到键盘上沿为止。
     final pageBefore = tester.getRect(find.byType(ListView));
 
@@ -504,7 +504,7 @@ void main() {
     await settle(tester);
 
     expect(tester.getRect(button), before, reason: '底栏贴着屏幕底边，键盘弹出时不上移，由键盘把它盖住');
-    expect(find.semantics.byLabel('先在本机用'), findsNothing);
+    expect(find.semantics.byLabel('暂不登录'), findsNothing);
     await tester.tapAt(before.center);
     await settle(tester);
     expect(find.text('选择外观'), findsNothing, reason: '遮住的按钮不接收点击');
@@ -541,7 +541,7 @@ void main() {
 
     tester.view.viewInsets = FakeViewPadding.zero;
     await tester.pump();
-    expect(find.semantics.byLabel('先在本机用'), findsOne);
+    expect(find.semantics.byLabel('暂不登录'), findsOne);
     expect(
       tester.getRect(find.byType(ListView)).bottom,
       closeTo(before.bottom, 0.5),
@@ -578,7 +578,7 @@ void main() {
       await tester.pump();
       await tester.tap(register);
       await settle(tester);
-      final bar = tester.getRect(find.widgetWithText(forui.FButton, '先在本机用'));
+      final bar = tester.getRect(find.widgetWithText(forui.FButton, '暂不登录'));
       final list = tester.getRect(find.byType(ListView));
       expect(
         list.bottom,
@@ -776,7 +776,7 @@ void main() {
     await agreeInConsent(tester);
 
     // 先到外观选一个主题色，再返回登录，验证换空间之后这一步与外观都还在。
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
     // 新页是淡入的，语义树等动画走完才完整；按读屏名称点色块前先等一帧。
     await settle(tester);
@@ -858,7 +858,7 @@ void main() {
 
     expect(find.widgetWithText(forui.FButton, '登录'), findsNothing);
     expect(find.byType(EditableText), findsNothing, reason: '已登录时不再显示表单');
-    expect(find.widgetWithText(forui.FButton, '先在本机用'), findsNothing);
+    expect(find.widgetWithText(forui.FButton, '暂不登录'), findsNothing);
     expect(find.text('重新登录'), findsNothing);
     expect(find.widgetWithText(forui.FButton, '退出'), findsOneWidget);
     expect(find.text('添加账号'), findsOneWidget);
@@ -891,7 +891,7 @@ void main() {
     await tester.tap(find.text('添加账号'));
     await settle(tester);
     expect(find.widgetWithText(forui.FButton, '登录'), findsOneWidget);
-    expect(find.widgetWithText(forui.FButton, '先在本机用'), findsNothing);
+    expect(find.widgetWithText(forui.FButton, '暂不登录'), findsNothing);
     await enterCredentials(tester, email: second, password: 'wrong-password');
     await tester.tap(find.widgetWithText(forui.FButton, '登录'));
     await pumpUntil(tester, find.textContaining('邮箱或密码不正确'));
@@ -958,7 +958,7 @@ void main() {
     await settle(tester);
     expect(scope!.spaceId, AppSpaces.local);
     expect(find.text(email), findsNothing);
-    expect(find.text('先在本机用'), findsOneWidget);
+    expect(find.text('暂不登录'), findsOneWidget);
     expect(find.text('选择外观'), findsNothing);
     await tester.runAsync(() async {
       final account = scope!.accountServices.account;
@@ -1038,7 +1038,7 @@ void main() {
     // 底栏离屏幕左右边缘各留 20：按钮宽度跟着文字走，余量留在中间。
     const margin = 20.0;
     const screenWidth = 390.0;
-    final local = tester.getRect(find.widgetWithText(forui.FButton, '先在本机用'));
+    final local = tester.getRect(find.widgetWithText(forui.FButton, '暂不登录'));
     expect(
       local.right,
       closeTo(screenWidth - margin, 0.5),
@@ -1046,7 +1046,7 @@ void main() {
     );
     expect(local.left, greaterThan(margin), reason: '按钮按文字宽度收窄，不撑满一行');
 
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
     await settle(tester);
 
@@ -1082,14 +1082,14 @@ void main() {
 
     expect(
       find.ancestor(
-        of: find.widgetWithText(forui.FButton, '先在本机用'),
+        of: find.widgetWithText(forui.FButton, '暂不登录'),
         matching: find.byType(ZhixinLiquidGlass),
       ),
       findsNothing,
-      reason: '登录页的主操作是表单里的登录按钮，底部的“先在本机用”只是次要的文字按钮',
+      reason: '登录页的主操作是表单里的登录按钮，底部的“暂不登录”只是次要的文字按钮',
     );
 
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
 
     expect(
@@ -1144,7 +1144,7 @@ void main() {
   testWidgets('外观这一步点选深浅色时底栏不换成进行中', (tester) async {
     await openApp(tester);
     await agreeInConsent(tester);
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
     await settle(tester);
 
@@ -1175,7 +1175,7 @@ void main() {
     final store = _SlowOnboardingStore(directory.path);
     await openApp(tester, onboardingStore: store);
     await agreeInConsent(tester);
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
     await settle(tester);
 
@@ -1201,7 +1201,7 @@ void main() {
   testWidgets('点完成不在按钮上闪一下，写完成标记之后进入首页', (tester) async {
     await openApp(tester);
     await agreeInConsent(tester);
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
     await settle(tester);
 

@@ -424,6 +424,17 @@ void main() {
       final sendButton = tester.getRect(find.bySemanticsLabel('发送'));
       expect(sendButton.width, 44);
       expect(sendButton.height, 44);
+      final disk = find.descendant(
+        of: find.bySemanticsLabel('发送'),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).shape == BoxShape.circle,
+        ),
+      );
+      expect(tester.getSize(disk), const Size.square(36));
+      expect(tester.getCenter(disk), sendButton.center);
 
       await tester.pumpWidget(buildBar(zhixinDarkForuiTheme));
       await tester.pumpAndSettle();
@@ -441,6 +452,7 @@ void main() {
                   .decoration
               as ShapeDecoration;
       expect(decoration.color, darkTheme.colors.field);
+      expect(decoration.shadows, isNull);
     });
 
     testWidgets('空态与发送态切换仅在空/非空翻转时重建右侧按钮并隔离外框重绘', (tester) async {
@@ -460,7 +472,7 @@ void main() {
           ),
         ),
       );
-      // ComposerFrame 与 ComposerBar 之间存在独立的 RepaintBoundary，隔离外框阴影。
+      // ComposerFrame 与 ComposerBar 之间存在独立的 RepaintBoundary，避免按钮状态变化时重绘外框。
       final boundaryFinder = find.descendant(
         of: find.byType(ComposerFrame),
         matching: find.byWidgetPredicate(

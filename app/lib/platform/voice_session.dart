@@ -95,7 +95,6 @@ class VoiceSession extends ChangeNotifier {
   bool _finishRequested = false;
   bool _finishSent = false;
   int get seconds => _frames * 160 ~/ 1000;
-  bool get tooShort => _frames < 2;
   bool get current => !_disposed && (isCurrent?.call() ?? true);
   bool get active =>
       !_disposed &&
@@ -140,7 +139,7 @@ class VoiceSession extends ChangeNotifier {
     }
   }
 
-  Future<void> start({bool hold = false}) async {
+  Future<void> start() async {
     if (!_checkCurrent() || phase != VoicePhase.idle) return;
     if (!_prepared && prepareInput != null) {
       await prepare(request: true);
@@ -149,8 +148,6 @@ class VoiceSession extends ChangeNotifier {
     phase = VoicePhase.connecting;
     notifyListeners();
     try {
-      // 按住即说时先在内存里暂存开头。连接失败或取消立即清空，绝不带到下一次。
-      if (hold) _startMic();
       final socket = await connect();
       if (!active || !_checkCurrent()) {
         await socket.close();

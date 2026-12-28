@@ -20,6 +20,7 @@ import '../shared/undo_feedback.dart';
 import '../shared/workspace_widgets.dart' show InlineNotice;
 import 'capture_entry.dart';
 import 'image_material_dialog.dart';
+import 'material_save_as.dart';
 import 'image_input_bar.dart';
 import 'tag_picker.dart';
 
@@ -151,9 +152,6 @@ Future<void> changeMaterialGoal(
     );
   }
 }
-
-/// 粘贴原文成功后，列表按实际保存的材料类型调整筛选并打开详情。
-typedef ImportedMaterial = ({String id, MaterialSourceKind kind});
 
 /// 新建材料与补页共用同一份页码校验，写入成功之后才关闭表单。
 class ImportMaterialDialog extends StatefulWidget {
@@ -304,7 +302,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
     if (_saving || _recording) return;
     final discard = await confirmZhixin(
       context: context,
-      title: '放弃这次语音记录？',
+      title: '放弃这次语音转录？',
       content: const Text('文字尚未保存，关闭后无法恢复。'),
       confirmLabel: '放弃记录',
       destructive: true,
@@ -431,7 +429,7 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
       child: ZhixinDialogLayout(
         title: Text(
           _voice
-              ? '语音记录'
+              ? '语音转录'
               : material == null
               ? '粘贴原文'
               : '给《${material.title}》加一页',
@@ -470,7 +468,13 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
               forui.FTextField(
                 enabled: !_saving,
                 control: .managed(controller: _title),
-                label: Text(_voice ? '标题' : '材料名称'),
+                label: Text(
+                  _kind == MaterialSourceKind.manual
+                      ? '笔记标题'
+                      : _voice
+                      ? '标题'
+                      : '材料名称',
+                ),
                 hint: '选填，默认使用原文首行',
               ),
               if (widget.goals.isNotEmpty) ...[
@@ -487,46 +491,27 @@ class _ImportMaterialDialogState extends State<ImportMaterialDialog> {
                 ),
               ],
               SizedBox(height: theme.space.gap),
-              if (_voice)
-                ZhixinSelect<MaterialSourceKind>(
-                  value: _kind,
-                  label: '保存为',
-                  options: const {
-                    MaterialSourceKind.manual: '笔记',
-                    MaterialSourceKind.text: '材料',
-                  },
-                  onChange: _saving
-                      ? null
-                      : (value) => setState(
-                          () => _kind = value ?? MaterialSourceKind.manual,
-                        ),
-                )
-              else if (!_showOptions)
+              MaterialSaveAs(
+                value: _kind,
+                allowMarkdown: !_voice,
+                onChanged: busy
+                    ? null
+                    : (value) => setState(() {
+                        _kind = value;
+                        _pageNoError = null;
+                      }),
+              ),
+              if (!_voice && !_showOptions)
                 forui.FButton(
                   key: const ValueKey('paste-options'),
                   variant: forui.FButtonVariant.ghost,
                   onPress: _saving
                       ? null
                       : () => setState(() => _showOptions = true),
-                  child: const Text('设置格式、出处和页码'),
+                  child: const Text('出处和页码'),
                 ),
             ],
             if (material == null && _showOptions) ...[
-              ZhixinSelect<MaterialSourceKind>(
-                value: _kind,
-                label: '类型',
-                options: const {
-                  MaterialSourceKind.text: '纯文本',
-                  MaterialSourceKind.markdown: 'Markdown',
-                  MaterialSourceKind.manual: '笔记',
-                },
-                onChange: _saving
-                    ? null
-                    : (value) => setState(() {
-                        _kind = value ?? MaterialSourceKind.text;
-                        _pageNoError = null;
-                      }),
-              ),
               SizedBox(height: theme.space.gap),
               forui.FTextField(
                 enabled: !_saving,

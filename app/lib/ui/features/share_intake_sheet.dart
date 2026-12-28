@@ -22,6 +22,7 @@ import '../../platform/share_intake_channel.dart';
 import 'capture_entry.dart' show kCaptureLimit, sharedUploadPath;
 import 'docx_review_dialog.dart';
 import 'image_material_dialog.dart';
+import 'material_save_as.dart';
 import '../shared/copy.dart' show materialFileImportNotice;
 import '../shared/failure_feedback.dart';
 import '../shared/goal_picker.dart';
@@ -538,7 +539,7 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
   Future<void> _saveMaterial() async {
     if (_saving) return;
     if (widget.payload.imagePaths.isNotEmpty) {
-      final id = await showZhixinDialog<String>(
+      final imported = await showZhixinDialog<ImportedMaterial>(
         context: context,
         builder: (_) => ImageMaterialDialog(
           goals: widget.goals,
@@ -549,8 +550,8 @@ class _ShareIntakeBodyState extends State<_ShareIntakeBody> {
           sourceRef: widget.payload.isDrag ? '分屏拖拽' : '系统分享',
         ),
       );
-      if (id != null && mounted) {
-        Navigator.of(context).pop(_ShareToMaterial(id));
+      if (imported != null && mounted) {
+        Navigator.of(context).pop(_ShareToMaterial(imported.id));
       }
       return;
     }

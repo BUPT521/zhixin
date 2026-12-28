@@ -42,11 +42,16 @@ Future<T?> showZhixinDialog<T>({
       barrierFilter: () => ZhixinGlass.dialogBarrierFilter,
     ),
     builder: (context, style, animation) {
+      final window = MediaQuery.sizeOf(context);
+      final landscape = window.width > window.height && window.height < 480;
+      // 横屏的系统输入法可能只留 80 dp，给一整行正文让出高度。
       final inset =
           insetPadding ??
-          (MediaQuery.sizeOf(context).width <= 340
-              ? const EdgeInsets.symmetric(horizontal: 14, vertical: 12)
-              : null);
+          (landscape
+              ? const EdgeInsets.symmetric(horizontal: 24, vertical: 4)
+              : (window.width <= 340
+                    ? const EdgeInsets.symmetric(horizontal: 14, vertical: 12)
+                    : null));
       return forui.FDialog(
         animation: animation,
         style: inset == null
@@ -259,12 +264,13 @@ class ZhixinDialogLayout extends StatelessWidget {
         // 输入字段始终在同一棵子树里，键盘升降时保留焦点、选区和草稿。
         final scrollAll = bounds.maxHeight < (wide ? 180 : 260);
         final gap = wide || scrollAll ? space.sm : space.md;
+        final scrollInset = bounds.maxHeight < 96 ? space.xs : space.sm;
         return Padding(
           padding: EdgeInsets.fromLTRB(
             inset,
-            scrollAll ? space.sm : (wide ? space.lg : space.page),
+            scrollAll ? scrollInset : (wide ? space.lg : space.page),
             inset,
-            scrollAll ? space.sm : (wide ? space.md : space.lg),
+            scrollAll ? scrollInset : (wide ? space.md : space.lg),
           ),
           child: SizedBox(
             width: double.maxFinite,
@@ -275,22 +281,42 @@ class ZhixinDialogLayout extends StatelessWidget {
                 if (!scrollAll) ...[header, SizedBox(height: gap)],
                 Flexible(
                   key: const ValueKey('dialog-scroll'),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (scrollAll) ...[header, SizedBox(height: gap)],
-                        DefaultTextStyle(
-                          key: const ValueKey('dialog-content'),
-                          style: style.bodyTextStyle,
-                          child: content,
-                        ),
-                        if (scrollAll && !wide) ...[
-                          SizedBox(height: gap),
-                          buttons,
+                  child: NotificationListener<ScrollMetricsNotification>(
+                    onNotification: (event) {
+                      // 横屏键盘可能只留一行。标题移入滚动区后，原先位于
+                      // 顶部的光标会被挤到视口外，按新的可见高度重新定位。
+                      if (scrollAll && event.depth == 0) {
+                        final field =
+                            FocusManager.instance.primaryFocus?.context;
+                        if (field != null &&
+                            field.mounted &&
+                            field
+                                    .findAncestorWidgetOfExactType<
+                                      ZhixinDialogLayout
+                                    >() ==
+                                this) {
+                          Scrollable.ensureVisible(field, alignment: 0.5);
+                        }
+                      }
+                      return false;
+                    },
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (scrollAll) ...[header, SizedBox(height: gap)],
+                          DefaultTextStyle(
+                            key: const ValueKey('dialog-content'),
+                            style: style.bodyTextStyle,
+                            child: content,
+                          ),
+                          if (scrollAll && !wide) ...[
+                            SizedBox(height: gap),
+                            buttons,
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),

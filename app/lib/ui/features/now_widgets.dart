@@ -5,7 +5,7 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/theme.dart';
-import '../shared/voice_question.dart';
+import '../shared/voice_input.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_header.dart';
 import '../design/zhixin_icon_button.dart';
@@ -21,6 +21,14 @@ const double nowBlockGap = 28;
 
 /// 达到这个宽度时对话首屏分两栏：左待办，右最近讨论。
 const double nowWideBreakpoint = 740;
+
+/// 横屏手机仍用底栏，标题与提问输入条之间要能放下一整行操作。
+bool nowShortLandscape(BuildContext context) {
+  final size = MediaQuery.sizeOf(context);
+  return size.height < 480 &&
+      size.width > size.height &&
+      size.width < nowWideBreakpoint;
+}
 
 /// 对话首屏与“我的”这类分栏总览页在大屏上的最大内容宽度：平板横屏两栏各有
 /// 五百来点，不在阅读宽度里挤两栏。
@@ -107,11 +115,13 @@ class NowTextLink extends StatelessWidget {
     required this.label,
     required this.semanticsLabel,
     required this.onPressed,
+    this.centered = false,
   });
 
   final String label;
   final String semanticsLabel;
   final VoidCallback? onPressed;
+  final bool centered;
 
   @override
   Widget build(BuildContext context) {
@@ -131,7 +141,9 @@ class NowTextLink extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
             child: Padding(
-              padding: const EdgeInsets.only(left: 12),
+              padding: centered
+                  ? const EdgeInsets.symmetric(horizontal: 8)
+                  : const EdgeInsets.only(left: 12),
               child: Align(
                 alignment: AlignmentDirectional.centerEnd,
                 widthFactor: 1,
@@ -141,7 +153,7 @@ class NowTextLink extends StatelessWidget {
                   style: theme.text.caption.copyWith(
                     height: 1.43,
                     fontWeight: FontWeight.w500,
-                    color: onPressed == null
+                    color: centered || onPressed == null
                         ? theme.colors.onSurfaceVariant
                         : theme.colors.primary,
                   ),
@@ -213,7 +225,7 @@ class NowDialogueGuide extends StatelessWidget {
           return Padding(
             padding: EdgeInsets.symmetric(
               horizontal: 8,
-              vertical: compact ? 0 : 6,
+              vertical: compact || nowShortLandscape(context) ? 0 : 6,
             ),
             child: compact
                 ? Row(
@@ -283,6 +295,16 @@ class _GuideAction extends StatelessWidget {
                       const SizedBox(width: 6),
                       Flexible(child: text),
                     ],
+                  ),
+                )
+              : nowShortLandscape(context)
+              ? Center(
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [glyph, text],
                   ),
                 )
               : Padding(
@@ -368,33 +390,44 @@ class NowTodoRow extends StatelessWidget {
               ),
             ),
           );
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.text.rowTitle.copyWith(
-              height: 1.4,
-              fontWeight: FontWeight.w400,
-              color: colors.onSurface,
-            ),
-          ),
-          if (meta.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Wrap(
-              spacing: 10,
-              runSpacing: 2,
-              children: [for (final item in meta) Text(item, style: metaStyle)],
-            ),
-          ],
-        ],
+    final short = nowShortLandscape(context);
+    final name = Text(
+      title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: theme.text.rowTitle.copyWith(
+        height: 1.4,
+        fontWeight: FontWeight.w400,
+        color: colors.onSurface,
       ),
     );
+    final details = [for (final item in meta) Text(item, style: metaStyle)];
+    // 矮横屏用行内的余宽显示时间，长标题或多项关联仍可换行。
+    final content = short
+        ? Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            alignment: AlignmentDirectional.centerStart,
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [name, ...details],
+            ),
+          )
+        : Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                name,
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Wrap(spacing: 10, runSpacing: 2, children: details),
+                ],
+              ],
+            ),
+          );
     final open = Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -415,7 +448,7 @@ class NowTodoRow extends StatelessWidget {
       ),
     );
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 56),
+      constraints: BoxConstraints(minHeight: short ? 48 : 56),
       child: Row(
         children: [
           if (onComplete != null) leading,
@@ -723,12 +756,9 @@ class NowComposerBar extends StatelessWidget {
     final pending = selected;
     final review = pending != null || sourceReview != null;
     final input = ComposerBar(
-      voiceInput: VoiceQuestionButton(
+      voiceInput: VoiceInputButton.draft(
         controller: controller,
-        onSend: onSend,
         enabled: !busy,
-        review: review,
-        contextLabel: review ? '已有待发内容，转写后请核对再发送。' : null,
       ),
       controller: controller,
       focusNode: focusNode,

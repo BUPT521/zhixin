@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
+import '../../domain/models/material.dart' show MaterialSourceKind;
 import '../../domain/rules/text.dart';
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
@@ -18,6 +19,7 @@ import '../shared/workspace_widgets.dart' show InlineNotice;
 import 'capture_entry.dart';
 import 'image_input_bar.dart';
 import 'image_text_controller.dart';
+import 'material_save_as.dart';
 
 Future<XFile?> pickMaterialPhoto(
   BuildContext context,
@@ -76,7 +78,6 @@ class ImageMaterialDialog extends StatefulWidget {
     super.key,
     required this.goals,
     required this.expectedEpoch,
-    this.note = false,
     this.initialPhotos = const [],
     this.initialGoalId,
     this.initialText = '',
@@ -85,7 +86,6 @@ class ImageMaterialDialog extends StatefulWidget {
   });
   final List<({String id, String title, bool active})> goals;
   final int expectedEpoch;
-  final bool note;
   final List<XFile> initialPhotos;
   final String? initialGoalId;
   final String initialText;
@@ -97,6 +97,8 @@ class ImageMaterialDialog extends StatefulWidget {
 }
 
 class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
+  MaterialSourceKind _kind = MaterialSourceKind.image;
+  bool get _note => _kind == MaterialSourceKind.manual;
   bool _saving = false;
   bool _picking = false;
   bool _started = false;
@@ -214,7 +216,7 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
       return;
     }
     final fallback = first == null
-        ? '${widget.note ? '图片笔记' : '图片材料'} ${DateTime.now().toString().substring(0, 16)}'
+        ? '${_note ? '图片笔记' : '图片材料'} ${DateTime.now().toString().substring(0, 16)}'
         : truncateCodePoints(first.content.split('\n').first, 32);
     final title = nullableText(_title.text) ?? fallback;
     setState(() {
@@ -227,19 +229,23 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
         pages: pages,
         expectedEpoch: widget.expectedEpoch,
         title: title,
-        note: widget.note,
+        note: _note,
         goalId: _goal.goalId,
         sourceRef: widget.sourceRef,
       );
-      if (mounted) Navigator.of(context).pop(id);
+      if (!mounted) return;
+      final kind = _note || pages.any((page) => page.path != null)
+          ? _kind
+          : MaterialSourceKind.text;
+      Navigator.of(context).pop((id: id, kind: kind));
     } catch (error, stack) {
       if (!mounted) return;
       final message = describeFailure(
         context,
         error,
         stack,
-        action: widget.note ? '保存这条笔记' : '保存材料',
-        kind: widget.note ? 'material_note_save' : 'material_images_save',
+        action: _note ? '保存这条笔记' : '保存材料',
+        kind: _note ? 'material_note_save' : 'material_images_save',
       );
       setState(() {
         _saving = false;
@@ -254,10 +260,10 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
     final enabled = !_saving && _current;
     final active = enabled && !_busy;
     final gap = SizedBox(height: theme.space.gap);
-    return PopScope<String>(
+    return PopScope<ImportedMaterial>(
       canPop: !_saving,
       child: ZhixinDialogLayout(
-        title: Text(widget.note ? '新建笔记' : '导入图片'),
+        title: const Text('导入图片'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -293,7 +299,7 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
                       label: ZhixinFieldLabel(
                         _pages.length > 1
                             ? '第 ${index + 1} 页'
-                            : widget.note
+                            : _note
                             ? '笔记正文'
                             : '页面原文',
                       ),
@@ -308,7 +314,7 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
               key: const ValueKey('note-title-field'),
               enabled: enabled,
               control: .managed(controller: _title),
-              label: ZhixinFieldLabel(widget.note ? '笔记标题' : '材料名称'),
+              label: ZhixinFieldLabel(_note ? '笔记标题' : '材料名称'),
               hint: '选填，默认使用正文首行',
             ),
             if (widget.goals.isNotEmpty) ...[
@@ -324,6 +330,14 @@ class _ImageMaterialDialogState extends State<ImageMaterialDialog> {
                       ),
               ),
             ],
+            gap,
+            MaterialSaveAs(
+              value: _kind,
+              source: MaterialSourceKind.image,
+              onChanged: !enabled
+                  ? null
+                  : (value) => setState(() => _kind = value),
+            ),
             if (!_current)
               const InlineNotice(message: '数据已切换，请重新导入。')
             else if (_failure != null)

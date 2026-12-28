@@ -14,6 +14,7 @@ import '../../platform/share_intake_channel.dart';
 import '../shared/copy.dart';
 import '../design/haptics.dart';
 import '../design/keyboard_inset.dart';
+import '../design/zhixin_composer.dart' show requestComposerKeyboard;
 import 'library_detail_pane.dart';
 import 'mine_page.dart';
 import 'navigation.dart';
@@ -485,7 +486,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (mounted &&
           _index.value == 0 &&
           ModalRoute.isCurrentOf(context) != false) {
-        _questionFocus.requestFocus();
+        requestComposerKeyboard(_questionFocus);
       }
     });
   }
@@ -634,7 +635,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 /// 高度），键盘弹起取 0（内容区已经结束在键盘上沿，底栏被键盘盖住，不再留白）。
 /// 不用 `MediaQuery.padding.bottom` 是因为它等于 `viewPadding` 减 `viewInsets`，
 /// 随键盘每帧变化，页面会跟着每帧重建。
-class _KeyboardArea extends StatelessWidget {
+class _KeyboardArea extends StatefulWidget {
   const _KeyboardArea({required this.restingPadding, required this.child});
 
   /// 键盘收起时内容区的内边距：系统安全区加底栏预留高度。
@@ -644,9 +645,37 @@ class _KeyboardArea extends StatelessWidget {
   final Widget child;
 
   @override
+  State<_KeyboardArea> createState() => _KeyboardAreaState();
+}
+
+class _KeyboardAreaState extends State<_KeyboardArea> {
+  bool _otherRouteKeyboard = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 查找或弹窗的输入法不应抬升背后的首页。返回时路由先切换，
+    // 键盘后收起，期间仍沿用原来的停靠位。主页面接手编辑时立即恢复。
+    final current = ModalRoute.isCurrentOf(context) != false;
+    if (MediaQuery.viewInsetsOf(context).bottom == 0) {
+      _otherRouteKeyboard = false;
+    } else if (!current) {
+      _otherRouteKeyboard = true;
+    } else if (_otherRouteKeyboard) {
+      final focus = FocusManager.instance.primaryFocus?.context;
+      if (focus != null &&
+          focus.mounted &&
+          focus.findAncestorStateOfType<_KeyboardAreaState>() == this) {
+        _otherRouteKeyboard = false;
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final keyboardHeight = media.viewInsets.bottom;
+    final restingPadding = widget.restingPadding;
+    final keyboardHeight = _otherRouteKeyboard ? 0.0 : media.viewInsets.bottom;
     // 停靠位与 [_floatingComposer] 在键盘收起时使用的底边留白是同一个值：系统
     // 安全区之上留出底栏预留，无手势条时再补上与底栏一致的悬空间距；宽屏没有
     // 底栏预留也没有安全区时，沿用输入条的最小间距。
@@ -677,7 +706,7 @@ class _KeyboardArea extends StatelessWidget {
             viewPadding: media.viewPadding.copyWith(left: 0, right: 0),
             viewInsets: EdgeInsets.zero,
           ),
-          child: ClipRect(child: child),
+          child: ClipRect(child: widget.child),
         ),
       ),
     );

@@ -20,6 +20,7 @@ import 'package:zhixin/ui/shared/markdown_text.dart';
 import 'package:zhixin/ui/shared/streaming_reply.dart';
 import 'package:zhixin/ui/shared/streaming_markdown.dart';
 import 'package:zhixin/ui/design/theme.dart';
+import 'package:zhixin/ui/design/scroll_behavior.dart';
 
 Widget app(
   String text, {
@@ -166,6 +167,50 @@ List<(String text, double alpha)> _collectSpanAlphas(
 }
 
 void main() {
+  testWidgets('正文只溢出 1% 时不显示长条，重新排版后沿用滚动位置', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    Future<void> layout(double width) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: 500,
+              height: 52,
+              child: ZhixinScrollHint(
+                color: Colors.black,
+                controller: controller,
+                child: SingleChildScrollView(
+                  controller: controller,
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(width: width),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    RawScrollbar bar() => tester.widget(find.byType(RawScrollbar));
+    await layout(505);
+    expect(controller.position.maxScrollExtent, 5);
+    expect(bar().thumbVisibility, isFalse);
+    expect(bar().thumbColor, Colors.transparent);
+    final position = controller.position;
+    controller.jumpTo(5);
+    await layout(675);
+    expect(controller.position, same(position));
+    expect(controller.offset, 5);
+    expect(bar().thumbVisibility, isTrue);
+    expect(bar().thumbColor, Colors.black);
+    await layout(504);
+    expect(controller.position, same(position));
+    expect(bar().thumbVisibility, isFalse);
+    expect(controller.offset, 4);
+  });
+
   testWidgets('多层引用按实际内边距为末项保留可读宽度', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

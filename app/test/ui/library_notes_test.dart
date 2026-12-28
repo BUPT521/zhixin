@@ -54,8 +54,11 @@ void main() {
     await openMaterialsTab(tester);
     await tester.tap(find.byKey(const ValueKey('records-add-entry')));
     await settle(tester);
-    expect(find.text('新建笔记'), findsOneWidget);
-    await tester.tap(find.text('新建笔记'));
+    await tester.tap(find.text('粘贴原文'));
+    await settle(tester);
+    await tester.tap(find.text('纯文本'));
+    await settle(tester);
+    await tester.tap(find.text('笔记').last);
     await settle(tester);
 
     expect(find.text('笔记标题'), findsOneWidget);
@@ -109,7 +112,11 @@ void main() {
     await openMaterialsTab(tester);
     await tester.tap(find.byKey(const ValueKey('records-add-entry')));
     await settle(tester);
-    await tester.tap(find.text('新建笔记'));
+    await tester.tap(find.text('粘贴原文'));
+    await settle(tester);
+    await tester.tap(find.text('纯文本'));
+    await settle(tester);
+    await tester.tap(find.text('笔记').last);
     await settle(tester);
     final fields = editableFields();
     await tester.enterText(fields.at(1), '分部积分');

@@ -3,7 +3,19 @@ import 'package:forui_lucide/forui_lucide.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
-import 'zhixin_glass.dart';
+
+/// Android 返回键可以只收起键盘，保留编辑焦点。再次点提问时沿用
+/// 正在编辑的节点，请输入框重新打开键盘，不重建草稿或选区。
+void requestComposerKeyboard(FocusNode focus) {
+  // 软键盘的发送动作可能已安排移走焦点，但本帧仍读到原输入框有焦点。
+  // 先明确保留焦点，再处理 Android 只收起键盘的情况。
+  focus.requestFocus();
+  if (focus.hasPrimaryFocus) {
+    focus.context
+        ?.findAncestorStateOfType<EditableTextState>()
+        ?.requestKeyboard();
+  }
+}
 
 /// 已选内容和提问共用同一层外框。只有带入内容时才在输入行上方留出浅色区域。
 class ComposerContextBand extends StatelessWidget {
@@ -92,79 +104,32 @@ class ComposerPageLabel extends StatelessWidget {
   }
 }
 
-/// 提问输入条的外框：支持纯色画布与悬浮液态玻璃胶囊两种表面。
-///
-/// 首页与讨论页的底部输入条都悬浮在滚动内容上方，现在都用纯色白胶囊：底色是
-/// 页面底色，输入条靠圆角、投影与内部留白从内容上浮起来，不叠一层毛玻璃。
-/// 若确需玻璃表面，可设 [glass] 为真；减少透明度或高对比度模式下仍退回实色卡片。
-///
-/// 两种表面都不随聚焦改变外框：正在输入哪一条由光标、选区与键盘说明，外框再
-/// 换一次颜色只是重复。
+/// 首页、讨论和材料阅读的输入条共用一层实色外框，聚焦时仅显示光标。
 class ComposerFrame extends StatelessWidget {
-  const ComposerFrame({super.key, required this.child, this.glass = false});
-
-  /// 单行外框与表单等高，两端与圆形按钮同心，按钮的点按范围保持 44。
-  static final BorderRadius _frameRadius = kFieldRadius;
-  static const _inset =
-      (ZhixinSpace.fieldHeight - ZhixinSpace.buttonHeight) / 2;
-
-  /// 浅色实色胶囊的柔和外投影：固定实例，避免每次重建分配列表与颜色，
-  /// 也让 [AnimatedContainer] 在装饰未变时按引用短路比较。
-  static final List<BoxShadow> _lightShadows = List.unmodifiable([
-    BoxShadow(
-      color: Colors.black.withValues(alpha: 0.07),
-      blurRadius: 16,
-      offset: const Offset(0, 4),
-    ),
-    BoxShadow(
-      color: Colors.black.withValues(alpha: 0.03),
-      blurRadius: 4,
-      offset: const Offset(0, 1),
-    ),
-  ]);
+  const ComposerFrame({super.key, required this.child});
 
   final Widget child;
 
-  /// 为真时以悬浮液态玻璃胶囊承载输入条；为假时维持纯色卡片。
-  final bool glass;
+  static const _inset =
+      (ZhixinSpace.fieldHeight - ZhixinSpace.buttonHeight) / 2;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final colors = theme.colors;
-    final light = context.isLight;
-    // 浅色用纯白卡片配合柔和投影浮起；深色用比内容卡片亮一档的输入表面，滚动卡片经过
-    // 背后时仍能自然分层，不依赖描边。
-    final surfaceColor = light ? colors.card : colors.field;
-    // 隔离内部按钮按压缩放与图标切换动画，避免重绘外框超椭圆与柔和投影。
-    final content = RepaintBoundary(child: child);
-
-    final Widget panel;
-    if (glass) {
-      panel = ZhixinLiquidGlass(
-        borderRadius: _frameRadius,
-        child: Padding(padding: const EdgeInsets.all(_inset), child: content),
-      );
-    } else {
-      // 描边取底面同色，看不出边，与表单里的输入框同一条规则；聚焦不换描边。
-      // AnimatedContainer 已将宽度为 1 的描边计入内边距。
-      panel = AnimatedContainer(
-        duration: context.motionOf(theme.motion.fast),
-        curve: theme.motion.move,
-        // 内边距让行内按钮与外框同心。
-        padding: const EdgeInsets.all(_inset - 1),
-        decoration: ShapeDecoration(
-          color: surfaceColor,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: _frameRadius,
-            side: BorderSide(color: surfaceColor, width: 1.0),
-          ),
-          shadows: light ? _lightShadows : const [],
+    final surface = context.isLight ? theme.colors.card : theme.colors.field;
+    return AnimatedContainer(
+      duration: context.motionOf(theme.motion.fast),
+      curve: theme.motion.move,
+      padding: const EdgeInsets.all(_inset - 1),
+      decoration: ShapeDecoration(
+        color: surface,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: kFieldRadius,
+          side: BorderSide(color: surface),
         ),
-        child: content,
-      );
-    }
-    return panel;
+      ),
+      child: RepaintBoundary(child: child),
+    );
   }
 }
 
@@ -227,7 +192,7 @@ class QuestionComposer extends StatelessWidget {
 /// 输入条里的一行：添加内容入口、无边框输入框与右侧圆形主动作按钮。
 ///
 /// 首页与讨论页共用这同一行：左侧是 44 见方的透明加号入口，中间是单行 44 高、
-/// 最多长到 [maxLines] 行的无边框输入框，右侧是与外框圆角同心的 44 见方主色圆形
+/// 最多长到 [maxLines] 行的无边框输入框，右侧为直径 36、可点范围 44 的主色圆形
 /// 按钮。正在发送时右侧换成停止生成；未发送且传了 [onEmptyAction]、输入为空时
 /// 显示空态动作（默认相机拍题），输入内容后换成发送箭头；[onSend] 为空或
 /// [enabled] 为假时按钮不可点。
@@ -537,7 +502,7 @@ class _ComposerTrailingButtonState extends State<_ComposerTrailingButton> {
         : (isEmpty
               ? (widget.emptyIcon ?? FLucideIcons.camera)
               : widget.sendIcon);
-    final iconSize = isStop ? 16.0 : 20.0;
+    final iconSize = isStop ? 15.0 : 18.0;
     final onPressed =
         !widget.enabled || (!isStop && widget.requireText && _isEmpty)
         ? null
@@ -639,7 +604,7 @@ class _ComposerCircleButton extends StatelessWidget {
       child: PressFeedback.scale(
         enabled: enabled,
         child: Material(
-          color: backgroundColor,
+          color: Colors.transparent,
           shape: const CircleBorder(),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -647,7 +612,21 @@ class _ComposerCircleButton extends StatelessWidget {
             customBorder: const CircleBorder(),
             splashFactory: NoSplash.splashFactory,
             highlightColor: Colors.transparent,
-            child: SizedBox(width: 44, height: 44, child: Center(child: child)),
+            child: SizedBox.square(
+              dimension: 44,
+              child: Center(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: backgroundColor,
+                  ),
+                  child: SizedBox.square(
+                    dimension: 36,
+                    child: Center(child: child),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),

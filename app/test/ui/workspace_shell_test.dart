@@ -132,6 +132,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('查找页取消时键盘尚未收起，首页输入框始终停在原位', (tester) async {
+    await openApp(tester, size: const Size(360, 800));
+    addTearDown(tester.view.resetViewInsets);
+    await settle(tester);
+    final input = find.byKey(const ValueKey('now-composer-input'));
+    final before = tester.getRect(input);
+    await tester.tap(find.byKey(const ValueKey('now-search')));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('all-search-field')), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 310);
+    await settle(tester);
+    await tester.tap(find.text('取消'));
+    for (final height in [310.0, 280.0, 190.0, 80.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: height);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(tester.getRect(input), before);
+    }
+    await settle(tester);
+    expect(tester.getRect(input), before);
+    // 真正从首页开始输入时仍须紧贴键盘。
+    await tester.tap(input);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await settle(tester);
+    expect(tester.getRect(input).bottom, lessThanOrEqualTo(500));
+  });
+
   testWidgets('收起键盘后新建待办或查找，返回首页保留草稿和光标且不再唤起输入法', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 1.5;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);

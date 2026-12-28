@@ -11,14 +11,12 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../ai/llm_client.dart';
 import '../design/theme.dart';
+import '../design/scroll_behavior.dart';
 import '../design/zhixin_sheet.dart';
 import '../design/zhixin_toast.dart';
 import 'markdown_extensions.dart';
 import 'streaming_markdown.dart';
 import 'streaming_reply.dart';
-
-/// 横向提示条的粗细，同时也是它挪到表格外框下沿之外的距离。
-const double _markdownScrollbarThickness = 2;
 
 /// 只给超出正文宽度的内容显示位置提示。保持滚动条不接收手势，
 /// 避免它与公式点按和文本长按选择争用触摸区域。
@@ -64,17 +62,9 @@ class _MarkdownScrollBehavior extends MaterialScrollBehavior {
       return content;
     }
     // 提示条紧贴内容下沿。继承屏幕底部安全区会让它上移到正文中间。
-    return RawScrollbar(
-      controller: details.controller,
-      padding: EdgeInsets.zero,
-      thumbVisibility: true,
-      interactive: false,
-      thickness: _markdownScrollbarThickness,
-      crossAxisMargin: -_markdownScrollbarThickness,
-      radius: const Radius.circular(1),
-      thumbColor: context.zhixin.colors.onSurfaceVariant.withValues(
-        alpha: 0.45,
-      ),
+    return ZhixinScrollHint(
+      controller: details.controller!,
+      color: context.zhixin.colors.onSurfaceVariant.withValues(alpha: 0.45),
       child: content,
     );
   }

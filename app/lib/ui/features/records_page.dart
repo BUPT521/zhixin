@@ -11,9 +11,7 @@ import 'package:path/path.dart' as p;
 import '../../domain/models/user_format_exception.dart';
 import '../design/theme.dart';
 
-import 'package:image_picker/image_picker.dart';
-
-import 'capture_entry.dart';
+import 'material_save_as.dart';
 import 'image_material_dialog.dart';
 
 import '../../app_scope.dart';
@@ -41,7 +39,6 @@ import '../shared/live_view.dart';
 import 'materials_list.dart'
     show
         ImportMaterialDialog,
-        ImportedMaterial,
         addMaterialPage,
         changeMaterialGoal,
         deleteLibraryMaterial;
@@ -1729,7 +1726,7 @@ class _RecordsPageState extends State<RecordsPage>
     );
   }
 
-  /// 点击标题栏加号：新建笔记、粘贴原文，或从 Word、PDF、PPT 文件导入。
+  /// 按来源选择导入方式。录音、图片和粘贴内容都可以存为笔记。
   Future<void> _showImportMenu() async {
     if (_importFlowActive) return;
     _importFlowActive = true;
@@ -1746,30 +1743,20 @@ class _RecordsPageState extends State<RecordsPage>
       title: '材料与笔记',
       builder: (sheet) => ZhixinSheetList(
         children: [
-          CaptureButtons(
-            keyPrefix: 'material',
-            onPick: (source) => Navigator.of(sheet).pop(
-              source == ImageSource.camera
-                  ? _MaterialImportChoice.camera
-                  : _MaterialImportChoice.gallery,
-            ),
-          ),
-          const ZhixinSheetSection(title: '创作与粘贴'),
           GroupCard(
             children: [
               ZhixinSheetOption(
-                key: const ValueKey('material-new-note'),
-                icon: FLucideIcons.notebookPen,
-                title: '新建笔记',
+                key: const ValueKey('material-import-image'),
+                icon: FLucideIcons.image,
+                title: '导入图片',
                 onPress: () =>
-                    Navigator.of(sheet).pop(_MaterialImportChoice.note),
+                    Navigator.of(sheet).pop(_MaterialImportChoice.image),
               ),
               if (defaultTargetPlatform == TargetPlatform.android)
                 ZhixinSheetOption(
                   key: const ValueKey('material-record-voice'),
                   icon: FLucideIcons.mic,
-                  title: '语音记录',
-                  subtitle: '口述后保存为笔记或材料',
+                  title: '语音转录',
                   onPress: () =>
                       Navigator.of(sheet).pop(_MaterialImportChoice.voice),
                 ),
@@ -1820,12 +1807,8 @@ class _RecordsPageState extends State<RecordsPage>
     );
     if (choice == null || !mounted) return;
     switch (choice) {
-      case _MaterialImportChoice.camera:
-        await _newNoteOrImages(ImageSource.camera);
-      case _MaterialImportChoice.gallery:
-        await _newNoteOrImages(ImageSource.gallery);
-      case _MaterialImportChoice.note:
-        await _newNoteOrImages(null);
+      case _MaterialImportChoice.image:
+        await _importImages();
       case _MaterialImportChoice.voice:
         await _importTextDraft(voice: true);
       case _MaterialImportChoice.paste:
@@ -1841,45 +1824,28 @@ class _RecordsPageState extends State<RecordsPage>
     }
   }
 
-  Future<void> _newNoteOrImages(ImageSource? source) async {
+  Future<void> _importImages() async {
     final service = AppScope.of(context).library.material;
     final epoch = service.dataEpoch;
-    final photo = source == null
-        ? null
-        : await pickMaterialPhoto(context, source);
-    if (source != null && photo == null) return;
-    try {
-      if (!mounted || service.dataEpoch != epoch) return;
-      final goals = await _loadGoals();
-      if (goals == null || !mounted || service.dataEpoch != epoch) return;
-      final id = await showZhixinDialog<String>(
-        context: context,
-        builder: (_) => ImageMaterialDialog(
-          goals: goals,
-          initialGoalId: _goalId,
-          note: source == null,
-          initialPhotos: [?photo],
-          expectedEpoch: epoch,
-        ),
-      );
-      if (id == null || !mounted) return;
-      if (source != null) {
-        await _openImportedMaterial(id, kind: MaterialSourceKind.image);
-        return;
-      }
-      _revealMaterialKind(MaterialSourceKind.manual);
-      showToast(context, '已保存笔记');
-      await _openMaterial(id);
-    } finally {
-      if (photo != null) await deleteTemporaryCapture(photo.path);
-    }
+    final goals = await _loadGoals();
+    if (goals == null || !mounted || service.dataEpoch != epoch) return;
+    final imported = await showZhixinDialog<ImportedMaterial>(
+      context: context,
+      builder: (_) => ImageMaterialDialog(
+        goals: goals,
+        initialGoalId: _goalId,
+        expectedEpoch: epoch,
+      ),
+    );
+    if (imported == null || !mounted || service.dataEpoch != epoch) return;
+    await _openImportedMaterial(imported.id, kind: imported.kind);
   }
 
   /// 导入前读一次标签列表；归属选项只在打开对话框时用得到。
   Future<List<({String id, String title, bool active})>?> _loadGoals() =>
       loadMaterialGoalChoices(context, pinnedOnly: true);
 
-  /// 粘贴和口述共用正文表单。语音记录先转写，核对后再写进原资料库。
+  /// 粘贴和口述共用正文表单。语音转录先填写正文，核对后再写进原资料库。
   Future<void> _importTextDraft({bool voice = false}) async {
     final service = AppScope.of(context).library.material;
     final epoch = service.dataEpoch;
@@ -1900,7 +1866,7 @@ class _RecordsPageState extends State<RecordsPage>
         voiceText: paragraph,
       ),
     );
-    if (imported == null || !mounted) return;
+    if (imported == null || !mounted || service.dataEpoch != epoch) return;
     await _openImportedMaterial(imported.id, kind: imported.kind);
   }
 
@@ -2502,14 +2468,4 @@ enum _MaterialTypeFilter {
 }
 
 /// 标题栏加号打开的新建方式：新建笔记或导入一份材料。
-enum _MaterialImportChoice {
-  camera,
-  gallery,
-  note,
-  voice,
-  paste,
-  word,
-  pdf,
-  pptx,
-  text,
-}
+enum _MaterialImportChoice { image, voice, paste, word, pdf, pptx, text }

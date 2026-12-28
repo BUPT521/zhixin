@@ -19,6 +19,7 @@ import 'package:zhixin/domain/rules/read_visibility.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/features/materials_list.dart';
+import 'package:zhixin/ui/features/material_save_as.dart';
 import 'package:zhixin/ui/features/materials_page.dart';
 import 'package:zhixin/ui/features/plan_rows.dart';
 import 'package:zhixin/ui/shared/copy.dart';
@@ -147,7 +148,7 @@ void main() {
       expect(pages.single.content, '第一段。\n\n第二段。');
     });
 
-    testWidgets('语音记录用首句作标题，退出时可继续编辑，确认后保存笔记', (tester) async {
+    testWidgets('语音转录用首句作标题，退出时可继续编辑，确认后保存笔记', (tester) async {
       await openApp(tester, size: const Size(390, 1000));
       final service = scope!.library.material;
       final dialog = showZhixinDialog<ImportedMaterial>(
@@ -557,8 +558,17 @@ void main() {
       await finishTransition(tester);
       await tester.tap(find.byKey(const ValueKey('records-add-entry')));
       await finishTransition(tester);
-      await tester.tap(find.byKey(const ValueKey('material-new-note')));
+      await tester.tap(find.byKey(const ValueKey('material-import-image')));
       await pumpUntil(tester, find.byKey(const ValueKey('note-title-field')));
+      await finishTransition(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MaterialSaveAs),
+          matching: find.text('材料'),
+        ),
+      );
+      await finishTransition(tester);
+      await tester.tap(find.text('笔记').last);
       await finishTransition(tester);
       await tester.enterText(
         find.descendant(
@@ -628,18 +638,31 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('材料与笔记导入面板按创作与文件分组并带图标，保留既有键值', (tester) async {
+    testWidgets('材料与笔记先列图片、语音和粘贴，文件分组及次序不变', (tester) async {
       await openApp(tester, size: const Size(390, 1200));
       await openMaterialsTab(tester);
       await tester.tap(find.byKey(const ValueKey('records-add-entry')));
       await finishTransition(tester);
 
-      expect(find.text('创作与粘贴'), findsOneWidget);
+      expect(find.text('创作与粘贴'), findsNothing);
+      expect(find.text('新建笔记'), findsNothing);
+      expect(find.text('拍照'), findsNothing);
+      expect(find.text('相册'), findsNothing);
+      final rows = ['导入图片', '语音转录', '粘贴原文', '从文件导入'];
+      for (final (i, title) in rows.indexed) {
+        expect(find.text(title), findsOneWidget);
+        if (i > 0) {
+          expect(
+            tester.getTopLeft(find.text(title)).dy,
+            greaterThan(tester.getTopLeft(find.text(rows[i - 1])).dy),
+          );
+        }
+      }
       expect(find.text('从文件导入'), findsOneWidget);
       expect(find.byType(GroupCard), findsNWidgets(2));
 
       for (final (key, icon) in [
-        ('material-new-note', FLucideIcons.notebookPen),
+        ('material-import-image', FLucideIcons.image),
         ('material-import-paste', FLucideIcons.clipboardPaste),
         ('material-record-voice', FLucideIcons.mic),
         ('material-import-pdf', FLucideIcons.fileText),

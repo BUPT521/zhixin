@@ -140,8 +140,8 @@ void main() {
       tester.widget<EditableText>(homeField()).textInputAction,
       TextInputAction.go,
     );
-    expect(find.text('提问仅存本机'), findsOneWidget);
-    expect(find.bySemanticsLabel('登录后使用在线讲解'), findsOneWidget);
+    expect(find.text('登录与知新对话'), findsOneWidget);
+    expect(find.bySemanticsLabel('登录与知新对话'), findsOneWidget);
     await preview(tester, 'home-sources');
     await tester.tap(entry);
     final remove = find.byKey(ValueKey('selected-remove-$id'));

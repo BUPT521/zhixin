@@ -23,7 +23,7 @@ import '../design/zhixin_toast.dart';
 ///
 /// 用户须知与隐私政策不占一步：进入应用先在登录页上弹同意对话框，同意之前不
 /// 发出任何网络请求，匿名上报与更新检查等引导完成、同意之后才执行；同意之后
-/// 可以登录，也可以点“先在本机用”不登录进入外观这一步。
+/// 可以登录，也可以点“暂不登录”不登录进入外观这一步。
 ///
 /// 当前步骤写在 [OnboardingController] 里，进入下一步之前先写进设备
 /// 文件。登录首个账号后自动进入外观，返回时可以退出当前账号或添加账号。
@@ -452,7 +452,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     _controller.goTo(target);
   }
 
-  /// 横拖能不能划向某一页：往回只到“上一步”会去的那一步，往前与“先在本机用”
+  /// 横拖能不能划向某一页：往回只到“上一步”会去的那一步，往前与“暂不登录”
   /// 相同。登录页往前划不弹同意对话框，那是登录、注册与找回密码自己的事。
   bool _canSwipeTo(int index) {
     if (_busy) return false;
@@ -618,13 +618,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
         onPress: _busyShown ? null : _cancelAddingAccount,
         child: const Text('继续用当前账号'),
       ),
-      // 登录页的主操作是表单里的登录按钮，“先在本机用”只是底部的次要动作：
+      // 登录页的主操作是表单里的登录按钮，“暂不登录”只是底部的次要动作：
       // 不拿玻璃主胶囊，避免一眼看过去最显眼的按钮是“不登录”。
       OnboardingStage.login => forui.FButton(
         variant: forui.FButtonVariant.ghost,
         mainAxisSize: MainAxisSize.min,
         onPress: _busyShown ? null : _useLocally,
-        child: const Text('先在本机用'),
+        child: const Text('暂不登录'),
       ),
       OnboardingStage.appearance => _OnboardingPrimaryPill(
         label: _busyShown ? '正在保存…' : '完成',
@@ -1003,7 +1003,7 @@ class _OnboardingKeyboardShellState extends State<_OnboardingKeyboardShell> {
 /// 引导底部悬浮胶囊离屏幕左右边缘的距离，与首页悬浮底栏的呼吸留白取同一档。
 const double _barMargin = 20.0;
 
-/// 引导底部悬浮的液态玻璃次级胶囊按钮（用于“先在本机用”和“上一步”）。
+/// 引导底部悬浮的液态玻璃次级胶囊按钮（用于“暂不登录”和“上一步”）。
 class _OnboardingGlassPill extends StatelessWidget {
   const _OnboardingGlassPill({
     required this.label,

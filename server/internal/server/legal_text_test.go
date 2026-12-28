@@ -8,7 +8,7 @@ import (
 
 // legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
 // 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
-const legalTextVersion = 17
+const legalTextVersion = 18
 
 // legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
 const legalUpdatedAt = "2026-12-27"

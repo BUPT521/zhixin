@@ -16,7 +16,7 @@ import '../design/zhixin_toast.dart';
 import '../shared/image_preview.dart' show CachedImageFile, showImagePreview;
 import '../shared/markdown_extensions.dart';
 import '../shared/markdown_text.dart';
-import '../shared/voice_question.dart';
+import '../shared/voice_input.dart';
 import '../shared/workspace_widgets.dart';
 import 'selected_sources.dart';
 
@@ -373,14 +373,7 @@ class MaterialAskComposer extends StatelessWidget {
           ),
         ],
         input: ComposerBar(
-          voiceInput: VoiceQuestionButton(
-            controller: controller,
-            onSend: onSend,
-            review: review,
-            contextLabel: review
-                ? '已有待发内容，转写后请核对再发送。'
-                : '关于《${source.title}》第 ${source.pageNo} 页',
-          ),
+          voiceInput: VoiceInputButton.draft(controller: controller),
           controller: controller,
           focusNode: focusNode,
           maxLines: 4,

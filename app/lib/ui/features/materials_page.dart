@@ -32,7 +32,8 @@ import 'discussion_draft.dart';
 import 'discussion_message.dart' show CitationStrip;
 import 'material_find_controller.dart';
 import 'material_markdown_highlight.dart';
-import '../design/zhixin_composer.dart' show QuestionComposer;
+import '../design/zhixin_composer.dart'
+    show QuestionComposer, requestComposerKeyboard;
 import 'material_page_widgets.dart';
 import 'material_pdf_view.dart';
 import 'materials_list.dart';
@@ -435,7 +436,7 @@ class _MaterialDetailPageState extends State<MaterialDetailPage>
     if (_findOpen) _closeFind();
     if (!_askOpen) setState(() => _askOpen = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _askOpen) _askFocus.requestFocus();
+      if (mounted && _askOpen) requestComposerKeyboard(_askFocus);
     });
   }
 

@@ -708,10 +708,10 @@ void main() {
     // 43 起解析状态不再落列，没有页的材料只写“还没有原文”。
     expect(find.textContaining('还没有原文'), findsNWidgets(2));
 
-    // 标题栏加号打开“材料与笔记”菜单：新建笔记与导入入口都在。
+    // 标题栏加号打开“材料与笔记”菜单：图片、文字与文件入口都在。
     await tester.tap(find.byKey(const ValueKey('records-add-entry')));
     await settle(tester);
-    expect(find.text('新建笔记'), findsOneWidget);
+    expect(find.text('导入图片'), findsOneWidget);
     expect(find.text('粘贴原文'), findsOneWidget);
     await tester.tap(find.text('粘贴原文'));
     await settle(tester);

@@ -170,6 +170,37 @@ void main() {
     await tester.binding.setSurfaceSize(null);
   });
 
+  testWidgets('手机横屏带安全区时，月初、月末和确认按钮都在首屏', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(568, 320);
+    tester.view.padding = const FakeViewPadding(left: 48, bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(left: 48, bottom: 24);
+    addTearDown(tester.view.reset);
+    DateTime? result;
+    await tester.pumpWidget(
+      _host((context) async {
+        result = await showZhixinDatePicker(
+          context: context,
+          initialDate: DateTime(2026, 11, 1),
+          firstDate: DateTime(2026, 11, 1),
+          lastDate: DateTime(2026, 11, 30),
+        );
+      }, textScale: 1.5),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026年11月').hitTestable(), findsOneWidget);
+    expect(find.text('15').hitTestable(), findsOneWidget);
+    final last = find.bySemanticsLabel(RegExp(r'2026年11月30日')).hitTestable();
+    expect(last, findsOneWidget);
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(result, DateTime(2026, 11, 30));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('时间选择确认返回当前时刻，取消返回空值', (tester) async {
     const initialTime = TimeOfDay(hour: 18, minute: 47);
     TimeOfDay? result;

@@ -46,7 +46,10 @@ Future<DateTime?> showZhixinDatePicker({
   final picked = await showZhixinDialog<DateTime>(
     context: context,
     // 月历按固定日格排七列，比确认框更宽；两侧边距收小一档给月历让位置。
-    insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+    insetPadding: EdgeInsets.symmetric(
+      horizontal: 14,
+      vertical: MediaQuery.sizeOf(context).height < 480 ? 4 : 20,
+    ),
     builder: (_) => _ZhixinDatePickerDialog(
       initialDate: selected,
       firstDate: first,
@@ -285,13 +288,91 @@ class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    return SizedBox(
-      width: 360,
-      child: Padding(
-        padding: EdgeInsets.all(theme.space.lg),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    final title = Semantics(
+      header: true,
+      child: Text('选择日期', style: theme.text.titleMedium),
+    );
+    final selected = Semantics(
+      liveRegion: true,
+      child: Text(
+        '${_selected.year}年${dayLabel(_selected)}',
+        style: theme.text.bodyMedium.copyWith(
+          color: theme.colors.onSurfaceVariant,
+        ),
+      ),
+    );
+    final today = _canChooseToday
+        ? forui.FButton(
+            mainAxisSize: MainAxisSize.min,
+            variant: forui.FButtonVariant.secondary,
+            onPress: () {
+              _calendar.jumpToDayPicker(_today);
+              _select(_today);
+            },
+            child: const Text('今天'),
+          )
+        : null;
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      spacing: theme.space.sm,
+      children: [
+        cancelZhixinButton(context),
+        confirmZhixinButton(
+          context,
+          label: '确定',
+          onPress: () => Navigator.of(context).pop(_selected),
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        // 矮屏若把日期、今天与操作上下固定，日历中间只能露出月份标题。
+        // 宽度足够时将确认区移到右侧，极窄的分屏让标题一起滚动。
+        final short = bounds.maxHeight < 430;
+        final split = short && bounds.maxWidth >= 454;
+        final inset = short ? theme.space.sm : theme.space.lg;
+        final calendar = LayoutBuilder(
+          builder: (context, grid) => _buildCalendar(
+            context,
+            grid,
+            height: split ? bounds.maxHeight - inset * 2 : null,
+          ),
+        );
+        if (split) {
+          return Padding(
+            padding: EdgeInsets.all(inset),
+            child: Row(
+              children: [
+                Expanded(child: SingleChildScrollView(child: calendar)),
+                SizedBox(width: theme.space.lg),
+                SizedBox(
+                  width: (bounds.maxWidth / 3).clamp(148.0, 186.0),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        title,
+                        SizedBox(height: theme.space.xs),
+                        selected,
+                        if (today != null) ...[
+                          SizedBox(height: theme.space.sm),
+                          today,
+                        ],
+                        SizedBox(height: theme.space.md),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: actions,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        final header = Column(
           children: [
             Row(
               children: [
@@ -299,71 +380,58 @@ class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Semantics(
-                        header: true,
-                        child: Text('选择日期', style: theme.text.titleMedium),
-                      ),
+                      title,
                       SizedBox(height: theme.space.xs),
-                      Semantics(
-                        liveRegion: true,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            '${_selected.year}年${dayLabel(_selected)}',
-                            style: theme.text.bodyMedium.copyWith(
-                              color: theme.colors.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ),
+                      FittedBox(fit: BoxFit.scaleDown, child: selected),
                     ],
                   ),
                 ),
-                if (_canChooseToday) ...[
-                  SizedBox(width: theme.space.sm),
-                  forui.FButton(
-                    mainAxisSize: MainAxisSize.min,
-                    variant: forui.FButtonVariant.secondary,
-                    onPress: () {
-                      _calendar.jumpToDayPicker(_today);
-                      _select(_today);
-                    },
-                    child: const Text('今天'),
-                  ),
-                ],
+                if (today != null) ...[SizedBox(width: theme.space.sm), today],
               ],
             ),
             SizedBox(height: theme.space.md),
             HairlineDivider(color: theme.colors.outlineVariant),
             SizedBox(height: theme.space.sm),
-            Flexible(
-              child: SingleChildScrollView(
-                child: LayoutBuilder(builder: _buildCalendar),
-              ),
-            ),
-            SizedBox(height: theme.space.md),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+          ],
+        );
+        return SizedBox(
+          width: 360,
+          child: Padding(
+            padding: EdgeInsets.all(inset),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                cancelZhixinButton(context),
-                SizedBox(width: theme.space.sm),
-                confirmZhixinButton(
-                  context,
-                  label: '确定',
-                  onPress: () => Navigator.of(context).pop(_selected),
+                if (!short) header,
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: short
+                        ? Column(children: [header, calendar])
+                        : calendar,
+                  ),
                 ),
+                SizedBox(height: theme.space.md),
+                actions,
               ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
-  Widget _buildCalendar(BuildContext context, BoxConstraints constraints) {
+  Widget _buildCalendar(
+    BuildContext context,
+    BoxConstraints constraints, {
+    double? height,
+  }) {
     final width = constraints.maxWidth;
     final daySize = (width / DateTime.daysPerWeek).floorToDouble();
     final gridWidth = daySize * DateTime.daysPerWeek;
+    // 最多六周和一行星期。按可用高度调节行距，保留七列原有的点击宽度。
+    final cellHeight = height == null
+        ? daySize
+        : ((height - 56) / 7).floorToDouble().clamp(32.0, daySize);
     final periodSize = Size(gridWidth / 3, daySize);
     final scale = MediaQuery.textScalerOf(context).scale(1);
     final maxScale = (daySize / 34).clamp(1.0, 1.4);
@@ -392,7 +460,7 @@ class _ZhixinDatePickerDialogState extends State<_ZhixinDatePickerDialog> {
               ),
             ),
             dayPickerStyle: forui.FCalendarDayPickerStyleDelta.delta(
-              daySize: Size.square(daySize),
+              daySize: Size(daySize, cellHeight),
             ),
             monthPickerStyle: forui.FCalendarMonthPickerStyleDelta.delta(
               monthSize: periodSize,

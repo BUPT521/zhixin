@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'capture_entry.dart';
 import '../design/theme.dart';
-import '../shared/voice_question.dart';
+import '../shared/voice_input.dart';
 import '../design/zhixin_composer.dart';
 import '../design/zhixin_glass.dart';
 
@@ -107,12 +107,8 @@ class DiscussionComposer extends StatelessWidget {
               ? CapturePhotoStrip(photos: pickedPhotos, onRemove: onRemovePhoto)
               : null,
           input: ComposerBar(
-            voiceInput: VoiceQuestionButton(
+            voiceInput: VoiceInputButton.draft(
               controller: controller,
-              onSend: onSend,
-              contextLabel: hasPhotos || hasSources || page != null
-                  ? '将随本次问题发送已选图片或引用内容。'
-                  : null,
               enabled: !saving && !sending && !pickingPhotos,
             ),
             controller: controller,

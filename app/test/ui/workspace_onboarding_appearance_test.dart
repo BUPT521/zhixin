@@ -81,7 +81,7 @@ void main() {
     await tester.tap(find.text('本人已阅读并同意《用户须知》与《隐私政策》'));
     await tester.pump();
     await tester.tap(find.widgetWithText(forui.FButton, '同意并继续'));
-    await pumpUntil(tester, find.text('先在本机用'));
+    await pumpUntil(tester, find.text('暂不登录'));
     await tester.pumpAndSettle();
   }
 
@@ -104,7 +104,7 @@ void main() {
 
     await openApp(tester, themeMode: themeMode, themeAccent: themeAccent);
     await agreeInConsent(tester);
-    await tester.tap(find.widgetWithText(forui.FButton, '先在本机用'));
+    await tester.tap(find.widgetWithText(forui.FButton, '暂不登录'));
     await pumpUntil(tester, find.text('选择外观'));
     await tester.pumpAndSettle();
 

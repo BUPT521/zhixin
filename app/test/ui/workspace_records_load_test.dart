@@ -253,12 +253,12 @@ void main() {
     expect(find.bySemanticsLabel('正在处理'), findsNothing);
     await tester.tap(add);
     await settle(tester);
-    expect(find.text('新建笔记'), findsNothing);
+    expect(find.text('导入图片'), findsNothing);
     picker.result.complete(null);
     await settle(tester);
     await tester.tap(add);
     await settle(tester);
-    expect(find.text('新建笔记'), findsOneWidget);
+    expect(find.text('导入图片'), findsOneWidget);
   });
 
   testWidgets('讨论翻页失败保留已读内容并说明，再点一次读到最早一条', (tester) async {
