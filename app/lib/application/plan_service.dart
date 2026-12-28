@@ -38,6 +38,8 @@ class PlanService {
   /// 全部活跃标签；多选标签选择器用它列出常用、非常用与未使用标签。
   Future<List<Tag>> allTags() => tasks.allTags();
 
+  Future<Tag?> tagById(String id) => tasks.goalById(id);
+
   /// 没有任何活跃关联的标签主键；选择器把它们排在末尾并可删除。
   Future<Set<String>> unusedTagIds() => tasks.unusedTagIds();
 
@@ -304,20 +306,26 @@ class PlanService {
     });
   }
 
-  Future<WriteResult> deleteGoal(String id) => transactions.run((txn) async {
-    final goal = await tasks.goalById(id, transaction: txn);
-    if (goal == null) return const WriteResult.skipped('这个标签已不存在');
-    final undo = UndoChanges(txn);
-    await undo.capture('tag', id, only: {'deleted_at'});
-    await tasks.deleteGoal(id, transaction: txn);
-    await receipts?.create(
-      actionKind: 'delete_goal',
-      summary: '删除标签：${goal.title}',
-      undoPayloadJson: await undo.encode(),
-      transaction: txn,
-    );
-    return txn.result();
-  });
+  Future<WriteResult> deleteGoal(String id, {bool onlyIfUnused = false}) =>
+      transactions.run((txn) async {
+        final goal = await tasks.goalById(id, transaction: txn);
+        if (goal == null) return const WriteResult.skipped('这个标签已不存在');
+        // 多选页只允许删除未使用的标签。确认期间可能已在另一处关联。
+        if (onlyIfUnused &&
+            !(await tasks.unusedTagIds(transaction: txn)).contains(id)) {
+          return const WriteResult.skipped('标签已在使用，未删除');
+        }
+        final undo = UndoChanges(txn);
+        await undo.capture('tag', id, only: {'deleted_at'});
+        await tasks.deleteGoal(id, transaction: txn);
+        await receipts?.create(
+          actionKind: 'delete_goal',
+          summary: '删除标签：${goal.title}',
+          undoPayloadJson: await undo.encode(),
+          transaction: txn,
+        );
+        return txn.result();
+      });
 
   Future<WriteResult> linkTarget(String itemId, {String? questionId}) =>
       transactions.run((txn) async {

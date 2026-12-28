@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app_scope.dart';
 import '../../domain/models/study.dart';
 import '../../domain/rules/time_format.dart';
+import '../../domain/rules/uuid_v5.dart' show normalizeKnowledgeTagName;
 import '../design/theme.dart';
 import '../design/zhixin_dialog.dart';
 import 'navigation.dart';
@@ -14,12 +15,16 @@ import '../design/zhixin_sheet_options.dart';
 import '../design/zhixin_toast.dart';
 import '../shared/goal_dialog.dart';
 import '../shared/failure_feedback.dart';
+import '../shared/undo_feedback.dart';
 import '../shared/workspace_widgets.dart';
+
+/// 确认后标签可能已在别处使用，此时仍保留在列表，只撤下删除入口。
+typedef TagRemoval = ({bool removed, String? receiptId});
 
 /// 多选标签页面：搜索、新建、常用与非常用分组，末尾列出未使用标签并可删除。
 ///
 /// 返回完整的选择列表；直接关掉返回空。新建的标签由 [onCreate] 负责写库并返回
-/// 带主键的标签，未使用标签只在 [onDelete] 返回 true 后从页面和选择中移除。
+/// 带主键的标签。取消或写入失败时返回 null，保留原来的选择和查找词。
 Future<List<Tag>?> showTagPicker(
   BuildContext context, {
   required List<Tag> tags,
@@ -27,8 +32,8 @@ Future<List<Tag>?> showTagPicker(
   Set<String> unusedTagIds = const {},
   String title = '选择标签',
   String? subtitle,
-  Future<Tag?> Function()? onCreate,
-  Future<bool> Function(Tag tag)? onDelete,
+  Future<Tag?> Function(String title)? onCreate,
+  Future<TagRemoval?> Function(Tag tag)? onDelete,
 }) {
   return showTaskPage<List<Tag>>(
     context: context,
@@ -51,17 +56,17 @@ Future<List<Tag>?> showTagPickerFor(
   String title = '选择标签',
 }) async {
   final scope = AppScope.of(context);
+  final version = scope.dataVersion.value;
+  bool current() => scope.isCurrentData(version);
+  final plan = scope.study.plan;
   final List<Tag> all;
   final Set<String> unused;
   try {
-    final (tags, unusedIds) = await (
-      scope.study.plan.allTags(),
-      scope.study.plan.unusedTagIds(),
-    ).wait;
+    final (tags, unusedIds) = await (plan.allTags(), plan.unusedTagIds()).wait;
     all = tags;
     unused = unusedIds;
   } catch (error, stack) {
-    if (!context.mounted) return null;
+    if (!context.mounted || !current()) return null;
     showToast(
       context,
       describeFailure(
@@ -75,29 +80,41 @@ Future<List<Tag>?> showTagPickerFor(
     );
     return null;
   }
-  if (!context.mounted) return null;
-  final plan = scope.study.plan;
-  return showTagPicker(
+  if (!context.mounted || !current()) return null;
+  final picked = await showTagPicker(
     context,
     tags: all,
     selected: selected,
     unusedTagIds: unused,
     title: title,
-    onCreate: () async {
-      final draft = await showGoalDialog(context);
-      if (draft == null) return null;
+    onCreate: (title) async {
+      if (!context.mounted || !current()) return null;
+      final draft = await showGoalDialog(context, suggestedTitle: title);
+      if (draft == null || !context.mounted || !current()) return null;
       try {
         final created = await plan.createTag(
           title: draft.title,
           targetDate: draft.dueDate == null ? null : formatDate(draft.dueDate!),
         );
+        if (!context.mounted || !current()) return null;
+        if (!created.result.changed) {
+          final existing = await plan.tagById(created.id);
+          if (!context.mounted || !current()) return null;
+          showToast(
+            context,
+            existing == null
+                ? '标签已变化，请重新选择'
+                : '已选中已有的「${existing.title}」，原有设置不变',
+          );
+          return existing;
+        }
         return Tag(
           id: created.id,
           title: draft.title.trim(),
           targetDate: draft.dueDate == null ? null : formatDate(draft.dueDate!),
         );
       } catch (error, stack) {
-        if (context.mounted) {
+        if (context.mounted && current()) {
           showToast(
             context,
             describeFailure(
@@ -114,6 +131,7 @@ Future<List<Tag>?> showTagPickerFor(
       }
     },
     onDelete: (tag) async {
+      if (!context.mounted || !current()) return null;
       final confirmed = await confirmZhixin(
         context: context,
         title: '删除标签「${tag.title}」',
@@ -121,13 +139,19 @@ Future<List<Tag>?> showTagPickerFor(
         confirmLabel: '删除',
         destructive: true,
       );
-      if (!confirmed) return false;
+      if (!confirmed || !context.mounted || !current()) return null;
       try {
-        await plan.deleteGoal(tag.id);
+        final result = await plan.deleteGoal(tag.id, onlyIfUnused: true);
+        if (!context.mounted || !current()) return null;
+        if (!result.changed && await plan.tagById(tag.id) != null) {
+          if (!context.mounted || !current()) return null;
+          showToast(context, result.skippedReason ?? '标签已变化，未删除');
+          return (removed: false, receiptId: null);
+        }
         // 已被别处删除时也不再保留这条旧选项。
-        return true;
+        return current() ? (removed: true, receiptId: result.receiptId) : null;
       } catch (error, stack) {
-        if (context.mounted) {
+        if (context.mounted && current()) {
           showToast(
             context,
             describeFailure(
@@ -140,10 +164,11 @@ Future<List<Tag>?> showTagPickerFor(
             ),
           );
         }
-        return false;
+        return null;
       }
     },
   );
+  return current() ? picked : null;
 }
 
 class _TagPickerBody extends StatefulWidget {
@@ -158,8 +183,8 @@ class _TagPickerBody extends StatefulWidget {
   final List<Tag> tags;
   final List<Tag> selected;
   final Set<String> unusedTagIds;
-  final Future<Tag?> Function()? onCreate;
-  final Future<bool> Function(Tag tag)? onDelete;
+  final Future<Tag?> Function(String title)? onCreate;
+  final Future<TagRemoval?> Function(Tag tag)? onDelete;
 
   @override
   State<_TagPickerBody> createState() => _TagPickerBodyState();
@@ -168,9 +193,9 @@ class _TagPickerBody extends StatefulWidget {
 class _TagPickerBodyState extends State<_TagPickerBody> {
   final _query = TextEditingController();
   late final List<Tag> _all = [...widget.tags];
-  late final Map<String, Tag> _selected = {
-    for (final tag in widget.selected) tag.id: tag,
-  };
+  late final Set<String> _unused = {...widget.unusedTagIds};
+  late final Set<String> _selected = {for (final tag in widget.selected) tag.id}
+    ..retainAll(_all.map((tag) => tag.id));
   String _keyword = '';
   bool _busy = false;
 
@@ -180,15 +205,14 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
     super.dispose();
   }
 
-  bool _matches(Tag tag) {
-    final keyword = _keyword.trim().toLowerCase();
-    if (keyword.isEmpty) return true;
-    return tag.title.toLowerCase().contains(keyword);
+  void _filter(String text) {
+    final term = normalizeKnowledgeTagName(text);
+    if (term != _keyword) setState(() => _keyword = term);
   }
 
   void _toggle(Tag tag) {
     setState(() {
-      if (_selected.remove(tag.id) == null) _selected[tag.id] = tag;
+      if (!_selected.remove(tag.id)) _selected.add(tag.id);
     });
   }
 
@@ -197,11 +221,16 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
     if (onCreate == null || _busy) return;
     setState(() => _busy = true);
     try {
-      final tag = await onCreate();
+      final tag = await onCreate(_query.text.trim());
       if (tag == null || !mounted) return;
       setState(() {
-        _all.add(tag);
-        _selected[tag.id] = tag;
+        final index = _all.indexWhere((item) => item.id == tag.id);
+        if (index == -1) {
+          _all.add(tag);
+        } else {
+          _all[index] = tag;
+        }
+        _selected.add(tag.id);
         _keyword = '';
         _query.clear();
       });
@@ -215,12 +244,32 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
     if (onDelete == null || _busy) return;
     setState(() => _busy = true);
     try {
-      final deleted = await onDelete(tag);
-      if (!mounted || !deleted) return;
+      final result = await onDelete(tag);
+      if (!mounted || result == null) return;
+      if (!result.removed) {
+        setState(() => _unused.remove(tag.id));
+        return;
+      }
+      final index = _all.indexOf(tag);
+      final wasSelected = _selected.contains(tag.id);
       setState(() {
-        _all.removeWhere((item) => item.id == tag.id);
+        _all.remove(tag);
         _selected.remove(tag.id);
       });
+      if (result.receiptId case final receipt?) {
+        showUndoToast(
+          context,
+          '已删除标签「${tag.title}」',
+          receipt,
+          onUndone: () {
+            if (!mounted || _all.any((t) => t.id == tag.id)) return;
+            setState(() {
+              _all.insert(index.clamp(0, _all.length), tag);
+              if (wasSelected) _selected.add(tag.id);
+            });
+          },
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -229,101 +278,117 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
-    final pinned = [
-      for (final tag in _all)
-        if (tag.isPinned &&
-            !widget.unusedTagIds.contains(tag.id) &&
-            _matches(tag))
-          tag,
-    ];
-    final loose = [
-      for (final tag in _all)
-        if (!tag.isPinned &&
-            !widget.unusedTagIds.contains(tag.id) &&
-            _matches(tag))
-          tag,
-    ];
-    final unused = [
-      for (final tag in _all)
-        if (widget.unusedTagIds.contains(tag.id) && _matches(tag)) tag,
-    ];
+    final pinned = <Tag>[];
+    final loose = <Tag>[];
+    final unused = <Tag>[];
+    for (final tag in _all) {
+      if (_keyword.isNotEmpty &&
+          !normalizeKnowledgeTagName(tag.title).contains(_keyword)) {
+        continue;
+      }
+      final group = _unused.contains(tag.id)
+          ? unused
+          : tag.isPinned
+          ? pinned
+          : loose;
+      group.add(tag);
+    }
     final empty = pinned.isEmpty && loose.isEmpty && unused.isEmpty;
+    final compactCreate = widget.onCreate != null && _all.length > 8 && !empty;
+    Widget group(String title, List<Tag> tags, {bool deletable = false}) =>
+        SliverMainAxisGroup(
+          slivers: [
+            SliverToBoxAdapter(
+              child: ZhixinSheetSection(title: title, first: false),
+            ),
+            SliverGroupCard(
+              itemCount: tags.length,
+              itemBuilder: (context, index) =>
+                  _option(theme, tags[index], deletable: deletable),
+            ),
+          ],
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: ListView(
-            padding: EdgeInsets.zero,
-            children: [
-              if (_all.isNotEmpty)
-                ZhixinSearchField(
-                  key: const ValueKey('tag-picker-search'),
-                  controller: _query,
-                  hint: '按名称查找标签',
-                  onChanged: (text) => setState(() => _keyword = text),
-                  onCleared: () => setState(() => _keyword = ''),
+          child: CustomScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            slivers: [
+              if (_all.isNotEmpty || _query.text.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: ZhixinSearchField(
+                          key: const ValueKey('tag-picker-search'),
+                          controller: _query,
+                          hint: '按名称查找标签',
+                          onChanged: _filter,
+                          onCleared: () => _filter(''),
+                        ),
+                      ),
+                      if (compactCreate)
+                        IconButton(
+                          key: const ValueKey('tag-picker-create'),
+                          tooltip: '新建标签',
+                          icon: const Icon(FLucideIcons.plus),
+                          onPressed: _busy ? null : _create,
+                        ),
+                    ],
+                  ),
                 ),
-              if (pinned.isNotEmpty) ...[
-                const ZhixinSheetSection(title: '常用标签', first: false),
-                GroupCard(
-                  children: [for (final tag in pinned) _option(theme, tag)],
-                ),
-              ],
-              if (loose.isNotEmpty) ...[
-                const ZhixinSheetSection(title: '非常用标签'),
-                GroupCard(
-                  children: [for (final tag in loose) _option(theme, tag)],
-                ),
-              ],
-              if (unused.isNotEmpty) ...[
-                const ZhixinSheetSection(title: '未使用标签'),
-                GroupCard(
-                  children: [
-                    for (final tag in unused)
-                      _option(theme, tag, deletable: true),
-                  ],
-                ),
-              ],
-              if (empty &&
-                  (_keyword.trim().isNotEmpty || widget.onCreate == null))
-                Padding(
-                  padding: EdgeInsets.symmetric(vertical: theme.space.lg),
-                  child: Text(
-                    _keyword.trim().isEmpty ? '还没有标签' : '没有找到匹配的标签',
-                    textAlign: TextAlign.center,
-                    style: theme.text.bodyMedium.copyWith(
-                      color: theme.colors.onSurfaceVariant,
+              if (pinned.isNotEmpty) group('常用标签', pinned),
+              if (loose.isNotEmpty) group('非常用标签', loose),
+              if (unused.isNotEmpty) group('未使用标签', unused, deletable: true),
+              if (empty && (_keyword.isNotEmpty || widget.onCreate == null))
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: theme.space.lg),
+                    child: Text(
+                      _keyword.isEmpty ? '还没有标签' : '没有找到匹配的标签',
+                      textAlign: TextAlign.center,
+                      style: theme.text.bodyMedium.copyWith(
+                        color: theme.colors.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ),
-              if (widget.onCreate != null) ...[
-                SizedBox(height: theme.space.gap),
-                GroupCard(
-                  children: [
-                    GroupRow(
-                      key: const ValueKey('tag-picker-create'),
-                      icon: FLucideIcons.plus,
-                      title: '新建标签',
-                      onPress: _busy ? null : () => unawaited(_create()),
-                      chevron: false,
+              if (widget.onCreate != null && !compactCreate)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: theme.space.gap),
+                    child: GroupCard(
+                      children: [
+                        GroupRow(
+                          key: const ValueKey('tag-picker-create'),
+                          icon: FLucideIcons.plus,
+                          title: '新建标签',
+                          onPress: _busy ? null : () => unawaited(_create()),
+                          chevron: false,
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-              ],
             ],
           ),
         ),
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: theme.space.sm),
-          child: forui.FButton(
-            key: const ValueKey('tag-picker-save'),
-            onPress: _busy
-                ? null
-                : () => Navigator.of(context).pop([
-                    for (final tag in _all)
-                      if (_selected.containsKey(tag.id)) _selected[tag.id]!,
-                  ]),
-            child: Text('保存（已选 ${_selected.length} 个）'),
+        ZhixinToastClearance(
+          ridesAboveKeyboard: true,
+          includesBottomPadding: false,
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: theme.space.sm),
+            child: forui.FButton(
+              key: const ValueKey('tag-picker-save'),
+              onPress: _busy
+                  ? null
+                  : () => Navigator.of(context).pop([
+                      for (final tag in _all)
+                        if (_selected.contains(tag.id)) tag,
+                    ]),
+              child: Text('保存（已选 ${_selected.length} 个）'),
+            ),
           ),
         ),
       ],
@@ -331,7 +396,7 @@ class _TagPickerBodyState extends State<_TagPickerBody> {
   }
 
   Widget _option(ZhixinTheme theme, Tag tag, {bool deletable = false}) {
-    final selected = _selected.containsKey(tag.id);
+    final selected = _selected.contains(tag.id);
     final delete = deletable && widget.onDelete != null
         ? IconButton(
             key: ValueKey('tag-picker-delete-${tag.id}'),

@@ -21,7 +21,7 @@ void main() {
     const Tag(id: 'u1', title: '旧标签'),
   ];
 
-  Widget app() => forui.FTheme(
+  Widget app({List<Tag>? many}) => forui.FTheme(
     data: zhixinForuiTheme,
     child: MaterialApp(
       theme: zhixinTheme,
@@ -30,13 +30,13 @@ void main() {
           onPressed: () async {
             picked = await showTagPicker(
               context,
-              tags: tags,
+              tags: many ?? tags,
               selected: const [Tag(id: 'l1', title: '极限')],
               unusedTagIds: const {'u1'},
-              onCreate: () async => null,
+              onCreate: (_) async => null,
               onDelete: (tag) async {
                 deleted = tag;
-                return true;
+                return (removed: true, receiptId: null);
               },
             );
           },
@@ -92,6 +92,31 @@ void main() {
     expect(find.byKey(const ValueKey('tag-picker-option-l2')), findsOneWidget);
     expect(find.byKey(const ValueKey('tag-picker-option-p1')), findsNothing);
     expect(find.byKey(const ValueKey('tag-picker-option-l1')), findsNothing);
+  });
+
+  testWidgets('长列表只排版附近的标签，查找和清空保留前后的选择', (tester) async {
+    final many = [
+      ...tags,
+      for (var i = 0; i < 300; i++) Tag(id: 't$i', title: '专题 $i'),
+    ];
+    await tester.pumpWidget(app(many: many));
+    await tester.tap(find.text('打开标签'));
+    await tester.pumpAndSettle();
+    final option = find.byKey(const ValueKey('tag-picker-option-t299'));
+    expect(option, findsNothing);
+    expect(find.textContaining('专题 ').evaluate().length, lessThan(30));
+    final query = find.byKey(const ValueKey('tag-picker-search'));
+    await tester.enterText(query, '专题 299');
+    await tester.pumpAndSettle();
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    await tester.enterText(query, '');
+    await tester.pumpAndSettle();
+    expect(find.text('保存（已选 2 个）'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tag-picker-save')));
+    await tester.pumpAndSettle();
+    expect(picked!.map((tag) => tag.id), ['l1', 't299']);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('未使用标签可以就地删除，删除后从列表消失', (tester) async {
