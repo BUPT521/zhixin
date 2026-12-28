@@ -674,6 +674,7 @@ forui.FTypeface _systemFace(forui.FTypeface base) => base.copyWith(
 /// 字形；见 theme.dart 的说明。
 TextStyle _systemText(TextStyle style) => TextStyle(
   fontFamily: debugPreviewFontFamily,
+  fontFamilyFallback: _previewFallback,
   color: style.color,
   foreground: style.foreground,
   backgroundColor: style.backgroundColor,

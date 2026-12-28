@@ -554,6 +554,7 @@ ZhixinTextStyles _textStyles(_Palette palette) {
     // 两档，w500、w600 会被就近取成粗体，整屏显得处处都粗。预览截图时由
     // [debugPreviewFontFamily] 固定成测试里加载的真实字体，见 theme.dart。
     fontFamily: debugPreviewFontFamily,
+    fontFamilyFallback: _previewFallback,
     fontSize: fontSize,
     height: height,
     letterSpacing: letterSpacing,
