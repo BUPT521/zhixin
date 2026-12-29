@@ -28,7 +28,6 @@ func registerWeb(mux *http.ServeMux) {
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", contentType)
 			w.Header().Set("X-Frame-Options", "DENY")
-			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.Header().Set("Content-Security-Policy", webCSP)
 			w.WriteHeader(http.StatusOK)
 			if r.Method == http.MethodHead {

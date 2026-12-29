@@ -1655,6 +1655,9 @@ type QuotaPurchaseLink struct {
 	// OutRequestNo 本服务向即刻收发起的购买入口请求号
 	OutRequestNo string `json:"out_request_no"`
 
+	// PurchaseQrCode 可选的扫码支付页链接，供桌面网页端打开或扫码；不落库，仅在创单响应返回
+	PurchaseQrCode *string `json:"purchase_qr_code,omitempty"`
+
 	// PurchaseUrl 托管购买页入口，按不透明链接打开，不解析、不拼接
 	PurchaseUrl string  `json:"purchase_url"`
 	SkuId       *string `json:"sku_id,omitempty"`

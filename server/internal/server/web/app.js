@@ -35,13 +35,36 @@ export function formatQuotaDays(days) {
 export function safeHttpsUrl(raw) {
 	if (typeof raw !== 'string') return null;
 	const trimmed = raw.trim();
-	if (!trimmed) return null;
+	if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
 	try {
 		const parsed = new URL(trimmed);
 		return parsed.protocol === 'https:' ? parsed.href : null;
 	} catch {
 		return null;
 	}
+}
+
+export function safePurchaseUrl(raw) {
+	if (typeof raw !== 'string') return null;
+	const trimmed = raw.trim();
+	if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+	try {
+		const parsed = new URL(trimmed);
+		if (parsed.protocol === 'https:') return parsed.href;
+		if (parsed.protocol === 'alipays:' && /^alipays:\/\//i.test(trimmed)) return parsed.href;
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+function isMobileBrowser() {
+	const ua = (globalThis.navigator && globalThis.navigator.userAgent) || '';
+	return /Android|iPhone|iPad|iPod|HarmonyOS/i.test(ua);
+}
+
+function isAlipayScheme(url) {
+	return typeof url === 'string' && /^alipays:\/\//i.test(url);
 }
 
 export function parseRetryAfterSeconds(headerValue) {
@@ -188,7 +211,7 @@ export function initWebApp() {
 		purchaseNotice: null,
 		purchaseNoticeTone: 'info',
 		pendingPurchase: null, // { option, requestNo }
-		failedOpenLink: null,
+		activePaymentLink: null,
 		lastLink: null,
 		paidRequestNo: null,
 		awaitingReturn: false,
@@ -339,7 +362,7 @@ export function initWebApp() {
 		state.purchaseBusyLabel = '';
 		state.purchaseNotice = null;
 		state.pendingPurchase = null;
-		state.failedOpenLink = null;
+		state.activePaymentLink = null;
 		state.lastLink = null;
 		state.paidRequestNo = null;
 		state.awaitingReturn = false;
@@ -538,13 +561,18 @@ export function initWebApp() {
 		const now = Date.now();
 		const candidates = [state.lastLink, state.overview && state.overview.latest_purchase];
 		for (const item of candidates) {
-			if (!item || !item.purchase_url) continue;
+			if (!item) continue;
 			if (item.out_request_no && item.out_request_no === state.paidRequestNo) continue;
-			const safe = safeHttpsUrl(item.purchase_url);
-			if (!safe) continue;
+			const safePurchase = safePurchaseUrl(item.purchase_url);
+			const safeQr = safeHttpsUrl(item.purchase_qr_code);
+			if (!safePurchase && !safeQr) continue;
 			const expiresMs = Date.parse(item.expires_at);
 			if (Number.isFinite(expiresMs) && expiresMs > now) {
-				return { ...item, purchase_url: safe };
+				return {
+					...item,
+					purchase_url: safePurchase || '',
+					purchase_qr_code: safeQr || '',
+				};
 			}
 		}
 		return null;
@@ -701,29 +729,46 @@ export function initWebApp() {
 		const actions = [];
 		const enabled = !state.purchaseBusy && !isCooling();
 
-		if (state.failedOpenLink) {
-			const safe = safeHttpsUrl(state.failedOpenLink.purchase_url);
-			if (safe) {
+		if (state.activePaymentLink) {
+			const safePurchase = safePurchaseUrl(state.activePaymentLink.purchase_url);
+			const safeQr = safeHttpsUrl(state.activePaymentLink.purchase_qr_code);
+			if (safeQr) {
+				const qrAnchor = document.createElement('a');
+				qrAnchor.className = 'btn-secondary btn-sm link-btn';
+				qrAnchor.href = safeQr;
+				qrAnchor.target = '_blank';
+				qrAnchor.rel = 'noopener noreferrer';
+				qrAnchor.textContent = '打开扫码支付页';
+				qrAnchor.addEventListener('click', () => {
+					state.awaitingReturn = true;
+				});
+				actions.push(qrAnchor);
+			}
+			if (safePurchase && safePurchase !== safeQr) {
 				const openAnchor = document.createElement('a');
-				openAnchor.className = 'btn-secondary btn-sm link-btn';
-				openAnchor.href = safe;
-				openAnchor.target = '_blank';
+				openAnchor.className = safeQr ? 'btn-ghost btn-sm link-btn' : 'btn-secondary btn-sm link-btn';
+				openAnchor.href = safePurchase;
+				if (!isAlipayScheme(safePurchase)) {
+					openAnchor.target = '_blank';
+				}
 				openAnchor.rel = 'noopener noreferrer';
-				openAnchor.textContent = '打开购买页';
+				openAnchor.textContent = isAlipayScheme(safePurchase) ? '打开支付宝' : '打开购买页';
 				openAnchor.addEventListener('click', () => {
 					state.awaitingReturn = true;
 				});
 				actions.push(openAnchor);
 			}
-			const copyBtn = document.createElement('button');
-			copyBtn.type = 'button';
-			copyBtn.className = 'btn-ghost btn-sm';
-			copyBtn.textContent = '复制链接';
-			copyBtn.disabled = state.purchaseBusy;
-			copyBtn.addEventListener('click', () => {
-				void copyFailedLink();
-			});
-			actions.push(copyBtn);
+			if (safeQr || safePurchase) {
+				const copyBtn = document.createElement('button');
+				copyBtn.type = 'button';
+				copyBtn.className = 'btn-ghost btn-sm';
+				copyBtn.textContent = '复制链接';
+				copyBtn.disabled = state.purchaseBusy;
+				copyBtn.addEventListener('click', () => {
+					void copyActivePaymentLink();
+				});
+				actions.push(copyBtn);
+			}
 		} else if (state.pendingPurchase) {
 			const retryBtn = document.createElement('button');
 			retryBtn.type = 'button';
@@ -991,7 +1036,7 @@ export function initWebApp() {
 			if (increased) {
 				const link = activeLatestLink();
 				if (link && link.out_request_no) state.paidRequestNo = link.out_request_no;
-				state.failedOpenLink = null;
+				state.activePaymentLink = null;
 				state.purchaseNoticeTone = 'ok';
 				state.purchaseNotice = `余额已更新：当前可用 ${formatBalanceAmount(remaining)} 分。`;
 				await refreshQuotaOnly();
@@ -1040,44 +1085,67 @@ export function initWebApp() {
 	}
 
 	function openPurchaseLink(link) {
-		const safe = safeHttpsUrl(link && link.purchase_url);
-		if (!safe) {
+		const safePurchase = safePurchaseUrl(link && link.purchase_url);
+		const safeQr = safeHttpsUrl(link && link.purchase_qr_code);
+		if (!safePurchase && !safeQr) {
+			state.activePaymentLink = null;
 			state.purchaseNoticeTone = 'error';
 			state.purchaseNotice = '服务端返回的购买链接无效，请稍后重试。';
 			return;
 		}
-		const normalized = { ...link, purchase_url: safe };
+		const normalized = {
+			...link,
+			purchase_url: safePurchase || '',
+			purchase_qr_code: safeQr || '',
+		};
 		state.lastLink = normalized;
+		state.activePaymentLink = normalized;
+		state.awaitingReturn = true;
+		state.pendingPurchase = null;
+
+		const mobile = isMobileBrowser();
+		const preferredUrl = mobile
+			? (safePurchase || safeQr)
+			: (safeQr || (!isAlipayScheme(safePurchase) ? safePurchase : ''));
+		if (!preferredUrl) {
+			state.purchaseNoticeTone = 'info';
+			state.purchaseNotice = '当前链接仅支持唤起支付宝应用。电脑端可重新点击档位获取扫码支付页，或使用手机浏览器打开本页付款。';
+			return;
+		}
 		let opened = null;
 		try {
-			opened = globalThis.open(safe, '_blank', 'noopener,noreferrer');
+			opened = globalThis.open(preferredUrl, '_blank', 'noopener,noreferrer');
 		} catch {
 			opened = null;
 		}
-		state.awaitingReturn = true;
-		state.pendingPurchase = null;
 		if (opened) {
-			state.failedOpenLink = null;
 			state.purchaseNoticeTone = 'info';
-			state.purchaseNotice = '已在新标签页打开购买页。完成付款后回到本页，余额会自动刷新。';
+			state.purchaseNotice = preferredUrl === safeQr
+				? '已在新标签页打开扫码支付页，使用支付宝扫码付款后回到本页，余额会自动刷新。'
+				: '已在新标签页打开购买页。完成付款后回到本页，余额会自动刷新。';
 		} else {
-			// 弹窗被拦截时保留安全链接与复制入口，不丢失当前已创建订单。
-			state.failedOpenLink = normalized;
 			state.purchaseNoticeTone = 'warning';
-			state.purchaseNotice = '浏览器拦截了新标签页，请点击“打开购买页”或复制链接完成付款。';
+			state.purchaseNotice = preferredUrl === safeQr
+				? '浏览器拦截了新标签页，请点击“打开扫码支付页”或复制链接完成付款。'
+				: isAlipayScheme(preferredUrl)
+					? '浏览器未能自动拉起支付宝，请点击“打开支付宝”或复制链接完成付款。'
+					: '浏览器拦截了新标签页，请点击“打开购买页”或复制链接完成付款。';
 		}
 	}
 
-	async function copyFailedLink() {
-		const safe = safeHttpsUrl(state.failedOpenLink && state.failedOpenLink.purchase_url);
-		if (!safe) return;
+	async function copyActivePaymentLink() {
+		const link = state.activePaymentLink;
+		const safePurchase = safePurchaseUrl(link && link.purchase_url);
+		const safeQr = safeHttpsUrl(link && link.purchase_qr_code);
+		const target = isMobileBrowser() ? (safePurchase || safeQr) : (safeQr || safePurchase);
+		if (!target) return;
 		try {
-			await navigator.clipboard.writeText(safe);
+			await navigator.clipboard.writeText(target);
 			state.purchaseNoticeTone = 'ok';
-			state.purchaseNotice = '购买链接已复制，可在浏览器新标签页打开。';
+			state.purchaseNotice = '购买链接已复制，可在浏览器或支付宝中打开。';
 		} catch {
 			state.purchaseNoticeTone = 'warning';
-			state.purchaseNotice = '无法自动复制链接，请直接点击“打开购买页”。';
+			state.purchaseNotice = '无法自动复制链接，请直接点击上方按钮打开。';
 		}
 		renderPurchase();
 	}
@@ -1099,7 +1167,7 @@ export function initWebApp() {
 		state.purchaseBusy = true;
 		state.purchaseBusyLabel = '正在获取购买链接…';
 		state.purchaseNotice = null;
-		state.failedOpenLink = null;
+		state.activePaymentLink = null;
 		renderPurchase();
 
 		try {

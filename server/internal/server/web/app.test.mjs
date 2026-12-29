@@ -10,6 +10,7 @@ import {
 	initWebApp,
 	parseRetryAfterSeconds,
 	safeHttpsUrl,
+	safePurchaseUrl,
 } from './app.js';
 
 class FakeElement extends EventTarget {
@@ -146,6 +147,12 @@ test('格式化与安全链接工具', () => {
 	assert.equal(safeHttpsUrl('https://pay.example.com/checkout?id=1'), 'https://pay.example.com/checkout?id=1');
 	assert.equal(safeHttpsUrl('http://pay.example.com/'), null);
 	assert.equal(safeHttpsUrl('javascript:alert(1)'), null);
+	assert.equal(safeHttpsUrl('alipays://platformapi/startapp?appId=1'), null);
+	assert.equal(safePurchaseUrl('https://pay.example.com/checkout?id=1'), 'https://pay.example.com/checkout?id=1');
+	assert.equal(safePurchaseUrl('alipays://platformapi/startapp?appId=1'), 'alipays://platformapi/startapp?appId=1');
+	assert.equal(safePurchaseUrl('alipays:not-a-deep-link'), null);
+	assert.equal(safePurchaseUrl('http://pay.example.com/'), null);
+	assert.equal(safePurchaseUrl('javascript:alert(1)'), null);
 	assert.equal(parseRetryAfterSeconds('12'), 12);
 	assert.equal(parseRetryAfterSeconds(''), null);
 });
@@ -322,6 +329,88 @@ test('购买失败重试复用 client_request_no，拦截弹窗后提供安全�
 	await setImmediate();
 	assert.equal(els['paid-balance-val'].textContent, '1,100.00 分');
 	assert.equal(els['latest-purchase-wrap'].hidden, true);
+});
+
+test('支持 alipays 深链与桌面扫码支付页链接', async () => {
+	const { els, storage } = setupDOM();
+	storage.setItem('zhixin_web_session_v1', JSON.stringify({
+		access_token: 'acc-1',
+		refresh_token: 'ref-1',
+		access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+		user_id: 'u-1',
+	}));
+	const openedUrls = [];
+	globalThis.open = (url) => {
+		openedUrls.push(url);
+		return {};
+	};
+	globalThis.fetch = async (url, init = {}) => {
+		if (url === '/v1/me') {
+			return jsonResponse({
+				user_id: 'u-1',
+				created_at: '2026-12-01T00:00:00Z',
+				identities: [{ id: 'i-1', kind: 'email', identifier: 'stu@bupt.cn', verified: true }],
+			});
+		}
+		if (url === '/v1/llm/quota') {
+			return jsonResponse({
+				day: '2026-12-29', free_points: 40, free_remaining: 40, used_points: 0,
+				chat_used_points: 0, embedding_used_points: 0, pdf_used_points: 0,
+			});
+		}
+		if (url === '/v1/me/model-quota-purchases' && (init.method || 'GET') === 'GET') {
+			return jsonResponse({
+				balance_points: 100,
+				latest_purchase: {
+					out_request_no: 'np_old',
+					sku_id: 'sku_1',
+					purchase_url: 'alipays://platformapi/startapp?appId=old',
+					expires_at: new Date(Date.now() + 600_000).toISOString(),
+				},
+				product: {
+					capability_status: 'ENABLED',
+					billing_mode: 'QUANTITY',
+					quota_unit: 'POINT',
+					options: [{ sku_id: 'sku_1', display_name: '萤火', price: '6', quota_amount: 1000 }],
+				},
+			});
+		}
+		if (url === '/v1/me/model-quota-purchases' && init.method === 'POST') {
+			return jsonResponse({
+				out_request_no: 'np_qr',
+				sku_id: 'sku_1',
+				purchase_url: 'alipays://platformapi/startapp?appId=new',
+				purchase_qr_code: 'https://mobilecodec.alipay.com/show.htm?code=abc',
+				expires_at: new Date(Date.now() + 600_000).toISOString(),
+			});
+		}
+		throw new Error(`unexpected fetch: ${url}`);
+	};
+
+	initWebApp();
+	await setImmediate();
+	await setImmediate();
+
+	assert.equal(els['latest-purchase-wrap'].hidden, false);
+	els['continue-latest-btn'].dispatchEvent(new Event('click'));
+	await setImmediate();
+	assert.equal(openedUrls.length, 0);
+	assert.match(els['purchase-notice-text'].textContent, /仅支持唤起支付宝/);
+	const oldAlipayLink = els['purchase-notice-actions'].children.find((c) => c.tagName === 'A');
+	assert.equal(oldAlipayLink.href, 'alipays://platformapi/startapp?appId=old');
+	assert.equal(oldAlipayLink.textContent, '打开支付宝');
+
+	const buyBtn = findButton(els['purchase-options'], '购买');
+	buyBtn.dispatchEvent(new Event('click'));
+	await setImmediate();
+	await setImmediate();
+	assert.deepEqual(openedUrls, ['https://mobilecodec.alipay.com/show.htm?code=abc']);
+	const anchors = els['purchase-notice-actions'].children.filter((c) => c.tagName === 'A');
+	assert.equal(anchors.length, 2);
+	assert.equal(anchors[0].textContent, '打开扫码支付页');
+	assert.equal(anchors[0].href, 'https://mobilecodec.alipay.com/show.htm?code=abc');
+	assert.equal(anchors[1].textContent, '打开支付宝');
+	assert.equal(anchors[1].href, 'alipays://platformapi/startapp?appId=new');
 });
 
 test('并发刷新令牌复用同一请求，退出登录清理本地状态', async () => {

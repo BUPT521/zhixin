@@ -174,9 +174,6 @@ func assertWebSecurityHeaders(t *testing.T, resp *http.Response, wantCT string) 
 	if got := resp.Header.Get("X-Frame-Options"); got != "DENY" {
 		t.Fatalf("X-Frame-Options = %q，想要 DENY", got)
 	}
-	if got := resp.Header.Get("Referrer-Policy"); got != "no-referrer" {
-		t.Fatalf("Referrer-Policy = %q，想要 no-referrer", got)
-	}
 	if got := resp.Header.Get("Content-Security-Policy"); got != webCSP {
 		t.Fatalf("Content-Security-Policy = %q，想要 %q", got, webCSP)
 	}

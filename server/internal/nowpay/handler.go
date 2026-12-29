@@ -44,6 +44,7 @@ type Purchase struct {
 	ClientRequestNo string
 	SKU             string
 	URL             string
+	QRCode          string
 	State           string
 	ExpiresAt       time.Time
 }
@@ -386,7 +387,7 @@ func (h *Handler) createPurchase(ctx context.Context, userID string, purchase Pu
 	if err := h.purchases.ReadyPurchaseLink(markCtx, purchase.OutRequestNo, link.URL, link.ExpiresAt); err != nil {
 		return Purchase{}, fmt.Errorf("保存即刻收购买链接失败: %w", err)
 	}
-	purchase.URL, purchase.ExpiresAt, purchase.State = link.URL, link.ExpiresAt, PurchaseReady
+	purchase.URL, purchase.QRCode, purchase.ExpiresAt, purchase.State = link.URL, link.QRCode, link.ExpiresAt, PurchaseReady
 	return purchase, nil
 }
 
@@ -433,6 +434,10 @@ func linkView(purchase Purchase) *api.QuotaPurchaseLink {
 	if purchase.SKU != "" {
 		sku := purchase.SKU
 		link.SkuId = &sku
+	}
+	if purchase.QRCode != "" {
+		qr := purchase.QRCode
+		link.PurchaseQrCode = &qr
 	}
 	return link
 }

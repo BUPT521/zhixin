@@ -511,7 +511,7 @@ DELETE FROM feedback WHERE created_at < now() - interval '365 days';
 
 ## 网页端入口
 
-`GET /web/` 提供面向普通用户的网页端，`/web` 永久重定向至 `/web/`，静态资源 `/web/app.css` 与 `/web/app.js` 经 `go:embed` 编进二进制，不依赖外部 CDN。页面设置严格的 `Content-Security-Policy`（禁用内联脚本、内联样式与外链资源）、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 与默认的 `Cache-Control: no-store`。当前网页端仅开放邮箱验证码注册、密码与验证码登录、找回密码、查看当日 API 额度与购买积分包，会话令牌仅保存在当前标签页的 `sessionStorage` 中并在刷新令牌时携带 `request_id` 复用 60 秒宽限期。`web_test.go` 核对路由、安全响应头与静态资源约束，`internal/server/web/app.test.mjs` 核对金额格式化、链接校验与重试逻辑。
+`GET /web/` 提供面向普通用户的网页端，`/web` 永久重定向至 `/web/`，静态资源 `/web/app.css` 与 `/web/app.js` 经 `go:embed` 编进二进制，不依赖外部 CDN。页面设置严格的 `Content-Security-Policy`（禁用内联脚本、内联样式与外链资源）、`X-Frame-Options: DENY` 与默认的 `Cache-Control: no-store`（`Referrer-Policy` 沿用站点反向代理设置）。当前网页端仅开放邮箱验证码注册、密码与验证码登录、找回密码、查看当日 API 额度与购买积分包，支持 `alipays://` 与可选的 `https:` 扫码支付页链接，会话令牌仅保存在当前标签页的 `sessionStorage` 中并在刷新令牌时携带 `request_id` 复用 60 秒宽限期。`web_test.go` 核对路由、安全响应头与静态资源约束，`internal/server/web/app.test.mjs` 核对金额格式化、链接校验与重试逻辑。
 
 ## 留存统计
 

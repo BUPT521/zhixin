@@ -366,8 +366,9 @@ func TestPurchaseReturnsTheHostedLink(t *testing.T) {
 		t.Fatalf("商品在售时应返回链接，得到 %d（%s）", response.Code, response.Body.String())
 	}
 	link := decode[api.QuotaPurchaseLink](t, response)
-	if link.PurchaseUrl == "" || link.OutRequestNo == "" || link.SkuId == nil || *link.SkuId != "S1" {
-		t.Fatalf("购买链接应带请求号与档位: %+v", link)
+	if link.PurchaseUrl == "" || link.OutRequestNo == "" || link.SkuId == nil || *link.SkuId != "S1" ||
+		link.PurchaseQrCode == nil || *link.PurchaseQrCode != "https://mobilecodec.alipay.com/show.htm?code=x" {
+		t.Fatalf("购买链接应带请求号、档位与扫码页链接: %+v", link)
 	}
 	if len(purchases.created) != 1 || purchases.created[0].State != PurchaseCreating {
 		t.Fatalf("应先落一条 creating 行，实际 %+v", purchases.created)

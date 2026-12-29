@@ -2583,6 +2583,7 @@ components:
         out_request_no: { type: string, description: 本服务向即刻收发起的购买入口请求号 }
         sku_id: { type: string }
         purchase_url: { type: string, description: 托管购买页入口，按不透明链接打开，不解析、不拼接 }
+        purchase_qr_code: { type: string, description: 可选的扫码支付页链接，供桌面网页端打开或扫码；不落库，仅在创单响应返回 }
         expires_at: { type: string, format: date-time }
     QuotaBalance:
       type: object
