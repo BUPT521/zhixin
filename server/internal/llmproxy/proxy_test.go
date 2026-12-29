@@ -1479,7 +1479,7 @@ func newHardeningTestServer(t *testing.T, cfg config.LLMConfig, upstreamURL stri
 	if err := router.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
-	proxy := NewRoutedHandler(cfg, router, quota, quota, time.UTC, log)
+	proxy := NewRoutedHandler(cfg, router, quota, quota, beijingZone, log)
 	return testutil.NewClient(t, testutil.NewServer(
 		testAPI{p: proxy},
 		auth.Middleware(authSvc, log),

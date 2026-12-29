@@ -85,7 +85,7 @@ func TestAdminKeyUsageEmptyReport(t *testing.T) {
 	out := adminResponse[api.AdminKeyUsageReport](t,
 		adminCall(t, nil, func(w http.ResponseWriter, r *http.Request) { env.admin.KeyUsage(w, r, adminKeyUsageParams(7, "")) }),
 		http.StatusOK)
-	if out.Timezone != "UTC" || out.MicroYuanPerPoint != 2000 {
+	if out.Timezone != beijingZone.String() || out.MicroYuanPerPoint != 2000 {
 		t.Fatalf("报告的时区与积分面值应来自配置：%+v", out)
 	}
 	if out.Keys == nil || len(out.Keys) != 0 {
