@@ -55,9 +55,11 @@ a { color: inherit; }
 .top { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--serif); font-size: 21px; font-weight: 700; letter-spacing: .08em; }
 .brand svg { width: 32px; height: 32px; display: block; }
-.top nav { display: flex; gap: 24px; font-size: 15px; }
+.top nav { display: flex; align-items: center; gap: 22px; font-size: 15px; }
 .top nav a { text-decoration: none; color: var(--muted); }
 .top nav a:hover { color: var(--ink); }
+.top nav a.nav-cta { color: var(--primary); font-weight: 600; padding: 6px 14px; border-radius: 999px; background: var(--primary-soft); }
+.top nav a.nav-cta:hover { color: var(--primary); filter: brightness(.95); }
 
 /* 首屏 */
 .hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 44px; align-items: center; padding: 56px 0 72px; }
@@ -231,9 +233,10 @@ footer a { color: var(--muted); }
 			知新
 		</a>
 		<nav aria-label="站点">
-			<a href="#review">做题与复习</a>
+			<a class="hide-sm" href="#review">做题与复习</a>
 			<a class="hide-sm" href="#data">你的数据</a>
-			<a href="https://github.com/BUPT521/zhixin">源代码</a>
+			<a class="hide-sm" href="https://github.com/BUPT521/zhixin">源代码</a>
+			<a class="nav-cta" href="/web/">登录 / 额度</a>
 		</nav>
 	</header>
 
@@ -245,7 +248,7 @@ footer a { color: var(--muted); }
 				<p class="lede">导入教材或讲义，打字提问或拍下题目。知新会逐字核对回答中引用的原文，标出材料和页码，方便你回到上下文里读。</p>
 				<div class="actions">
 					<a class="btn" id="download" href="https://github.com/BUPT521/zhixin/releases/latest"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span id="download-label">安卓试用包</span><small id="download-meta"></small></a>
-					<a class="textlink" href="#review">体验复习安排 ↓</a>
+					<a class="textlink" href="/web/">网页端登录与充值 →</a>
 				</div>
 				<p class="note">需要 Android 11 及以上的 64 位手机，内测注册仅限北邮邮箱。正式版计划于 2027 年 1 月 10 日发布。</p>
 				<p class="note" id="release-note">下载链接前往 GitHub 发布页。0.5.0 试用包不支持新版同步，功能与本页预览有差异。</p>
@@ -322,6 +325,7 @@ footer a { color: var(--muted); }
 			<div class="body">
 				<p>知新的客户端和服务端代码都以 MIT 许可公开。本机功能不收费；登录后的在线问答、语义检索和 PDF 精细解析每天共用 40 个免费积分，用完了可以买一次性积分包。</p>
 				<div class="links">
+					<a class="textlink" href="/web/">网页端额度与充值</a>
 					<a class="textlink" href="https://github.com/BUPT521/zhixin">源代码与发版说明</a>
 					<a class="textlink" href="/legal/terms">用户须知</a>
 					<a class="textlink" href="/legal/privacy">隐私政策</a>

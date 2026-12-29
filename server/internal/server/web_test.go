@@ -1,0 +1,180 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/BUPT521/zhixin/server/internal/httpx"
+)
+
+func TestWebPortalRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	registerHome(mux)
+	registerWeb(mux)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+	})
+	ts := httptest.NewServer(httpx.SecurityHeaders(mux))
+	defer ts.Close()
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	do := func(method, path string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, ts.URL+path, nil)
+		if err != nil {
+			t.Fatalf("new request %s %s: %v", method, path, err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+	assertWebPortal(t, do)
+	homeResp := do(http.MethodGet, "/")
+	if homeResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /：%d，想要 200", homeResp.StatusCode)
+	}
+	homeBody := string(testutilReadBody(t, homeResp))
+	if !strings.Contains(homeBody, `href="/web/"`) {
+		t.Fatal("首页缺少 /web/ 入口链接")
+	}
+}
+
+func TestWebPortal(t *testing.T) {
+	h := newHarness(t, nil)
+	assertWebPortal(t, func(method, path string) *http.Response {
+		return h.do(method, path, "", nil, nil)
+	})
+}
+
+func assertWebPortal(t *testing.T, do func(method, path string) *http.Response) {
+	t.Helper()
+
+	t.Run("无斜杠路径重定向", func(t *testing.T) {
+		resp := do(http.MethodGet, "/web")
+		if resp.StatusCode != http.StatusMovedPermanently {
+			t.Fatalf("GET /web：%d，想要 301", resp.StatusCode)
+		}
+		if got := resp.Header.Get("Location"); got != "/web/" {
+			t.Fatalf("GET /web Location = %q，想要 /web/", got)
+		}
+	})
+
+	t.Run("主页面与安全响应头", func(t *testing.T) {
+		resp := do(http.MethodGet, "/web/")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /web/：%d，想要 200", resp.StatusCode)
+		}
+		assertWebSecurityHeaders(t, resp, "text/html; charset=utf-8")
+		body := string(testutilReadBody(t, resp))
+		for _, want := range []string{
+			"<!doctype html>",
+			`<html lang="zh-CN">`,
+			`href="/web/app.css"`,
+			`src="/web/app.js"`,
+			`href="/legal/terms"`,
+			`href="/legal/privacy"`,
+			"form-login-password",
+			"form-login-code",
+			"form-register",
+			"form-reset",
+			"quota-view",
+			"purchase-options",
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("/web/ HTML 缺少 %q", want)
+			}
+		}
+		// 严格 CSP 禁用内联脚本、内联样式与外链资源。
+		withoutSVGNS := strings.ReplaceAll(body, "http://www.w3.org/2000/svg", "")
+		for _, banned := range []string{"<style", " style=", "http://", "https://", "cdn."} {
+			if strings.Contains(withoutSVGNS, banned) {
+				t.Fatalf("/web/ HTML 包含不允许的内容 %q", banned)
+			}
+		}
+	})
+
+	t.Run("静态样式与脚本", func(t *testing.T) {
+		cases := []struct {
+			path string
+			ct   string
+		}{
+			{"/web/app.css", "text/css; charset=utf-8"},
+			{"/web/app.js", "text/javascript; charset=utf-8"},
+		}
+		for _, c := range cases {
+			resp := do(http.MethodGet, c.path)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s：%d，想要 200", c.path, resp.StatusCode)
+			}
+			assertWebSecurityHeaders(t, resp, c.ct)
+			body := testutilReadBody(t, resp)
+			if len(body) == 0 {
+				t.Fatalf("GET %s 返回空内容", c.path)
+			}
+		}
+	})
+
+	t.Run("HEAD 不带正文", func(t *testing.T) {
+		resp := do(http.MethodHead, "/web/")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("HEAD /web/：%d，想要 200", resp.StatusCode)
+		}
+		if body := testutilReadBody(t, resp); len(body) != 0 {
+			t.Fatalf("HEAD /web/ 返回了 %d 字节正文", len(body))
+		}
+	})
+
+	t.Run("未注册子路径与其他方法拒绝", func(t *testing.T) {
+		for _, c := range []struct{ method, path string }{
+			{http.MethodGet, "/web/index.html"},
+			{http.MethodGet, "/web/app.test.mjs"},
+			{http.MethodGet, "/web/unknown"},
+			{http.MethodPost, "/web/"},
+		} {
+			resp := do(c.method, c.path)
+			if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s：%d，想要 404 或 405", c.method, c.path, resp.StatusCode)
+			}
+			if c.method == http.MethodGet {
+				var body problem
+				if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+					t.Fatalf("%s 解码 problem+json：%v", c.path, err)
+				}
+				if body.Code != "not_found" {
+					t.Fatalf("%s 的 code = %q，想要 not_found", c.path, body.Code)
+				}
+			}
+		}
+	})
+}
+
+func assertWebSecurityHeaders(t *testing.T, resp *http.Response, wantCT string) {
+	t.Helper()
+	if got := resp.Header.Get("Content-Type"); got != wantCT {
+		t.Fatalf("Content-Type = %q，想要 %q", got, wantCT)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q，想要 no-store", got)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q，想要 nosniff", got)
+	}
+	if got := resp.Header.Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("X-Frame-Options = %q，想要 DENY", got)
+	}
+	if got := resp.Header.Get("Referrer-Policy"); got != "no-referrer" {
+		t.Fatalf("Referrer-Policy = %q，想要 no-referrer", got)
+	}
+	if got := resp.Header.Get("Content-Security-Policy"); got != webCSP {
+		t.Fatalf("Content-Security-Policy = %q，想要 %q", got, webCSP)
+	}
+}

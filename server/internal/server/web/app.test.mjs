@@ -1,0 +1,387 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+
+import {
+	formatBalanceAmount,
+	formatGroupDigits,
+	formatPointAmount,
+	formatQuotaDays,
+	initWebApp,
+	parseRetryAfterSeconds,
+	safeHttpsUrl,
+} from './app.js';
+
+class FakeElement extends EventTarget {
+	constructor(id = '', tag = 'div') {
+		super();
+		this.id = id;
+		this.tagName = tag.toUpperCase();
+		this.hidden = false;
+		this.disabled = false;
+		this.value = '';
+		this.textContent = '';
+		this.className = '';
+		this.type = '';
+		this.tabIndex = 0;
+		this.children = [];
+		this.attrs = new Map();
+		this.classList = {
+			classes: new Set(),
+			toggle: (name, force) => {
+				if (force === undefined) {
+					if (this.classList.classes.has(name)) {
+						this.classList.classes.delete(name);
+						return false;
+					}
+					this.classList.classes.add(name);
+					return true;
+				}
+				if (force) this.classList.classes.add(name);
+				else this.classList.classes.delete(name);
+				return Boolean(force);
+			},
+			contains: (name) => this.classList.classes.has(name),
+		};
+	}
+	setAttribute(name, value) {
+		this.attrs.set(name, String(value));
+	}
+	getAttribute(name) {
+		return this.attrs.has(name) ? this.attrs.get(name) : null;
+	}
+	append(...nodes) {
+		this.children.push(...nodes);
+	}
+	replaceChildren(...nodes) {
+		this.children = [...nodes];
+	}
+	focus() {}
+}
+
+function createSessionStorage() {
+	const store = new Map();
+	return {
+		getItem: (k) => (store.has(k) ? store.get(k) : null),
+		setItem: (k, v) => { store.set(k, String(v)); },
+		removeItem: (k) => { store.delete(k); },
+		clear: () => { store.clear(); },
+	};
+}
+
+function setupDOM() {
+	const elements = new Map();
+	const getEl = (id) => {
+		if (!elements.has(id)) elements.set(id, new FakeElement(id));
+		return elements.get(id);
+	};
+	const ids = [
+		'logout-btn', 'auth-view', 'auth-heading', 'auth-subtitle', 'auth-tabs',
+		'tab-login', 'tab-register', 'auth-notice', 'panel-login', 'panel-register', 'panel-reset',
+		'mode-password', 'mode-code', 'form-login-password', 'form-login-code', 'form-register', 'form-reset',
+		'login-email', 'login-password', 'code-login-email', 'code-login-code',
+		'reg-email', 'reg-code', 'reg-password', 'reset-email', 'reset-code', 'reset-password',
+		'send-login-code', 'send-reg-code', 'send-reset-code',
+		'submit-login-password', 'submit-login-code', 'submit-register', 'submit-reset',
+		'open-reset-btn', 'back-login-btn',
+		'quota-view', 'account-avatar', 'account-email', 'account-meta', 'refresh-all-btn',
+		'unverified-banner', 'unverified-reset-btn', 'global-notice',
+		'quota-day', 'quota-error', 'quota-error-text', 'quota-retry-btn',
+		'free-remaining-val', 'free-total-text', 'free-progress',
+		'paid-balance-val', 'paid-balance-sub',
+		'used-breakdown', 'reserved-row', 'reserved-val',
+		'paid-used-row', 'paid-used-val', 'charged-row', 'charged-val',
+		'refresh-balance-btn', 'purchase-loading', 'purchase-error', 'purchase-error-text',
+		'purchase-retry-load-btn', 'purchase-empty', 'purchase-options',
+		'latest-purchase-wrap', 'continue-latest-btn',
+		'purchase-notice', 'purchase-notice-text', 'purchase-notice-actions', 'purchase-busy-text',
+	];
+	for (const id of ids) getEl(id);
+
+	const doc = Object.assign(new EventTarget(), {
+		visibilityState: 'visible',
+		getElementById: (id) => elements.get(id) || null,
+		querySelectorAll: () => [],
+		createElement: (tag) => new FakeElement('', tag),
+	});
+	const storage = createSessionStorage();
+	globalThis.document = doc;
+	globalThis.sessionStorage = storage;
+	return { els: Object.fromEntries(ids.map((id) => [id, getEl(id)])), storage, doc };
+}
+
+function jsonResponse(body, status = 200, headers = {}) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { 'Content-Type': 'application/json', ...headers },
+	});
+}
+
+function findButton(root, text) {
+	if (!root) return null;
+	if (root.tagName === 'BUTTON' && root.textContent === text) return root;
+	for (const child of root.children || []) {
+		const hit = findButton(child, text);
+		if (hit) return hit;
+	}
+	return null;
+}
+
+function collectText(node) {
+	if (!node) return '';
+	let out = node.textContent || '';
+	for (const child of node.children || []) out += ' ' + collectText(child);
+	return out;
+}
+
+test('格式化与安全链接工具', () => {
+	assert.equal(formatGroupDigits(1234567), '1,234,567');
+	assert.equal(formatPointAmount(40), '40');
+	assert.equal(formatPointAmount(0.0000005), '<0.000001');
+	assert.equal(formatPointAmount(1.25), '1.25');
+	assert.equal(formatBalanceAmount(40), '40.00');
+	assert.equal(formatBalanceAmount(1234.5), '1,234.50');
+	assert.equal(formatQuotaDays(25), '25');
+	assert.equal(formatQuotaDays(2.5), '2.5');
+	assert.equal(safeHttpsUrl('https://pay.example.com/checkout?id=1'), 'https://pay.example.com/checkout?id=1');
+	assert.equal(safeHttpsUrl('http://pay.example.com/'), null);
+	assert.equal(safeHttpsUrl('javascript:alert(1)'), null);
+	assert.equal(parseRetryAfterSeconds('12'), 12);
+	assert.equal(parseRetryAfterSeconds(''), null);
+});
+
+test('注册登录后渲染额度与档位，并阻止不安全域名', async () => {
+	const { els, storage } = setupDOM();
+	const calls = [];
+	globalThis.fetch = async (url, init = {}) => {
+		calls.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+		if (url === '/v1/auth/register/verification') {
+			const payload = JSON.parse(init.body);
+			if (payload.identifier.endsWith('@outside.example')) {
+				return jsonResponse({ code: 'email_domain_not_allowed', extra: { allowed_domains: ['bupt.cn'] } }, 400);
+			}
+			return new Response(null, { status: 204 });
+		}
+		if (url === '/v1/auth/register') {
+			return jsonResponse({
+				access_token: 'acc-1',
+				refresh_token: 'ref-1',
+				access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+				user_id: 'u-1',
+			}, 201);
+		}
+		if (url === '/v1/me') {
+			return jsonResponse({
+				user_id: 'u-1',
+				created_at: '2026-12-01T00:00:00Z',
+				identities: [{ id: 'i-1', kind: 'email', identifier: 'stu@bupt.cn', verified: true }],
+			});
+		}
+		if (url === '/v1/llm/quota') {
+			return jsonResponse({
+				day: '2026-12-29',
+				free_points: 40,
+				free_remaining: 32.5,
+				used_points: 8,
+				chat_used_points: 7.5,
+				embedding_used_points: 0,
+				pdf_used_points: 0,
+				reserved_points: 0.5,
+				paid_used_points: 0,
+				charged_points: 0,
+				remaining_points: 1000,
+			});
+		}
+		if (url === '/v1/me/model-quota-purchases') {
+			return jsonResponse({
+				balance_points: 1000,
+				product: {
+					capability_status: 'ENABLED',
+					billing_mode: 'QUANTITY',
+					quota_unit: 'POINT',
+					options: [{ sku_id: 'sku_1', display_name: '<img src=x onerror=alert(1)>萤火', price: '6', quota_amount: 1000 }],
+				},
+			});
+		}
+		throw new Error(`unexpected fetch: ${url}`);
+	};
+
+	initWebApp();
+	els['reg-email'].value = 'alice@outside.example';
+	els['send-reg-code'].dispatchEvent(new Event('click'));
+	await setImmediate();
+	assert.match(els['auth-notice'].textContent, /@bupt\.cn/);
+
+	els['reg-email'].value = 'stu@bupt.cn';
+	els['reg-code'].value = '123456';
+	els['reg-password'].value = 'StrongPass123';
+	els['form-register'].dispatchEvent(new Event('submit'));
+	await setImmediate();
+	await setImmediate();
+
+	assert.equal(els['auth-view'].hidden, true);
+	assert.equal(els['quota-view'].hidden, false);
+	assert.ok(storage.getItem('zhixin_web_session_v1').includes('acc-1'));
+	assert.equal(els['account-email'].textContent, 'stu@bupt.cn');
+	assert.equal(els['free-remaining-val'].textContent, '32.50 分');
+	assert.equal(els['paid-balance-val'].textContent, '1,000.00 分');
+	assert.equal(els['used-breakdown'].textContent, '对话 7.5 分');
+	assert.equal(els['reserved-row'].hidden, false);
+	assert.equal(els['charged-val'].textContent, '今日未扣积分');
+	// 文本以 textContent 安全呈现，包含原始标签字符而不会被解释为 HTML。
+	assert.match(collectText(els['purchase-options']), /<img src=x onerror=alert\(1\)>萤火/);
+	assert.match(collectText(els['purchase-options']), /¥6/);
+	assert.match(collectText(els['purchase-options']), /25 天/);
+});
+
+test('购买失败重试复用 client_request_no，拦截弹窗后提供安全链接与复制入口', async () => {
+	const { els, storage } = setupDOM();
+	storage.setItem('zhixin_web_session_v1', JSON.stringify({
+		access_token: 'acc-1',
+		refresh_token: 'ref-1',
+		access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+		user_id: 'u-1',
+	}));
+	const purchaseRequests = [];
+	globalThis.open = () => null;
+	globalThis.fetch = async (url, init = {}) => {
+		if (url === '/v1/me') {
+			return jsonResponse({
+				user_id: 'u-1',
+				created_at: '2026-12-01T00:00:00Z',
+				identities: [{ id: 'i-1', kind: 'email', identifier: 'stu@bupt.cn', verified: true }],
+			});
+		}
+		if (url === '/v1/llm/quota') {
+			return jsonResponse({
+				day: '2026-12-29',
+				free_points: 40,
+				free_remaining: 40,
+				used_points: 0,
+				chat_used_points: 0,
+				embedding_used_points: 0,
+				pdf_used_points: 0,
+			});
+		}
+		if (url === '/v1/me/model-quota-purchases' && (init.method || 'GET') === 'GET') {
+			return jsonResponse({
+				balance_points: 100,
+				product: {
+					capability_status: 'ENABLED',
+					billing_mode: 'QUANTITY',
+					quota_unit: 'POINT',
+					options: [{ sku_id: 'sku_1', display_name: '萤火', price: '6', quota_amount: 1000 }],
+				},
+			});
+		}
+		if (url === '/v1/me/model-quota-purchases' && init.method === 'POST') {
+			const payload = JSON.parse(init.body);
+			purchaseRequests.push(payload.client_request_no);
+			if (purchaseRequests.length === 1) {
+				return jsonResponse({ code: 'unavailable' }, 503);
+			}
+			return jsonResponse({
+				out_request_no: 'np_1',
+				sku_id: 'sku_1',
+				purchase_url: 'https://pay.example.com/order/np_1',
+				expires_at: new Date(Date.now() + 600_000).toISOString(),
+			});
+		}
+		if (url === '/v1/me/model-quota-purchases/quota') {
+			return jsonResponse({ remaining: 1100, total: 1100, used: 0 });
+		}
+		throw new Error(`unexpected fetch: ${url}`);
+	};
+
+	initWebApp();
+	await setImmediate();
+	await setImmediate();
+
+	const buyBtn = findButton(els['purchase-options'], '购买');
+	assert.ok(buyBtn);
+	buyBtn.dispatchEvent(new Event('click'));
+	await setImmediate();
+	await setImmediate();
+	assert.equal(purchaseRequests.length, 1);
+
+	const retryBtn = findButton(els['purchase-notice-actions'], '重试');
+	assert.ok(retryBtn);
+	retryBtn.dispatchEvent(new Event('click'));
+	await setImmediate();
+	await setImmediate();
+	assert.equal(purchaseRequests.length, 2);
+	assert.equal(purchaseRequests[0], purchaseRequests[1]);
+	assert.match(els['purchase-notice-text'].textContent, /拦截了新标签页/);
+	const openAnchor = els['purchase-notice-actions'].children.find((c) => c.tagName === 'A');
+	assert.equal(openAnchor.href, 'https://pay.example.com/order/np_1');
+	assert.equal(openAnchor.rel, 'noopener noreferrer');
+	assert.equal(els['latest-purchase-wrap'].hidden, false);
+
+	els['refresh-balance-btn'].dispatchEvent(new Event('click'));
+	await setImmediate();
+	await setImmediate();
+	assert.equal(els['paid-balance-val'].textContent, '1,100.00 分');
+	assert.equal(els['latest-purchase-wrap'].hidden, true);
+});
+
+test('并发刷新令牌复用同一请求，退出登录清理本地状态', async () => {
+	const { els, storage } = setupDOM();
+	storage.setItem('zhixin_web_session_v1', JSON.stringify({
+		access_token: 'expired-acc',
+		refresh_token: 'ref-1',
+		access_expires_at: new Date(Date.now() - 10_000).toISOString(),
+		user_id: 'u-1',
+	}));
+	let refreshCalls = 0;
+	let logoutAuth = '';
+	globalThis.fetch = async (url, init = {}) => {
+		if (url === '/v1/auth/refresh') {
+			refreshCalls += 1;
+			const body = JSON.parse(init.body);
+			assert.ok(body.request_id);
+			return jsonResponse({
+				access_token: 'fresh-acc',
+				refresh_token: 'ref-2',
+				access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+				user_id: 'u-1',
+			});
+		}
+		if (url === '/v1/auth/logout') {
+			logoutAuth = init.headers.Authorization;
+			return new Response(null, { status: 204 });
+		}
+		assert.equal(init.headers.Authorization, 'Bearer fresh-acc');
+		if (url === '/v1/me') {
+			return jsonResponse({
+				user_id: 'u-1',
+				created_at: '2026-12-01T00:00:00Z',
+				identities: [{ id: 'i-1', kind: 'email', identifier: 'unverified@bupt.cn', verified: false }],
+			});
+		}
+		if (url === '/v1/llm/quota') {
+			return jsonResponse({
+				day: '2026-12-29', free_points: 40, free_remaining: 40, used_points: 0,
+				chat_used_points: 0, embedding_used_points: 0, pdf_used_points: 0,
+			});
+		}
+		if (url === '/v1/me/model-quota-purchases') {
+			return jsonResponse({ balance_points: 0 });
+		}
+		throw new Error(`unexpected fetch: ${url}`);
+	};
+
+	initWebApp();
+	await setImmediate();
+	await setImmediate();
+	assert.equal(refreshCalls, 1);
+	assert.equal(els['unverified-banner'].hidden, false);
+	assert.equal(els['purchase-options'].hidden, true);
+	assert.match(els['purchase-empty'].textContent, /验证邮箱/);
+
+	els['logout-btn'].dispatchEvent(new Event('click'));
+	await setImmediate();
+	assert.equal(storage.getItem('zhixin_web_session_v1'), null);
+	assert.equal(els['auth-view'].hidden, false);
+	assert.equal(els['login-email'].value, '');
+	assert.equal(logoutAuth, 'Bearer fresh-acc');
+});

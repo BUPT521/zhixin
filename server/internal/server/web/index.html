@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>知新网页端 · 登录与额度</title>
+<meta name="description" content="登录或注册知新账号，查看每日免费 API 额度、已购积分余额并购买积分包。">
+<meta name="theme-color" content="#F7F9FD" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%232059D4'/%3E%3Cpath fill='%238CEADA' d='M5.5 13C12.5 13 16 16.8 16 24C9.2 24 5.5 20 5.5 13Z'/%3E%3Cpath fill='%23fff' d='M17.8 27.5C17 16.5 19.2 9.5 29.2 8.5C28.8 16 25.5 20.5 20.2 21.5C20 23.5 20.1 25.5 20.3 27.3C20.5 29 18 29.2 17.8 27.5Z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/web/app.css">
+</head>
+<body>
+<div class="wrap">
+	<header class="top">
+		<a class="brand" href="/" aria-label="返回知新首页">
+			<svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#2059D4"/><path fill="#8CEADA" d="M5.5 13C12.5 13 16 16.8 16 24C9.2 24 5.5 20 5.5 13Z"/><path fill="#fff" d="M17.8 27.5C17 16.5 19.2 9.5 29.2 8.5C28.8 16 25.5 20.5 20.2 21.5C20 23.5 20.1 25.5 20.3 27.3C20.5 29 18 29.2 17.8 27.5Z"/></svg>
+			<span>知新</span>
+			<span class="brand-tag">网页端</span>
+		</a>
+		<nav class="top-actions" aria-label="导航">
+			<a class="nav-link" href="/">首页</a>
+			<button id="logout-btn" class="btn-ghost btn-sm" type="button" hidden>退出登录</button>
+		</nav>
+	</header>
+
+	<main id="auth-view" class="auth-shell">
+		<section class="auth-card" aria-labelledby="auth-heading">
+			<div class="auth-head">
+				<h1 id="auth-heading">登录知新账号</h1>
+				<p id="auth-subtitle" class="muted">目前网页端开放账号注册、登录、API 额度查看与积分充值。</p>
+			</div>
+
+			<div id="auth-tabs" class="segmented" role="tablist" aria-label="账号操作">
+				<button id="tab-login" class="segmented-btn" type="button" role="tab" aria-selected="true" aria-controls="panel-login">登录</button>
+				<button id="tab-register" class="segmented-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-register" tabindex="-1">注册</button>
+			</div>
+
+			<p id="auth-notice" class="notice" role="alert" aria-live="polite" hidden></p>
+
+			<div id="panel-login" role="tabpanel" aria-labelledby="tab-login">
+				<div class="sub-switch" role="tablist" aria-label="登录方式">
+					<button id="mode-password" class="sub-btn is-active" type="button" role="tab" aria-selected="true" aria-controls="form-login-password">密码登录</button>
+					<button id="mode-code" class="sub-btn" type="button" role="tab" aria-selected="false" aria-controls="form-login-code" tabindex="-1">验证码登录</button>
+				</div>
+
+				<form id="form-login-password" class="form" novalidate>
+					<div class="field">
+						<label for="login-email">邮箱</label>
+						<input id="login-email" name="identifier" type="email" inputmode="email" autocomplete="email" placeholder="输入注册邮箱" maxlength="254" required>
+					</div>
+					<div class="field">
+						<div class="label-row">
+							<label for="login-password">密码</label>
+							<button id="open-reset-btn" class="text-btn" type="button">忘记密码？</button>
+						</div>
+						<div class="input-action">
+							<input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="输入密码" minlength="8" maxlength="128" required>
+							<button class="toggle-pw" type="button" data-toggle-target="login-password" aria-label="显示密码">显示</button>
+						</div>
+					</div>
+					<button id="submit-login-password" class="btn-primary btn-block" type="submit">登录</button>
+				</form>
+
+				<form id="form-login-code" class="form" novalidate hidden>
+					<div class="field">
+						<label for="code-login-email">邮箱</label>
+						<input id="code-login-email" name="identifier" type="email" inputmode="email" autocomplete="email" placeholder="输入已注册邮箱" maxlength="254" required>
+					</div>
+					<div class="field">
+						<label for="code-login-code">邮箱验证码</label>
+						<div class="code-row">
+							<input id="code-login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位数字" pattern="[0-9]{6}" maxlength="6" required>
+							<button id="send-login-code" class="btn-secondary" type="button">获取验证码</button>
+						</div>
+					</div>
+					<button id="submit-login-code" class="btn-primary btn-block" type="submit">登录</button>
+				</form>
+			</div>
+
+			<div id="panel-register" role="tabpanel" aria-labelledby="tab-register" hidden>
+				<form id="form-register" class="form" novalidate>
+					<div class="field">
+						<label for="reg-email">邮箱</label>
+						<input id="reg-email" name="identifier" type="email" inputmode="email" autocomplete="email" placeholder="输入邮箱地址" maxlength="254" required>
+					</div>
+					<div class="field">
+						<label for="reg-code">邮箱验证码</label>
+						<div class="code-row">
+							<input id="reg-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位数字" pattern="[0-9]{6}" maxlength="6" required>
+							<button id="send-reg-code" class="btn-secondary" type="button">获取验证码</button>
+						</div>
+					</div>
+					<div class="field">
+						<label for="reg-password">设置密码</label>
+						<div class="input-action">
+							<input id="reg-password" name="password" type="password" autocomplete="new-password" placeholder="8 到 128 位字符" minlength="8" maxlength="128" required>
+							<button class="toggle-pw" type="button" data-toggle-target="reg-password" aria-label="显示密码">显示</button>
+						</div>
+					</div>
+					<button id="submit-register" class="btn-primary btn-block" type="submit">注册并登录</button>
+					<p class="fine-print">注册即表示你已阅读并同意<a href="/legal/terms">用户须知</a>与<a href="/legal/privacy">隐私政策</a>。内测期间注册可能限定指定学校邮箱域名。</p>
+				</form>
+			</div>
+
+			<div id="panel-reset" hidden>
+				<form id="form-reset" class="form" novalidate>
+					<div class="field">
+						<label for="reset-email">邮箱</label>
+						<input id="reset-email" name="identifier" type="email" inputmode="email" autocomplete="email" placeholder="输入账号邮箱" maxlength="254" required>
+					</div>
+					<div class="field">
+						<label for="reset-code">邮箱验证码</label>
+						<div class="code-row">
+							<input id="reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位数字" pattern="[0-9]{6}" maxlength="6" required>
+							<button id="send-reset-code" class="btn-secondary" type="button">获取验证码</button>
+						</div>
+					</div>
+					<div class="field">
+						<label for="reset-password">新密码</label>
+						<div class="input-action">
+							<input id="reset-password" name="new_password" type="password" autocomplete="new-password" placeholder="8 到 128 位字符" minlength="8" maxlength="128" required>
+							<button class="toggle-pw" type="button" data-toggle-target="reset-password" aria-label="显示密码">显示</button>
+						</div>
+					</div>
+					<button id="submit-reset" class="btn-primary btn-block" type="submit">重设密码</button>
+					<p class="fine-print">重设后将退出该账号在其他设备上的登录；未验证的邮箱会同时完成验证。</p>
+					<button id="back-login-btn" class="text-btn back-link" type="button">← 返回登录</button>
+				</form>
+			</div>
+
+			<p class="session-hint">登录状态仅保存在当前浏览器标签页中，关闭标签页后自动失效。</p>
+		</section>
+	</main>
+
+	<main id="quota-view" class="dashboard" hidden>
+		<section class="account-bar" aria-label="当前账号">
+			<div class="account-identity">
+				<span class="avatar" id="account-avatar" aria-hidden="true">知</span>
+				<div class="identity-copy">
+					<h1 id="account-email">加载中…</h1>
+					<p id="account-meta" class="muted small"></p>
+				</div>
+			</div>
+			<button id="refresh-all-btn" class="btn-secondary btn-sm" type="button">刷新额度</button>
+		</section>
+
+		<div id="unverified-banner" class="notice is-warning" role="status" hidden>
+			<span>当前邮箱尚未验证，暂时无法使用托管额度或购买积分包。请退出后通过“忘记密码”验证邮箱，或联系服务管理员。</span>
+			<button id="unverified-reset-btn" class="btn-ghost btn-sm" type="button">退出去验证</button>
+		</div>
+
+		<p id="global-notice" class="notice" role="status" aria-live="polite" hidden></p>
+
+		<div class="grid-two">
+			<section class="card" aria-labelledby="quota-title">
+				<div class="card-head">
+					<div>
+						<h2 id="quota-title">API 额度与余额</h2>
+						<p id="quota-day" class="muted small"></p>
+					</div>
+				</div>
+
+				<div id="quota-error" class="notice is-error" role="alert" hidden>
+					<span id="quota-error-text"></span>
+					<button id="quota-retry-btn" class="btn-ghost btn-sm" type="button">重试</button>
+				</div>
+
+				<div class="kpi-row">
+					<div class="kpi">
+						<span class="kpi-label">今日免费剩余</span>
+						<strong id="free-remaining-val" class="kpi-value tabular">—</strong>
+						<span id="free-total-text" class="kpi-sub"></span>
+						<progress id="free-progress" class="progress" max="100" value="0" aria-label="今日免费额度剩余比例" hidden></progress>
+					</div>
+					<div class="kpi">
+						<span class="kpi-label">购买积分余额</span>
+						<strong id="paid-balance-val" class="kpi-value tabular">—</strong>
+						<span id="paid-balance-sub" class="kpi-sub"></span>
+					</div>
+				</div>
+
+				<dl class="detail-list">
+					<div class="detail-row">
+						<dt>今日已用</dt>
+						<dd id="used-breakdown">读取中…</dd>
+					</div>
+					<div id="reserved-row" class="detail-row" hidden>
+						<dt>在途预留</dt>
+						<dd id="reserved-val" class="tabular"></dd>
+					</div>
+					<div id="paid-used-row" class="detail-row" hidden>
+						<dt>今日消耗购买积分</dt>
+						<dd id="paid-used-val" class="tabular"></dd>
+					</div>
+					<div id="charged-row" class="detail-row" hidden>
+						<dt>今日已从积分扣除</dt>
+						<dd id="charged-val" class="tabular"></dd>
+					</div>
+				</dl>
+
+				<p class="fine-print card-foot">应用内的对话、语义检索、图片和 PDF 识别共用每日免费额度，按北京时间每日 0 点重置；个人 API 密钥仅消耗购买积分。</p>
+			</section>
+
+			<section class="card" aria-labelledby="purchase-title">
+				<div class="card-head">
+					<div>
+						<h2 id="purchase-title">充值积分包</h2>
+						<p class="muted small">一次性买断，不会自动续费</p>
+					</div>
+					<button id="refresh-balance-btn" class="btn-ghost btn-sm" type="button">刷新余额</button>
+				</div>
+
+				<div id="purchase-loading" class="muted small">正在读取购买信息…</div>
+
+				<div id="purchase-error" class="notice is-error" role="alert" hidden>
+					<span id="purchase-error-text"></span>
+					<button id="purchase-retry-load-btn" class="btn-ghost btn-sm" type="button">重试</button>
+				</div>
+
+				<p id="purchase-empty" class="empty-state" hidden></p>
+
+				<div id="purchase-options" class="option-list" hidden></div>
+
+				<div id="latest-purchase-wrap" class="latest-wrap" hidden>
+					<button id="continue-latest-btn" class="btn-secondary btn-sm" type="button">继续上次购买</button>
+				</div>
+
+				<div id="purchase-notice" class="notice" role="status" aria-live="polite" hidden>
+					<span id="purchase-notice-text"></span>
+					<div id="purchase-notice-actions" class="notice-actions"></div>
+				</div>
+
+				<p id="purchase-busy-text" class="muted small busy-hint" hidden></p>
+
+				<p class="fine-print card-foot">已购积分长期有效，不支持退款；删除账号后剩余积分作废。实际档位与价格以支付宝购买页展示为准。</p>
+			</section>
+		</div>
+
+		<p class="scope-note">当前网页端仅开放注册、登录、查看 API 额度与积分充值。对话、材料、题目与多端同步请使用知新客户端。</p>
+	</main>
+
+	<footer>
+		<span>知新，MIT 许可开源</span>
+		<div class="footer-links">
+			<a href="/">首页</a>
+			<a href="/legal/terms">用户须知</a>
+			<a href="/legal/privacy">隐私政策</a>
+		</div>
+	</footer>
+</div>
+<script type="module" src="/web/app.js"></script>
+</body>
+</html>

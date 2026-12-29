@@ -509,6 +509,10 @@ DELETE FROM feedback WHERE created_at < now() - interval '365 days';
 
 `GET /` 返回知新的介绍页，`HEAD /` 只回响应头；只接管根路径本身（`GET /{$}`），`/index.html` 等子路径与其他方法仍走兜底 404 的 problem+json。页面是 `internal/server/site/index.html` 一个文件，样式、脚本与图标内联，经 `go:embed` 随二进制发布，带 `Cache-Control: public, max-age=600`。下载按钮默认指向 GitHub Releases，页面加载后读同源的 `/v1/app/releases`，有安卓包时改为直接下载。改页面后推到 `main` 即随服务端部署，`site_test.go` 核对状态码、缓存头、协议页链接与不引用外部资源（[ADR-0160](../docs/adr/0160-站点根路径由服务端提供介绍页.md)）。
 
+## 网页端入口
+
+`GET /web/` 提供面向普通用户的网页端，`/web` 永久重定向至 `/web/`，静态资源 `/web/app.css` 与 `/web/app.js` 经 `go:embed` 编进二进制，不依赖外部 CDN。页面设置严格的 `Content-Security-Policy`（禁用内联脚本、内联样式与外链资源）、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 与默认的 `Cache-Control: no-store`。当前网页端仅开放邮箱验证码注册、密码与验证码登录、找回密码、查看当日 API 额度与购买积分包，会话令牌仅保存在当前标签页的 `sessionStorage` 中并在刷新令牌时携带 `request_id` 复用 60 秒宽限期。`web_test.go` 核对路由、安全响应头与静态资源约束，`internal/server/web/app.test.mjs` 核对金额格式化、链接校验与重试逻辑。
+
 ## 留存统计
 
 S4 与 S5 要求统计一周与四周留存（[03 第 4 节](../docs/03-团队分工与协作.md#4-成功标准)），采集口径见 [ADR-0019](../docs/adr/0019-留存统计用匿名上报.md)、[ADR-0138](../docs/adr/0138-匿名遥测恢复版本平台并统计功能使用.md) 与 [ADR-0139](../docs/adr/0139-全设备日活与统一功能入口口径.md)，[00 第 7 章](../docs/00-产品定义.md#7-边界)写明不含学习内容。服务端分四路记录，都不解析学习内容：
