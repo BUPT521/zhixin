@@ -7,6 +7,9 @@
 !internal/auth/code_email.html
 !internal/admin/ui/**
 !internal/server/site/index.html
+!internal/server/web/index.html
+!internal/server/web/app.css
+!internal/server/web/app.js
 !internal/server/terms.md
 !internal/server/privacy.md
 !internal/store/pg/schema.sql
