@@ -11,6 +11,7 @@ import (
 
 	"github.com/BUPT521/zhixin/server/internal/config"
 	"github.com/BUPT521/zhixin/server/internal/llmproxy"
+	"github.com/BUPT521/zhixin/server/internal/nowpay"
 	"github.com/BUPT521/zhixin/server/internal/store/db"
 )
 
@@ -98,19 +99,15 @@ func (s *Store) Reserve(ctx context.Context, userID, day string, kind llmproxy.K
 	if keyID != "" {
 		paidDue = want
 	}
-	// 应用门只在免费额度不够这一次预留时才读余额（额度内的请求不读副本，也不触发
+	// 应用门只在免费额度不够这一次预留时才读付费余额（额度内的请求不读余额，也不触发
 	// 查询）；want 为 0 且免费额度已耗尽时同样检查是否仍有积分可用。开放门一律核对
-	// 购买积分，没有余额或实例没有开通收款时回 points。
+	// 付费余额（本地赠送池 + 即刻收余额副本），没有余额时回 points。
 	if keyID != "" || (limited && (paidDue > 0 || (want == 0 && freeRemaining <= 0))) {
 		// 可用积分的判定按两扇门的累计用量算：免费额度只冲抵应用门这一份。
 		paidUsage := used.Chargeable(limit, limited)
-		var paid int64
-		var hasPoints, syncing bool
-		if s.nowpay != nil {
-			paid, hasPoints, syncing, err = s.paidMicroYuan(ctx, q, userID, date, paidUsage, limit)
-			if err != nil {
-				return 0, err
-			}
+		paid, hasPoints, syncing, err := s.paidMicroYuan(ctx, q, userID, date, paidUsage, paidDue, limit)
+		if err != nil {
+			return 0, err
 		}
 		if paidDue > paid || (want == 0 && paid <= 0 && !hasPoints) {
 			// 余额副本缺失或过期、刷新刚刚入队时，这一轮说不准是不是真的不够，
@@ -456,20 +453,35 @@ func (s *Store) settleTx(ctx context.Context, p settleParams, deleteID string) e
 			return fmt.Errorf("pg: 核对采购费用失败: %w", err)
 		}
 	}
-	// 核销申请另起一步，用量与待办在同一个事务里落库：进程在那一步之前退出、或者
-	// 那一步读失败时，这一行让补查按当天的累计成本重新申请，跨日也不会漏（ADR-0087）。
-	// 只算已经结算的成本，在途预留还没有产生费用（ADR-0071）。开放门的用量由购买
-	// 积分整额承担。应用请求以已结算的免费与购买分配为准，额度调整只影响新请求。
-	if s.nowpay != nil && p.actual > 0 {
+	// 先在结算事务内扣除本地赠送额度池（未开通即刻收且余额不足时记录免扣）。
+	// 若已开通即刻收且仍有差额需由支付宝购买积分承担，则用量与待办在同一个事务里落库：
+	// 进程在核销申请之前退出、或者申请那一步读失败时，待办让补查按当天的累计成本
+	// 重新申请，跨日也不会漏（ADR-0087）。只算已经结算的成本（ADR-0071）。
+	if p.actual > 0 {
 		settled, err := settledCostSplit(ctx, q, p.userID, p.day, "")
 		if err != nil {
 			return err
 		}
 		if chargeable := chargeableMicroYuan(settled, limit, limited); chargeable > 0 {
-			if err := q.UpsertPendingCharge(ctx, db.UpsertPendingChargeParams{
-				UserID: p.userID, Day: p.day, ChargeableMicroYuan: chargeable,
-			}); err != nil {
-				return fmt.Errorf("pg: 写入待申请的核销用量失败: %w", err)
+			if err := s.consumeGrantedPoints(ctx, q, p.userID, p.day, chargeable, s.nowpay == nil); err != nil {
+				return err
+			}
+			if s.nowpay != nil {
+				grantState, err := readGrantLedger(ctx, q, p.userID, p.day)
+				if err != nil {
+					return err
+				}
+				nowpayApplied, err := nowpayAppliedForDay(ctx, q, p.userID, p.day)
+				if err != nil {
+					return err
+				}
+				if nowpay.Points(chargeable, s.effectivePerPoint()) > grantState.appliedDay()+nowpayApplied {
+					if err := q.UpsertPendingCharge(ctx, db.UpsertPendingChargeParams{
+						UserID: p.userID, Day: p.day, ChargeableMicroYuan: chargeable,
+					}); err != nil {
+						return fmt.Errorf("pg: 写入待申请的核销用量失败: %w", err)
+					}
+				}
 			}
 		}
 	}

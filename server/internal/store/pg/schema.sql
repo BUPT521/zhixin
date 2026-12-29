@@ -522,6 +522,34 @@ CREATE TABLE nowpay_balance (
   synced_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- 管理后台为账号手动增加的购买额度流水（本地赠送/调账池，独立于支付宝即刻收）。
+-- 适用范围与购买积分同口径（应用门免费超额与开放门整额），结算时优先消耗本池，
+-- 不足部分再向即刻收核销。request_id 在账号内唯一，防止重复提交多发额度。
+-- 账号删除时级联清理。
+CREATE TABLE point_grant (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL CHECK (request_id <> ''),
+  points     BIGINT NOT NULL CHECK (points > 0 AND points <= 1000000),
+  note       TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, request_id)
+);
+CREATE INDEX point_grant_by_user ON point_grant (user_id, created_at DESC, id DESC);
+
+-- 每个账号每个记账日已由本地赠送额度池承担的整积分与免扣整积分。
+-- points 计入累计消耗量，从 point_grant 合计中扣除；waived_points 只在未开通
+-- 即刻收且可用赠送额度不足时记录超额免扣（不追扣，见 ADR-0104），不扣减
+-- point_grant 余额，只计入当天已覆盖量，避免后续新增额度被旧超额抵扣。
+CREATE TABLE point_grant_spend (
+  user_id       TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  day           DATE NOT NULL,
+  points        BIGINT NOT NULL DEFAULT 0 CHECK (points >= 0),
+  waived_points BIGINT NOT NULL DEFAULT 0 CHECK (waived_points >= 0),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, day)
+);
+
 -- 附件索引：字节在对象存储的 attachments/<user_id>/<sha256>，这张表只记“这个
 -- 账号有这份内容、占多少字节”。账号总量配额按它求和；同一账号相同内容只有一行，
 -- 重复上传因此不重复计入。主键的前缀 (user_id) 已能支持按账号求和，不再为回填与

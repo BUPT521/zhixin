@@ -36,7 +36,7 @@ func (s *Store) SweepPendingCharges(ctx context.Context, before time.Time, limit
 	}
 	done := 0
 	for _, row := range rows {
-		required := nowpay.Points(row.ChargeableMicroYuan, s.nowpay.MicroYuanPerPoint())
+		required := nowpay.Points(row.ChargeableMicroYuan, s.effectivePerPoint())
 		applied, err := s.appliedPoints(ctx, row.UserID, row.Day)
 		if err != nil {
 			return done, err
@@ -63,14 +63,18 @@ func (s *Store) SweepPendingCharges(ctx context.Context, before time.Time, limit
 	return done, nil
 }
 
-// appliedPoints 返回账号当天已经申请的积分，与核销流水同一口径：判失败的不算，
-// 待确认与处理中的算已申请。
+// appliedPoints 返回账号当天已经由即刻收流水与本地赠送额度池覆盖的积分之和。
+// 判失败的即刻收流水不算，待确认、处理中、免扣以及已扣除的赠送积分都计入。
 func (s *Store) appliedPoints(ctx context.Context, userID string, day pgtype.Date) (int64, error) {
 	totals, err := s.q.DailyChargeTotals(ctx, db.DailyChargeTotalsParams{UserID: text(userID), Day: day})
 	if err != nil {
 		return 0, fmt.Errorf("pg: 读取当天已申请的积分失败: %w", err)
 	}
-	return totals.Applied, nil
+	grantState, err := readGrantLedger(ctx, s.q, userID, day)
+	if err != nil {
+		return 0, err
+	}
+	return totals.Applied + grantState.appliedDay(), nil
 }
 
 // deletePendingCharge 删除一条待办；删除失败时返回错误，下一轮补查还会取到它。

@@ -304,8 +304,10 @@ WITH amounts AS (
   GROUP BY u.day
 )
 SELECT amounts.day, amounts.app_micro_yuan, amounts.key_micro_yuan, allocation.app_free, allocation.app_paid,
-  COALESCE((SELECT SUM(c.points) FROM nowpay_charge c
-    WHERE c.user_id = $1 AND c.day = amounts.day AND c.status <> 'failed'),0)::bigint AS applied
+  (COALESCE((SELECT SUM(c.points) FROM nowpay_charge c
+    WHERE c.user_id = $1 AND c.day = amounts.day AND c.status <> 'failed'), 0)
+   + COALESCE((SELECT g.points + g.waived_points FROM point_grant_spend g
+    WHERE g.user_id = $1 AND g.day = amounts.day), 0))::bigint AS applied
 FROM amounts CROSS JOIN LATERAL (
   SELECT
     GREATEST(COALESCE(SUM(free_units),0),

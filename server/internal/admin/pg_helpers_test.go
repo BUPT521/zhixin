@@ -23,7 +23,7 @@ func discardLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard,
 // newPGAccountAdmin 用真实 PostgreSQL 存储组装账号管理接口；注销方法留空，
 // 注销的前置结果由内部测试包的用例覆盖。
 func newPGAccountAdmin(f pgtest.Fixture, dailyDefault int64) *admin.AccountAdmin {
-	return admin.NewAccountAdmin(f.DB, f.DB, f.DB, f.DB,
+	return admin.NewAccountAdmin(f.DB, f.DB, f.DB, f.DB, f.DB,
 		func(context.Context, string) error { return nil }, dailyDefault, time.UTC, discardLog(), 1<<20)
 }
 

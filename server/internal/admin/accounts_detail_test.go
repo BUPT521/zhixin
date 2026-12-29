@@ -34,7 +34,7 @@ func TestAccountGetReportsFailures(t *testing.T) {
 	for _, tc := range cases {
 		admin := &AccountAdmin{
 			accounts: tc.accounts, quota: tc.quota, quotaAdmin: tc.admin,
-			points: tc.points, loc: time.UTC, now: time.Now, log: discardLog(),
+			points: tc.points, grants: &stubPointGranter{}, loc: time.UTC, now: time.Now, log: discardLog(),
 		}
 		rec := httptest.NewRecorder()
 		admin.Get(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/accounts/u1", nil), "u1")

@@ -429,7 +429,7 @@ func buildManagedWithMailer(ctx context.Context, cfg config.Config, st Stores, l
 		speech:        speech.New(ctx, cfg.SpeechAPIKey, cfg.SpeechResourceID, cfg.LLM.RequireVerifiedContact, cfg.RateLimitKeys),
 		payments:      st.payments,
 		llmAdmin:      llmproxy.NewAdmin(llmProxy, st.Catalog, startup.box, cfg.MaxJSONBytes),
-		accounts: admin.NewAccountAdmin(st.Auth, st.Quota, st.Quota, st.Quota,
+		accounts: admin.NewAccountAdmin(st.Auth, st.Quota, st.Quota, st.Quota, st.Quota,
 			cloudOps.exclusiveAccount(authSvc.DeleteAccountByID),
 			cfg.LLM.DailyFreePoints, cfg.Location, log, cfg.MaxJSONBytes),
 		feedback:        feedbackHandler,

@@ -26,7 +26,7 @@ go tool sqlc generate
 
 服务端的 PostgreSQL 表与索引以 [schema.sql](internal/store/pg/schema.sql) 为准，客户端的 SQLite 结构见 [01](../docs/01-ER数据模型.md)。在空库上首次运行 `ZHIXIN_APPLY_SCHEMA=1 zhixin-api configure-models` 时，服务端在同一事务内建表并写入 `server_install`，已有表时拒绝初始化。正常启动、模型配置与密钥轮换都会核对建库标记、表、列、约束、索引和同步附件引用触发器，核对失败时停止执行。
 
-现行结构为 41 张表、24 条显式索引。按用途分成七组：账号与会话是 `app_user`、`user_identity`、`auth_code`、`session`、`session_refresh_used` 与 `api_key`；同步是 `sync_account`、`sync_row`、`sync_row_asset`、`sync_device`、`sync_rebaseline_session` 与 `sync_rebaseline_staging`；备份、附件与流量是 `backup`、`attachment`、`pdf_page_cache`、`transfer_day` 与 `account_transfer_day`；模型与计费是 `llm_provider`、`llm_model`、`llm_route_group`、`llm_route`、`llm_health`、`llm_tariff`、`llm_task`、`llm_attempt`、`llm_spending_policy`、`llm_usage`、`llm_instance_usage`、`llm_settlement_failure`、`llm_charge_pending` 与 `llm_quota`；即刻收是 `nowpay_charge`、`nowpay_purchase` 与 `nowpay_balance`；留存与反馈是 `feedback`、`user_active`、`install_active`、`device_active` 与 `install_feature_active`；实例与配置是 `server_install` 与 `app_setting`。分组只用于阅读，表名、列与索引以 `schema.sql` 为准，测试 `TestDropListCoversSchema` 核对删表清单覆盖全部表。
+现行结构为 43 张表、25 条显式索引。按用途分成七组：账号与会话是 `app_user`、`user_identity`、`auth_code`、`session`、`session_refresh_used` 与 `api_key`；同步是 `sync_account`、`sync_row`、`sync_row_asset`、`sync_device`、`sync_rebaseline_session` 与 `sync_rebaseline_staging`；备份、附件与流量是 `backup`、`attachment`、`pdf_page_cache`、`transfer_day` 与 `account_transfer_day`；模型与计费是 `llm_provider`、`llm_model`、`llm_route_group`、`llm_route`、`llm_health`、`llm_tariff`、`llm_task`、`llm_attempt`、`llm_spending_policy`、`llm_usage`、`llm_instance_usage`、`llm_settlement_failure`、`llm_charge_pending` 与 `llm_quota`；即刻收与赠送额度是 `nowpay_charge`、`nowpay_purchase`、`nowpay_balance`、`point_grant` 与 `point_grant_spend`；留存与反馈是 `feedback`、`user_active`、`install_active`、`device_active` 与 `install_feature_active`；实例与配置是 `server_install` 与 `app_setting`。分组只用于阅读，表名、列与索引以 `schema.sql` 为准，测试 `TestDropListCoversSchema` 核对删表清单覆盖全部表。
 
 同步六张表与运行时配置表如下。`sync_row` 里的墓碑是永久保留的轻量行：`deleted_at` 非空时 `payload` 为空，拉取照常返回，供其他设备删除本地行；单账号的活跃行与墓碑合计不超过 256 MiB。`llm_usage.kind` 取 `chat`、`embedding` 或 `pdf`，云端 PDF 解析按 `pdf` 单独成行，额度与每日免费积分仍按账号合计。
 
@@ -73,6 +73,8 @@ go tool sqlc generate
 | `nowpay_charge` | 即刻收的积分核销流水，一笔对话结算之后按差额申请一个积分数；`id` 同时是提交给即刻收的 `out_request_no`，结果未知时只能用它查询或重试 | `user_id` 外键可空，删号时解除关联而不删行；`day` 是记账自然日，`points` 与 `cost_micro_yuan` 是这次申请的积分与折算前的最小积分单位数，`status` 的 check 约束为 `pending`、`processing`、`succeeded`、`failed`、`abandoned`、`waived`，`waived` 是余额不够时按规则免扣的部分，不发给即刻收、只计入当天已申请量（[ADR-0104](../docs/adr/0104-积分规则统一与不追扣.md)）；`claimed_at` 是发送之前的本地认领时刻，同一笔流水同一时刻只有一处发得出去（[ADR-0088](../docs/adr/0088-核销流水的本地认领.md)）；`attempts` 与 `last_attempt_at` 是全局补查的尝试次数与上一次尝试时刻，补查按它轮转取数，超过上限的流水落成 `abandoned`，不再重试（[ADR-0089](../docs/adr/0089-补查按尝试轮转并设上限.md)）；`(user_id, day)` 支撑当天已申请量的汇总，部分索引 `(user_id, created_at) WHERE status IN ('pending','processing')` 支撑按账号补查，部分索引 `(last_attempt_at NULLS FIRST, created_at) WHERE status IN ('pending','processing')` 支撑全局补查的轮转 |
 | `nowpay_purchase` | 购买入口请求，一行对应客户端的一次点击，按 `client_request_no` 幂等（[ADR-0074](../docs/adr/0074-购买入口按客户端请求号幂等.md)） | `out_request_no` 主键，`user_id` 外键可空，删号时解除关联；`client_request_no` 是客户端每次点击生成的幂等键，`state` 取 `creating`、`ready`、`failed`，`purchase_url` 在 `creating` 时为空；`(user_id, created_at DESC) WHERE user_id IS NOT NULL` 支撑取最近一次可用的入口，`(user_id, client_request_no) WHERE user_id IS NOT NULL AND client_request_no <> ''` 保证同一键只有一行 |
 | `nowpay_balance` | 积分余额的本地副本，额度预留按它放行免费额度之外的用量，请求路径上不调用即刻收（[ADR-0069](../docs/adr/0069-积分余额的本地副本与预留放行.md)、[ADR-0073](../docs/adr/0073-余额副本的快照、刷新与放行原因.md)） | `user_id` 主键，外键级联删除，因为副本随账号消失没有保留价值；`remaining_points` 不为负，`synced_at` 是余额对应的快照时刻而不是写入时刻，晚到的旧快照不会覆盖新副本；查询余额、刷新余额与核销结果都覆盖同一个值 |
+| `point_grant` | 管理后台手动增加的购买额度流水，独立于支付宝即刻收（[ADR-0195](../docs/adr/0195-管理后台本地赠送购买额度池.md)） | `id` 主键，`user_id` 外键级联删除，`(user_id, request_id)` 唯一以支持幂等重试；`points` 为 1 至 1,000,000 之间的正整数，`note` 记录原因；索引 `point_grant_by_user (user_id, created_at DESC, id DESC)` 支撑后台查询最近记录 |
+| `point_grant_spend` | 每个账号每个记账日已由本地赠送额度池承担的整积分与免扣整积分（[ADR-0195](../docs/adr/0195-管理后台本地赠送购买额度池.md)） | 主键 `(user_id, day)`，`user_id` 外键级联删除；`points` 从 `point_grant` 合计扣除，`waived_points` 仅在未开通即刻收且可用赠送额度不足时记录超额免扣（不追扣，见 [ADR-0104](../docs/adr/0104-积分规则统一与不追扣.md)） |
 
 服务端在预留时登记编号，结算事务按同一编号核销并删除记录。如果结算失败，只有该编号仍在表中时才登记补退，避免数据库已经提交却未返回确认时误退其他请求的额度（[ADR-0086](../docs/adr/0086-结算失败的预留退回.md)）。
 
@@ -405,6 +407,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 | `PUT /admin/v1/accounts/{id}/quota` | 整体替换这个账号的每日免费积分覆盖值；`daily_points` 省略或为 null 时回到实例默认值，额度与备注都为空时删除覆盖行 |
 | `DELETE /admin/v1/accounts/{id}/quota` | 删除覆盖行，这个账号回到实例默认免费积分 |
 | `POST /admin/v1/accounts/{id}/points/refresh` | 同步查询一次即刻收的积分余额并覆盖本地副本，返回刷新后的积分视图；实例没有开通收款时返回 409，即刻收不可用时返回 502 |
+| `POST /admin/v1/accounts/{id}/points/grants` | 向账号的本地赠送额度池追加正整数积分（1 至 1,000,000），按 `(id, request_id)` 幂等，要求填写备注；不改动支付宝余额副本，未开通收款时同样生效（[ADR-0195](../docs/adr/0195-管理后台本地赠送购买额度池.md)） |
 | `DELETE /admin/v1/accounts/{id}` | 注销账号；请求体必须带与路径一致的 `user_id`，清理与账号本人删号相同 |
 | `GET /admin/v1/settings/service` | 按组返回配置项的生效值、保存值与生效方式，密钥仅显示配置状态 |
 | `PUT /admin/v1/settings/service` | `values` 提交修改项的字符串值，`reset` 列出恢复部署值的项，两者都要传。键名省略 `ZHIXIN_` 前缀 |
@@ -440,7 +443,7 @@ DELETE FROM llm_quota WHERE user_id = '<账号 id>';
 
 “密钥用量”从 `llm_usage` 读取账号的已结算积分、在途占用、尝试与失败次数，按日期与密钥汇总，允许用完整账号编号筛选。
 
-“账号管理”页按邮箱或账号编号搜索账号，列表显示登录方式、验证状态、注册时间、生效的每日免费积分以及是否单独调整过。打开“账号详情”时可以核对各登录方式的验证状态和当天已结算用量，用量按聊天、嵌入与云端 PDF 解析分项显示；也可以进入按该账号筛选的历史用量。管理员可以修改账号的每日免费积分并写一条备注，留空表示回到实例默认值；“恢复默认”删除整行覆盖值。弹窗下半部分显示积分：今天已核销的积分、可用积分、余额副本的快照时刻与最近五条核销流水，“刷新余额”同步查询一次即刻收并更新副本。积分一节只读，真正的余额在支付宝一侧，后台不提供补分、扣分或退款，实例没有开通收款或账号还没有副本时分别说明，不把缺失的余额写成零。注销账号要再输入一次邮箱或账号编号，请求体里同时提交账号编号；删除会清掉登录方式、会话、接入密钥、积分余额副本、备份、同步行与设备名册、附件与对象存储字节，无法恢复，剩余积分也不能退款。页面显示完整邮箱，是因为管理员要靠它辨认和联系账号本人；密钥用量页以编号提供返回账号列表的入口。账号管理页读的是 `app_user`、`user_identity`、`llm_quota`、`llm_usage`、`nowpay_balance` 与 `nowpay_charge`，不新增表，搜索、额度调整与积分查看的取舍见 [ADR-0078](../docs/adr/0078-管理后台的账号注销与额度管理.md) 与 [ADR-0081](../docs/adr/0081-管理后台的积分查看.md)。
+“账号管理”页按邮箱或账号编号搜索账号，列表显示登录方式、验证状态、注册时间、生效的每日免费积分以及是否单独调整过。打开“账号详情”时可以核对各登录方式的验证状态和当天已结算用量，用量按聊天、嵌入与云端 PDF 解析分项显示；也可以进入按该账号筛选的历史用量。管理员可以修改账号的每日免费积分并写一条备注，留空表示回到实例默认值；“恢复默认”删除整行覆盖值。弹窗下半部分将付费额度拆成两部分：其一是“手动增加购买额度”（本地赠送池），显示赠送剩余、累计已增、今日已扣与最近十条发放流水，管理员填正整数积分与必填备注并二次确认后立即生效，按请求号幂等，与购买积分同口径且优先扣除，不改动支付宝余额（[ADR-0195](../docs/adr/0195-管理后台本地赠送购买额度池.md)）；其二是“即刻收积分与核销流水”，显示今天已核销的积分、可用积分、余额副本的快照时刻与最近五条核销流水，“刷新余额”同步查询一次即刻收并更新副本，支付宝一侧仍为只读，实例没有开通收款或账号还没有副本时分别说明，不把缺失的余额写成零。注销账号要再输入一次邮箱或账号编号，请求体里同时提交账号编号；删除会清掉登录方式、会话、接入密钥、赠送额度、积分余额副本、备份、同步行与设备名册、附件与对象存储字节，无法恢复，剩余积分也不能退款。页面显示完整邮箱，是因为管理员要靠它辨认和联系账号本人；密钥用量页以编号提供返回账号列表的入口。账号管理页读的是 `app_user`、`user_identity`、`llm_quota`、`llm_usage`、`nowpay_balance`、`nowpay_charge`、`point_grant` 与 `point_grant_spend`，搜索、额度调整、积分查看与赠送额度的取舍见 [ADR-0078](../docs/adr/0078-管理后台的账号注销与额度管理.md)、[ADR-0081](../docs/adr/0081-管理后台的积分查看.md) 与 [ADR-0195](../docs/adr/0195-管理后台本地赠送购买额度池.md)。
 
 “反馈”页按编号、正文、联系邮箱、版本或平台搜索，列表显示提交时间、版本与平台、正文前三行与联系邮箱；打开一条反馈时读取全文与诊断摘要，删除按钮放在弹窗里，二次确认之后才提交。列表不返回诊断摘要，正文在列表里只显示前三行，是为了让一页二十条仍然便于浏览；诊断摘要至多 64 KiB，只在单条读取时返回。反馈不绑定账号，删除一条不通知提交人，保留期到期的行仍由每日清理删除。页面读的是 `feedback` 一张表，不新增表与列，取舍见 [ADR-0079](../docs/adr/0079-管理后台的反馈查看.md)。
 
@@ -511,7 +514,7 @@ DELETE FROM feedback WHERE created_at < now() - interval '365 days';
 
 ## 网页端入口
 
-`GET /developer/` 提供网页端，`/developer` 永久重定向至 `/developer/`，静态资源 `/developer/app.css` 与 `/developer/app.js` 经 `go:embed` 编进二进制，不依赖外部 CDN，站点首页不设入口。页面设置严格的 `Content-Security-Policy`（禁用内联脚本、内联样式与外链资源）、`X-Frame-Options: DENY` 与默认的 `Cache-Control: no-store`（`Referrer-Policy` 沿用站点反向代理设置）。当前网页端仅开放邮箱验证码注册、密码与验证码登录、找回密码、查看当日 API 额度与购买积分包，支持 `alipays://` 与可选的 `https:` 扫码支付页链接，会话令牌仅保存在当前标签页的 `sessionStorage` 中并在刷新令牌时携带 `request_id` 复用 60 秒宽限期。`web_test.go` 核对路由、安全响应头与静态资源约束，`internal/server/web/app.test.mjs` 核对金额格式化、链接校验与重试逻辑。
+`GET /developer/` 提供网页端，`/developer` 永久重定向至 `/developer/`，静态资源 `/developer/app.css` 与 `/developer/app.js` 经 `go:embed` 编进二进制，不依赖外部 CDN，站点首页不设入口。页面设置严格的 `Content-Security-Policy`（禁用内联脚本、内联样式与外链资源）、`X-Frame-Options: DENY` 与默认的 `Cache-Control: no-store`（`Referrer-Policy` 沿用站点反向代理设置）。当前网页端开放邮箱验证码注册、密码与验证码登录、找回密码、查看当日 API 额度与实时价目、购买积分包、复制开放门 `/v1/open/*` 接口地址以及管理个人 API 密钥（列出、验密申请、单把或全部撤销），并明确说明每日免费额度仅供知新应用内调用、个人 API 密钥仅消耗购买积分；积分购买支持 `alipays://` 与可选的 `https:` 扫码支付页链接，会话令牌仅保存在当前标签页的 `sessionStorage` 中并在刷新令牌时携带 `request_id` 复用 60 秒宽限期，签发密钥返回 `401 invalid_credentials` 时不会误触发令牌刷新或退出登录。`web_test.go` 核对路由、安全响应头与静态资源约束，`internal/server/web/app.test.mjs` 核对金额格式化、链接校验、重试逻辑、接口地址复制与密钥管理流程。
 
 ## 留存统计
 

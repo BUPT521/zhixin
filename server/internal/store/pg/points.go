@@ -60,12 +60,10 @@ func (s *Store) readPointLedger(ctx context.Context, q *db.Queries, userID strin
 	}, nil
 }
 
-// Points 为账号页和管理后台读取积分。余额副本缺失时仍可报告已核销积分，
-// 已结算用量及在途预留统一按同一份数据库快照计算。
+// Points 为账号页和管理后台读取积分。本地赠送池与即刻收余额副本分开汇总，
+// 已结算用量及在途预留统一按同一份数据库快照计算；未开通即刻收但存在赠送记录时
+// 仍返回赠送池信息。
 func (s *Store) Points(ctx context.Context, userID, day string) (llmproxy.PointsView, error) {
-	if s.nowpay == nil {
-		return llmproxy.PointsView{}, nil
-	}
 	date, err := pgDate(day)
 	if err != nil {
 		return llmproxy.PointsView{}, err
@@ -76,16 +74,31 @@ func (s *Store) Points(ctx context.Context, userID, day string) (llmproxy.Points
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.New(tx)
-	ledger, err := s.readPointLedger(ctx, q, userID, date)
+	grantState, err := readGrantLedger(ctx, q, userID, date)
 	if err != nil {
 		return llmproxy.PointsView{}, err
 	}
-	points := llmproxy.PointsView{Charged: ledger.charged, ChargedKnown: true}
-	if !ledger.balanceKnown {
+	points := llmproxy.PointsView{
+		GrantTotal:       grantState.total,
+		GrantUsedToday:   grantState.spentDay,
+		GrantWaivedToday: grantState.waivedDay,
+	}
+	var ledger pointLedger
+	if s.nowpay != nil {
+		ledger, err = s.readPointLedger(ctx, q, userID, date)
+		if err != nil {
+			return llmproxy.PointsView{}, err
+		}
+		points.Charged = ledger.charged
+		points.ChargedKnown = true
+		if ledger.balanceKnown {
+			points.RemainingKnown = true
+			points.SyncedAt = ledger.syncedAt
+		}
+	}
+	if !points.RemainingKnown && grantState.total == 0 {
 		return points, nil
 	}
-	points.RemainingKnown = true
-	points.SyncedAt = ledger.syncedAt
 	limit, limited, err := s.accountLimit(ctx, q, userID)
 	if err != nil {
 		return llmproxy.PointsView{}, err
@@ -97,58 +110,87 @@ func (s *Store) Points(ctx context.Context, userID, day string) (llmproxy.Points
 		return llmproxy.PointsView{}, err
 	}
 	paidUsage := chargeableMicroYuan(used, limit, limited)
-	available, err := s.availableAcrossDays(ctx, q, userID, date, limit, ledger)
+	nowpayAvail := int64(0)
+	if points.RemainingKnown {
+		nowpayAvail = ledger.available()
+	}
+	grantAvail, nowpayAvail, err := s.availablePoolsAcrossDays(ctx, q, userID, date, limit, grantState.available(), nowpayAvail)
 	if err != nil {
 		return llmproxy.PointsView{}, err
 	}
-	budget := pointBudgetFor(paidUsage, ledger.applied, available, s.nowpay.MicroYuanPerPoint())
-	points.Remaining = budget.Points
+	totalApplied := grantState.appliedDay() + ledger.applied
+	grantRemain, nowpayRemain := splitRemainingPools(paidUsage, totalApplied, grantAvail, nowpayAvail, s.effectivePerPoint())
+	points.GrantRemaining = grantRemain
+	if points.RemainingKnown {
+		points.Remaining = nowpayRemain
+	}
 	return points, nil
 }
 
-// paidMicroYuan 返回免费额度之外还能预留的积分子单位、是否还有积分可用，以及是否
-// 已安排一次余额刷新。paidUsage 是当天两扇门按购买积分口径累计的积分子单位，由
-// 调用方用 SplitCost.Chargeable 算好；余额过期时，这次预留仍按当前副本判断。
-func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, paidUsage, freeLimit int64) (microYuan int64, hasPoints, syncing bool, err error) {
-	if !s.balanceReady.Load() {
-		return 0, false, false, nil
-	}
-	ledger, err := s.readPointLedger(ctx, q, userID, date)
+// paidMicroYuan 返回免费额度之外还能预留的积分子单位（本地赠送池 + 即刻收余额副本）、
+// 是否还有积分可用，以及是否已安排一次余额刷新。paidUsage 是当天两扇门按购买积分口径
+// 累计的积分子单位；paidDue 是本次请求需由付费池承担的部分。赠送池足够覆盖本次请求时
+// 不触发即刻收余额刷新。
+func (s *Store) paidMicroYuan(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, paidUsage, paidDue, freeLimit int64) (microYuan int64, hasPoints, syncing bool, err error) {
+	grantState, err := readGrantLedger(ctx, q, userID, date)
 	if err != nil {
 		return 0, false, false, err
 	}
-	if !ledger.balanceKnown || time.Since(ledger.syncedAt) > nowpay.BalanceRefreshAfter {
-		syncing = s.nowpay.RefreshBalance(ctx, userID)
+	var ledger pointLedger
+	nowpayEnabled := s.nowpay != nil && s.balanceReady.Load()
+	if nowpayEnabled {
+		ledger, err = s.readPointLedger(ctx, q, userID, date)
+		if err != nil {
+			return 0, false, false, err
+		}
 	}
-	if !ledger.balanceKnown {
-		return 0, false, syncing, nil
+	nowpayAvail := int64(0)
+	if nowpayEnabled && ledger.balanceKnown {
+		nowpayAvail = ledger.available()
 	}
-	available, err := s.availableAcrossDays(ctx, q, userID, date, freeLimit, ledger)
+	grantAvail, nowpayAvail, err := s.availablePoolsAcrossDays(ctx, q, userID, date, freeLimit, grantState.available(), nowpayAvail)
 	if err != nil {
 		return 0, false, false, err
 	}
-	budget := pointBudgetFor(paidUsage, ledger.applied, available, s.nowpay.MicroYuanPerPoint())
-	return budget.MicroYuan, available > 0 || budget.MicroYuan > 0, syncing, nil
+	perPoint := s.effectivePerPoint()
+	totalApplied := grantState.appliedDay() + ledger.applied
+	grantBudget := pointBudgetFor(paidUsage, totalApplied, grantAvail, perPoint)
+	if nowpayEnabled && (!ledger.balanceKnown || time.Since(ledger.syncedAt) > nowpay.BalanceRefreshAfter) {
+		needNowPay := paidDue > grantBudget.MicroYuan || (paidDue == 0 && grantAvail == 0 && grantBudget.MicroYuan == 0)
+		if needNowPay {
+			syncing = s.nowpay.RefreshBalance(ctx, userID)
+		}
+	}
+	totalAvail := addClamped(grantAvail, nowpayAvail)
+	budget := pointBudgetFor(paidUsage, totalApplied, totalAvail, perPoint)
+	return budget.MicroYuan, totalAvail > 0 || budget.MicroYuan > 0, syncing, nil
 }
 
-func (s *Store) availableAcrossDays(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, freeLimit int64, ledger pointLedger) (int64, error) {
-	available := ledger.available()
-	if available == 0 {
-		return 0, nil
+func (s *Store) availablePoolsAcrossDays(ctx context.Context, q *db.Queries, userID string, date pgtype.Date, freeLimit, grantAvail, nowpayAvail int64) (int64, int64, error) {
+	grantAvail = max(0, grantAvail)
+	nowpayAvail = max(0, nowpayAvail)
+	if grantAvail == 0 && nowpayAvail == 0 {
+		return 0, 0, nil
 	}
 	days, err := q.HeldPointsOtherDays(ctx, db.HeldPointsOtherDaysParams{UserID: text(userID), CurrentDay: date})
 	if err != nil {
-		return 0, fmt.Errorf("pg: 读取跨日占用积分失败: %w", err)
+		return 0, 0, fmt.Errorf("pg: 读取跨日占用积分失败: %w", err)
 	}
+	perPoint := max(1, s.effectivePerPoint())
 	for _, day := range days {
+		totalAvail := addClamped(grantAvail, nowpayAvail)
+		if totalAvail == 0 {
+			return 0, 0, nil
+		}
 		used := llmproxy.SplitCost{App: day.AppMicroYuan, Key: day.KeyMicroYuan, AppFree: day.AppFree, AppPaid: day.AppPaid}
 		due := used.Chargeable(freeLimit, freeLimit > 0)
-		available -= pointBudgetFor(due, day.Applied, available, max(1, s.nowpay.MicroYuanPerPoint())).Due
-		if available <= 0 {
-			return 0, nil
-		}
+		needed := pointBudgetFor(due, day.Applied, totalAvail, perPoint).Due
+		gTake := min(needed, grantAvail)
+		grantAvail -= gTake
+		nTake := min(needed-gTake, nowpayAvail)
+		nowpayAvail -= nTake
 	}
-	return available, nil
+	return grantAvail, nowpayAvail, nil
 }
 
 // pointBudget 是一次积分换算的三个结果：展示用的尚未占用整积分、放行用的剩余

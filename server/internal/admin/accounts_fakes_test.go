@@ -140,6 +140,33 @@ func (s *stubPoints) RefreshPoints(_ context.Context, userID string) (bool, erro
 	return s.enabled, s.refreshErr
 }
 
+// stubPointGranter 是本地赠送额度池的替身。
+type stubPointGranter struct {
+	grant      llmproxy.PointGrant
+	created    bool
+	grantErr   error
+	grants     []llmproxy.PointGrant
+	listErr    error
+	lastUser   string
+	lastReqID  string
+	lastPoints int64
+	lastNote   string
+	lastLimit  int
+}
+
+func (s *stubPointGranter) GrantPoints(_ context.Context, userID, requestID string, points int64, note string) (llmproxy.PointGrant, bool, error) {
+	s.lastUser, s.lastReqID, s.lastPoints, s.lastNote = userID, requestID, points, note
+	if s.grantErr != nil {
+		return llmproxy.PointGrant{}, false, s.grantErr
+	}
+	return s.grant, s.created, nil
+}
+
+func (s *stubPointGranter) PointGrants(_ context.Context, _ string, limit int) ([]llmproxy.PointGrant, error) {
+	s.lastLimit = limit
+	return s.grants, s.listErr
+}
+
 // stubFeedbackStore 是反馈存储的替身，用来覆盖读取与删除失败。
 type stubFeedbackStore struct {
 	items   []feedback.ListItem
@@ -232,11 +259,12 @@ func problemCodeOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 
 // 替身必须满足处理器接收的接口，接口以后变宽时在编译期就能发现。
 var (
-	_ AccountStore        = (*stubAccounts)(nil)
-	_ llmproxy.Quota      = (*stubQuota)(nil)
-	_ llmproxy.QuotaAdmin = (*stubQuotaAdmin)(nil)
-	_ llmproxy.Points     = (*stubPoints)(nil)
-	_ FeedbackStore       = (*stubFeedbackStore)(nil)
-	_ SettingStore        = (*stubSettingStore)(nil)
-	_ EmailDomainApplier  = (*stubDomains)(nil)
+	_ AccountStore          = (*stubAccounts)(nil)
+	_ llmproxy.Quota        = (*stubQuota)(nil)
+	_ llmproxy.QuotaAdmin   = (*stubQuotaAdmin)(nil)
+	_ llmproxy.Points       = (*stubPoints)(nil)
+	_ llmproxy.PointGranter = (*stubPointGranter)(nil)
+	_ FeedbackStore         = (*stubFeedbackStore)(nil)
+	_ SettingStore          = (*stubSettingStore)(nil)
+	_ EmailDomainApplier    = (*stubDomains)(nil)
 )
