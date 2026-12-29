@@ -367,7 +367,7 @@ func (s *Store) DailyChargeReconciliation(ctx context.Context, day string) ([]no
 		return nil, err
 	}
 	rows, err := s.q.DailyChargeReconciliation(ctx, db.DailyChargeReconciliationParams{
-		Day: date, DefaultDailyMicroYuan: s.dailyMicroYuan, MicroYuanPerPoint: max(1, s.microYuanPerPoint),
+		Day: date, DefaultDailyMicroYuan: s.dailyMicroYuan, MicroYuanPerPoint: max(1, s.effectivePerPoint()),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("pg: 读取账号核销对账失败: %w", err)

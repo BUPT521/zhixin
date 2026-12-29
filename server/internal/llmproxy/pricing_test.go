@@ -317,3 +317,122 @@ func TestDeliveryToolsOnlyBillCompletedAppResults(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenGateZeroArgFunctionCallBilling(t *testing.T) {
+	rates := &pricedTask{prices: defaultTariff()}
+	for _, tc := range []struct {
+		name     string
+		standard bool
+		status   string
+		state    string
+		want     int64
+	}{
+		{"open completed", true, "completed", "success", 100 + 4*estimateLlmTextTokens("get_time")},
+		{"open empty status", true, "", "success", 100 + 4*estimateLlmTextTokens("get_time")},
+		{"open incomplete", true, "incomplete", "failed", 0},
+		{"open in_progress", true, "in_progress", "failed", 0},
+		{"app completed unchanged", false, "completed", "failed", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := delivery{standard: tc.standard}
+			d.forwarded([]byte(sseEvent(`{"type":"response.output_item.done","item":{"type":"function_call","name":"get_time","call_id":"c1","status":"` + tc.status + `","arguments":""}}`)))
+			state, units := billDelivery(KindChat, Accounting{Purpose: "chat"}, tc.standard, Usage{Input: 100}, attemptResult{success: true, delivered: d}, rates)
+			if state != tc.state || units != tc.want {
+				t.Fatalf("got (%s, %d), want (%s, %d)", state, units, tc.state, tc.want)
+			}
+		})
+	}
+}
+
+func TestBilledInputCapsAtEstimateAndEliminatesOverestimation(t *testing.T) {
+	rates := &pricedTask{prices: defaultTariff()}
+	var reply delivery
+	reply.addText(strings.Repeat("答", 110))
+	cases := []struct {
+		name      string
+		kind      Kind
+		estInput  int64
+		usage     Usage
+		unrepEst  int64
+		wantUnits int64
+	}{
+		{
+			name:     "prod chat overestimation eliminated",
+			kind:     KindChat,
+			estInput: 21698,
+			usage:    Usage{Input: 15265, Cached: 4736, Output: 318},
+			// miss=10529, cached=4736*0.02=94.72->95, out=110*4=440 => 11064
+			wantUnits: 11064,
+		},
+		{
+			name:     "high cache hit chat avoids uncached inflation",
+			kind:     KindChat,
+			estInput: 21698,
+			usage:    Usage{Input: 15265, Cached: 13738, Output: 318},
+			// miss=1527, cached=13738*0.02=274.76->275, out=440 => 2242
+			wantUnits: 2242,
+		},
+		{
+			name:     "chat upstream inflation capped by estimate",
+			kind:     KindChat,
+			estInput: 100,
+			usage:    Usage{Input: 900, Cached: 50, Output: 10},
+			// input clamped to 100, miss=50, cached=50*0.02=1, out=440 => 491
+			wantUnits: 491,
+		},
+		{
+			name:     "chat bogus cached clamped to billed input",
+			kind:     KindChat,
+			estInput: 100,
+			usage:    Usage{Input: 80, Cached: 200, Output: 10},
+			// input=80, cached=80*0.02=1.6->2, out=440 => 442
+			wantUnits: 442,
+		},
+		{
+			name:     "chat missing usage falls back to estimate",
+			kind:     KindChat,
+			estInput: 100,
+			usage:    Usage{},
+			// input=100, cached=0, out=440 => 540
+			wantUnits: 540,
+		},
+		{
+			name:     "embedding uses smaller reported input",
+			kind:     KindEmbedding,
+			estInput: 1350,
+			usage:    Usage{Input: 1000},
+			// 1000 * 25 / 100 = 250
+			wantUnits: 250,
+		},
+		{
+			name:     "embedding partial batch adds unreported estimate then caps",
+			kind:     KindEmbedding,
+			estInput: 1000,
+			usage:    Usage{Input: 400},
+			unrepEst: 450,
+			// reported+est=850 <= 1000 => 850 * 0.25 = 212.5 -> 213
+			wantUnits: 213,
+		},
+		{
+			name:     "embedding partial batch capped at estimate",
+			kind:     KindEmbedding,
+			estInput: 1000,
+			usage:    Usage{Input: 700},
+			unrepEst: 500,
+			// 1200 clamped to 1000 => 250
+			wantUnits: 250,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := attemptResult{success: true, usage: tc.usage, estimated: tc.unrepEst}
+			if tc.kind == KindChat {
+				res.delivered = reply
+			}
+			state, got := billDelivery(tc.kind, Accounting{Purpose: "chat"}, true, Usage{Input: tc.estInput}, res, rates)
+			if state != "success" || got != tc.wantUnits {
+				t.Fatalf("got (%s, %d), want (success, %d)", state, got, tc.wantUnits)
+			}
+		})
+	}
+}

@@ -3838,6 +3838,13 @@ components:
             服务端先按流水调整余额副本，再扣除当天已结算用量和在途预留中仍需由余额
             覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款且没有手动
             发放记录，或未发放且还没有余额副本时为 null，见 ADR-0073。
+        grant_remaining_points:
+          type: integer
+          format: int64
+          nullable: true
+          description: |
+            本地赠送额度池中尚未占用的整积分（已包含在 remaining_points 中）。
+            账号没有手动发放记录时为 null。
     Me:
       type: object
       required: [user_id, created_at, identities]

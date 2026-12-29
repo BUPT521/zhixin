@@ -922,7 +922,13 @@ export function initWebApp() {
 			if (Number(q.chat_used_points) > 0) parts.push(`对话 ${formatPointAmount(q.chat_used_points)} 分`);
 			if (Number(q.embedding_used_points) > 0) parts.push(`语义检索 ${formatPointAmount(q.embedding_used_points)} 分`);
 			if (Number(q.pdf_used_points) > 0) parts.push(`图片与 PDF 识别 ${formatPointAmount(q.pdf_used_points)} 分`);
-			els.usedBreakdown.textContent = parts.length > 0 ? parts.join(' · ') : '今日尚无消耗';
+			if (parts.length > 0) {
+				els.usedBreakdown.textContent = parts.join(' · ');
+			} else if (Number(q.used_points) > 0) {
+				els.usedBreakdown.textContent = '不足 0.1 分（已计入今日用量）';
+			} else {
+				els.usedBreakdown.textContent = '今日尚无消耗';
+			}
 
 			const reserved = Number(q.reserved_points) || 0;
 			els.reservedRow.hidden = reserved <= 0;
@@ -942,22 +948,29 @@ export function initWebApp() {
 			}
 		}
 
-		// 购买积分余额合并展示本地赠送额度与即刻收余额；未返回合计或即刻收刚刷新且无赠送时使用实时概览。
+		// 购买积分余额合并展示本地赠送额度与即刻收余额；是否含已发放额度以服务端
+		// 返回的 grant_remaining_points 为准，不用两个快照之差反推。
 		const quotaRemaining = q && typeof q.remaining_points === 'number' && Number.isFinite(q.remaining_points)
 			? q.remaining_points
 			: null;
+		const grantRemaining = q && typeof q.grant_remaining_points === 'number' && Number.isFinite(q.grant_remaining_points)
+			? q.grant_remaining_points
+			: null;
+		const hasGrant = grantRemaining !== null && grantRemaining > 0;
 		const overviewRemaining = ov && !ov.balance_unavailable && (ov.product || Number(ov.balance_points) > 0)
 			? Number(ov.balance_points)
 			: null;
 		if (!verified) {
 			els.paidBalanceVal.textContent = '—';
 			els.paidBalanceSub.textContent = '邮箱验证后可查看';
-		} else if (quotaRemaining !== null && (overviewRemaining === null || quotaRemaining > overviewRemaining)) {
+		} else if (quotaRemaining !== null && (overviewRemaining === null || hasGrant)) {
 			els.paidBalanceVal.textContent = `${formatBalanceAmount(quotaRemaining)} 分`;
 			if (ov && ov.balance_unavailable) {
-				els.paidBalanceSub.textContent = '含已发放额度，即刻收余额暂时查不到';
-			} else if (overviewRemaining !== null) {
-				els.paidBalanceSub.textContent = `不过期，含已发放 ${formatBalanceAmount(quotaRemaining - overviewRemaining)} 分（应用与个人 API 密钥共用）`;
+				els.paidBalanceSub.textContent = hasGrant
+					? '含已发放额度，即刻收余额暂时查不到'
+					: '显示最近同步的余额，即刻收余额暂时查不到';
+			} else if (overviewRemaining !== null && hasGrant) {
+				els.paidBalanceSub.textContent = `不过期，含已发放 ${formatBalanceAmount(grantRemaining)} 分（应用与个人 API 密钥共用）`;
 			} else {
 				els.paidBalanceSub.textContent = '不过期，应用与个人 API 密钥共用';
 			}

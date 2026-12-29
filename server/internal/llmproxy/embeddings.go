@@ -431,7 +431,8 @@ type chunkOut struct {
 }
 
 // embeddingEstimate 返回一批输入按 estimateEmbeddingTextTokens 估算的总 Token
-// 数，用于预留与失败尝试的统计估算；它是估算值，结算只认来源报告的 usage。
+// 数，用于预留、失败尝试的统计估算及缺报用量时的兜底；上游报告了用量时结算取
+// 估算值与上游报告值中的较小者。
 func embeddingEstimate(inputs []string) int64 {
 	var tokens int64
 	for _, s := range inputs {

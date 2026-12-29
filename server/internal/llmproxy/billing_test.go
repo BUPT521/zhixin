@@ -250,7 +250,8 @@ func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 	defer upstream.Close()
 
 	cfg := baseConfig()
-	cfg.DailyMicroYuan = 30000
+	// 北京时间工作日高峰 2 倍时预留为 2*(2098+4*4096)=36964，仍远低于按 base64 字节估算的 23 万+。
+	cfg.DailyMicroYuan = 40000
 	cfg.MaxRequestBytes = 2 << 20
 	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "only", upstream.URL, "sk")

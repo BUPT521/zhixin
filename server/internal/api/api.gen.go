@@ -1541,9 +1541,13 @@ type LLMQuota struct {
 	EmbeddingUsedPoints float64 `json:"embedding_used_points"`
 
 	// FreePoints 聊天、嵌入和云端 PDF 解析共用的每日免费积分，按账号调整过时是调整后的值；0 表示不限
-	FreePoints     int64    `json:"free_points"`
-	FreeRemaining  *float64 `json:"free_remaining,omitempty"`
-	PaidUsedPoints *float64 `json:"paid_used_points,omitempty"`
+	FreePoints    int64    `json:"free_points"`
+	FreeRemaining *float64 `json:"free_remaining,omitempty"`
+
+	// GrantRemainingPoints 本地赠送额度池中尚未占用的整积分（已包含在 remaining_points 中）。
+	// 账号没有手动发放记录时为 null。
+	GrantRemainingPoints *int64   `json:"grant_remaining_points,omitempty"`
+	PaidUsedPoints       *float64 `json:"paid_used_points,omitempty"`
 
 	// PdfUsedPoints 云端 PDF 解析当天已结算用量折成的积分，保留一位小数
 	PdfUsedPoints float64 `json:"pdf_used_points"`

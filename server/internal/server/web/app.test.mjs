@@ -911,20 +911,39 @@ test('已发放额度在即刻收开通、不可用或未开通时都不会被�
 		{
 			name: '两池并存',
 			quotaRemaining: 1500,
+			grantRemaining: 500,
 			overview: { balance_points: 1000, product: { capability_status: 'ENABLED', billing_mode: 'QUANTITY', quota_unit: 'POINT', options: [] } },
 			wantVal: '1,500.00 分',
 			wantSub: /含已发放 500\.00 分/,
 		},
 		{
-			name: '即刻收暂时不可用',
+			name: '无发放记录但副本快照高于实时余额时不误标已发放',
+			quotaRemaining: 1200,
+			grantRemaining: null,
+			overview: { balance_points: 1000, product: { capability_status: 'ENABLED', billing_mode: 'QUANTITY', quota_unit: 'POINT', options: [] } },
+			wantVal: '1,000.00 分',
+			wantSub: /^不过期，应用与个人 API 密钥共用$/,
+		},
+		{
+			name: '即刻收暂时不可用且有发放',
 			quotaRemaining: 300,
+			grantRemaining: 300,
 			overview: { balance_unavailable: true, balance_points: 0 },
 			wantVal: '300.00 分',
-			wantSub: /即刻收余额暂时查不到/,
+			wantSub: /含已发放额度，即刻收余额暂时查不到/,
+		},
+		{
+			name: '即刻收暂时不可用且无发放不误标已发放',
+			quotaRemaining: 300,
+			grantRemaining: null,
+			overview: { balance_unavailable: true, balance_points: 0 },
+			wantVal: '300.00 分',
+			wantSub: /^显示最近同步的余额，即刻收余额暂时查不到$/,
 		},
 		{
 			name: '未开通即刻收',
 			quotaRemaining: 200,
+			grantRemaining: 200,
 			overview: { balance_points: 0 },
 			wantVal: '200.00 分',
 			wantSub: /应用与个人 API 密钥共用/,
@@ -947,11 +966,13 @@ test('已发放额度在即刻收开通、不可用或未开通时都不会被�
 				});
 			}
 			if (url === '/v1/llm/quota') {
-				return jsonResponse({
+				const quota = {
 					day: '2026-12-29', free_points: 40, free_remaining: 40,
 					used_points: 0, chat_used_points: 0, embedding_used_points: 0, pdf_used_points: 0,
 					remaining_points: tc.quotaRemaining,
-				});
+				};
+				if (tc.grantRemaining !== null) quota.grant_remaining_points = tc.grantRemaining;
+				return jsonResponse(quota);
 			}
 			if (url === '/v1/llm/usage') return jsonResponse({ code: 'unavailable' }, 503);
 			if (url === '/v1/me/api-keys') return jsonResponse({ keys: [] });
@@ -964,4 +985,43 @@ test('已发放额度在即刻收开通、不可用或未开通时都不会被�
 		assert.equal(els['paid-balance-val'].textContent, tc.wantVal, tc.name);
 		assert.match(els['paid-balance-sub'].textContent, tc.wantSub, tc.name);
 	}
+});
+
+test('小额消耗四舍五入为零时不再显示今日尚无消耗', async () => {
+	const { els, storage } = setupDOM();
+	storage.setItem('zhixin_web_session_v1', JSON.stringify({
+		access_token: 'acc-1',
+		refresh_token: 'ref-1',
+		access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+		user_id: 'u-1',
+	}));
+	globalThis.fetch = async (url) => {
+		if (url === '/v1/me') {
+			return jsonResponse({
+				user_id: 'u-1',
+				created_at: '2026-12-01T00:00:00Z',
+				identities: [{ id: 'i-1', kind: 'email', identifier: 'stu@bupt.cn', verified: true }],
+			});
+		}
+		if (url === '/v1/llm/quota') {
+			return jsonResponse({
+				day: '2026-12-29',
+				free_points: 40,
+				free_remaining: 39.96,
+				used_points: 1,
+				chat_used_points: 0,
+				embedding_used_points: 0,
+				pdf_used_points: 0,
+			});
+		}
+		if (url === '/v1/llm/usage') return jsonResponse({ code: 'unavailable' }, 503);
+		if (url === '/v1/me/api-keys') return jsonResponse({ keys: [] });
+		if (url === '/v1/me/model-quota-purchases') return jsonResponse({ balance_points: 0 });
+		throw new Error(`unexpected fetch: ${url}`);
+	};
+	initWebApp();
+	await setImmediate();
+	await setImmediate();
+	assert.equal(els['free-remaining-val'].textContent, '39.96 分');
+	assert.equal(els['used-breakdown'].textContent, '不足 0.1 分（已计入今日用量）');
 });

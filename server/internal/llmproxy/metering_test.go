@@ -87,7 +87,8 @@ func TestSettlementFailureLog(t *testing.T) {
 			}
 			wantUnits := int64(30)
 			if kind == KindChat {
-				wantUnits = 120
+				// 上游实报 input_tokens=20 小于估算 100，按 20 加交付输出 5×4=20 结算。
+				wantUnits = 40
 			}
 			count := 0
 			for line := range bytes.Lines(logs.Bytes()) {

@@ -372,6 +372,10 @@ func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
 		charged := addSaturated(points.Charged, points.GrantUsedToday)
 		out.ChargedPoints = &charged
 	}
+	if points.GrantTotal > 0 {
+		grantRemaining := points.GrantRemaining
+		out.GrantRemainingPoints = &grantRemaining
+	}
 	if points.RemainingKnown || points.GrantTotal > 0 {
 		remaining := points.GrantRemaining
 		if points.RemainingKnown {

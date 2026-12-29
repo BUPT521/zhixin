@@ -1108,8 +1108,9 @@ func TestEmbeddingsSplitAndMerge(t *testing.T) {
 		EmbUsed int64 `json:"embedding_used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q)
-	if q.Used != 5 || q.EmbUsed != 5 {
-		t.Fatalf("嵌入用量应进入共享合计：%+v", q)
+	// 上游实报 15 Token 小于估算 20，按 15 × 25 / 100 四舍五入为 4。
+	if q.Used != 4 || q.EmbUsed != 4 {
+		t.Fatalf("嵌入用量应按估算与上游实报的较小值进入共享合计：%+v", q)
 	}
 
 	var list struct {

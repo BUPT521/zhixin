@@ -111,6 +111,10 @@ func validGradeArguments(args string) bool {
 }
 
 func (d *delivery) recordCall(name, args, id string, index *int) {
+	d.recordCallWithStatus(name, args, id, "", index)
+}
+
+func (d *delivery) recordCallWithStatus(name, args, id, status string, index *int) {
 	if !d.standard {
 		name = trimAppString(name)
 	}
@@ -118,9 +122,13 @@ func (d *delivery) recordCall(name, args, id string, index *int) {
 		return
 	}
 	var size int64
-	if json.Valid([]byte(args)) {
+	zeroArgComplete := d.standard && args == "" && status != "incomplete" && status != "in_progress"
+	if json.Valid([]byte(args)) || zeroArgComplete {
 		d.tool = true
-		size = estimateLlmTextTokens(name) + estimateLlmTextTokens(args)
+		size = estimateLlmTextTokens(name)
+		if args != "" {
+			size += estimateLlmTextTokens(args)
+		}
 		d.arguments += size
 	}
 	if d.standard {
@@ -206,7 +214,7 @@ func (d *delivery) output(items []map[string]json.RawMessage) {
 	for index, item := range items {
 		switch typ := decodeString(item["type"]); {
 		case typ == "function_call":
-			d.recordCall(decodeString(item["name"]), decodeString(item["arguments"]), decodeString(item["call_id"]), &index)
+			d.recordCallWithStatus(decodeString(item["name"]), decodeString(item["arguments"]), decodeString(item["call_id"]), decodeString(item["status"]), &index)
 		case typ == "message" || (d.standard && typ == ""):
 			if d.message(item["content"]) {
 				refused = true
@@ -248,7 +256,7 @@ func (d *delivery) forwarded(block []byte) {
 					index = nil
 				}
 			}
-			d.recordCall(decodeString(event.Item["name"]), decodeString(event.Item["arguments"]), decodeString(event.Item["call_id"]), index)
+			d.recordCallWithStatus(decodeString(event.Item["name"]), decodeString(event.Item["arguments"]), decodeString(event.Item["call_id"]), decodeString(event.Item["status"]), index)
 		case "message":
 			// LlmStream only reads a complete message when it saw no text delta.
 			if !d.standard && d.ascii == 0 && d.other == 0 {
@@ -290,7 +298,8 @@ func billDelivery(kind Kind, a Accounting, standard bool, est Usage, r attemptRe
 		return "failed", 0
 	case kind == KindEmbedding:
 		if r.success {
-			return "success", customerUnits(prices.prices, kind, est.Input, 0, 0, false)
+			input, _ := billedInput(kind, est.Input, r.usage, r.estimated)
+			return "success", customerUnits(prices.prices, kind, input, 0, 0, false)
 		}
 		return "failed", 0
 	}
@@ -330,12 +339,30 @@ func billDelivery(kind Kind, a Accounting, standard bool, est Usage, r attemptRe
 	} else if r.outputLimited {
 		outcome = "truncated"
 	}
-	var cached int64
-	if r.usage.Input > 0 {
-		reportedCached := min(max(r.usage.Cached, 0), r.usage.Input)
-		cached = min(max(est.Input, 0), reportedCached)
+	input, cached := billedInput(kind, est.Input, r.usage, r.estimated)
+	return outcome, customerUnits(prices.prices, kind, input, cached, d.units(), prices.peak)
+}
+
+// billedInput returns the input and cached-input tokens billed to the user.
+// When upstream reports input tokens, billing uses min(est.Input, usage.Input)
+// so estimator inflation is never charged (especially at the uncached rate on
+// cached turns) while keeping est.Input as an upper bound against abnormal
+// upstream reports. Partial embedding batches add unreported-chunk estimates
+// before clamping to est.Input.
+func billedInput(kind Kind, estInput int64, usage Usage, unreportedEst int64) (input, cached int64) {
+	input = max(estInput, 0)
+	if usage.Input <= 0 {
+		return input, 0
 	}
-	return outcome, customerUnits(prices.prices, kind, est.Input, cached, d.units(), prices.peak)
+	reported := usage.Input
+	if kind == KindEmbedding && unreportedEst > 0 {
+		reported += unreportedEst
+	}
+	input = min(input, reported)
+	if kind != KindEmbedding {
+		cached = min(max(usage.Cached, 0), input)
+	}
+	return input, cached
 }
 
 func hasGradeTool(raw json.RawMessage) bool {
