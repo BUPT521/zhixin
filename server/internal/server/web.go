@@ -12,7 +12,7 @@ var webFiles embed.FS
 // webCSP 禁用内联脚本、内联样式与外部资源，所有交互逻辑与样式都由同源静态文件提供。
 const webCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// registerWeb 挂载 /web/ 网页端页面与静态资源。页面不含任何账号数据，所有数据都在
+// registerWeb 挂载 /developer/ 网页端页面与静态资源。页面不含任何账号数据，所有数据都在
 // 浏览器登录后通过既有 /v1/* 接口读取；响应保持默认的 Cache-Control: no-store，
 // 确保发版后刷新即可拿到新页面。
 func registerWeb(mux *http.ServeMux) {
@@ -36,10 +36,10 @@ func registerWeb(mux *http.ServeMux) {
 			_, _ = w.Write(body)
 		}
 	}
-	mux.HandleFunc("GET /web", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/web/", http.StatusMovedPermanently)
+	mux.HandleFunc("GET /developer", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/developer/", http.StatusMovedPermanently)
 	})
-	mux.HandleFunc("GET /web/{$}", serve("index.html", "text/html; charset=utf-8"))
-	mux.HandleFunc("GET /web/app.css", serve("app.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /web/app.js", serve("app.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /developer/{$}", serve("index.html", "text/html; charset=utf-8"))
+	mux.HandleFunc("GET /developer/app.css", serve("app.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /developer/app.js", serve("app.js", "text/javascript; charset=utf-8"))
 }

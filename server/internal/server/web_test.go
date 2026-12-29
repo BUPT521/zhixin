@@ -48,8 +48,10 @@ func TestWebPortalRoutes(t *testing.T) {
 		t.Fatalf("GET /：%d，想要 200", homeResp.StatusCode)
 	}
 	homeBody := string(testutilReadBody(t, homeResp))
-	if !strings.Contains(homeBody, `href="/web/"`) {
-		t.Fatal("首页缺少 /web/ 入口链接")
+	for _, banned := range []string{"/developer", "/web"} {
+		if strings.Contains(homeBody, banned) {
+			t.Fatalf("首页不应包含网页端入口 %q", banned)
+		}
 	}
 }
 
@@ -62,27 +64,27 @@ func assertWebPortal(t *testing.T, do func(method, path string) *http.Response) 
 	t.Helper()
 
 	t.Run("无斜杠路径重定向", func(t *testing.T) {
-		resp := do(http.MethodGet, "/web")
+		resp := do(http.MethodGet, "/developer")
 		if resp.StatusCode != http.StatusMovedPermanently {
-			t.Fatalf("GET /web：%d，想要 301", resp.StatusCode)
+			t.Fatalf("GET /developer：%d，想要 301", resp.StatusCode)
 		}
-		if got := resp.Header.Get("Location"); got != "/web/" {
-			t.Fatalf("GET /web Location = %q，想要 /web/", got)
+		if got := resp.Header.Get("Location"); got != "/developer/" {
+			t.Fatalf("GET /developer Location = %q，想要 /developer/", got)
 		}
 	})
 
 	t.Run("主页面与安全响应头", func(t *testing.T) {
-		resp := do(http.MethodGet, "/web/")
+		resp := do(http.MethodGet, "/developer/")
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET /web/：%d，想要 200", resp.StatusCode)
+			t.Fatalf("GET /developer/：%d，想要 200", resp.StatusCode)
 		}
 		assertWebSecurityHeaders(t, resp, "text/html; charset=utf-8")
 		body := string(testutilReadBody(t, resp))
 		for _, want := range []string{
 			"<!doctype html>",
 			`<html lang="zh-CN">`,
-			`href="/web/app.css"`,
-			`src="/web/app.js"`,
+			`href="/developer/app.css"`,
+			`src="/developer/app.js"`,
 			`href="/legal/terms"`,
 			`href="/legal/privacy"`,
 			"form-login-password",
@@ -93,14 +95,14 @@ func assertWebPortal(t *testing.T, do func(method, path string) *http.Response) 
 			"purchase-options",
 		} {
 			if !strings.Contains(body, want) {
-				t.Fatalf("/web/ HTML 缺少 %q", want)
+				t.Fatalf("/developer/ HTML 缺少 %q", want)
 			}
 		}
 		// 严格 CSP 禁用内联脚本、内联样式与外链资源。
 		withoutSVGNS := strings.ReplaceAll(body, "http://www.w3.org/2000/svg", "")
 		for _, banned := range []string{"<style", " style=", "http://", "https://", "cdn."} {
 			if strings.Contains(withoutSVGNS, banned) {
-				t.Fatalf("/web/ HTML 包含不允许的内容 %q", banned)
+				t.Fatalf("/developer/ HTML 包含不允许的内容 %q", banned)
 			}
 		}
 	})
@@ -110,8 +112,8 @@ func assertWebPortal(t *testing.T, do func(method, path string) *http.Response) 
 			path string
 			ct   string
 		}{
-			{"/web/app.css", "text/css; charset=utf-8"},
-			{"/web/app.js", "text/javascript; charset=utf-8"},
+			{"/developer/app.css", "text/css; charset=utf-8"},
+			{"/developer/app.js", "text/javascript; charset=utf-8"},
 		}
 		for _, c := range cases {
 			resp := do(http.MethodGet, c.path)
@@ -127,21 +129,23 @@ func assertWebPortal(t *testing.T, do func(method, path string) *http.Response) 
 	})
 
 	t.Run("HEAD 不带正文", func(t *testing.T) {
-		resp := do(http.MethodHead, "/web/")
+		resp := do(http.MethodHead, "/developer/")
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("HEAD /web/：%d，想要 200", resp.StatusCode)
+			t.Fatalf("HEAD /developer/：%d，想要 200", resp.StatusCode)
 		}
 		if body := testutilReadBody(t, resp); len(body) != 0 {
-			t.Fatalf("HEAD /web/ 返回了 %d 字节正文", len(body))
+			t.Fatalf("HEAD /developer/ 返回了 %d 字节正文", len(body))
 		}
 	})
 
-	t.Run("未注册子路径与其他方法拒绝", func(t *testing.T) {
+	t.Run("未注册子路径、旧路径与其他方法拒绝", func(t *testing.T) {
 		for _, c := range []struct{ method, path string }{
-			{http.MethodGet, "/web/index.html"},
-			{http.MethodGet, "/web/app.test.mjs"},
-			{http.MethodGet, "/web/unknown"},
-			{http.MethodPost, "/web/"},
+			{http.MethodGet, "/web"},
+			{http.MethodGet, "/web/"},
+			{http.MethodGet, "/developer/index.html"},
+			{http.MethodGet, "/developer/app.test.mjs"},
+			{http.MethodGet, "/developer/unknown"},
+			{http.MethodPost, "/developer/"},
 		} {
 			resp := do(c.method, c.path)
 			if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
