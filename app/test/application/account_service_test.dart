@@ -230,7 +230,7 @@ void main() {
     expect(embedding.isEmbedding, isTrue);
     expect(embedding.dimensions, 4);
 
-    server.embeddingUsedMicroYuan = 4000;
+    server.embeddingUsedMicroYuan = 20000;
     final quota = await account.quota();
     expect(quota.freePoints, 40);
     expect(quota.embeddingUsedPoints, 2.0);
