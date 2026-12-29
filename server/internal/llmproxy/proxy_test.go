@@ -129,7 +129,7 @@ func newTestServerWithOpenBalance(t *testing.T, cfg config.LLMConfig, setup func
 	if err := router.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	proxy := NewRoutedHandler(cfg, router, backend, backend, time.UTC, log)
+	proxy := NewRoutedHandler(cfg, router, backend, backend, beijingZone, log)
 	c := testutil.NewClient(t, testutil.NewServer(
 		testAPI{p: proxy},
 		auth.Middleware(authSvc, log),

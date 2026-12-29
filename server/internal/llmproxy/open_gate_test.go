@@ -446,28 +446,32 @@ func TestOpenGateStreamHeadersAndZeroArgToolPrelude(t *testing.T) {
 
 func TestOpenGateModelDetailAndMetadata(t *testing.T) {
 	updated := time.Date(2026, 12, 20, 8, 30, 0, 0, time.UTC)
+	price := microYuanScale
 	env := newTestServer(t, baseConfig(), func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "up", "https://example.com/v1", "sk-server")
-		putProvider(t, c, box, "off", "https://disabled.example.com/v1", "sk-off")
 		if err := c.PutProvider(context.Background(), ProviderRecord{
-			ID: "off", Name: "off", Protocol: ProviderProtocolOpenAI, BaseURL: "https://disabled.example.com/v1", Enabled: false,
+			ID: "off", Name: "off", Protocol: ProviderProtocolOpenAI, BaseURL: "https://disabled.example.com/v1", Enabled: false, UpdatedAt: updated,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		putModel(t, c, ModelRecord{
-			Name: "chat", Kind: KindChat, UpdatedAt: updated,
-			Routes: []Route{
-				{ProviderID: "up", UpstreamModel: "chat", SupportsTools: true, SupportsImages: false, ContextWindow: 64000},
-				{ProviderID: "off", UpstreamModel: "chat", SupportsTools: false, SupportsImages: true, ContextWindow: 256000},
-			},
-		})
-		putModel(t, c, ModelRecord{
-			Name: "emb", Kind: KindEmbedding, Dimensions: 1024, UpdatedAt: updated,
-			Routes: []Route{{ProviderID: "up", UpstreamModel: "emb"}},
-		})
 		if err := c.PutModel(context.Background(), ModelRecord{
-			Name: "disabled-model", Kind: KindChat, Enabled: false,
-			Routes: []Route{{ProviderID: "up", UpstreamModel: "chat"}},
+			Name: "chat", Kind: KindChat, Enabled: true, UpdatedAt: updated,
+			Routes: []Route{
+				{ProviderID: "up", UpstreamModel: "chat", Weight: 1, Enabled: true, SupportsTools: true, SupportsImages: false, ContextWindow: 64000, InputPrice: &price, CachedInputPrice: &price, OutputPrice: &price},
+				{ProviderID: "off", UpstreamModel: "chat", Weight: 1, Enabled: true, SupportsTools: false, SupportsImages: true, ContextWindow: 256000, InputPrice: &price, CachedInputPrice: &price, OutputPrice: &price},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.PutModel(context.Background(), ModelRecord{
+			Name: "emb", Kind: KindEmbedding, Dimensions: 1024, Enabled: true, UpdatedAt: updated,
+			Routes: []Route{{ProviderID: "up", UpstreamModel: "emb", Weight: 1, Enabled: true, InputPrice: &price}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.PutModel(context.Background(), ModelRecord{
+			Name: "disabled-model", Kind: KindChat, Enabled: false, UpdatedAt: updated,
+			Routes: []Route{{ProviderID: "up", UpstreamModel: "chat", Weight: 1, Enabled: true, InputPrice: &price, CachedInputPrice: &price, OutputPrice: &price}},
 		}); err != nil {
 			t.Fatal(err)
 		}
