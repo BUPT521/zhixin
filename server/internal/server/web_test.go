@@ -10,23 +10,16 @@ import (
 	"github.com/BUPT521/zhixin/server/internal/httpx"
 )
 
-func TestWebPortalRoutes(t *testing.T) {
-	mux := http.NewServeMux()
-	registerHome(mux)
-	registerWeb(mux)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
-	})
-	ts := httptest.NewServer(httpx.SecurityHeaders(mux))
-	defer ts.Close()
+func noRedirectDo(t *testing.T, baseURL string) func(method, path string) *http.Response {
+	t.Helper()
 	client := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	do := func(method, path string) *http.Response {
+	return func(method, path string) *http.Response {
 		t.Helper()
-		req, err := http.NewRequest(method, ts.URL+path, nil)
+		req, err := http.NewRequest(method, baseURL+path, nil)
 		if err != nil {
 			t.Fatalf("new request %s %s: %v", method, path, err)
 		}
@@ -37,6 +30,18 @@ func TestWebPortalRoutes(t *testing.T) {
 		t.Cleanup(func() { _ = resp.Body.Close() })
 		return resp
 	}
+}
+
+func TestWebPortalRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	registerHome(mux)
+	registerWeb(mux)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+	})
+	ts := httptest.NewServer(httpx.SecurityHeaders(mux))
+	defer ts.Close()
+	do := noRedirectDo(t, ts.URL)
 	assertWebPortal(t, do)
 	homeResp := do(http.MethodGet, "/")
 	if homeResp.StatusCode != http.StatusOK {
@@ -50,9 +55,7 @@ func TestWebPortalRoutes(t *testing.T) {
 
 func TestWebPortal(t *testing.T) {
 	h := newHarness(t, nil)
-	assertWebPortal(t, func(method, path string) *http.Response {
-		return h.do(method, path, "", nil, nil)
-	})
+	assertWebPortal(t, noRedirectDo(t, h.srv.URL))
 }
 
 func assertWebPortal(t *testing.T, do func(method, path string) *http.Response) {
