@@ -47,6 +47,7 @@ func TestPostgresDailyChargeReconciliation(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
 	st.dailyMicroYuan = 10000
+	st.microYuanPerPoint = 1
 	if _, err := st.pool.Exec(ctx, `
 INSERT INTO app_user (id, password_hash) VALUES ('u1', 'hash'), ('u2', 'hash');
 INSERT INTO llm_quota (user_id, daily_points) VALUES ('u1', 5000);
