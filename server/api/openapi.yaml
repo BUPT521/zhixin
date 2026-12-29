@@ -1340,8 +1340,9 @@ paths:
         用访问令牌调用时，未知字段与超出 16 到 32768 的输出上限返回 400
         `invalid_request`，省略 `max_output_tokens` 时使用 4096。
         选择 DeepSeek 官方路由时，服务端保留 `text.format` 与实际生效的推理强度，
-        按官方定义换算 `minimal`、`medium`、`xhigh`，移除该来源忽略的
-         `reasoning.summary`、`text.verbosity` 和 `parallel_tool_calls`。
+        对齐官方四档（`none` / `low` / `high`（默认）/ `max`）并换算兼容别名
+        （`minimal` → `low`，`medium` / `xhigh` → `high`，`ultra` → `max`），移除该来源忽略的
+        `reasoning.summary`、`text.verbosity` 和 `parallel_tool_calls`。
         这条接口只接受账号会话令牌，是“应用门”：用模型代理密钥调用一律返回 403
         `key_scope_denied`，密钥改走 `POST /v1/open/responses`（ADR-0156 决定 3）。
         应用门保留知新的流式扩展与正文摊开节奏（`X-Zhixin-Round-Budget-Ms`、
@@ -1563,7 +1564,9 @@ paths:
         `input` 校验失败时返回带条目下标与约束原因的 400 `invalid_request`，不回显正文。
         `max_completion_tokens`、`max_tokens` 按此顺序在省略 `max_output_tokens` 时跳过
         `null` 补充，整型浮点数（如 `1024.0`）按整数处理；`thinking` 与 `reasoning_effort`
-        补充 `reasoning.effort`；`response_format` 支持 `text`、`json_object` 与 `json_schema`
+        补充 `reasoning.effort`，对齐官方四档（`none` / `low` / `high`（默认）/ `max`），
+        并兼容 `minimal`（→ `low`）、`medium` / `xhigh`（→ `high`）、`ultra`（→ `max`）；
+        `response_format` 支持 `text`、`json_object` 与 `json_schema`
         （同时接受嵌套与扁平写法）转成 `text.format`。Responses 正式字段优先，可选字段为
         `null` 时按省略处理，未识别的字段在转发前删除；输出上限超出范围时截到 16 与 32768
         的边界，省略、为 `null` 或无法解析为整数时使用 32768。必填 `model` 与 `input`，

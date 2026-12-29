@@ -326,6 +326,12 @@ func TestAttemptsMeteringBillingQuotaAndRequestAdapters(t *testing.T) {
 	if got := clientReasoningEffort(json.RawMessage(`"none"`), json.RawMessage(`{"type":"enabled"}`)); got != "high" {
 		t.Fatalf("thinking enabled 应覆盖 none 为 high，得到 %q", got)
 	}
+	if got := clientReasoningEffort(json.RawMessage(`"ultra"`), nil); got != "max" {
+		t.Fatalf("ultra 应映射为 max，得到 %q", got)
+	}
+	if got := clientReasoningEffort(json.RawMessage(`"ultra"`), json.RawMessage(`{"type":"disabled"}`)); got != "none" {
+		t.Fatalf("thinking disabled 应覆盖 ultra 为 none，得到 %q", got)
+	}
 	opts := map[string]json.RawMessage{"text": json.RawMessage(`"not-obj"`)}
 	fillResponseOption(opts, "text", "format", json.RawMessage(`{"type":"text"}`))
 	if string(opts["text"]) != `"not-obj"` {
@@ -336,6 +342,11 @@ func TestAttemptsMeteringBillingQuotaAndRequestAdapters(t *testing.T) {
 	adaptDeepSeekObject(ds, "reasoning", "summary")
 	if _, exists := ds["text"]; exists {
 		t.Fatal("删掉唯一字段后应删除整个对象")
+	}
+	dsUltra := map[string]json.RawMessage{"reasoning": json.RawMessage(`{"effort":"ultra","summary":"auto"}`)}
+	adaptDeepSeekObject(dsUltra, "reasoning", "summary")
+	if string(dsUltra["reasoning"]) != `{"effort":"max"}` {
+		t.Fatalf("DeepSeek 适配应将 ultra 换算为 max 并移除 summary，得到 %s", dsUltra["reasoning"])
 	}
 
 	// capabilities.go 边界。

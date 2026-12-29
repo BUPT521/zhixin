@@ -270,7 +270,7 @@ S2 起服务端与客户端只走 Sync v2：每个账号在 `sync_account` 里�
 
 转发对话时，服务端向 `opencode.ai` 及其子域发送 `x-opencode-session`，向 `api.commandcode.ai` 的 Responses 请求写入 `prompt_cache_key`，两者都使用按账号散列的调度键。DeepSeek 官方按提示词前缀自动缓存，知新转发时省略会话字段。OpenCode Go 要求对话请求带会话标识，因此在没有调度键的请求和后台“测试模型”中使用固定值 `zhixin-probe`。
 
-接入密钥可以在 Responses 请求中使用字符串 `input`，也可以用 `thinking`、`reasoning_effort`、`max_completion_tokens`、`max_tokens` 或文字与 JSON 对象的 `response_format` 补充对应的 Responses 字段，转换顺序见 [接口契约](api/openapi.yaml)。服务端对每条候选路由分别处理请求，例如转发至 DeepSeek 官方时按其定义换算推理强度，并移除该来源忽略的推理摘要、篇幅提示与并行工具开关，因此故障切换后，下一条路由仍会收到它所支持的原始选项。[DeepSeek Responses](https://api-docs.deepseek.com/guides/responses_api/)
+接入密钥可以在 Responses 请求中使用字符串 `input`，也可以用 `thinking`、`reasoning_effort`、`max_completion_tokens`、`max_tokens` 或文字与 JSON 对象的 `response_format` 补充对应的 Responses 字段，转换顺序见 [接口契约](api/openapi.yaml)。推理强度对齐 DeepSeek 官方四档（`none` / `low` / `high`（默认）/ `max`），兼容别名 `minimal` → `low`、`medium` / `xhigh` → `high`、`ultra` → `max`。服务端对每条候选路由分别处理请求，例如转发至 DeepSeek 官方时按其定义换算推理强度，并移除该来源忽略的推理摘要、篇幅提示与并行工具开关，因此故障切换后，下一条路由仍会收到它所支持的原始选项。[DeepSeek Responses](https://api-docs.deepseek.com/guides/responses_api/)
 
 流式请求只接受媒体类型为 `text/event-stream` 的 2xx 响应，允许附带 `charset=utf-8` 等合法参数。来源返回其他类型时，代理在向客户端发送响应头之前换路。对于 `application/json`，代理最多用 250 毫秒读取整段响应以核算用量，且不超过本次尝试剩余的首字时限。如果这段时间内没有读到完整响应，按未取得用量处理。
 

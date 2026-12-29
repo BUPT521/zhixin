@@ -102,6 +102,8 @@ func clientReasoningEffort(rawEffort, rawThinking json.RawMessage) string {
 	effort := decodeString(rawEffort)
 	switch effort {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+	case "ultra":
+		effort = "max"
 	default:
 		effort = ""
 	}
@@ -173,6 +175,8 @@ func adaptDeepSeekObject(fields map[string]json.RawMessage, field, ignored strin
 			options["effort"] = json.RawMessage(`"low"`)
 		case "medium", "xhigh":
 			options["effort"] = json.RawMessage(`"high"`)
+		case "ultra":
+			options["effort"] = json.RawMessage(`"max"`)
 		}
 	}
 	if len(options) == 0 {
