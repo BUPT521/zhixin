@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,7 +79,7 @@ func TestModelAccountsAndStatistics(t *testing.T) {
 		Anomalies                  []any
 	}
 	call("GET", stats+"?days=1&gate=app&purpose=chat&workload=foreground", testAdminToken, nil, &report, 200)
-	wantTotal := report.Points["total"] == t1Points+0.0052 || report.Points["total"] == t1Points+0.0104
+	wantTotal := math.Abs(report.Points["total"]-(t1Points+0.0052)) < 1e-9 || math.Abs(report.Points["total"]-(t1Points+0.0104)) < 1e-9
 	if report.Tasks["complete"] != 2 || !wantTotal || report.Points["paid"] != 0 || report.Procurement["attempts"] != 2 || report.Procurement["total"] <= 0 || len(report.Routes) != 1 || len(report.Anomalies) != 0 {
 		t.Fatalf("report=%+v", report)
 	}

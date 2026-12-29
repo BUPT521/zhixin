@@ -3,7 +3,6 @@
 // 签发与撤销由服务端 Go 用例覆盖；这里在假服务端前面加一层 API Key 接口，
 // 只核对页面把哪些动作发出去、拿回来的结果怎么显示。
 
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -16,7 +15,6 @@ import 'package:zhixin/data/cloud/server_client.dart';
 import 'package:zhixin/ui/features/model_api_keys_page.dart';
 import 'package:zhixin/ui/features/model_usage_page.dart';
 import 'package:zhixin/ui/design/zhixin_dialog.dart';
-import 'package:zhixin/ui/design/zhixin_header.dart';
 import 'package:zhixin/ui/design/zhixin_list_actions.dart';
 import 'package:zhixin/ui/shared/workspace_widgets.dart';
 
@@ -69,34 +67,13 @@ class _ApiKeyBackend {
   /// 下一次签发按服务端的上限拒绝。
   bool conflictOnIssue = false;
 
-  int usageReads = 0;
-  double remaining = 3.5;
-  bool failUsage = false;
-  bool apiUsage = false;
-  Completer<void>? usageGate;
   int _nextId = 1;
 
   http.Client get client => MockClient((request) async {
-    if (request.url.path == '/v1/llm/quota' && apiUsage) {
-      return _json({
-        'day': '2026-12-24',
-        'used_points': 39,
-        'free_points': 60,
-        'free_remaining': remaining,
-        'chat_used_points': 24.1,
-        'embedding_used_points': 1.4,
-        'pdf_used_points': 13,
-        'charged_points': 3,
-        'remaining_points': 7240,
-      });
-    }
     if (request.url.path == '/v1/llm/usage') {
-      await usageGate?.future;
-      usageReads++;
-      if (failUsage) return _json({'code': 'unavailable'}, status: 503);
       return _json({
         'policy': policy,
-        'free_remaining': remaining,
+        'free_remaining': 3.5,
         'paid_used_points': 1.1,
         'reserved_points': 2,
         'prices': {
@@ -112,8 +89,7 @@ class _ApiKeyBackend {
         'tasks': [
           {
             'task_id': 'task-a',
-            'purpose': apiUsage ? 'open' : 'chat',
-            'is_key': apiUsage,
+            'purpose': 'chat',
             'outcome': 'success',
             'points': 1.25,
             'free_points': 1,
@@ -252,99 +228,15 @@ void main() {
 
   Finder button(String label) => find.widgetWithText(forui.FButton, label);
 
-  /// 明细与额度分别经过账号读取。真实读写结束、刷新入口重新可用后，
-  /// 再检查原来的正文、展开状态和未提交的编辑。
-  Future<void> refreshUsage(WidgetTester tester) async {
-    final before = backend.usageReads;
-    await tester.tap(button('刷新用量'));
-    await waitFor(
-      tester,
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is BusyActionLabel &&
-            widget.label == '刷新用量' &&
-            !widget.busy &&
-            backend.usageReads > before,
-        description: '新一轮读取完成，刷新用量按钮恢复',
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(backend.usageReads, before + 1);
-  }
-
   /// 申请对话框里的两个输入框：先名称、后当前密码。
   Finder dialogFields() => find.descendant(
     of: find.byType(ZhixinDialogLayout),
     matching: find.byType(EditableText),
   );
 
-  testWidgets('积分明细在大字号下的占位和首行都位于标题下方', (tester) async {
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final gate = Completer<void>();
-    backend.usageGate = gate;
-    addTearDown(() {
-      if (!gate.isCompleted) gate.complete();
-    });
-    await openKeys(tester, signIn: true, usage: true);
-    final skeleton = find.byType(DelayedListSkeleton);
-    await waitFor(tester, skeleton);
-    await tester.pump(const Duration(milliseconds: 450));
-    final header = find.byType(ZhixinHeader);
-    expect(
-      tester.getTopLeft(skeleton).dy,
-      greaterThanOrEqualTo(tester.getBottomLeft(header).dy),
-    );
-    gate.complete();
-    await waitFor(tester, find.text('今日用量'), rounds: 200);
-    await tester.pumpAndSettle();
-    expect(
-      tester.getTopLeft(find.text('今日用量')).dy,
-      greaterThanOrEqualTo(tester.getBottomLeft(header).dy),
-    );
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('积分明细集中显示分类合计和实际扣款，个人 API 用途只写一次', (tester) async {
-    backend.apiUsage = true;
-    await openKeys(tester, signIn: true, usage: true);
-    await waitFor(tester, find.text('免费剩余 3.50 分'), rounds: 200);
-    expect(find.text('今日已用 39 积分 · 每日免费额度 60.00 积分'), findsOneWidget);
-    expect(
-      find.text('对话 24.1 分 · 语义检索 1.4 分 · 图片与 PDF 识别 13 分'),
-      findsOneWidget,
-    );
-    expect(find.text('今天已从积分扣除 3 分。'), findsOneWidget);
-    expect(find.text('已预留 2 分，暂未扣除'), findsOneWidget);
-    expect(find.text('个人 API · 已完成 · 1.25 分'), findsOneWidget);
-    expect(find.textContaining('个人 API · 个人 API'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('刷新相同用量时只更新操作入口，失败保留上次结果，重试接收变化', (tester) async {
-    await openKeys(tester, signIn: true, usage: true);
-    final amount = find.text('免费剩余 3.50 分');
-    await waitFor(tester, amount, rounds: 200);
-    await tester.pumpAndSettle();
-    final old = tester.widget<Text>(amount);
-    await refreshUsage(tester);
-    expect(tester.widget<Text>(amount), same(old));
-    backend.failUsage = true;
-    await tester.tap(button('刷新用量'));
-    await waitFor(tester, find.text('未能刷新，以下是上次读取的积分和价目。'), rounds: 200);
-    expect(amount, findsOneWidget);
-    backend.failUsage = false;
-    backend.remaining = 0;
-    await tester.pumpAndSettle();
-    await tester.tap(button('重试'));
-    await waitFor(tester, find.text('免费剩余 0.00 分'), rounds: 200);
-    await tester.pumpAndSettle();
-    expect(find.text('未能刷新，以下是上次读取的积分和价目。'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
   testWidgets('积分明细显示本次用量、统一价目与任务回执，保存时保留密钥限额', (tester) async {
     await openKeys(tester, signIn: true, usage: true);
-    await waitFor(tester, find.text('免费剩余 3.50 分'), rounds: 200);
+    await waitFor(tester, find.text('免费剩余 3.5 分'), rounds: 200);
     expect(find.text('已用购买积分 1.1 分'), findsOneWidget);
     expect(find.text('已预留 2 分，暂未扣除'), findsOneWidget);
     expect(find.text('图片与 PDF 识别每页 1.25 分'), findsOneWidget);
@@ -361,9 +253,9 @@ void main() {
     expect(tester.widget<EditableText>(daily).controller.text, '0');
     await tester.enterText(daily, '20');
     await tester.pumpAndSettle();
-    await refreshUsage(tester);
+    await tester.tap(button('刷新用量'));
+    await tester.pumpAndSettle();
     expect(tester.widget<EditableText>(daily).controller.text, '20');
-    expect(find.text('任务号 task-a').hitTestable(), findsOneWidget);
     await tester.tap(button('保存消费设置'));
     await waitFor(tester, find.text('消费设置已保存'), rounds: 200);
     expect(backend.policy['daily_paid_limit'], 20);

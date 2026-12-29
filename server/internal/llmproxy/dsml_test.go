@@ -375,8 +375,9 @@ func TestDSMLProxy(t *testing.T) {
 	var quota struct {
 		Used int64 `json:"used_points"`
 	}
-	if code := env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota); code != http.StatusOK || quota.Used != 138 {
-		t.Fatalf("usage: %d %+v", code, quota)
+	want := 186 * peakMult(env.proxy.now())
+	if code := env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota); code != http.StatusOK || quota.Used != want {
+		t.Fatalf("usage: %d %+v (want %d)", code, quota, want)
 	}
 }
 

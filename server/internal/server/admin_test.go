@@ -352,12 +352,13 @@ func TestAdminProbesAndKeyUsage(t *testing.T) {
 	// 按密钥的对账视图把同一个账号的对话与嵌入分开列出。这两次调用都用访问令牌，
 	// api_key_id 因此是空字符串，页面显示“访问令牌”。
 	admin("GET", "/admin/v1/key-usage?days=1", nil, &keyReport, http.StatusOK)
-	if len(keyReport.Keys) != 1 || keyReport.MicroYuanPerPoint != 2000 {
+	if len(keyReport.Keys) != 1 || keyReport.MicroYuanPerPoint != 10000 {
 		t.Fatalf("key usage: %+v", keyReport)
 	}
 	keyRow := keyReport.Keys[0]
+	chatOK := keyRow.Chat.CostMicroYuan == 36 || keyRow.Chat.CostMicroYuan == 72
 	if keyRow.KeyId != "" || keyRow.UserId == "" || keyRow.Name != "" ||
-		keyRow.Chat.CostMicroYuan != 34 || keyRow.Embedding.CostMicroYuan != 1 ||
+		!chatOK || keyRow.Embedding.CostMicroYuan != 1 ||
 		keyRow.Chat.ReservedMicroYuan != 0 ||
 		len(keyRow.Daily) != 1 {
 		t.Fatalf("key usage row: %+v", keyRow)

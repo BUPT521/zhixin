@@ -18,7 +18,7 @@ func TestPDFCacheAcrossAccounts(t *testing.T) {
 	stub := &pdfUpstreamStub{}
 	upstream := httptest.NewServer(http.HandlerFunc(stub.handle))
 	defer upstream.Close()
-	h := newHarness(t, map[string]string{"ZHIXIN_PDF_PARSER_URL": upstream.URL, "ZHIXIN_LLM_DAILY_FREE_POINTS": "1"})
+	h := newHarness(t, map[string]string{"ZHIXIN_PDF_PARSER_URL": upstream.URL, "ZHIXIN_LLM_DAILY_FREE_POINTS": "5"})
 	a, aid := h.register("pdf-owner@example.com")
 	b, bid := h.register("pdf-reader@example.com")
 	h.markContactVerified(aid)
@@ -50,7 +50,7 @@ func TestPDFCacheAcrossAccounts(t *testing.T) {
 		return out
 	}
 	upload(a)
-	if out := parse(a, 1, 1, 200); out.CostPoints != 1 || len(out.Pages) != 1 {
+	if out := parse(a, 1, 1, 200); out.CostPoints != 5 || len(out.Pages) != 1 {
 		t.Fatalf("miss: %+v", out)
 	}
 	if code := h.json(http.MethodPost, "/v1/materials/pdf/parse", a, map[string]any{"sha256": sha, "page_from": 1, "page_to": 1}, nil); code != 429 {
@@ -69,9 +69,9 @@ func TestPDFCacheAcrossAccounts(t *testing.T) {
 	}
 	parse(b, 1, 1, 404)
 	upload(b)
-	// Only one point remains, so reserving both pages would fail.
+	// Only five points (1 page) remain, so reserving both pages would fail.
 	out := parse(b, 1, 2, 200)
-	if len(out.Pages) != 2 || out.Pages[0].Content != "页一" || out.Pages[1].Content != "页二" || out.CostPoints != 1 || stub.callCount() != 2 || stub.lastRequest().pageFrom != "2" || stub.lastRequest().pageTo != "2" {
+	if len(out.Pages) != 2 || out.Pages[0].Content != "页一" || out.Pages[1].Content != "页二" || out.CostPoints != 5 || stub.callCount() != 2 || stub.lastRequest().pageFrom != "2" || stub.lastRequest().pageTo != "2" {
 		t.Fatalf("partial: %+v calls=%d", out, stub.callCount())
 	}
 	if out.Pages[0].ImageHash == nil || *out.Pages[0].ImageHash != hash {

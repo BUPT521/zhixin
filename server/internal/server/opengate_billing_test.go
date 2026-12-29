@@ -112,7 +112,7 @@ func TestOpenGateUsesPurchasedPointsOnly(t *testing.T) {
 		t.Fatalf("同一回答在两种入口的单价应当一致，应用用量 %d，总用量 %d", appUnits, got)
 	}
 	// 预留超过 1 积分，应用门不能无授权使用购买积分。
-	chat["max_output_tokens"] = 1200
+	chat["max_output_tokens"] = 3000
 	var p problem
 	if code := h.json("POST", "/v1/llm/responses", token, chat, &p); code != http.StatusTooManyRequests {
 		t.Fatalf("应用门超出免费额度应回 429（开放门用量不占免费额度），得到 %d", code)

@@ -158,12 +158,13 @@ func TestHandlerBillsResponseEstimateWhenUsageMissing(t *testing.T) {
 		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 55 {
-		t.Fatalf("按输入 49 加可见输出 3 × 2 计算积分单位，得到 %d", quota.Used)
+	want := 61 * peakMult(env.proxy.now())
+	if quota.Used != want {
+		t.Fatalf("按输入 49 加可见输出 3 × 4（乘峰谷倍率）计算积分单位，预期 %d，得到 %d", want, quota.Used)
 	}
 }
 
-// 被丢弃的整段响应仅记采购成本，用户只承担输入 49 加备用正文 4 × 2。
+// 被丢弃的整段响应仅记采购成本，用户只承担输入 49 加备用正文 4 × 4（乘峰谷倍率）。
 func TestHandlerBillsOnlyBackupDelivery(t *testing.T) {
 	primary := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -182,8 +183,9 @@ func TestHandlerBillsOnlyBackupDelivery(t *testing.T) {
 		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 57 {
-		t.Fatalf("被丢弃的整段响应仅记采购成本，用户只承担输入 49 加备用正文 4 × 2，得到 %d", quota.Used)
+	want := 65 * peakMult(env.proxy.now())
+	if quota.Used != want {
+		t.Fatalf("被丢弃的整段响应仅记采购成本，用户只承担输入 49 加备用正文 4 × 4（乘峰谷倍率），预期 %d，得到 %d", want, quota.Used)
 	}
 }
 
@@ -208,8 +210,9 @@ func TestHandlerBillsOnlyBackupDespiteMissingUsage(t *testing.T) {
 		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 57 {
-		t.Fatalf("被丢弃的响应缺少用量时也只按最终交付计量，得到 %d", quota.Used)
+	want := 65 * peakMult(env.proxy.now())
+	if quota.Used != want {
+		t.Fatalf("被丢弃的响应缺少用量时也只按最终交付计量，预期 %d，得到 %d", want, quota.Used)
 	}
 }
 
@@ -232,8 +235,9 @@ func TestHandlerDoesNotBillStreamFaultPage(t *testing.T) {
 		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 57 {
-		t.Fatalf("故障页不向用户收费，得到 %d", quota.Used)
+	want := 65 * peakMult(env.proxy.now())
+	if quota.Used != want {
+		t.Fatalf("故障页不向用户收费，预期 %d，得到 %d", want, quota.Used)
 	}
 }
 
@@ -272,8 +276,9 @@ func TestHandlerReservesImagesByCountNotBytes(t *testing.T) {
 		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota)
-	if quota.Used != 2100 {
-		t.Fatalf("图片按统一规格计量，忽略供应商报告的总量，得到 %d", quota.Used)
+	want := 2102 * peakMult(env.proxy.now())
+	if quota.Used != want {
+		t.Fatalf("图片按统一规格计量，忽略供应商报告的总量，预期 %d，得到 %d", want, quota.Used)
 	}
 }
 

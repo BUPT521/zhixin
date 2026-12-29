@@ -231,8 +231,9 @@ func TestHandlerLLMProxy(t *testing.T) {
 		Used  int64 `json:"used_points"`
 		Daily int64 `json:"free_points"`
 	}
-	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 51 || q.Daily != cfg.DailyMicroYuan {
-		t.Fatalf("usage: %d %+v", code, q)
+	wantUsed := 53 * peakMult(env.proxy.now())
+	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != wantUsed || q.Daily != cfg.DailyMicroYuan {
+		t.Fatalf("usage: %d %+v (want %d)", code, q, wantUsed)
 	}
 	// 额度内再发一次应当通过。
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, req, nil); code != http.StatusOK {
@@ -616,8 +617,9 @@ func TestHandlerQuotaOverride(t *testing.T) {
 		Used       int64 `json:"used_points"`
 		FreePoints int64 `json:"free_points"`
 	}
-	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.FreePoints != 20000 || q.Used != 51 {
-		t.Fatalf("额度接口应返回调整后的值：%d %+v", code, q)
+	wantUsed := 53 * peakMult(env.proxy.now())
+	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.FreePoints != 20000 || q.Used != wantUsed {
+		t.Fatalf("额度接口应返回调整后的值：%d %+v (want %d)", code, q, wantUsed)
 	}
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, nil); code != http.StatusOK {
 		t.Fatalf("调整之后应通过，得到 %d", code)
@@ -735,8 +737,9 @@ func TestChatFailsOverToNextSource(t *testing.T) {
 		Used int64 `json:"used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &used)
-	if used.Used != 4*34 {
-		t.Fatalf("503 与 400 没有产生用量，只应记 4 次成功回答合计 136 个积分单位：%+v", used)
+	wantUsed := 4 * 36 * peakMult(env.proxy.now())
+	if used.Used != wantUsed {
+		t.Fatalf("503 与 400 没有产生用量，只应记 4 次成功回答合计 %d 个积分单位：%+v", wantUsed, used)
 	}
 }
 
@@ -1102,7 +1105,7 @@ func TestEmbeddingsSplitAndMerge(t *testing.T) {
 		EmbUsed int64 `json:"embedding_used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q)
-	if q.Used != 2 || q.EmbUsed != 2 {
+	if q.Used != 5 || q.EmbUsed != 5 {
 		t.Fatalf("嵌入用量应进入共享合计：%+v", q)
 	}
 
@@ -1253,7 +1256,7 @@ func TestEmbeddingsWithoutUsageBillsDeliveredInput(t *testing.T) {
 		EmbUsed int64 `json:"embedding_used_points"`
 	}
 	env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q)
-	if q.Used != 1 || q.EmbUsed != 1 {
+	if q.Used != 2 || q.EmbUsed != 2 {
 		t.Fatalf("缺少供应商用量时依照成功返回的文本计量：%+v", q)
 	}
 	records := env.log.routeUsage(t)
@@ -1332,7 +1335,7 @@ func TestEmbeddingsDoNotBillFailures(t *testing.T) {
 func TestEmbeddingUsesSharedQuotaAndPrice(t *testing.T) {
 	src := newEmbedSource(t, 1, 4)
 	cfg := baseConfig()
-	cfg.DailyMicroYuan = 11
+	cfg.DailyMicroYuan = 12
 	env := newTestServer(t, cfg, func(c Catalog, box *config.Box) {
 		putProvider(t, c, box, "p", src.URL, "sk")
 		putModel(t, c, ModelRecord{Name: "emb", Kind: KindEmbedding, Routes: []Route{
@@ -1350,8 +1353,8 @@ func TestEmbeddingUsesSharedQuotaAndPrice(t *testing.T) {
 	}
 	var quota api.LLMQuota
 	if code := env.c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &quota); code != http.StatusOK ||
-		quota.UsedPoints != 11 || quota.EmbeddingUsedPoints != 1 || quota.ChatUsedPoints != 10 || quota.FreePoints != 11 {
-		t.Fatalf("共享合计应为聊天 10 加嵌入 1 个积分单位，得到 %d %+v", code, quota)
+		quota.UsedPoints != 12 || quota.EmbeddingUsedPoints != 2 || quota.ChatUsedPoints != 10 || quota.FreePoints != 12 {
+		t.Fatalf("共享合计应为聊天 10 加嵌入 2 个积分单位，得到 %d %+v", code, quota)
 	}
 	var p testutil.Problem
 	if code := env.c.JSON(http.MethodPost, "/v1/llm/embeddings", token, body, &p); code != http.StatusTooManyRequests || p.Extra["kind"] != "embedding" {
@@ -1677,14 +1680,15 @@ func TestHandlerSettlesActualUsage(t *testing.T) {
 	var q struct {
 		Used int64 `json:"used_points"`
 	}
-	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 51 {
-		t.Fatalf("应按有效输入输出 51 个积分单位结算，得到 %d %+v", code, q)
+	wantUsed := 53 * peakMult(time.Now())
+	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != wantUsed {
+		t.Fatalf("应按有效输入输出 %d 个积分单位结算，得到 %d %+v", wantUsed, code, q)
 	}
 
 	if code := c.JSON(http.MethodPost, "/v1/llm/responses", token, chat, nil); code != http.StatusInternalServerError {
 		t.Fatalf("上游错误应原样返回，得到 %d", code)
 	}
-	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != 51 {
+	if code := c.JSON(http.MethodGet, "/v1/llm/quota", token, nil, &q); code != http.StatusOK || q.Used != wantUsed {
 		t.Fatalf("上游 502 没有产生用量时不应扣额度，得到 %d %+v", code, q)
 	}
 }

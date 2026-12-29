@@ -122,7 +122,7 @@ func TestStreamSwitchesAfterOpeningEvents(t *testing.T) {
 	if strings.Contains(string(body), "response.created") {
 		t.Fatalf("首条候选的开场事件不应转给客户端，得到 %q", body)
 	}
-	checkChatPoints(t, env, token, 49+1*2)
+	checkChatPoints(t, env, token, (49+1*4)*peakMult(env.proxy.now()))
 	if primaryHits.Load() != 1 || backupHits.Load() != 1 {
 		t.Fatalf("每个来源应各尝试一次，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
 	}
@@ -153,7 +153,7 @@ func TestStreamSwitchesBeforeCompleteOutput(t *testing.T) {
 			if primaryHits.Load() != 1 || backupHits.Load() != 1 {
 				t.Fatalf("每条来源应尝试一次，得到 primary=%d backup=%d", primaryHits.Load(), backupHits.Load())
 			}
-			checkChatPoints(t, env, token, 49+4*2)
+			checkChatPoints(t, env, token, (49+4*4)*peakMult(env.proxy.now()))
 			if tc.reported > 0 {
 				records := env.log.routeUsage(t)
 				if len(records) != 2 {
@@ -259,7 +259,7 @@ func TestStreamPreludeTimeoutSwitches(t *testing.T) {
 	if backupHits.Load() != 1 {
 		t.Fatalf("备用来源应被调用一次，实际 %d 次", backupHits.Load())
 	}
-	checkChatPoints(t, env, token, 49+1*2)
+	checkChatPoints(t, env, token, (49+1*4)*peakMult(env.proxy.now()))
 }
 
 // TestCandidatesExhaustedProblem 核对没有任何来源交付有效输出时的返回：502

@@ -166,7 +166,7 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 
 	h := newHarness(t, map[string]string{
 		"ZHIXIN_ADMIN_TOKEN":                testAdminToken,
-		"ZHIXIN_LLM_DAILY_FREE_POINTS":      "6",
+		"ZHIXIN_LLM_DAILY_FREE_POINTS":      "30",
 		"ZHIXIN_PDF_PARSER_PROFILE":         "off",
 		"ZHIXIN_PDF_PARSER_URL":             upstream.URL,
 		"ZHIXIN_PDF_PARSER_KEY":             "pdf-secret",
@@ -200,7 +200,7 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 		Reused int     `json:"reused_pages"`
 		Points float64 `json:"max_points"`
 	}
-	if code := h.json("POST", "/v1/materials/pdf/estimate", tok, map[string]any{"sha256": pdfSHA, "page_from": 2, "page_to": 3}, &preview); code != 200 || preview.New != 2 || preview.Reused != 0 || preview.Points != 2 || stub.callCount() != 0 || quotaOf().UsedPoints != 0 {
+	if code := h.json("POST", "/v1/materials/pdf/estimate", tok, map[string]any{"sha256": pdfSHA, "page_from": 2, "page_to": 3}, &preview); code != 200 || preview.New != 2 || preview.Reused != 0 || preview.Points != 10 || stub.callCount() != 0 || quotaOf().UsedPoints != 0 {
 		t.Fatalf("preview should only verify the original and count misses: %d %+v", code, preview)
 	}
 
@@ -216,7 +216,7 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 	}
 
 	// 成功：请求 2..4，上游乱序返回重复页与范围外页，并带旧字段。响应只含 pages
-	// 与 cost_points，pages 仅保留 2..4、按页码去重升序，成功三页结算为 3 积分。
+	// 与 cost_points，pages 仅保留 2..4、按页码去重升序，成功三页结算为 15 积分。
 	stub.set(false, 99000, []api.PdfParsePage{
 		{PageNo: 1, Content: "范围外前页"},
 		{PageNo: 4, Content: "第4页", ImageHash: &orphanImageSHA},
@@ -253,8 +253,8 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 	if err := json.Unmarshal(raw, &res); err != nil {
 		t.Fatalf("decode parse response: %v (%s)", err, raw)
 	}
-	if res.CostPoints != 3 {
-		t.Fatalf("upstream cost 6000 micro yuan should settle 3 points, got %+v", res)
+	if res.CostPoints != 15 {
+		t.Fatalf("3 pages at 5 points/page should settle 15 points, got %+v", res)
 	}
 	if len(res.Pages) != 3 {
 		t.Fatalf("only requested pages should be returned, got %+v", res.Pages)
@@ -291,17 +291,17 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 		t.Fatalf("页图应可下载，得到 %d", resp.StatusCode)
 	}
 
-	if q := quotaOf(); q.UsedPoints != 3 || q.PdfUsedPoints != 3 || q.FreePoints != 6 {
+	if q := quotaOf(); q.UsedPoints != 15 || q.PdfUsedPoints != 15 || q.FreePoints != 30 {
 		t.Fatalf("quota after upstream-cost parse: %+v", q)
 	}
 	var detail api.AdminAccount
 	h.json(http.MethodGet, "/admin/v1/accounts/"+userID, testAdminToken, nil, &detail)
-	if detail.Usage == nil || detail.Usage.PdfMicroYuan != 6000 {
-		t.Fatalf("admin account usage missing pdf_micro_yuan=6000: %+v", detail.Usage)
+	if detail.Usage == nil || detail.Usage.PdfMicroYuan != 150000 {
+		t.Fatalf("admin account usage missing pdf_micro_yuan=150000: %+v", detail.Usage)
 	}
 
 	// 上游未报成本时，按过滤后的返回页数 * 每页单价结算：请求 3..4 返回 2 页，
-	// 4000 微元 = 2 积分；上游响应里的越界页被过滤。
+	// 100000 单位 = 10 积分；上游响应里的越界页被过滤。
 	stub.set(false, 0, []api.PdfParsePage{
 		{PageNo: 5, Content: "越界第5页"},
 		{PageNo: 4, Content: "第4页精细结果"},
@@ -311,7 +311,7 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 	var fallback api.PdfParseResult
 	if code := h.json(http.MethodPost, "/v1/materials/pdf/parse", tok, map[string]any{
 		"sha256": pdfSHA, "page_from": 3, "page_to": 4,
-	}, &fallback); code != http.StatusOK || fallback.CostPoints != 2 || len(fallback.Pages) != 2 ||
+	}, &fallback); code != http.StatusOK || fallback.CostPoints != 10 || len(fallback.Pages) != 2 ||
 		fallback.Pages[0].PageNo != 3 || fallback.Pages[1].PageNo != 4 {
 		t.Fatalf("fallback cost should use filtered page count: %d %+v", code, fallback)
 	}
@@ -319,7 +319,7 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 	if gotReq.pageFrom != "3" || gotReq.pageTo != "4" {
 		t.Fatalf("upstream should receive X-Page-From=3 X-Page-To=4, got %+v", gotReq)
 	}
-	if q := quotaOf(); q.UsedPoints != 5 || q.PdfUsedPoints != 5 {
+	if q := quotaOf(); q.UsedPoints != 25 || q.PdfUsedPoints != 25 {
 		t.Fatalf("quota after per-page fallback parse: %+v", q)
 	}
 
@@ -350,11 +350,11 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 	if empty.CostPoints != 0 || len(empty.Pages) != 0 {
 		t.Fatalf("empty pages with no upstream cost should settle 0: %+v", empty)
 	}
-	if q := quotaOf(); q.UsedPoints != 5 || q.PdfUsedPoints != 5 {
+	if q := quotaOf(); q.UsedPoints != 25 || q.PdfUsedPoints != 25 {
 		t.Fatalf("empty result should not consume points: %+v", q)
 	}
 
-	// 额度拦截按请求页数预留：剩余 1 积分，请求 1..2 需要预留 2 积分（4000 微元），
+	// 额度拦截按请求页数预留：剩余 5 积分，请求 1..2 需要预留 10 积分（100000 单位），
 	// 返回 429 且不调用上游、不扣分。
 	callsBeforeBlocked := stub.callCount()
 	if code := h.json(http.MethodPost, "/v1/materials/pdf/parse", tok, map[string]any{
@@ -362,19 +362,19 @@ func TestPDFFineParseAndSharedPointsQuota(t *testing.T) {
 	}, &p); code != http.StatusTooManyRequests || p.Code != "quota_exceeded" {
 		t.Fatalf("over-quota pdf parse should return 429 quota_exceeded, got %d %+v", code, p)
 	}
-	if q := quotaOf(); q.UsedPoints != 5 || q.PdfUsedPoints != 5 || stub.callCount() != callsBeforeBlocked {
+	if q := quotaOf(); q.UsedPoints != 25 || q.PdfUsedPoints != 25 || stub.callCount() != callsBeforeBlocked {
 		t.Fatalf("quota interception must not call upstream or consume points: %+v calls=%d", q, stub.callCount())
 	}
 
-	// 恰好剩余 1 积分时，请求单页 2..2 可以成功并按 2000 微元结算 1 积分。
+	// 恰好剩余 5 积分时，请求单页 2..2 可以成功并按 50000 单位结算 5 积分。
 	stub.set(false, 0, []api.PdfParsePage{{PageNo: 2, Content: "第2页单页精细结果"}}, nil)
 	var single api.PdfParseResult
 	if code := h.json(http.MethodPost, "/v1/materials/pdf/parse", tok, map[string]any{
 		"sha256": pdfSHA, "page_from": 2, "page_to": 2,
-	}, &single); code != http.StatusOK || single.CostPoints != 1 || len(single.Pages) != 1 || single.Pages[0].PageNo != 2 {
+	}, &single); code != http.StatusOK || single.CostPoints != 5 || len(single.Pages) != 1 || single.Pages[0].PageNo != 2 {
 		t.Fatalf("single-page parse at quota boundary: %d %+v", code, single)
 	}
-	if q := quotaOf(); q.UsedPoints != 6 || q.PdfUsedPoints != 6 {
+	if q := quotaOf(); q.UsedPoints != 30 || q.PdfUsedPoints != 30 {
 		t.Fatalf("quota after single-page parse: %+v", q)
 	}
 }

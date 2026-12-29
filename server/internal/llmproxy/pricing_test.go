@@ -17,6 +17,13 @@ func (d *delivery) function(name, args string) {
 	d.recordCall(name, args, "", nil)
 }
 
+func peakMult(t time.Time) int64 {
+	if isPeakTime(t, beijingZone) {
+		return 2
+	}
+	return 1
+}
+
 func TestIsPeakTime(t *testing.T) {
 	for _, tc := range []struct {
 		ts   string
