@@ -25,7 +25,7 @@ func TestHomePage(t *testing.T) {
 			t.Fatalf("/ 少了统一安全头，X-Content-Type-Options = %q", got)
 		}
 		body := string(testutilReadBody(t, resp))
-		for _, want := range []string{"<!doctype html>", `<html lang="zh-CN">`, "知新", `href="/legal/terms"`, `href="/legal/privacy"`, "/v1/app/releases"} {
+		for _, want := range []string{"<!doctype html>", `<html lang="zh-CN">`, "知新", `href="/legal/terms"`, `href="/legal/privacy"`, "/v1/app/releases", "对话 Token 折算表", "500,000 Token", "每日免费额度仅供知新应用内调用"} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("/ 的 HTML 里缺少 %q", want)
 			}

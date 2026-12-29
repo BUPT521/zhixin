@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>知新网页端 · 登录与额度</title>
-<meta name="description" content="登录或注册知新账号，查看每日免费 API 额度、已购积分余额并购买积分包。">
+<title>知新网页端 · 额度与开发者接入</title>
+<meta name="description" content="登录或注册知新账号，查看每日免费额度、购买积分包、复制开放接口地址并管理个人 API 密钥。">
 <meta name="theme-color" content="#F7F9FD" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%232059D4'/%3E%3Cpath fill='%238CEADA' d='M5.5 13C12.5 13 16 16.8 16 24C9.2 24 5.5 20 5.5 13Z'/%3E%3Cpath fill='%23fff' d='M17.8 27.5C17 16.5 19.2 9.5 29.2 8.5C28.8 16 25.5 20.5 20.2 21.5C20 23.5 20.1 25.5 20.3 27.3C20.5 29 18 29.2 17.8 27.5Z'/%3E%3C/svg%3E">
@@ -28,7 +28,7 @@
 		<section class="auth-card" aria-labelledby="auth-heading">
 			<div class="auth-head">
 				<h1 id="auth-heading">登录知新账号</h1>
-				<p id="auth-subtitle" class="muted">目前网页端开放账号注册、登录、API 额度查看与积分充值。</p>
+				<p id="auth-subtitle" class="muted">网页端开放账号注册、登录、额度与价目查看、积分充值、API 地址复制与个人密钥管理。</p>
 			</div>
 
 			<div id="auth-tabs" class="segmented" role="tablist" aria-label="账号操作">
@@ -139,13 +139,62 @@
 					<p class="muted small">1 积分 = 10,000 基准输入 Token（1 元 = 200 分）</p>
 				</div>
 			</div>
+			<div class="callout is-info">
+				<strong>每日免费额度仅供知新应用内调用。</strong>外部脚本或第三方工具使用个人 API 密钥调用开放接口时仅消耗购买积分，不使用每日免费额度。
+			</div>
+			<div class="token-section">
+				<div class="sub-head">
+					<h3>对话 Token 折算表</h3>
+					<span class="muted small">默认价目 v1 · 按现行积分包 0.005 元/分折算参考金额</span>
+				</div>
+				<div class="pricing-table-wrap" role="region" aria-label="对话 Token 折算表" tabindex="0">
+					<table class="pricing-table token-table">
+						<thead>
+							<tr>
+								<th scope="col">Token 类型</th>
+								<th scope="col">空闲倍率（相对未命中输入）</th>
+								<th scope="col">空闲（每 1 分可换）</th>
+								<th scope="col">空闲（每百万 Token）</th>
+								<th scope="col">高峰 2×（每 1 分可换）</th>
+								<th scope="col">高峰 2×（每百万 Token）</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr>
+								<td>未命中缓存输入</td>
+								<td class="tabular"><code class="ratio-chip">1</code></td>
+								<td class="tabular">10,000 Token</td>
+								<td class="tabular">100 分（0.50 元）</td>
+								<td class="tabular">5,000 Token</td>
+								<td class="tabular">200 分（1.00 元）</td>
+							</tr>
+							<tr>
+								<td>缓存命中输入</td>
+								<td class="tabular"><code class="ratio-chip">0.02</code>（1/50）</td>
+								<td class="tabular">500,000 Token</td>
+								<td class="tabular">2 分（0.01 元）</td>
+								<td class="tabular">250,000 Token</td>
+								<td class="tabular">4 分（0.02 元）</td>
+							</tr>
+							<tr>
+								<td>输出</td>
+								<td class="tabular"><code class="ratio-chip">4</code></td>
+								<td class="tabular">2,500 Token</td>
+								<td class="tabular">400 分（2.00 元）</td>
+								<td class="tabular">1,250 Token</td>
+								<td class="tabular">800 分（4.00 元）</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+			</div>
 			<ul class="rule-list">
-				<li><strong>每日免费额度：</strong>每个已验证账号每天默认 40 积分，按北京时间 0 点重置；应用内对话、语义检索、图片和 PDF 识别共用，个人 API 密钥仅消耗购买积分。</li>
+				<li><strong>每日免费额度：</strong>每个已验证账号每天默认 40 积分，按北京时间 0 点重置；仅限知新应用内对话、语义检索、图片和 PDF 识别共用。</li>
 				<li><strong>对话按峰谷与缓存计价：</strong>默认空闲时段按官方 5 折计算（未命中输入 100 分、缓存命中 2 分、输出 400 分 / 百万 Token），工作日高峰时段按 2 倍计费。</li>
 				<li><strong>检索与识别不分峰谷：</strong>语义检索按公开原价（25 分 / 百万 Token），图片与 PDF 精细解析按公开价 5 折（5 分 / 页）。</li>
 				<li><strong>三档一次性积分包：</strong>萤火 5 元 1,000 分（25 天）、烛光 20 元 4,000 分（100 天）、星河 50 元 10,000 分（250 天）；买断不过期、不支持退款，以购买页展示为准。</li>
 			</ul>
-			<p class="fine-print">登录后可查看当前服务端实时生效的价目表与当日用量。完整规则见<a href="/legal/terms">用户须知</a>。</p>
+			<p class="fine-print">登录后可查看实时生效的价目表与当日用量、复制开放接口地址并管理个人 API 密钥。完整规则见<a href="/legal/terms">用户须知</a>。</p>
 		</aside>
 	</main>
 
@@ -158,7 +207,7 @@
 					<p id="account-meta" class="muted small"></p>
 				</div>
 			</div>
-			<button id="refresh-all-btn" class="btn-secondary btn-sm" type="button">刷新额度</button>
+			<button id="refresh-all-btn" class="btn-secondary btn-sm" type="button">刷新数据</button>
 		</section>
 
 		<div id="unverified-banner" class="notice is-warning" role="status" hidden>
@@ -184,7 +233,7 @@
 
 				<div class="kpi-row">
 					<div class="kpi">
-						<span class="kpi-label">今日免费剩余</span>
+						<span class="kpi-label">今日免费剩余（仅应用内）</span>
 						<strong id="free-remaining-val" class="kpi-value tabular">—</strong>
 						<span id="free-total-text" class="kpi-sub"></span>
 						<progress id="free-progress" class="progress" max="100" value="0" aria-label="今日免费额度剩余比例" hidden></progress>
@@ -194,6 +243,10 @@
 						<strong id="paid-balance-val" class="kpi-value tabular">—</strong>
 						<span id="paid-balance-sub" class="kpi-sub"></span>
 					</div>
+				</div>
+
+				<div class="callout is-info">
+					<strong>每日免费额度仅供知新应用内调用。</strong>个人 API 密钥调用开放接口（<code>/v1/open/*</code>）仅消耗购买积分，不使用每日免费额度；没有可用购买积分余额时将返回额度不足。
 				</div>
 
 				<dl class="detail-list">
@@ -253,6 +306,107 @@
 			</section>
 		</div>
 
+		<section class="card" aria-labelledby="endpoints-title">
+			<div class="card-head">
+				<div>
+					<h2 id="endpoints-title">API 接口地址</h2>
+					<p class="muted small">开放接口（<code>/v1/open/*</code>）仅接受个人 API 密钥，仅消耗购买积分，不适用每日免费额度。</p>
+				</div>
+			</div>
+
+			<div class="auth-header-box">
+				<div class="auth-header-main">
+					<span class="endpoint-label">鉴权请求头</span>
+					<code class="mono-block">Authorization: Bearer &lt;API Key&gt;</code>
+				</div>
+				<p class="muted small auth-header-note">个人密钥仅可调用下方开放接口；调用应用门（<code>/v1/llm/*</code>）或 PDF 解析会返回 <code>403 key_scope_denied</code>，登录令牌调用开放门会返回 <code>403 key_required</code>。</p>
+			</div>
+
+			<p id="endpoints-notice" class="notice" role="status" aria-live="polite" hidden></p>
+
+			<div id="endpoints-list" class="endpoint-list"></div>
+
+			<p class="fine-print card-foot">如需使用当前账号的每日免费额度，请在知新应用内登录使用。开放接口不开放 PDF 精细解析与图片识别。</p>
+		</section>
+
+		<section class="card" aria-labelledby="api-keys-title">
+			<div class="card-head card-head-wrap">
+				<div>
+					<h2 id="api-keys-title">个人 API 密钥</h2>
+					<p id="api-keys-summary" class="muted small">最多同时保留 20 把有效密钥 · 仅消耗购买积分，不使用每日免费额度</p>
+				</div>
+				<div class="card-actions">
+					<button id="open-key-create-btn" class="btn-primary btn-sm" type="button">申请新密钥</button>
+					<button id="refresh-keys-btn" class="btn-ghost btn-sm" type="button">刷新列表</button>
+					<button id="revoke-all-keys-btn" class="btn-danger-ghost btn-sm" type="button" hidden>撤销全部</button>
+				</div>
+			</div>
+
+			<p id="keys-unverified-hint" class="notice is-warning" role="status" hidden>当前邮箱尚未验证。可以先行创建或管理密钥，但验证完成前无法调用对话与嵌入接口。</p>
+
+			<div id="key-create-panel" class="sub-panel" hidden>
+				<form id="form-key-create" class="form" novalidate>
+					<div class="form-grid-two">
+						<div class="field">
+							<label for="key-name-input">密钥名称</label>
+							<input id="key-name-input" name="name" type="text" maxlength="64" placeholder="例如：本机脚本" required>
+						</div>
+						<div class="field">
+							<label for="key-password-input">当前密码</label>
+							<div class="input-action">
+								<input id="key-password-input" name="password" type="password" autocomplete="current-password" placeholder="输入当前账号密码确认" maxlength="128" required>
+								<button class="toggle-pw" type="button" data-toggle-target="key-password-input" aria-label="显示密码">显示</button>
+							</div>
+						</div>
+					</div>
+					<p class="fine-print">密钥没有有效期，退出网页登录不会使其失效；此操作须再次验证当前密码以确认本人申请。签发后的密钥仅消耗购买积分。</p>
+					<p id="key-create-notice" class="notice" role="alert" aria-live="polite" hidden></p>
+					<div class="inline-actions">
+						<button id="submit-key-create" class="btn-primary btn-sm" type="submit">确认申请</button>
+						<button id="cancel-key-create" class="btn-ghost btn-sm" type="button">取消</button>
+					</div>
+				</form>
+			</div>
+
+			<div id="key-created-panel" class="key-secret-box" role="status" aria-live="polite" hidden>
+				<div class="key-secret-head">
+					<strong id="key-created-title">API 密钥已签发</strong>
+				</div>
+				<p class="small key-secret-warn">完整密钥仅显示这一次，刷新或关闭页面后将无法再次查看，请复制后妥善保管。此密钥仅消耗购买积分，不使用每日免费额度。</p>
+				<div class="key-secret-row">
+					<code id="key-created-value" class="mono-block key-secret-code"></code>
+					<div class="inline-actions">
+						<button id="copy-created-key-btn" class="btn-primary btn-sm" type="button">复制密钥</button>
+						<button id="dismiss-created-key-btn" class="btn-ghost btn-sm" type="button">我已保存，收起</button>
+					</div>
+				</div>
+				<p id="key-created-notice" class="notice" role="status" aria-live="polite" hidden></p>
+			</div>
+
+			<div id="revoke-all-confirm" class="confirm-bar" role="alert" hidden>
+				<span id="revoke-all-confirm-text"></span>
+				<div class="inline-actions">
+					<button id="confirm-revoke-all-btn" class="btn-danger btn-sm" type="button">确认撤销全部</button>
+					<button id="cancel-revoke-all-btn" class="btn-ghost btn-sm" type="button">取消</button>
+				</div>
+			</div>
+
+			<div id="keys-loading" class="muted small">正在读取密钥列表…</div>
+
+			<div id="keys-error" class="notice is-error" role="alert" hidden>
+				<span id="keys-error-text"></span>
+				<button id="keys-retry-btn" class="btn-ghost btn-sm" type="button">重试</button>
+			</div>
+
+			<p id="keys-notice" class="notice" role="status" aria-live="polite" hidden></p>
+
+			<p id="keys-empty" class="empty-state" hidden>还没有 API 密钥。点击“申请新密钥”创建后，可用于脚本或第三方工具调用开放接口。</p>
+
+			<div id="keys-list" class="key-list" hidden></div>
+
+			<p class="fine-print card-foot">已撤销的密钥记录保留 30 天供核对，不占用 20 把有效上限；“最近使用”时间按约 10 分钟粒度更新。如需为单把密钥设置每日购买积分上限，请在知新应用“API Key”页面配置。</p>
+		</section>
+
 		<section class="card" aria-labelledby="pricing-title">
 			<div class="card-head">
 				<div>
@@ -276,6 +430,19 @@
 				</table>
 			</div>
 
+			<div id="token-table-section" class="token-section" hidden>
+				<div class="sub-head">
+					<h3>对话 Token 折算表</h3>
+					<span class="muted small">按现行积分包 0.005 元/分折算参考金额</span>
+				</div>
+				<div class="pricing-table-wrap" role="region" aria-label="对话 Token 折算表" tabindex="0">
+					<table class="pricing-table token-table">
+						<thead id="token-head"></thead>
+						<tbody id="token-body"></tbody>
+					</table>
+				</div>
+			</div>
+
 			<div class="rules-grid">
 				<div>
 					<h3>换算与峰谷时段</h3>
@@ -296,7 +463,7 @@
 			</div>
 		</section>
 
-		<p class="scope-note">当前网页端仅开放注册、登录、查看 API 额度、实时价目与积分充值。对话、材料、题目与多端同步请使用知新客户端。</p>
+		<p class="scope-note">当前网页端开放注册、登录、API 额度与实时价目查看、积分充值、开放接口地址复制与个人 API 密钥管理。对话、材料、题目与多端同步请使用知新客户端。</p>
 	</main>
 
 	<footer>

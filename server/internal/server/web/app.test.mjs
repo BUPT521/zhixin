@@ -3,12 +3,16 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 import {
+	buildOpenEndpoints,
+	buildTokenConversionTable,
 	formatBalanceAmount,
+	formatDateTime,
 	formatGroupDigits,
 	formatPointAmount,
 	formatQuotaDays,
 	initWebApp,
 	parseRetryAfterSeconds,
+	resolveApiOrigin,
 	safeHttpsUrl,
 	safePurchaseUrl,
 } from './app.js';
@@ -96,7 +100,17 @@ function setupDOM() {
 		'purchase-retry-load-btn', 'purchase-empty', 'purchase-options',
 		'latest-purchase-wrap', 'continue-latest-btn',
 		'purchase-notice', 'purchase-notice-text', 'purchase-notice-actions', 'purchase-busy-text',
+		'endpoints-notice', 'endpoints-list',
+		'api-keys-summary', 'open-key-create-btn', 'refresh-keys-btn', 'revoke-all-keys-btn',
+		'keys-unverified-hint', 'key-create-panel', 'form-key-create', 'key-name-input',
+		'key-password-input', 'key-create-notice', 'submit-key-create', 'cancel-key-create',
+		'key-created-panel', 'key-created-title', 'key-created-value',
+		'copy-created-key-btn', 'dismiss-created-key-btn', 'key-created-notice',
+		'revoke-all-confirm', 'revoke-all-confirm-text', 'confirm-revoke-all-btn', 'cancel-revoke-all-btn',
+		'keys-loading', 'keys-error', 'keys-error-text', 'keys-retry-btn',
+		'keys-notice', 'keys-empty', 'keys-list',
 		'pricing-version', 'pricing-status', 'pricing-table-wrap', 'pricing-body',
+		'token-table-section', 'token-head', 'token-body',
 	];
 	for (const id of ids) getEl(id);
 
@@ -156,6 +170,62 @@ test('格式化与安全链接工具', () => {
 	assert.equal(safePurchaseUrl('javascript:alert(1)'), null);
 	assert.equal(parseRetryAfterSeconds('12'), 12);
 	assert.equal(parseRetryAfterSeconds(''), null);
+	assert.equal(resolveApiOrigin({ origin: 'https://zhixin.example.com/' }), 'https://zhixin.example.com');
+	assert.equal(resolveApiOrigin({ origin: 'null' }), '');
+	assert.equal(resolveApiOrigin(undefined), '');
+	const endpoints = buildOpenEndpoints('https://zhixin.example.com');
+	assert.equal(endpoints.length, 4);
+	assert.equal(endpoints[0].url, 'https://zhixin.example.com/v1/open');
+	assert.equal(endpoints[1].url, 'https://zhixin.example.com/v1/open/responses');
+	assert.equal(endpoints[2].url, 'https://zhixin.example.com/v1/open/embeddings');
+	assert.equal(endpoints[3].url, 'https://zhixin.example.com/v1/open/models');
+	const relEndpoints = buildOpenEndpoints('');
+	assert.equal(relEndpoints[1].url, '/v1/open/responses');
+	assert.equal(formatDateTime('invalid'), '');
+	assert.match(formatDateTime('2026-12-29T12:34:00Z'), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+	const v1Table = buildTokenConversionTable({
+		input_points: 100,
+		cached_input_points: 2,
+		output_points: 400,
+		peak_multiplier: 2,
+	});
+	assert.equal(v1Table.hasPeak, true);
+	assert.equal(v1Table.headers.length, 6);
+	assert.deepEqual(v1Table.rows[0], {
+		label: '未命中缓存输入',
+		ratio: '1',
+		fraction: '',
+		offTokens: '10,000 Token',
+		offCost: '100 分（0.50 元）',
+		peakTokens: '5,000 Token',
+		peakCost: '200 分（1.00 元）',
+	});
+	assert.deepEqual(v1Table.rows[1], {
+		label: '缓存命中输入',
+		ratio: '0.02',
+		fraction: '（1/50）',
+		offTokens: '500,000 Token',
+		offCost: '2 分（0.01 元）',
+		peakTokens: '250,000 Token',
+		peakCost: '4 分（0.02 元）',
+	});
+	assert.deepEqual(v1Table.rows[2], {
+		label: '输出',
+		ratio: '4',
+		fraction: '',
+		offTokens: '2,500 Token',
+		offCost: '400 分（2.00 元）',
+		peakTokens: '1,250 Token',
+		peakCost: '800 分（4.00 元）',
+	});
+	const flatTable = buildTokenConversionTable({
+		input_points: 100,
+		cached_input_points: 10,
+		output_points: 400,
+		peak_multiplier: 1,
+	});
+	assert.equal(flatTable.hasPeak, false);
+	assert.equal(flatTable.headers.length, 4);
 });
 
 test('注册登录后渲染额度与档位，并阻止不安全域名', async () => {
@@ -214,6 +284,9 @@ test('注册登录后渲染额度与档位，并阻止不安全域名', async ()
 				},
 			});
 		}
+		if (url === '/v1/me/api-keys' && (init.method || 'GET') === 'GET') {
+			return jsonResponse({ keys: [] });
+		}
 		if (url === '/v1/me/model-quota-purchases') {
 			return jsonResponse({
 				balance_points: 1000,
@@ -262,6 +335,13 @@ test('注册登录后渲染额度与档位，并阻止不安全域名', async ()
 	assert.match(pricingText, /25 分 \/ 百万输入 Token/);
 	assert.match(pricingText, /5 分 \/ 页/);
 	assert.match(pricingText, /2,048/);
+	assert.equal(els['token-table-section'].hidden, false);
+	const tokenText = collectText(els['token-body']);
+	assert.match(tokenText, /10,000 Token/);
+	assert.match(tokenText, /500,000 Token/);
+	assert.match(tokenText, /2,500 Token/);
+	assert.match(tokenText, /1\/50/);
+	assert.match(tokenText, /800 分（4\.00 元）/);
 });
 
 test('购买失败重试复用 client_request_no，拦截弹窗后提供安全链接与复制入口', async () => {
@@ -295,6 +375,9 @@ test('购买失败重试复用 client_request_no，拦截弹窗后提供安全�
 		}
 		if (url === '/v1/llm/usage') {
 			return jsonResponse({ code: 'unavailable' }, 503);
+		}
+		if (url === '/v1/me/api-keys' && (init.method || 'GET') === 'GET') {
+			return jsonResponse({ keys: [] });
 		}
 		if (url === '/v1/me/model-quota-purchases' && (init.method || 'GET') === 'GET') {
 			return jsonResponse({
@@ -399,6 +482,9 @@ test('支持 alipays 深链与桌面扫码支付页链接', async () => {
 					image_tokens: 2048,
 				},
 			});
+		}
+		if (url === '/v1/me/api-keys' && (init.method || 'GET') === 'GET') {
+			return jsonResponse({ keys: [] });
 		}
 		if (url === '/v1/me/model-quota-purchases' && (init.method || 'GET') === 'GET') {
 			return jsonResponse({
@@ -509,6 +595,9 @@ test('并发刷新令牌复用同一请求，退出登录清理本地状态', as
 				},
 			});
 		}
+		if (url === '/v1/me/api-keys' && (init.method || 'GET') === 'GET') {
+			return jsonResponse({ keys: [] });
+		}
 		if (url === '/v1/me/model-quota-purchases') {
 			return jsonResponse({ balance_points: 0 });
 		}
@@ -529,4 +618,288 @@ test('并发刷新令牌复用同一请求，退出登录清理本地状态', as
 	assert.equal(els['auth-view'].hidden, false);
 	assert.equal(els['login-email'].value, '');
 	assert.equal(logoutAuth, 'Bearer fresh-acc');
+});
+
+test('复制开放接口地址并处理剪贴板不可用回退', async () => {
+	const { els, storage } = setupDOM();
+	const prevLocation = globalThis.location;
+	const prevNavigator = globalThis.navigator;
+	const copied = [];
+	let shouldFailCopy = false;
+	Object.defineProperty(globalThis, 'location', {
+		configurable: true,
+		value: { origin: 'https://api.zhixin.example' },
+	});
+	Object.defineProperty(globalThis, 'navigator', {
+		configurable: true,
+		value: {
+			userAgent: 'node-test',
+			clipboard: {
+				writeText: async (text) => {
+					if (shouldFailCopy) throw new Error('denied');
+					copied.push(text);
+				},
+			},
+		},
+	});
+	try {
+		storage.setItem('zhixin_web_session_v1', JSON.stringify({
+			access_token: 'acc-1',
+			refresh_token: 'ref-1',
+			access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+			user_id: 'u-1',
+		}));
+		globalThis.fetch = async (url) => {
+			if (url === '/v1/me') {
+				return jsonResponse({
+					user_id: 'u-1',
+					created_at: '2026-12-01T00:00:00Z',
+					identities: [{ id: 'i-1', kind: 'email', identifier: 'stu@bupt.cn', verified: true }],
+				});
+			}
+			if (url === '/v1/llm/quota') {
+				return jsonResponse({
+					day: '2026-12-29', free_points: 40, free_remaining: 40, used_points: 0,
+					chat_used_points: 0, embedding_used_points: 0, pdf_used_points: 0,
+				});
+			}
+			if (url === '/v1/llm/usage') return jsonResponse({ prices: null });
+			if (url === '/v1/me/model-quota-purchases') return jsonResponse({ balance_points: 100 });
+			if (url === '/v1/me/api-keys') return jsonResponse({ keys: [] });
+			throw new Error(`unexpected fetch: ${url}`);
+		};
+
+		initWebApp();
+		await setImmediate();
+		await setImmediate();
+
+		const listText = collectText(els['endpoints-list']);
+		assert.match(listText, /https:\/\/api\.zhixin\.example\/v1\/open\/responses/);
+		assert.match(listText, /https:\/\/api\.zhixin\.example\/v1\/open\/embeddings/);
+		assert.match(listText, /https:\/\/api\.zhixin\.example\/v1\/open\/models/);
+
+		const copyBtns = els['endpoints-list'].children.map((row) => findButton(row, '复制'));
+		assert.equal(copyBtns.length, 4);
+		copyBtns[1].dispatchEvent(new Event('click'));
+		await setImmediate();
+		assert.deepEqual(copied, ['https://api.zhixin.example/v1/open/responses']);
+		assert.match(els['endpoints-notice'].textContent, /已复制对话接口/);
+
+		shouldFailCopy = true;
+		const copyModelsBtn = findButton(els['endpoints-list'].children[3], '复制');
+		copyModelsBtn.dispatchEvent(new Event('click'));
+		await setImmediate();
+		assert.match(els['endpoints-notice'].textContent, /手动复制/);
+		assert.equal(els['endpoints-notice'].className, 'notice is-warning');
+	} finally {
+		Object.defineProperty(globalThis, 'location', { configurable: true, value: prevLocation });
+		Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNavigator });
+	}
+});
+
+test('密钥申请、错密码不退出、一次性展示、单把与全部撤销', async () => {
+	const { els, storage } = setupDOM();
+	const prevNavigator = globalThis.navigator;
+	const copied = [];
+	Object.defineProperty(globalThis, 'navigator', {
+		configurable: true,
+		value: {
+			userAgent: 'node-test',
+			clipboard: { writeText: async (text) => { copied.push(text); } },
+		},
+	});
+	try {
+		storage.setItem('zhixin_web_session_v1', JSON.stringify({
+			access_token: 'acc-1',
+			refresh_token: 'ref-1',
+			access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+			user_id: 'u-1',
+		}));
+		let keys = [
+			{
+				id: 'k-old',
+				name: '<script>alert(1)</script>旧脚本',
+				prefix: 'zx_OldKey12',
+				revoked: false,
+				created_at: '2026-12-20T08:00:00Z',
+				last_used_at: '2026-12-28T10:30:00Z',
+			},
+			{
+				id: 'k-rev',
+				name: '已停用',
+				prefix: 'zx_Revoked1',
+				revoked: true,
+				created_at: '2026-12-10T08:00:00Z',
+			},
+		];
+		let refreshCalls = 0;
+		let createCalls = 0;
+		globalThis.fetch = async (url, init = {}) => {
+			if (url === '/v1/auth/refresh') {
+				refreshCalls += 1;
+				throw new Error('不应因密码错误触发刷新');
+			}
+			if (url === '/v1/me') {
+				return jsonResponse({
+					user_id: 'u-1',
+					created_at: '2026-12-01T00:00:00Z',
+					identities: [{ id: 'i-1', kind: 'email', identifier: 'stu@bupt.cn', verified: true }],
+				});
+			}
+			if (url === '/v1/llm/quota') {
+				return jsonResponse({
+					day: '2026-12-29', free_points: 40, free_remaining: 40, used_points: 0,
+					chat_used_points: 0, embedding_used_points: 0, pdf_used_points: 0,
+				});
+			}
+			if (url === '/v1/llm/usage') return jsonResponse({ prices: null });
+			if (url === '/v1/me/model-quota-purchases') return jsonResponse({ balance_points: 500 });
+			if (url === '/v1/me/api-keys' && (init.method || 'GET') === 'GET') {
+				return jsonResponse({ keys });
+			}
+			if (url === '/v1/me/api-keys' && init.method === 'POST') {
+				createCalls += 1;
+				const body = JSON.parse(init.body);
+				if (body.password !== 'GoodPass123') {
+					return jsonResponse({ code: 'invalid_credentials' }, 401);
+				}
+				const created = {
+					id: 'k-new',
+					name: body.name,
+					prefix: 'zx_NewKey34',
+					key: 'zx_NewKey34567890123456789012345678abcd',
+					created_at: '2026-12-29T13:00:00Z',
+				};
+				keys = [
+					{ id: created.id, name: created.name, prefix: created.prefix, revoked: false, created_at: created.created_at },
+					...keys,
+				];
+				return jsonResponse(created, 201);
+			}
+			if (url === '/v1/me/api-keys/k-new' && init.method === 'DELETE') {
+				keys = keys.map((k) => (k.id === 'k-new' ? { ...k, revoked: true } : k));
+				return new Response(null, { status: 204 });
+			}
+			if (url === '/v1/me/api-keys' && init.method === 'DELETE') {
+				keys = keys.map((k) => ({ ...k, revoked: true }));
+				return new Response(null, { status: 204 });
+			}
+			throw new Error(`unexpected fetch: ${url} ${init.method || 'GET'}`);
+		};
+
+		initWebApp();
+		await setImmediate();
+		await setImmediate();
+
+		assert.match(els['api-keys-summary'].textContent, /有效 1 \/ 20 把/);
+		assert.equal(els['revoke-all-keys-btn'].hidden, false);
+		assert.match(collectText(els['keys-list']), /<script>alert\(1\)<\/script>旧脚本/);
+
+		// 展开申请表单并验证输入校验。
+		els['open-key-create-btn'].dispatchEvent(new Event('click'));
+		assert.equal(els['key-create-panel'].hidden, false);
+		els['key-name-input'].value = '   ';
+		els['form-key-create'].dispatchEvent(new Event('submit'));
+		assert.match(els['key-create-notice'].textContent, /密钥名称/);
+		assert.equal(createCalls, 0);
+
+		// 密码错误返回 401 invalid_credentials，不触发刷新、重试或退出登录。
+		els['key-name-input'].value = '命令行工具';
+		els['key-password-input'].value = 'WrongPass';
+		els['form-key-create'].dispatchEvent(new Event('submit'));
+		await setImmediate();
+		await setImmediate();
+		assert.equal(createCalls, 1);
+		assert.equal(refreshCalls, 0);
+		assert.equal(els['quota-view'].hidden, false);
+		assert.equal(els['key-create-notice'].textContent, '当前密码不正确。');
+
+		// 正确密码签发后一次性展示明文并清空表单。
+		els['key-password-input'].value = 'GoodPass123';
+		els['form-key-create'].dispatchEvent(new Event('submit'));
+		await setImmediate();
+		await setImmediate();
+		assert.equal(els['key-create-panel'].hidden, true);
+		assert.equal(els['key-name-input'].value, '');
+		assert.equal(els['key-password-input'].value, '');
+		assert.equal(els['key-created-panel'].hidden, false);
+		assert.equal(els['key-created-value'].textContent, 'zx_NewKey34567890123456789012345678abcd');
+		assert.ok(!storage.getItem('zhixin_web_session_v1').includes('zx_NewKey'));
+		assert.match(els['api-keys-summary'].textContent, /有效 2 \/ 20 把/);
+
+		els['copy-created-key-btn'].dispatchEvent(new Event('click'));
+		await setImmediate();
+		assert.deepEqual(copied, ['zx_NewKey34567890123456789012345678abcd']);
+		assert.match(els['key-created-notice'].textContent, /已复制完整密钥/);
+
+		// 单把撤销需二次确认；撤销当前刚签发的密钥后同时收起明文区。
+		const revokeNewBtn = findButton(els['keys-list'].children[0], '撤销');
+		assert.ok(revokeNewBtn);
+		revokeNewBtn.dispatchEvent(new Event('click'));
+		const confirmNewBtn = findButton(els['keys-list'].children[0], '确认撤销');
+		assert.ok(confirmNewBtn);
+		confirmNewBtn.dispatchEvent(new Event('click'));
+		await setImmediate();
+		await setImmediate();
+		assert.equal(els['key-created-panel'].hidden, true);
+		assert.equal(els['key-created-value'].textContent, '');
+		assert.match(els['api-keys-summary'].textContent, /有效 1 \/ 20 把/);
+		assert.match(els['keys-notice'].textContent, /已撤销密钥“命令行工具”/);
+
+		// 撤销全部需二次确认。
+		els['revoke-all-keys-btn'].dispatchEvent(new Event('click'));
+		assert.equal(els['revoke-all-confirm'].hidden, false);
+		assert.match(els['revoke-all-confirm-text'].textContent, /1 把有效密钥/);
+		els['confirm-revoke-all-btn'].dispatchEvent(new Event('click'));
+		await setImmediate();
+		await setImmediate();
+		assert.equal(els['revoke-all-confirm'].hidden, true);
+		assert.equal(els['revoke-all-keys-btn'].hidden, true);
+		assert.match(els['api-keys-summary'].textContent, /有效 0 \/ 20 把/);
+		assert.match(els['keys-notice'].textContent, /已撤销全部有效密钥/);
+	} finally {
+		Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNavigator });
+	}
+});
+
+test('有效密钥达到 20 把上限时禁用申请按钮', async () => {
+	const { els, storage } = setupDOM();
+	storage.setItem('zhixin_web_session_v1', JSON.stringify({
+		access_token: 'acc-1',
+		refresh_token: 'ref-1',
+		access_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+		user_id: 'u-1',
+	}));
+	const fullKeys = Array.from({ length: 20 }, (_, i) => ({
+		id: `k-${i}`,
+		name: `key-${i}`,
+		prefix: `zx_Key${String(i).padStart(5, '0')}`,
+		revoked: false,
+		created_at: '2026-12-20T08:00:00Z',
+	}));
+	globalThis.fetch = async (url) => {
+		if (url === '/v1/me') {
+			return jsonResponse({
+				user_id: 'u-1',
+				created_at: '2026-12-01T00:00:00Z',
+				identities: [{ id: 'i-1', kind: 'email', identifier: 'stu@bupt.cn', verified: true }],
+			});
+		}
+		if (url === '/v1/llm/quota') {
+			return jsonResponse({
+				day: '2026-12-29', free_points: 40, free_remaining: 40, used_points: 0,
+				chat_used_points: 0, embedding_used_points: 0, pdf_used_points: 0,
+			});
+		}
+		if (url === '/v1/llm/usage') return jsonResponse({ prices: null });
+		if (url === '/v1/me/model-quota-purchases') return jsonResponse({ balance_points: 100 });
+		if (url === '/v1/me/api-keys') return jsonResponse({ keys: fullKeys });
+		throw new Error(`unexpected fetch: ${url}`);
+	};
+
+	initWebApp();
+	await setImmediate();
+	await setImmediate();
+	assert.equal(els['open-key-create-btn'].disabled, true);
+	assert.match(els['api-keys-summary'].textContent, /有效 20 \/ 20 把（已达上限）/);
 });

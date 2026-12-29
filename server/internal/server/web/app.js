@@ -4,6 +4,130 @@ const CODE_COOLDOWN_SECONDS = 60;
 const REFRESH_GRACE_MS = 60 * 1000;
 const REFRESH_AHEAD_MS = 60 * 1000;
 const RESUME_RECHECK_DELAY_MS = 4000;
+const MAX_ACTIVE_API_KEYS = 20;
+const COPY_RESET_MS = 1800;
+const YUAN_PER_POINT = 0.005;
+
+function formatRatioParts(value, base) {
+	if (!Number.isFinite(base) || base <= 0 || !Number.isFinite(value) || value < 0) {
+		return { ratio: '—', fraction: '' };
+	}
+	const ratio = value / base;
+	const ratioText = ratio === Math.trunc(ratio)
+		? String(Math.trunc(ratio))
+		: ratio.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+	let fraction = '';
+	if (ratio > 0 && ratio < 1) {
+		const inv = 1 / ratio;
+		const rounded = Math.round(inv);
+		if (rounded > 1 && Math.abs(inv - rounded) < 1e-6) {
+			fraction = `（1/${rounded}）`;
+		}
+	}
+	return { ratio: ratioText, fraction };
+}
+
+function formatTokensPerPoint(pointsPerMillion) {
+	if (!Number.isFinite(pointsPerMillion) || pointsPerMillion <= 0) return '—';
+	const tokens = 1000000 / pointsPerMillion;
+	const rounded = Math.round(tokens);
+	if (Math.abs(tokens - rounded) < 1e-6) {
+		return `${formatGroupDigits(rounded)} Token`;
+	}
+	return `${formatPointAmount(tokens)} Token`;
+}
+
+function formatPointsWithYuan(points) {
+	if (!Number.isFinite(points) || points < 0) return '—';
+	const yuan = points * YUAN_PER_POINT;
+	const yuanText = yuan === 0 || yuan >= 0.01 ? yuan.toFixed(2) : yuan.toFixed(4).replace(/0+$/, '');
+	return `${formatPointAmount(points)} 分（${yuanText} 元）`;
+}
+
+export function buildTokenConversionTable(prices) {
+	const input = Number(prices && prices.input_points) || 0;
+	const cached = Number(prices && prices.cached_input_points) || 0;
+	const output = Number(prices && prices.output_points) || 0;
+	const mult = Math.max(1, Number(prices && prices.peak_multiplier) || 1);
+	const hasPeak = mult > 1;
+	const headers = [
+		'Token 类型',
+		hasPeak ? '空闲倍率（相对未命中输入）' : '倍率（相对未命中输入）',
+		hasPeak ? '空闲（每 1 分可换）' : '每 1 分可换',
+		hasPeak ? '空闲（每百万 Token）' : '每百万 Token',
+	];
+	if (hasPeak) {
+		headers.push(`高峰 ${mult}×（每 1 分可换）`, `高峰 ${mult}×（每百万 Token）`);
+	}
+	const items = [
+		{ label: '未命中缓存输入', rate: input },
+		{ label: '缓存命中输入', rate: cached },
+		{ label: '输出', rate: output },
+	];
+	const rows = items.map(({ label, rate }) => {
+		const ratioParts = formatRatioParts(rate, input);
+		const cells = {
+			label,
+			ratio: ratioParts.ratio,
+			fraction: ratioParts.fraction,
+			offTokens: formatTokensPerPoint(rate),
+			offCost: formatPointsWithYuan(rate),
+			peakTokens: hasPeak ? formatTokensPerPoint(rate * mult) : '',
+			peakCost: hasPeak ? formatPointsWithYuan(rate * mult) : '',
+		};
+		return cells;
+	});
+	return { hasPeak, headers, rows };
+}
+
+export function resolveApiOrigin(loc = globalThis.location) {
+	if (!loc || typeof loc.origin !== 'string') return '';
+	const origin = loc.origin.trim().replace(/\/+$/, '');
+	if (!origin || origin === 'null') return '';
+	return origin;
+}
+
+export function buildOpenEndpoints(origin = resolveApiOrigin()) {
+	const base = origin ? `${origin}/v1/open` : '/v1/open';
+	return [
+		{
+			id: 'base',
+			label: '基础地址（Base URL）',
+			method: '前缀',
+			url: base,
+			desc: '供兼容 OpenAI Responses 协议的 SDK 或工具填写基础地址',
+		},
+		{
+			id: 'responses',
+			label: '对话接口',
+			method: 'POST',
+			url: `${base}/responses`,
+			desc: '标准 OpenAI Responses 协议，流式原速转发',
+		},
+		{
+			id: 'embeddings',
+			label: '嵌入接口',
+			method: 'POST',
+			url: `${base}/embeddings`,
+			desc: '标准 Embeddings 形状；purpose 可选 query 或 document，省略按 document',
+		},
+		{
+			id: 'models',
+			label: '模型列表',
+			method: 'GET',
+			url: `${base}/models`,
+			desc: '查询当前实例可用模型 ID 与嵌入维度',
+		},
+	];
+}
+
+export function formatDateTime(raw) {
+	if (!raw) return '';
+	const date = new Date(raw);
+	if (!Number.isFinite(date.getTime())) return '';
+	const pad = (n) => String(n).padStart(2, '0');
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 export function formatGroupDigits(value) {
 	const num = Math.trunc(Number(value));
@@ -138,7 +262,9 @@ function formatApiError(problem, retryAfter, context) {
 	}
 	if (code === 'invalid_code') return '验证码错误、已过期或尝试次数过多，请核对或重新获取。';
 	if (code === 'identifier_taken') return '该邮箱已经注册，请直接登录。';
-	if (code === 'invalid_credentials') return '邮箱或密码不正确。';
+	if (code === 'invalid_credentials') {
+		return context === 'api_key_create' ? '当前密码不正确。' : '邮箱或密码不正确。';
+	}
 	if (code === 'contact_unverified') {
 		return context === 'login_code'
 			? '该邮箱尚未验证，请先通过“忘记密码”重设密码并完成验证。'
@@ -146,6 +272,7 @@ function formatApiError(problem, retryAfter, context) {
 	}
 	if (code === 'conflict') {
 		if (context === 'purchase') return '商品已下架，或当前出售的不是积分包，暂时不能购买。';
+		if (context === 'api_key_create') return `每个账号最多保留 ${MAX_ACTIVE_API_KEYS} 把有效密钥，请先撤销旧密钥后再申请。`;
 		return '请求存在冲突，请刷新后重试。';
 	}
 	if (code === 'unavailable') {
@@ -157,6 +284,7 @@ function formatApiError(problem, retryAfter, context) {
 		if (context === 'register' || context === 'reset') return '请检查邮箱格式、6 位数字验证码与 8 到 128 位密码。';
 		if (context === 'send_code') return '请输入有效的邮箱地址。';
 		if (context === 'login_code') return '请输入有效的邮箱地址和 6 位数字验证码。';
+		if (context === 'api_key_create') return '请填写 1 到 64 个字符的密钥名称与当前密码。';
 		return '请检查输入内容后重试。';
 	}
 	if (code === 'unauthorized') return '登录状态已过期，请重新登录。';
@@ -208,6 +336,25 @@ export function initWebApp() {
 		overviewError: null,
 		usage: null,
 		usageError: null,
+		keys: [],
+		keysLoaded: false,
+		keysError: null,
+		keysBusy: false,
+		keysNotice: null,
+		keysNoticeTone: 'is-info',
+		keyCreateOpen: false,
+		keyCreateBusy: false,
+		keyCreateNotice: null,
+		keyCreateNoticeTone: 'is-error',
+		createdKey: null,
+		createdKeyNotice: null,
+		createdKeyNoticeTone: 'is-ok',
+		confirmRevokeId: null,
+		confirmRevokeAll: false,
+		endpointsNotice: null,
+		endpointsNoticeTone: 'is-ok',
+		copiedEndpointId: null,
+		copyResetTimer: null,
 		purchaseBusy: false,
 		purchaseBusyLabel: '',
 		purchaseNotice: null,
@@ -303,10 +450,46 @@ export function initWebApp() {
 		purchaseNoticeActions: $('purchase-notice-actions'),
 		purchaseBusyText: $('purchase-busy-text'),
 
+		endpointsNotice: $('endpoints-notice'),
+		endpointsList: $('endpoints-list'),
+
+		apiKeysSummary: $('api-keys-summary'),
+		openKeyCreateBtn: $('open-key-create-btn'),
+		refreshKeysBtn: $('refresh-keys-btn'),
+		revokeAllKeysBtn: $('revoke-all-keys-btn'),
+		keysUnverifiedHint: $('keys-unverified-hint'),
+		keyCreatePanel: $('key-create-panel'),
+		formKeyCreate: $('form-key-create'),
+		keyNameInput: $('key-name-input'),
+		keyPasswordInput: $('key-password-input'),
+		keyCreateNotice: $('key-create-notice'),
+		submitKeyCreate: $('submit-key-create'),
+		cancelKeyCreate: $('cancel-key-create'),
+		keyCreatedPanel: $('key-created-panel'),
+		keyCreatedTitle: $('key-created-title'),
+		keyCreatedValue: $('key-created-value'),
+		copyCreatedKeyBtn: $('copy-created-key-btn'),
+		dismissCreatedKeyBtn: $('dismiss-created-key-btn'),
+		keyCreatedNotice: $('key-created-notice'),
+		revokeAllConfirm: $('revoke-all-confirm'),
+		revokeAllConfirmText: $('revoke-all-confirm-text'),
+		confirmRevokeAllBtn: $('confirm-revoke-all-btn'),
+		cancelRevokeAllBtn: $('cancel-revoke-all-btn'),
+		keysLoading: $('keys-loading'),
+		keysError: $('keys-error'),
+		keysErrorText: $('keys-error-text'),
+		keysRetryBtn: $('keys-retry-btn'),
+		keysNotice: $('keys-notice'),
+		keysEmpty: $('keys-empty'),
+		keysList: $('keys-list'),
+
 		pricingVersion: $('pricing-version'),
 		pricingStatus: $('pricing-status'),
 		pricingTableWrap: $('pricing-table-wrap'),
 		pricingBody: $('pricing-body'),
+		tokenTableSection: $('token-table-section'),
+		tokenHead: $('token-head'),
+		tokenBody: $('token-body'),
 	};
 
 	function setNotice(el, message, tone = 'is-error') {
@@ -339,6 +522,21 @@ export function initWebApp() {
 			clearTimeout(state.recheckTimer);
 			state.recheckTimer = null;
 		}
+		if (state.copyResetTimer) {
+			clearTimeout(state.copyResetTimer);
+			state.copyResetTimer = null;
+		}
+	}
+
+	function resetPasswordVisibility(inputEl) {
+		if (!inputEl) return;
+		inputEl.type = 'password';
+		for (const btn of document.querySelectorAll('.toggle-pw')) {
+			if (btn.getAttribute('data-toggle-target') === inputEl.id) {
+				btn.textContent = '显示';
+				btn.setAttribute('aria-label', '显示密码');
+			}
+		}
 	}
 
 	function setSession(tokens) {
@@ -367,7 +565,26 @@ export function initWebApp() {
 		state.overviewError = null;
 		state.usage = null;
 		state.usageError = null;
+		state.keys = [];
+		state.keysLoaded = false;
+		state.keysError = null;
+		state.keysBusy = false;
+		state.keysNotice = null;
+		state.keysNoticeTone = 'is-info';
+		state.keyCreateOpen = false;
+		state.keyCreateBusy = false;
+		state.keyCreateNotice = null;
+		state.keyCreateNoticeTone = 'is-error';
+		state.createdKey = null;
+		state.createdKeyNotice = null;
+		state.createdKeyNoticeTone = 'is-ok';
+		state.confirmRevokeId = null;
+		state.confirmRevokeAll = false;
+		state.endpointsNotice = null;
+		state.endpointsNoticeTone = 'is-ok';
+		state.copiedEndpointId = null;
 		state.purchaseBusy = false;
+		if (els.keyCreatedValue) els.keyCreatedValue.textContent = '';
 		state.purchaseBusyLabel = '';
 		state.purchaseNotice = null;
 		state.pendingPurchase = null;
@@ -520,11 +737,26 @@ export function initWebApp() {
 			return response;
 		};
 		let response = await send();
+		let cachedProblem = null;
 		if (response.status === 401 && state.session) {
-			await refreshSession(epoch);
-			response = await send();
+			cachedProblem = await readProblem(response);
+			// 签发 API 密钥等接口在当前密码错误时也返回 401 invalid_credentials，
+			// 不能误判为登录失效，否则会多消耗一次密码失败预算并退出当前会话。
+			if (!cachedProblem.problem || cachedProblem.problem.code !== 'invalid_credentials') {
+				await refreshSession(epoch);
+				response = await send();
+				cachedProblem = null;
+			}
 		}
 		if (response.status === 401) {
+			if (!cachedProblem) cachedProblem = await readProblem(response);
+			if (cachedProblem.problem && cachedProblem.problem.code === 'invalid_credentials') {
+				const err = new Error(formatApiError(cachedProblem.problem, cachedProblem.retryAfter, errorContext));
+				err.status = 401;
+				err.code = 'invalid_credentials';
+				err.retryAfter = cachedProblem.retryAfter;
+				throw err;
+			}
 			clearSession('登录状态已过期，请重新登录。');
 			throw Object.assign(new Error('登录状态已过期，请重新登录。'), { status: 401, stale: true });
 		}
@@ -618,7 +850,7 @@ export function initWebApp() {
 			els.authSubtitle.textContent = '验证邮箱后即可登录查看 API 额度与充值。';
 		} else {
 			els.authHeading.textContent = '登录知新账号';
-			els.authSubtitle.textContent = '目前网页端开放账号注册、登录、API 额度查看与积分充值。';
+			els.authSubtitle.textContent = '网页端开放账号注册、登录、额度与价目查看、积分充值、API 地址复制与个人密钥管理。';
 		}
 	}
 
@@ -712,7 +944,7 @@ export function initWebApp() {
 			els.paidBalanceSub.textContent = '稍后可点击刷新余额';
 		} else if (ov && (ov.product || Number(ov.balance_points) > 0)) {
 			els.paidBalanceVal.textContent = `${formatBalanceAmount(ov.balance_points)} 分`;
-			els.paidBalanceSub.textContent = '不过期，可用于对话、检索与识别';
+			els.paidBalanceSub.textContent = '不过期，应用与个人 API 密钥共用';
 		} else if (q && typeof q.remaining_points === 'number' && Number.isFinite(q.remaining_points)) {
 			els.paidBalanceVal.textContent = `${formatBalanceAmount(q.remaining_points)} 分`;
 			els.paidBalanceSub.textContent = '来自最近一次余额快照';
@@ -922,12 +1154,404 @@ export function initWebApp() {
 		renderPurchaseNotice();
 	}
 
+	async function copyText(text) {
+		const nav = globalThis.navigator;
+		if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+			await nav.clipboard.writeText(text);
+			return;
+		}
+		throw new Error('clipboard_unavailable');
+	}
+
+	function activeKeyCount() {
+		return state.keys.filter((item) => !item.revoked).length;
+	}
+
+	function renderEndpoints() {
+		if (!els.endpointsList || !els.endpointsNotice) return;
+		const endpoints = buildOpenEndpoints();
+		const rows = endpoints.map((item) => {
+			const row = document.createElement('div');
+			row.className = 'endpoint-row';
+
+			const info = document.createElement('div');
+			info.className = 'endpoint-info';
+
+			const head = document.createElement('div');
+			head.className = 'endpoint-head';
+			const label = document.createElement('span');
+			label.className = 'endpoint-label';
+			label.textContent = item.label;
+			const method = document.createElement('span');
+			method.className = 'endpoint-method';
+			method.textContent = item.method;
+			head.append(label, method);
+
+			const url = document.createElement('code');
+			url.className = 'mono-block endpoint-url';
+			url.textContent = item.url;
+
+			const desc = document.createElement('span');
+			desc.className = 'endpoint-desc';
+			desc.textContent = item.desc;
+
+			info.append(head, url, desc);
+
+			const btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className = 'btn-secondary btn-sm';
+			btn.textContent = state.copiedEndpointId === item.id ? '已复制' : '复制';
+			btn.setAttribute('aria-label', `复制${item.label}`);
+			btn.addEventListener('click', () => {
+				void copyEndpoint(item);
+			});
+
+			row.append(info, btn);
+			return row;
+		});
+		els.endpointsList.replaceChildren(...rows);
+		setNotice(els.endpointsNotice, state.endpointsNotice, state.endpointsNoticeTone);
+	}
+
+	async function copyEndpoint(item) {
+		try {
+			await copyText(item.url);
+			state.copiedEndpointId = item.id;
+			state.endpointsNoticeTone = 'is-ok';
+			state.endpointsNotice = `已复制${item.label}。`;
+			if (state.copyResetTimer) clearTimeout(state.copyResetTimer);
+			state.copyResetTimer = setTimeout(() => {
+				state.copyResetTimer = null;
+				if (state.copiedEndpointId === item.id) {
+					state.copiedEndpointId = null;
+					renderEndpoints();
+				}
+			}, COPY_RESET_MS);
+		} catch {
+			state.copiedEndpointId = null;
+			state.endpointsNoticeTone = 'is-warning';
+			state.endpointsNotice = `无法自动复制${item.label}，请选中地址后手动复制。`;
+		}
+		renderEndpoints();
+	}
+
+	function renderApiKeys() {
+		if (!els.keysList) return;
+		const verified = isContactVerified();
+		const activeCount = activeKeyCount();
+		const atLimit = activeCount >= MAX_ACTIVE_API_KEYS;
+		const busy = state.keysBusy || state.keyCreateBusy;
+
+		if (state.keysLoaded) {
+			els.apiKeysSummary.textContent = atLimit
+				? `有效 ${activeCount} / ${MAX_ACTIVE_API_KEYS} 把（已达上限） · 仅消耗购买积分，不使用每日免费额度`
+				: `有效 ${activeCount} / ${MAX_ACTIVE_API_KEYS} 把 · 仅消耗购买积分，不使用每日免费额度`;
+		} else {
+			els.apiKeysSummary.textContent = `最多同时保留 ${MAX_ACTIVE_API_KEYS} 把有效密钥 · 仅消耗购买积分，不使用每日免费额度`;
+		}
+
+		els.keysUnverifiedHint.hidden = verified;
+		els.openKeyCreateBtn.disabled = busy || (state.keysLoaded && atLimit);
+		els.openKeyCreateBtn.textContent = state.keyCreateOpen ? '收起申请表单' : '申请新密钥';
+		els.refreshKeysBtn.disabled = busy;
+		els.revokeAllKeysBtn.hidden = activeCount === 0;
+		els.revokeAllKeysBtn.disabled = busy;
+
+		els.keyCreatePanel.hidden = !state.keyCreateOpen;
+		els.submitKeyCreate.disabled = busy;
+		els.cancelKeyCreate.disabled = busy;
+		setNotice(els.keyCreateNotice, state.keyCreateNotice, state.keyCreateNoticeTone);
+
+		if (state.createdKey) {
+			els.keyCreatedPanel.hidden = false;
+			els.keyCreatedTitle.textContent = `密钥“${state.createdKey.name || '未命名密钥'}”已签发`;
+			els.keyCreatedValue.textContent = state.createdKey.key;
+			setNotice(els.keyCreatedNotice, state.createdKeyNotice, state.createdKeyNoticeTone);
+		} else {
+			els.keyCreatedPanel.hidden = true;
+			els.keyCreatedValue.textContent = '';
+			setNotice(els.keyCreatedNotice, '');
+		}
+
+		if (state.confirmRevokeAll && activeCount > 0) {
+			els.revokeAllConfirm.hidden = false;
+			els.revokeAllConfirmText.textContent = `确认撤销全部 ${activeCount} 把有效密钥？撤销后立即失效，使用这些密钥的工具将无法继续调用模型，当前登录状态不受影响。`;
+			els.confirmRevokeAllBtn.disabled = busy;
+			els.cancelRevokeAllBtn.disabled = busy;
+		} else {
+			state.confirmRevokeAll = false;
+			els.revokeAllConfirm.hidden = true;
+		}
+
+		setNotice(els.keysNotice, state.keysNotice, state.keysNoticeTone);
+
+		if (!state.keysLoaded && !state.keysError) {
+			els.keysLoading.hidden = false;
+			els.keysError.hidden = true;
+			els.keysEmpty.hidden = true;
+			els.keysList.hidden = true;
+			return;
+		}
+		els.keysLoading.hidden = true;
+
+		if (state.keysError) {
+			els.keysErrorText.textContent = state.keysError;
+			els.keysError.hidden = false;
+			if (!state.keysLoaded) {
+				els.keysEmpty.hidden = true;
+				els.keysList.hidden = true;
+				return;
+			}
+		} else {
+			els.keysError.hidden = true;
+		}
+
+		if (state.keys.length === 0) {
+			els.keysEmpty.hidden = Boolean(state.keysError);
+			els.keysList.hidden = true;
+			els.keysList.replaceChildren();
+			return;
+		}
+
+		els.keysEmpty.hidden = true;
+		const rows = state.keys.map((key) => {
+			const row = document.createElement('div');
+			row.className = key.revoked ? 'key-row is-revoked' : 'key-row';
+
+			const info = document.createElement('div');
+			info.className = 'key-info';
+
+			const head = document.createElement('div');
+			head.className = 'key-head';
+			const displayName = key.name || '未命名密钥';
+			const nameEl = document.createElement('span');
+			nameEl.className = 'key-name';
+			nameEl.textContent = displayName;
+			const tag = document.createElement('span');
+			tag.className = key.revoked ? 'status-tag is-revoked' : 'status-tag is-active';
+			tag.textContent = key.revoked ? '已撤销' : '有效';
+			head.append(nameEl, tag);
+
+			const createdText = formatDateTime(key.created_at);
+			const lastUsedText = key.last_used_at
+				? `最近使用 ${formatDateTime(key.last_used_at)}`
+				: '尚未使用';
+			const metaParts = [`${key.prefix || 'zx_'}…`];
+			if (createdText) metaParts.push(`创建于 ${createdText}`);
+			metaParts.push(lastUsedText);
+			const meta = document.createElement('span');
+			meta.className = 'key-meta tabular';
+			meta.textContent = metaParts.join(' · ');
+
+			info.append(head, meta);
+			row.append(info);
+
+			if (!key.revoked) {
+				const actions = document.createElement('div');
+				actions.className = 'key-actions';
+				if (state.confirmRevokeId === key.id) {
+					const tip = document.createElement('span');
+					tip.className = 'key-confirm-text';
+					tip.textContent = '撤销后立即失效';
+					const confirmBtn = document.createElement('button');
+					confirmBtn.type = 'button';
+					confirmBtn.className = 'btn-danger btn-sm';
+					confirmBtn.textContent = '确认撤销';
+					confirmBtn.disabled = busy;
+					confirmBtn.setAttribute('aria-label', `确认撤销 ${displayName}`);
+					confirmBtn.addEventListener('click', () => {
+						void revokeApiKey(key);
+					});
+					const cancelBtn = document.createElement('button');
+					cancelBtn.type = 'button';
+					cancelBtn.className = 'btn-ghost btn-sm';
+					cancelBtn.textContent = '取消';
+					cancelBtn.disabled = busy;
+					cancelBtn.addEventListener('click', () => {
+						state.confirmRevokeId = null;
+						renderApiKeys();
+					});
+					actions.append(tip, confirmBtn, cancelBtn);
+				} else {
+					const revokeBtn = document.createElement('button');
+					revokeBtn.type = 'button';
+					revokeBtn.className = 'btn-danger-ghost btn-sm';
+					revokeBtn.textContent = '撤销';
+					revokeBtn.disabled = busy;
+					revokeBtn.setAttribute('aria-label', `撤销 ${displayName}`);
+					revokeBtn.addEventListener('click', () => {
+						state.confirmRevokeAll = false;
+						state.confirmRevokeId = key.id;
+						state.keysNotice = null;
+						renderApiKeys();
+					});
+					actions.append(revokeBtn);
+				}
+				row.append(actions);
+			}
+
+			return row;
+		});
+		els.keysList.replaceChildren(...rows);
+		els.keysList.hidden = false;
+	}
+
+	async function refreshApiKeys(clearNotice = false) {
+		if (!state.session) return;
+		const epoch = state.sessionEpoch;
+		state.keysBusy = true;
+		if (clearNotice) state.keysNotice = null;
+		renderApiKeys();
+		try {
+			const data = await authFetch('/v1/me/api-keys', {}, 'api_keys');
+			if (epoch !== state.sessionEpoch) return;
+			state.keys = data && Array.isArray(data.keys) ? data.keys : [];
+			state.keysLoaded = true;
+			state.keysError = null;
+		} catch (err) {
+			if (err && err.stale) return;
+			state.keysError = (err && err.message) || '暂时无法读取密钥列表。';
+		} finally {
+			if (epoch === state.sessionEpoch) {
+				state.keysBusy = false;
+				renderApiKeys();
+			}
+		}
+	}
+
+	async function createApiKey(name, password) {
+		if (!state.session || state.keyCreateBusy || state.keysBusy) return;
+		const epoch = state.sessionEpoch;
+		state.keyCreateBusy = true;
+		state.keyCreateNotice = null;
+		state.keysNotice = null;
+		renderApiKeys();
+		let created = null;
+		try {
+			created = await authFetch('/v1/me/api-keys', {
+				method: 'POST',
+				body: { name, password },
+			}, 'api_key_create');
+			if (epoch !== state.sessionEpoch) return;
+			state.createdKey = created;
+			state.createdKeyNotice = null;
+			state.keyCreateOpen = false;
+			state.keyCreateNotice = null;
+			els.keyNameInput.value = '';
+			els.keyPasswordInput.value = '';
+			resetPasswordVisibility(els.keyPasswordInput);
+		} catch (err) {
+			if (err && err.stale) return;
+			state.keyCreateNoticeTone = 'is-error';
+			state.keyCreateNotice = (err && err.message) || '申请密钥失败，请稍后重试。';
+		} finally {
+			if (epoch === state.sessionEpoch) {
+				state.keyCreateBusy = false;
+				renderApiKeys();
+			}
+		}
+		if (created && epoch === state.sessionEpoch) {
+			await refreshApiKeys(false);
+		}
+	}
+
+	async function copyCreatedKey() {
+		if (!state.createdKey || !state.createdKey.key) return;
+		try {
+			await copyText(state.createdKey.key);
+			state.createdKeyNoticeTone = 'is-ok';
+			state.createdKeyNotice = '已复制完整密钥，请妥善保管。';
+		} catch {
+			state.createdKeyNoticeTone = 'is-warning';
+			state.createdKeyNotice = '无法自动复制密钥，请选中上方密钥文本后手动复制。';
+		}
+		renderApiKeys();
+	}
+
+	async function revokeApiKey(key) {
+		if (!state.session || state.keysBusy || state.keyCreateBusy) return;
+		const epoch = state.sessionEpoch;
+		state.keysBusy = true;
+		state.keysNotice = null;
+		renderApiKeys();
+		let shouldRefresh = false;
+		try {
+			await authFetch(`/v1/me/api-keys/${encodeURIComponent(key.id)}`, {
+				method: 'DELETE',
+			}, 'api_key_revoke');
+			if (epoch !== state.sessionEpoch) return;
+			state.confirmRevokeId = null;
+			if (state.createdKey && state.createdKey.id === key.id) {
+				state.createdKey = null;
+			}
+			state.keysNoticeTone = 'is-ok';
+			state.keysNotice = `已撤销密钥“${key.name || '未命名密钥'}”。`;
+			shouldRefresh = true;
+		} catch (err) {
+			if (err && err.stale) return;
+			state.confirmRevokeId = null;
+			if (err && err.status === 404) {
+				state.keysNoticeTone = 'is-info';
+				state.keysNotice = '该密钥已失效或不存在，已为你刷新列表。';
+				shouldRefresh = true;
+			} else {
+				state.keysNoticeTone = 'is-error';
+				state.keysNotice = (err && err.message) || '撤销密钥失败，请稍后重试。';
+			}
+		} finally {
+			if (epoch === state.sessionEpoch) {
+				state.keysBusy = false;
+				renderApiKeys();
+			}
+		}
+		if (shouldRefresh && epoch === state.sessionEpoch) {
+			await refreshApiKeys(false);
+		}
+	}
+
+	async function revokeAllApiKeys() {
+		if (!state.session || state.keysBusy || state.keyCreateBusy) return;
+		const epoch = state.sessionEpoch;
+		state.keysBusy = true;
+		state.keysNotice = null;
+		renderApiKeys();
+		let shouldRefresh = false;
+		try {
+			await authFetch('/v1/me/api-keys', {
+				method: 'DELETE',
+			}, 'api_key_revoke_all');
+			if (epoch !== state.sessionEpoch) return;
+			state.confirmRevokeAll = false;
+			state.confirmRevokeId = null;
+			state.createdKey = null;
+			state.keysNoticeTone = 'is-ok';
+			state.keysNotice = '已撤销全部有效密钥。';
+			shouldRefresh = true;
+		} catch (err) {
+			if (err && err.stale) return;
+			state.confirmRevokeAll = false;
+			state.keysNoticeTone = 'is-error';
+			state.keysNotice = (err && err.message) || '撤销全部密钥失败，请稍后重试。';
+		} finally {
+			if (epoch === state.sessionEpoch) {
+				state.keysBusy = false;
+				renderApiKeys();
+			}
+		}
+		if (shouldRefresh && epoch === state.sessionEpoch) {
+			await refreshApiKeys(false);
+		}
+	}
+
 	function renderPricing() {
 		if (!els.pricingVersion || !els.pricingBody || !els.pricingTableWrap || !els.pricingStatus) return;
 		const prices = state.usage && state.usage.prices;
 		if (!prices) {
 			els.pricingTableWrap.hidden = true;
 			els.pricingBody.replaceChildren();
+			if (els.tokenTableSection) els.tokenTableSection.hidden = true;
+			if (els.tokenHead) els.tokenHead.replaceChildren();
+			if (els.tokenBody) els.tokenBody.replaceChildren();
 			if (state.usageError) {
 				els.pricingVersion.textContent = '实时价目暂不可用';
 				els.pricingStatus.textContent = state.usageError;
@@ -987,6 +1611,51 @@ export function initWebApp() {
 			return tr;
 		}));
 		els.pricingTableWrap.hidden = false;
+		if (els.tokenTableSection && els.tokenHead && els.tokenBody) {
+			const table = buildTokenConversionTable(prices);
+			const headRow = document.createElement('tr');
+			for (const title of table.headers) {
+				const th = document.createElement('th');
+				th.setAttribute('scope', 'col');
+				th.textContent = title;
+				headRow.append(th);
+			}
+			els.tokenHead.replaceChildren(headRow);
+			els.tokenBody.replaceChildren(...table.rows.map((item) => {
+				const tr = document.createElement('tr');
+				const tdLabel = document.createElement('td');
+				tdLabel.textContent = item.label;
+				const tdRatio = document.createElement('td');
+				tdRatio.className = 'tabular';
+				const chip = document.createElement('code');
+				chip.className = 'ratio-chip';
+				chip.textContent = item.ratio;
+				tdRatio.append(chip);
+				if (item.fraction) {
+					const frac = document.createElement('span');
+					frac.textContent = item.fraction;
+					tdRatio.append(frac);
+				}
+				const tdOffTokens = document.createElement('td');
+				tdOffTokens.className = 'tabular';
+				tdOffTokens.textContent = item.offTokens;
+				const tdOffCost = document.createElement('td');
+				tdOffCost.className = 'tabular';
+				tdOffCost.textContent = item.offCost;
+				tr.append(tdLabel, tdRatio, tdOffTokens, tdOffCost);
+				if (table.hasPeak) {
+					const tdPeakTokens = document.createElement('td');
+					tdPeakTokens.className = 'tabular';
+					tdPeakTokens.textContent = item.peakTokens;
+					const tdPeakCost = document.createElement('td');
+					tdPeakCost.className = 'tabular';
+					tdPeakCost.textContent = item.peakCost;
+					tr.append(tdPeakTokens, tdPeakCost);
+				}
+				return tr;
+			}));
+			els.tokenTableSection.hidden = false;
+		}
 	}
 
 	function renderView() {
@@ -998,6 +1667,8 @@ export function initWebApp() {
 			renderAccountHeader();
 			renderQuota();
 			renderPurchase();
+			renderEndpoints();
+			renderApiKeys();
 			renderPricing();
 		} else {
 			renderAuthMode();
@@ -1009,11 +1680,12 @@ export function initWebApp() {
 		const epoch = state.sessionEpoch;
 		els.refreshAllBtn.disabled = true;
 		setGlobalNotice('');
-		const [meRes, quotaRes, overviewRes, usageRes] = await Promise.allSettled([
+		const [meRes, quotaRes, overviewRes, usageRes, keysRes] = await Promise.allSettled([
 			authFetch('/v1/me', {}, 'me'),
 			authFetch('/v1/llm/quota', {}, 'quota'),
 			authFetch('/v1/me/model-quota-purchases', {}, 'overview'),
 			authFetch('/v1/llm/usage', {}, 'usage'),
+			authFetch('/v1/me/api-keys', {}, 'api_keys'),
 		]);
 		if (epoch !== state.sessionEpoch) return;
 		els.refreshAllBtn.disabled = false;
@@ -1048,9 +1720,19 @@ export function initWebApp() {
 			state.usageError = (usageRes.reason && usageRes.reason.message) || '暂时无法读取实时价目。';
 		}
 
+		if (keysRes.status === 'fulfilled') {
+			state.keys = keysRes.value && Array.isArray(keysRes.value.keys) ? keysRes.value.keys : [];
+			state.keysLoaded = true;
+			state.keysError = null;
+		} else if (!keysRes.reason || !keysRes.reason.stale) {
+			state.keysError = (keysRes.reason && keysRes.reason.message) || '暂时无法读取密钥列表。';
+		}
+
 		renderAccountHeader();
 		renderQuota();
 		renderPurchase();
+		renderEndpoints();
+		renderApiKeys();
 		renderPricing();
 	}
 
@@ -1610,6 +2292,9 @@ export function initWebApp() {
 		els.resetEmail.value = '';
 		els.resetCode.value = '';
 		els.resetPassword.value = '';
+		els.keyNameInput.value = '';
+		els.keyPasswordInput.value = '';
+		resetPasswordVisibility(els.keyPasswordInput);
 		if (openReset) {
 			state.resetMode = true;
 			if (ident && ident.identifier) els.resetEmail.value = ident.identifier;
@@ -1631,6 +2316,77 @@ export function initWebApp() {
 	els.purchaseRetryLoadBtn.addEventListener('click', () => void refreshOverviewOnly());
 	els.refreshBalanceBtn.addEventListener('click', () => void refreshBalance(false));
 	els.continueLatestBtn.addEventListener('click', () => void continueLatestPurchase());
+
+	els.openKeyCreateBtn.addEventListener('click', () => {
+		state.keyCreateOpen = !state.keyCreateOpen;
+		state.keyCreateNotice = null;
+		state.confirmRevokeAll = false;
+		state.confirmRevokeId = null;
+		renderApiKeys();
+		if (state.keyCreateOpen) els.keyNameInput.focus();
+	});
+	els.cancelKeyCreate.addEventListener('click', () => {
+		state.keyCreateOpen = false;
+		state.keyCreateNotice = null;
+		els.keyNameInput.value = '';
+		els.keyPasswordInput.value = '';
+		resetPasswordVisibility(els.keyPasswordInput);
+		renderApiKeys();
+	});
+	els.formKeyCreate.addEventListener('submit', async (e) => {
+		e.preventDefault();
+		if (state.keyCreateBusy || state.keysBusy) return;
+		const name = els.keyNameInput.value.trim();
+		const password = els.keyPasswordInput.value;
+		if (!name) {
+			state.keyCreateNoticeTone = 'is-error';
+			state.keyCreateNotice = '请先填写密钥名称（1 到 64 个字符）。';
+			renderApiKeys();
+			els.keyNameInput.focus();
+			return;
+		}
+		if (codePointLength(name) > 64) {
+			state.keyCreateNoticeTone = 'is-error';
+			state.keyCreateNotice = '密钥名称最多 64 个字符。';
+			renderApiKeys();
+			els.keyNameInput.focus();
+			return;
+		}
+		if (!password) {
+			state.keyCreateNoticeTone = 'is-error';
+			state.keyCreateNotice = '请输入当前账号密码以确认申请。';
+			renderApiKeys();
+			els.keyPasswordInput.focus();
+			return;
+		}
+		if (codePointLength(password) > 128) {
+			state.keyCreateNoticeTone = 'is-error';
+			state.keyCreateNotice = '密码长度不能超过 128 个字符。';
+			renderApiKeys();
+			els.keyPasswordInput.focus();
+			return;
+		}
+		await createApiKey(name, password);
+	});
+	els.copyCreatedKeyBtn.addEventListener('click', () => void copyCreatedKey());
+	els.dismissCreatedKeyBtn.addEventListener('click', () => {
+		state.createdKey = null;
+		state.createdKeyNotice = null;
+		renderApiKeys();
+	});
+	els.refreshKeysBtn.addEventListener('click', () => void refreshApiKeys(true));
+	els.keysRetryBtn.addEventListener('click', () => void refreshApiKeys(true));
+	els.revokeAllKeysBtn.addEventListener('click', () => {
+		state.confirmRevokeAll = true;
+		state.confirmRevokeId = null;
+		state.keysNotice = null;
+		renderApiKeys();
+	});
+	els.confirmRevokeAllBtn.addEventListener('click', () => void revokeAllApiKeys());
+	els.cancelRevokeAllBtn.addEventListener('click', () => {
+		state.confirmRevokeAll = false;
+		renderApiKeys();
+	});
 
 	document.addEventListener('visibilitychange', () => {
 		if (document.visibilityState === 'hidden') {
