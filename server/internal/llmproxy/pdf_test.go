@@ -256,7 +256,7 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 	imageSHA := hex.EncodeToString(imageSum[:])
 	orphanSHA := strings.Repeat("d", 64)
 
-	cfg := config.LLMConfig{DailyMicroYuan: 12000, MicroYuanPerPoint: 2000, PDFParserPageMicroYuan: 2000}
+	cfg := config.LLMConfig{DailyMicroYuan: 300000, MicroYuanPerPoint: 10000, PDFParserPageMicroYuan: 2000}
 
 	t.Run("unconfigured parser returns 503 without reserving", func(t *testing.T) {
 		quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
@@ -294,10 +294,10 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 		if rec.Code != http.StatusBadGateway || decodePDFProblem(t, rec).Code != "upstream_failed" {
 			t.Fatalf("upstream failure: %d %s", rec.Code, rec.Body.String())
 		}
-		if len(quota.reserves) != 1 || quota.reserves[0] != 6000 {
-			t.Fatalf("requested 3 pages should reserve 6000 micro yuan: %v", quota.reserves)
+		if len(quota.reserves) != 1 || quota.reserves[0] != 150000 {
+			t.Fatalf("requested 3 pages should reserve 150000 units: %v", quota.reserves)
 		}
-		if len(quota.settles) != 1 || quota.settles[0].reserved != 6000 || quota.settles[0].actual != 0 ||
+		if len(quota.settles) != 1 || quota.settles[0].reserved != 150000 || quota.settles[0].actual != 0 ||
 			quota.settles[0].attempt.Failures != 1 {
 			t.Fatalf("failure should settle actual 0: %+v", quota.settles)
 		}
@@ -342,7 +342,7 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 			t.Fatal(err)
 		}
-		if res.CostPoints != 3 || len(res.Pages) != 3 || res.Pages[0].PageNo != 2 ||
+		if res.CostPoints != 15 || len(res.Pages) != 3 || res.Pages[0].PageNo != 2 ||
 			res.Pages[1].PageNo != 3 || res.Pages[2].PageNo != 4 {
 			t.Fatalf("filtered result: %+v", res)
 		}
@@ -356,8 +356,8 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 		if images.puts != 1 || !bytes.Equal(blobs.files[imageSHA], imageBytes) {
 			t.Fatalf("page image should be stored: puts=%d", images.puts)
 		}
-		if len(quota.reserves) != 1 || quota.reserves[0] != 6000 || len(quota.settles) != 1 ||
-			quota.settles[0].actual != 6000 || quota.used != 6000 || quota.reserved != 0 {
+		if len(quota.reserves) != 1 || quota.reserves[0] != 150000 || len(quota.settles) != 1 ||
+			quota.settles[0].actual != 150000 || quota.used != 150000 || quota.reserved != 0 {
 			t.Fatalf("upstream cost settlement: reserves=%v settles=%+v used=%d reserved=%d",
 				quota.reserves, quota.settles, quota.used, quota.reserved)
 		}
@@ -381,11 +381,11 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
 			t.Fatal(err)
 		}
-		if res.CostPoints != 2 || len(res.Pages) != 2 || res.Pages[0].PageNo != 3 || res.Pages[1].PageNo != 4 {
+		if res.CostPoints != 10 || len(res.Pages) != 2 || res.Pages[0].PageNo != 3 || res.Pages[1].PageNo != 4 {
 			t.Fatalf("fallback cost or filtered pages: %+v", res)
 		}
-		if len(quota.reserves) != 1 || quota.reserves[0] != 4000 || len(quota.settles) != 1 ||
-			quota.settles[0].actual != 4000 || quota.used != 4000 || quota.reserved != 0 {
+		if len(quota.reserves) != 1 || quota.reserves[0] != 100000 || len(quota.settles) != 1 ||
+			quota.settles[0].actual != 100000 || quota.used != 100000 || quota.reserved != 0 {
 			t.Fatalf("fallback settlement: reserves=%v settles=%+v used=%d reserved=%d",
 				quota.reserves, quota.settles, quota.used, quota.reserved)
 		}
@@ -407,8 +407,8 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 		if res.CostPoints != 0 || len(res.Pages) != 0 {
 			t.Fatalf("empty result: %+v", res)
 		}
-		if len(quota.reserves) != 1 || quota.reserves[0] != 2000 || len(quota.settles) != 1 ||
-			quota.settles[0].reserved != 2000 || quota.settles[0].actual != 0 ||
+		if len(quota.reserves) != 1 || quota.reserves[0] != 50000 || len(quota.settles) != 1 ||
+			quota.settles[0].reserved != 50000 || quota.settles[0].actual != 0 ||
 			quota.used != 0 || quota.reserved != 0 {
 			t.Fatalf("empty settlement: reserves=%v settles=%+v used=%d reserved=%d",
 				quota.reserves, quota.settles, quota.used, quota.reserved)
@@ -416,7 +416,7 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 	})
 
 	t.Run("reservation by requested pages intercepts over-quota", func(t *testing.T) {
-		quota := &pdfFakeQuota{limit: 4000}
+		quota := &pdfFakeQuota{limit: 100000}
 		blobs := &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}
 		parser := &pdfFakeParser{}
 		proxy := newPDFTestProxy(cfg, quota, blobs, nil, parser)
@@ -424,7 +424,7 @@ func TestParsePDFHandlerFineParseBilling(t *testing.T) {
 		if rec.Code != http.StatusTooManyRequests || decodePDFProblem(t, rec).Code != "quota_exceeded" {
 			t.Fatalf("over quota: %d %s", rec.Code, rec.Body.String())
 		}
-		if len(quota.reserves) != 1 || quota.reserves[0] != 6000 || len(quota.settles) != 0 || quota.used != 0 {
+		if len(quota.reserves) != 1 || quota.reserves[0] != 150000 || len(quota.settles) != 0 || quota.used != 0 {
 			t.Fatalf("over-quota request must reserve by requested 3 pages and not call upstream: %+v calls=%d",
 				quota, parser.calls)
 		}
@@ -511,7 +511,7 @@ func TestParsePDFSavesCacheWhenClientDisconnectsAfterParse(t *testing.T) {
 	pdfBytes := []byte("%PDF-1.4\ncancel-cache")
 	pdfSum := sha256.Sum256(pdfBytes)
 	pdfSHA := hex.EncodeToString(pdfSum[:])
-	cfg := config.LLMConfig{DailyMicroYuan: 12000, MicroYuanPerPoint: 2000, PDFParserPageMicroYuan: 2000, PDFParserProfile: "v1"}
+	cfg := config.LLMConfig{DailyMicroYuan: 300000, MicroYuanPerPoint: 10000, PDFParserPageMicroYuan: 2000, PDFParserProfile: "v1"}
 	quota := &pdfFakeQuota{limit: cfg.DailyMicroYuan}
 	cacheBlobs := &pdfCancelCacheBlobs{pdfFakeBlobs: &pdfFakeBlobs{files: map[string][]byte{pdfSHA: pdfBytes}}}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -553,8 +553,8 @@ func TestParsePDFReservesInstanceMemoryBudget(t *testing.T) {
 	pdfSum := sha256.Sum256(pdfBytes)
 	pdfSHA := hex.EncodeToString(pdfSum[:])
 	cfg := config.LLMConfig{
-		DailyMicroYuan:         12000,
-		MicroYuanPerPoint:      2000,
+		DailyMicroYuan:         300000,
+		MicroYuanPerPoint:      10000,
 		PDFParserPageMicroYuan: 2000,
 		MaxInstanceBytes:       int64(len(pdfBytes) - 1),
 	}
@@ -678,8 +678,8 @@ func TestParsePDFSavesEarlierSpanOnLaterSpanFailure(t *testing.T) {
 	pdfSum := sha256.Sum256(pdfBytes)
 	pdfSHA := hex.EncodeToString(pdfSum[:])
 	cfg := config.LLMConfig{
-		DailyMicroYuan:         12000,
-		MicroYuanPerPoint:      2000,
+		DailyMicroYuan:         300000,
+		MicroYuanPerPoint:      10000,
 		PDFParserPageMicroYuan: 2000,
 		PDFParserProfile:       "v1",
 	}
@@ -716,8 +716,8 @@ func TestParsePDFSavesEarlierSpanOnLaterSpanFailure(t *testing.T) {
 func TestPDFUpdateAppliesToNextRequest(t *testing.T) {
 	data := []byte("%PDF-1.4\nhello")
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
-	quota := &pdfFakeQuota{limit: 10000}
-	proxy := newPDFTestProxy(config.LLMConfig{MicroYuanPerPoint: 2000}, quota, &pdfFakeBlobs{files: map[string][]byte{hash: data}}, nil, nil)
+	quota := &pdfFakeQuota{limit: 100000}
+	proxy := newPDFTestProxy(config.LLMConfig{MicroYuanPerPoint: 10000}, quota, &pdfFakeBlobs{files: map[string][]byte{hash: data}}, nil, nil)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer example" {
 			t.Error("missing parser authorization")
@@ -729,7 +729,7 @@ func TestPDFUpdateAppliesToNextRequest(t *testing.T) {
 	defer upstream.Close()
 	proxy.UpdatePDF(config.LLMConfig{PDFParserProvider: "http", PDFParserURL: upstream.URL, PDFParserKey: "example", PDFParserPageMicroYuan: 1200, PDFParserTimeout: 3 * time.Second})
 	body := map[string]any{"sha256": hash, "page_from": 1, "page_to": 1}
-	if rec := callPDFTestHandler(t, proxy, body); rec.Code != 200 || quota.used != 2000 {
+	if rec := callPDFTestHandler(t, proxy, body); rec.Code != 200 || quota.used != 50000 {
 		t.Fatalf("in-flight request: %d %s cost %d", rec.Code, rec.Body.String(), quota.used)
 	}
 	if rec := callPDFTestHandler(t, proxy, body); rec.Code != 503 {

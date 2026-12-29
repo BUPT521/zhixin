@@ -179,10 +179,17 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .auth-shell {
 	flex: 1;
 	display: flex;
+	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	padding: 40px 0 48px;
+	gap: 18px;
+	padding: 36px 0 48px;
 }
+.auth-info {
+	width: min(440px, 100%);
+	padding: 22px 24px;
+}
+.auth-info h2 { font-size: 18px; }
 .auth-card {
 	width: min(440px, 100%);
 	background: var(--card);
@@ -483,6 +490,52 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 	text-align: center;
 }
 
+/* 实时价目与说明 */
+.pricing-table-wrap { overflow-x: auto; }
+.pricing-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13.5px;
+}
+.pricing-table th,
+.pricing-table td {
+	text-align: left;
+	vertical-align: top;
+	padding: 10px 12px;
+	border-top: 1px solid var(--line-soft);
+}
+.pricing-table thead th {
+	border-top: 0;
+	padding-top: 2px;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--muted);
+}
+.pricing-table td.tabular { white-space: nowrap; font-weight: 600; }
+.rules-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px 24px;
+	padding-top: 12px;
+	border-top: 1px solid var(--line-soft);
+}
+.rules-grid h3 {
+	margin: 0 0 8px;
+	font-size: 14px;
+	font-weight: 700;
+}
+.rule-list {
+	margin: 0;
+	padding-left: 18px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--muted);
+}
+.rule-list strong { color: var(--ink); font-weight: 600; }
+
 /* 页脚 */
 footer {
 	border-top: 1px solid var(--line);
@@ -501,6 +554,7 @@ footer a:hover { color: var(--ink); text-decoration: underline; }
 
 @media (max-width: 820px) {
 	.grid-two { grid-template-columns: minmax(0, 1fr); }
+	.rules-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
 	.wrap { width: calc(100% - 28px); }

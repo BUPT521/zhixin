@@ -206,6 +206,8 @@ export function initWebApp() {
 		overview: null,
 		overviewLoaded: false,
 		overviewError: null,
+		usage: null,
+		usageError: null,
 		purchaseBusy: false,
 		purchaseBusyLabel: '',
 		purchaseNotice: null,
@@ -300,6 +302,11 @@ export function initWebApp() {
 		purchaseNoticeText: $('purchase-notice-text'),
 		purchaseNoticeActions: $('purchase-notice-actions'),
 		purchaseBusyText: $('purchase-busy-text'),
+
+		pricingVersion: $('pricing-version'),
+		pricingStatus: $('pricing-status'),
+		pricingTableWrap: $('pricing-table-wrap'),
+		pricingBody: $('pricing-body'),
 	};
 
 	function setNotice(el, message, tone = 'is-error') {
@@ -358,6 +365,8 @@ export function initWebApp() {
 		state.overview = null;
 		state.overviewLoaded = false;
 		state.overviewError = null;
+		state.usage = null;
+		state.usageError = null;
 		state.purchaseBusy = false;
 		state.purchaseBusyLabel = '';
 		state.purchaseNotice = null;
@@ -913,6 +922,73 @@ export function initWebApp() {
 		renderPurchaseNotice();
 	}
 
+	function renderPricing() {
+		if (!els.pricingVersion || !els.pricingBody || !els.pricingTableWrap || !els.pricingStatus) return;
+		const prices = state.usage && state.usage.prices;
+		if (!prices) {
+			els.pricingTableWrap.hidden = true;
+			els.pricingBody.replaceChildren();
+			if (state.usageError) {
+				els.pricingVersion.textContent = '实时价目暂不可用';
+				els.pricingStatus.textContent = state.usageError;
+				els.pricingStatus.hidden = false;
+			} else {
+				els.pricingVersion.textContent = '正在读取实时价目…';
+				els.pricingStatus.hidden = true;
+			}
+			return;
+		}
+		const mult = Math.max(1, Number(prices.peak_multiplier) || 1);
+		const input = Number(prices.input_points) || 0;
+		const cached = Number(prices.cached_input_points) || 0;
+		const output = Number(prices.output_points) || 0;
+		const embedding = Number(prices.embedding_points) || 0;
+		const page = Number(prices.pdf_page_points) || 0;
+		const imageTokens = Number(prices.image_tokens) || 2048;
+		const hasPeak = mult > 1;
+		const rows = [
+			[
+				hasPeak ? '对话（空闲时段）' : '对话',
+				`未命中 ${formatPointAmount(input)} · 命中 ${formatPointAmount(cached)} · 输出 ${formatPointAmount(output)} 分 / 百万 Token`,
+				`每张图片折 ${formatGroupDigits(imageTokens)} 个输入 Token`,
+			],
+		];
+		if (hasPeak) {
+			rows.push([
+				`对话（高峰 ${mult} 倍）`,
+				`未命中 ${formatPointAmount(input * mult)} · 命中 ${formatPointAmount(cached * mult)} · 输出 ${formatPointAmount(output * mult)} 分 / 百万 Token`,
+				'工作日 09:00–12:00、14:00–18:00（北京时间）',
+			]);
+		}
+		rows.push(
+			[
+				'语义检索嵌入',
+				`${formatPointAmount(embedding)} 分 / 百万输入 Token`,
+				'按成功返回向量的文本输入计量，不分峰谷',
+			],
+			[
+				'图片与 PDF 精细解析',
+				`${formatPointAmount(page)} 分 / 页`,
+				'一张图计一页；复用页、空页与端侧轻量解析免费，不分峰谷',
+			],
+		);
+		els.pricingVersion.textContent = `当前生效版本：${String(prices.version || 'v1')}`;
+		els.pricingStatus.hidden = true;
+		els.pricingBody.replaceChildren(...rows.map(([name, price, note]) => {
+			const tr = document.createElement('tr');
+			const tdName = document.createElement('td');
+			tdName.textContent = name;
+			const tdPrice = document.createElement('td');
+			tdPrice.className = 'tabular';
+			tdPrice.textContent = price;
+			const tdNote = document.createElement('td');
+			tdNote.textContent = note;
+			tr.append(tdName, tdPrice, tdNote);
+			return tr;
+		}));
+		els.pricingTableWrap.hidden = false;
+	}
+
 	function renderView() {
 		const signedIn = Boolean(state.session);
 		els.authView.hidden = signedIn;
@@ -922,6 +998,7 @@ export function initWebApp() {
 			renderAccountHeader();
 			renderQuota();
 			renderPurchase();
+			renderPricing();
 		} else {
 			renderAuthMode();
 		}
@@ -932,10 +1009,11 @@ export function initWebApp() {
 		const epoch = state.sessionEpoch;
 		els.refreshAllBtn.disabled = true;
 		setGlobalNotice('');
-		const [meRes, quotaRes, overviewRes] = await Promise.allSettled([
+		const [meRes, quotaRes, overviewRes, usageRes] = await Promise.allSettled([
 			authFetch('/v1/me', {}, 'me'),
 			authFetch('/v1/llm/quota', {}, 'quota'),
 			authFetch('/v1/me/model-quota-purchases', {}, 'overview'),
+			authFetch('/v1/llm/usage', {}, 'usage'),
 		]);
 		if (epoch !== state.sessionEpoch) return;
 		els.refreshAllBtn.disabled = false;
@@ -962,9 +1040,18 @@ export function initWebApp() {
 			state.overviewError = (overviewRes.reason && overviewRes.reason.message) || '暂时无法读取购买信息。';
 		}
 
+		if (usageRes.status === 'fulfilled') {
+			state.usage = usageRes.value;
+			state.usageError = null;
+		} else if (!usageRes.reason || !usageRes.reason.stale) {
+			state.usage = null;
+			state.usageError = (usageRes.reason && usageRes.reason.message) || '暂时无法读取实时价目。';
+		}
+
 		renderAccountHeader();
 		renderQuota();
 		renderPurchase();
+		renderPricing();
 	}
 
 	async function refreshQuotaOnly() {

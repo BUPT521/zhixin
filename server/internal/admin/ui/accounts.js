@@ -11,8 +11,9 @@ let accountQuotaAccount = null;
 let accountDeleteAccount = null;
 let accountSearchTimer;
 
-// 与服务端 config.MaxDailyFreePoints 一致。
+// 与服务端 config.MaxDailyFreePoints 和 config.PointUnits 一致。
 const MAX_DAILY_POINTS = 1000000;
+const POINT_UNITS = 10000;
 
 // 每日免费额度按积分配置与显示（docs/积分规则.md 第 2 条），正数显示积分值。
 const accountLimitText = (value) => (value > 0 ? `${number.format(value)} 积分` : '—');
@@ -187,7 +188,7 @@ function renderAccountPoints(points) {
     body.append(el('tr', {},
       el('td', { class: 'nowrap' }, moment(charge.created_at) || charge.day),
       el('td', { class: 'numeric' }, number.format(charge.points)),
-      el('td', { class: 'numeric' }, String(charge.cost_micro_yuan / 2000)),
+      el('td', { class: 'numeric' }, String(charge.cost_micro_yuan / POINT_UNITS)),
       el('td', {}, el('span', { class: 'badge ' + tone }, label)),
     ));
   }
@@ -234,10 +235,10 @@ async function openQuota(account) {
     const chatMicro = detail.usage?.chat_micro_yuan || 0;
     const embMicro = detail.usage?.embedding_micro_yuan || 0;
     const pdfMicro = detail.usage?.pdf_micro_yuan || 0;
-    $('#quota-chat-used').textContent = `${chatMicro / 2000} 分`;
-    $('#quota-embedding-used').textContent = `${embMicro / 2000} 分`;
+    $('#quota-chat-used').textContent = `${chatMicro / POINT_UNITS} 分`;
+    $('#quota-embedding-used').textContent = `${embMicro / POINT_UNITS} 分`;
     if ($('#quota-pdf-used')) {
-      $('#quota-pdf-used').textContent = `${pdfMicro / 2000} 分`;
+      $('#quota-pdf-used').textContent = `${pdfMicro / POINT_UNITS} 分`;
     }
     $('#quota-daily-default').textContent = accountLimitText(detail.quota.default_daily_points);
     $('#quota-updated').textContent = detail.quota.updated_at ? '最近保存 ' + moment(detail.quota.updated_at) : '';

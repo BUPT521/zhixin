@@ -93,6 +93,10 @@ func assertWebPortal(t *testing.T, do func(method, path string) *http.Response) 
 			"form-reset",
 			"quota-view",
 			"purchase-options",
+			"auth-pricing-title",
+			"pricing-body",
+			"1 积分 = 10,000 基准输入 Token",
+			"萤火 5 元 1,000 分",
 		} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("/developer/ HTML 缺少 %q", want)

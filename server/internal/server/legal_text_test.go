@@ -8,10 +8,10 @@ import (
 
 // legalTextVersion 是两份法律正文的版本号。正文里写死的“第 N 版”由下面的用例核对，
 // 客户端 app/lib/platform/onboarding_store.dart 的 kTermsVersion 必须与它同版提升。
-const legalTextVersion = 18
+const legalTextVersion = 19
 
 // legalUpdatedAt 是两份正文“最后更新”的日期，也是同一次修订里写死的值。
-const legalUpdatedAt = "2026-12-27"
+const legalUpdatedAt = "2026-12-29"
 
 // TestEmbeddedDocuments 守住正文本身：两份文档都编进了可执行文件，标题与开头
 // 一级标题一致，更新日期与版本号是写死的值而不是 Dart 里的变量。
@@ -184,6 +184,7 @@ func TestLegalTextDropsRemovedConcepts(t *testing.T) {
 			"第 9 版",
 			"第 10 版",
 			"第 11 版",
+			"第 18 版",
 			"7 天内",
 			"级联删除缓存",
 			"PDF 精细解析缓存",

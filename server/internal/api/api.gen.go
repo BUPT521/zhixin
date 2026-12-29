@@ -2021,14 +2021,16 @@ type TokensTokenType string
 
 // UserTariff defines model for UserTariff.
 type UserTariff struct {
-	EmbeddingPoints int64 `json:"embedding_points"`
+	CachedInputPoints int64 `json:"cached_input_points"`
+	EmbeddingPoints   int64 `json:"embedding_points"`
 
 	// ImageTokens 每张图固定计量单位，当前为 2048
-	ImageTokens   int64   `json:"image_tokens"`
-	InputPoints   int64   `json:"input_points"`
-	OutputPoints  int64   `json:"output_points"`
-	PdfPagePoints float64 `json:"pdf_page_points"`
-	Version       string  `json:"version"`
+	ImageTokens    int64   `json:"image_tokens"`
+	InputPoints    int64   `json:"input_points"`
+	OutputPoints   int64   `json:"output_points"`
+	PdfPagePoints  float64 `json:"pdf_page_points"`
+	PeakMultiplier int64   `json:"peak_multiplier"`
+	Version        string  `json:"version"`
 }
 
 // RateLimited defines model for RateLimited.

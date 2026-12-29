@@ -87,7 +87,7 @@ func TestSettlementFailureLog(t *testing.T) {
 			}
 			wantUnits := int64(30)
 			if kind == KindChat {
-				wantUnits = 110
+				wantUnits = 120
 			}
 			count := 0
 			for line := range bytes.Lines(logs.Bytes()) {

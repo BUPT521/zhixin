@@ -290,7 +290,7 @@ func billDelivery(kind Kind, a Accounting, standard bool, est Usage, r attemptRe
 		return "failed", 0
 	case kind == KindEmbedding:
 		if r.success {
-			return "success", customerUnits(prices.prices, kind, est.Input, 0)
+			return "success", customerUnits(prices.prices, kind, est.Input, 0, 0, false)
 		}
 		return "failed", 0
 	}
@@ -330,7 +330,12 @@ func billDelivery(kind Kind, a Accounting, standard bool, est Usage, r attemptRe
 	} else if r.outputLimited {
 		outcome = "truncated"
 	}
-	return outcome, customerUnits(prices.prices, kind, est.Input, d.units())
+	var cached int64
+	if r.usage.Input > 0 {
+		reportedCached := min(max(r.usage.Cached, 0), r.usage.Input)
+		cached = min(max(est.Input, 0), reportedCached)
+	}
+	return outcome, customerUnits(prices.prices, kind, est.Input, cached, d.units(), prices.peak)
 }
 
 func hasGradeTool(raw json.RawMessage) bool {

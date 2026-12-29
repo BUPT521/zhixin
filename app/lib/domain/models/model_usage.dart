@@ -160,13 +160,15 @@ class ModelPrices {
   ModelPrices.fromJson(Map<String, Object?> json)
     : version = json['version'].toString(),
       input = (json['input_points'] as num).toDouble(),
+      cachedInput = (json['cached_input_points'] as num).toDouble(),
       output = (json['output_points'] as num).toDouble(),
+      peakMultiplier = (json['peak_multiplier'] as num).toInt(),
       embedding = (json['embedding_points'] as num).toDouble(),
       page = (json['pdf_page_points'] as num).toDouble(),
       imageTokens = json['image_tokens'] as int;
   final String version;
-  final double input, output, embedding, page;
-  final int imageTokens;
+  final double input, cachedInput, output, embedding, page;
+  final int peakMultiplier, imageTokens;
 }
 
 class ModelUsage {

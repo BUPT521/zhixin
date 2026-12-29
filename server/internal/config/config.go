@@ -353,8 +353,8 @@ type LLMConfig struct {
 	PaddleOCRToken string
 	// PDFParserProfile 标识引擎版本与识别参数，off 关闭复用。
 	PDFParserProfile string
-	// PDFParserPageMicroYuan 是每页精细解析的默认预留与结算单价（微元），
-	// 默认 2000 微元/页（即 1 积分/页）。
+	// PDFParserPageMicroYuan 是每页精细解析的默认采购成本单价（微元），
+	// 默认 2000 微元/页；用户侧页价由积分价目 llm_tariff 单独维护。
 	PDFParserPageMicroYuan int64
 	// PDFParserTimeout 是一次云端 PDF 解析的总超时；上游卡住时按上游失败结算 0，
 	// 避免长期占用账号并发名额与在途积分预留。
@@ -366,8 +366,10 @@ type LLMConfig struct {
 // 溢出 int64，也挡住把成本微元误填成积分的配置；管理后台按同一上限校验。
 const MaxDailyFreePoints = 1000000
 
-// PointUnits 是账本精度，不参与采购报价换算。
-const PointUnits int64 = 2000
+// PointUnits 是账本精度：1 积分 = 10,000 个记账单位 = 10,000 个基准输入 Token
+// （空闲时段未命中缓存输入按官方 5 折 0.50 元/百万 Token 计，即 0.005 元/分），
+// 不参与采购报价换算。
+const PointUnits int64 = 10000
 
 func Load(getenv func(string) string) (Config, error) {
 	return load(getenv, nil)

@@ -131,6 +131,22 @@
 
 			<p class="session-hint">登录状态仅保存在当前浏览器标签页中，关闭标签页后自动失效。</p>
 		</section>
+
+		<aside class="card auth-info" aria-labelledby="auth-pricing-title">
+			<div class="card-head">
+				<div>
+					<h2 id="auth-pricing-title">积分与计费说明</h2>
+					<p class="muted small">1 积分 = 10,000 基准输入 Token（1 元 = 200 分）</p>
+				</div>
+			</div>
+			<ul class="rule-list">
+				<li><strong>每日免费额度：</strong>每个已验证账号每天默认 40 积分，按北京时间 0 点重置；应用内对话、语义检索、图片和 PDF 识别共用，个人 API 密钥仅消耗购买积分。</li>
+				<li><strong>对话按峰谷与缓存计价：</strong>默认空闲时段按官方 5 折计算（未命中输入 100 分、缓存命中 2 分、输出 400 分 / 百万 Token），工作日高峰时段按 2 倍计费。</li>
+				<li><strong>检索与识别不分峰谷：</strong>语义检索按公开原价（25 分 / 百万 Token），图片与 PDF 精细解析按公开价 5 折（5 分 / 页）。</li>
+				<li><strong>三档一次性积分包：</strong>萤火 5 元 1,000 分（25 天）、烛光 20 元 4,000 分（100 天）、星河 50 元 10,000 分（250 天）；买断不过期、不支持退款，以购买页展示为准。</li>
+			</ul>
+			<p class="fine-print">登录后可查看当前服务端实时生效的价目表与当日用量。完整规则见<a href="/legal/terms">用户须知</a>。</p>
+		</aside>
 	</main>
 
 	<main id="quota-view" class="dashboard" hidden>
@@ -237,7 +253,50 @@
 			</section>
 		</div>
 
-		<p class="scope-note">当前网页端仅开放注册、登录、查看 API 额度与积分充值。对话、材料、题目与多端同步请使用知新客户端。</p>
+		<section class="card" aria-labelledby="pricing-title">
+			<div class="card-head">
+				<div>
+					<h2 id="pricing-title">当前生效价目与计费说明</h2>
+					<p id="pricing-version" class="muted small">正在读取实时价目…</p>
+				</div>
+			</div>
+
+			<p id="pricing-status" class="muted small" hidden></p>
+
+			<div id="pricing-table-wrap" class="pricing-table-wrap" hidden>
+				<table class="pricing-table">
+					<thead>
+						<tr>
+							<th scope="col">服务项目</th>
+							<th scope="col">积分单价</th>
+							<th scope="col">计费口径</th>
+						</tr>
+					</thead>
+					<tbody id="pricing-body"></tbody>
+				</table>
+			</div>
+
+			<div class="rules-grid">
+				<div>
+					<h3>换算与峰谷时段</h3>
+					<ul class="rule-list">
+						<li>1 积分绑定 10,000 个基准输入 Token（对话空闲时段未命中缓存输入，现行默认价目折合 0.005 元/积分，1 元 = 200 分）。</li>
+						<li>对话高峰时段为北京时间周一至周五 09:00–12:00 与 14:00–18:00（暂未接入法定节假日日历）；任务受理时锁定价目版本与峰谷时段，跨时段或换路不改价。</li>
+						<li>语义检索与图片、PDF 识别不分峰谷。</li>
+					</ul>
+				</div>
+				<div>
+					<h3>计量、核销与档位</h3>
+					<ul class="rule-list">
+						<li>上游报告缓存命中量时，命中部分按缓存命中单价计费（不超过输入估算量）；输出只计实际交付的正文或有效工具结果，流式中断、失败、拒答与复用页不扣分。</li>
+						<li>应用门先扣每日免费积分再按消费设置扣购买积分；个人 API 密钥仅扣购买积分。购买用量按自然日累计向上取整，只申请差额，余额不足时免扣不追扣。</li>
+						<li>当前三档买断包（以支付宝购买页为准）：萤火 5 元 1,000 分（折 25 天）、烛光 20 元 4,000 分（100 天）、星河 50 元 10,000 分（250 天）。</li>
+					</ul>
+				</div>
+			</div>
+		</section>
+
+		<p class="scope-note">当前网页端仅开放注册、登录、查看 API 额度、实时价目与积分充值。对话、材料、题目与多端同步请使用知新客户端。</p>
 	</main>
 
 	<footer>

@@ -126,7 +126,7 @@ FROM llm_route r JOIN llm_model m ON r.model=m.name
 JOIN llm_route_group g USING(model,priority)
 ORDER BY r.model,r.provider_id;
 SELECT count(*) FROM llm_route_group;
-SELECT version,input_points,output_points,embedding_points,pdf_page_units FROM llm_tariff;
+SELECT version,input_points,cached_input_points,output_points,peak_multiplier,embedding_points,pdf_page_units FROM llm_tariff;
 SQL
 diff -u --strip-trailing-cr - "$work/routes" <<'EXPECTED'
 chat|verified-v1|a|alpha|0|3|0|10|20|50
@@ -134,6 +134,6 @@ chat|verified-v1|b|beta|0|7|1|10|20|50
 chat|verified-v1|c|alpha|2|1|2|11|20|50
 vec|vec-v1|a|vec-v1|1|1|0||9|
 3
-v1|500|1000|50|2000
+v1|100|2|400|2|25|50000
 EXPECTED
 echo "model upgrade: atomic rollback, schema check and legacy billing verified"

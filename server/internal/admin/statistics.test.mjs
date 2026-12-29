@@ -39,14 +39,14 @@ test('同一任务换路保留两笔采购、一次积分和独立核销，空�
       covered: 2, settled: 2, reserved: 0, cache_saved: 0, retried: 9000, reported: 12000, estimated: 0, unknown: 0 },
     payments: zero, routes: [initial, { ...initial, provider_id: 'two', first_attempts: 0, cost: 9000 }],
     failures: [], anomalies: [], from_day: '2026-12-26', to_day: '2026-12-26',
-    prices: { version: 'v1', input_points: 500 },
+    prices: { version: 'v1', input_points: 100, cached_input_points: 2, output_points: 400, peak_multiplier: 2, embedding_points: 25, pdf_page_points: 5 },
   };
   showReport(f);
   const body = get('#stats-content').text();
   for (const expected of ['2.4','1.4','0.012','0.003','0.009','挽回 1 / 首选失败 1','100.0%','—']) assert.ok(body.includes(expected), expected);
   assert.doesNotMatch(body, /NaN|Infinity/);
   assert.equal(get('#tariff-version').textContent, 'v1');
-  assert.equal(input.value, 500);
+  assert.equal(input.value, 100);
   showReport({ ...f, tasks: zero, procurement: zero, routes: [] });
   assert.match(get('#stats-content').text(), /暂无记录/);
   assert.doesNotMatch(get('#stats-content').text(), /NaN|Infinity|100\.0%/);

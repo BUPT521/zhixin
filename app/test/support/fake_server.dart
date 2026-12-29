@@ -722,11 +722,11 @@ class FakeServer {
     if (path == '/v1/llm/quota') {
       return _json(200, {
         'day': '2026-11-17',
-        // 按默认面值 2000 微元一分折算，与服务端一样合计向上取整、分用途保留一位小数。
-        'used_points': (embeddingUsedMicroYuan + 1999) ~/ 2000,
+        // 按默认精度 10000 单位一分折算，与服务端一样合计向上取整、分用途保留一位小数。
+        'used_points': (embeddingUsedMicroYuan + 9999) ~/ 10000,
         'free_points': 40,
         'chat_used_points': 0,
-        'embedding_used_points': (embeddingUsedMicroYuan / 200).round() / 10,
+        'embedding_used_points': (embeddingUsedMicroYuan / 1000).round() / 10,
       });
     }
     if (path == '/v1/llm/models') {

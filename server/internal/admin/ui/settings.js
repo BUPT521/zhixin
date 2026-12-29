@@ -206,7 +206,7 @@ function renderService(fields) {
     title.append(element('span', pending ? pending + ' 项待重启' : modes[mode], pending ? 'hint pending-value' : 'hint'));
     card.append(title);
     if (mode === 'live') {
-      card.append(element('p', '切换服务会清除原服务的凭据。更换适配器地址时请重新填写密钥。超时范围为 1s 至 1h，每页单价为 0 至 1 亿微元。', 'hint'));
+      card.append(element('p', '切换服务会清除原服务的凭据。更换适配器地址时请重新填写密钥。超时范围为 1s 至 1h，每页采购成本为 0 至 1 亿微元；用户页价在“模型统计 → 用户积分价目”中单独发布。', 'hint'));
     } else if (mode === 'restart') {
       card.append(element('p', '时长请带单位，例如 30s、2m、1h。保存后需重启服务。', 'hint'));
     }

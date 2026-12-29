@@ -96,6 +96,7 @@ function setupDOM() {
 		'purchase-retry-load-btn', 'purchase-empty', 'purchase-options',
 		'latest-purchase-wrap', 'continue-latest-btn',
 		'purchase-notice', 'purchase-notice-text', 'purchase-notice-actions', 'purchase-busy-text',
+		'pricing-version', 'pricing-status', 'pricing-table-wrap', 'pricing-body',
 	];
 	for (const id of ids) getEl(id);
 
@@ -199,6 +200,20 @@ test('注册登录后渲染额度与档位，并阻止不安全域名', async ()
 				remaining_points: 1000,
 			});
 		}
+		if (url === '/v1/llm/usage') {
+			return jsonResponse({
+				prices: {
+					version: 'v1',
+					input_points: 100,
+					cached_input_points: 2,
+					output_points: 400,
+					peak_multiplier: 2,
+					embedding_points: 25,
+					pdf_page_points: 5,
+					image_tokens: 2048,
+				},
+			});
+		}
 		if (url === '/v1/me/model-quota-purchases') {
 			return jsonResponse({
 				balance_points: 1000,
@@ -206,7 +221,7 @@ test('注册登录后渲染额度与档位，并阻止不安全域名', async ()
 					capability_status: 'ENABLED',
 					billing_mode: 'QUANTITY',
 					quota_unit: 'POINT',
-					options: [{ sku_id: 'sku_1', display_name: '<img src=x onerror=alert(1)>萤火', price: '6', quota_amount: 1000 }],
+					options: [{ sku_id: 'sku_1', display_name: '<img src=x onerror=alert(1)>萤火', price: '5', quota_amount: 1000 }],
 				},
 			});
 		}
@@ -237,8 +252,16 @@ test('注册登录后渲染额度与档位，并阻止不安全域名', async ()
 	assert.equal(els['charged-val'].textContent, '今日未扣积分');
 	// 文本以 textContent 安全呈现，包含原始标签字符而不会被解释为 HTML。
 	assert.match(collectText(els['purchase-options']), /<img src=x onerror=alert\(1\)>萤火/);
-	assert.match(collectText(els['purchase-options']), /¥6/);
+	assert.match(collectText(els['purchase-options']), /¥5/);
 	assert.match(collectText(els['purchase-options']), /25 天/);
+	assert.equal(els['pricing-version'].textContent, '当前生效版本：v1');
+	assert.equal(els['pricing-table-wrap'].hidden, false);
+	const pricingText = collectText(els['pricing-body']);
+	assert.match(pricingText, /未命中 100 · 命中 2 · 输出 400/);
+	assert.match(pricingText, /高峰 2 倍/);
+	assert.match(pricingText, /25 分 \/ 百万输入 Token/);
+	assert.match(pricingText, /5 分 \/ 页/);
+	assert.match(pricingText, /2,048/);
 });
 
 test('购买失败重试复用 client_request_no，拦截弹窗后提供安全链接与复制入口', async () => {
@@ -270,6 +293,9 @@ test('购买失败重试复用 client_request_no，拦截弹窗后提供安全�
 				pdf_used_points: 0,
 			});
 		}
+		if (url === '/v1/llm/usage') {
+			return jsonResponse({ code: 'unavailable' }, 503);
+		}
 		if (url === '/v1/me/model-quota-purchases' && (init.method || 'GET') === 'GET') {
 			return jsonResponse({
 				balance_points: 100,
@@ -277,7 +303,7 @@ test('购买失败重试复用 client_request_no，拦截弹窗后提供安全�
 					capability_status: 'ENABLED',
 					billing_mode: 'QUANTITY',
 					quota_unit: 'POINT',
-					options: [{ sku_id: 'sku_1', display_name: '萤火', price: '6', quota_amount: 1000 }],
+					options: [{ sku_id: 'sku_1', display_name: '萤火', price: '5', quota_amount: 1000 }],
 				},
 			});
 		}
@@ -329,6 +355,8 @@ test('购买失败重试复用 client_request_no，拦截弹窗后提供安全�
 	await setImmediate();
 	assert.equal(els['paid-balance-val'].textContent, '1,100.00 分');
 	assert.equal(els['latest-purchase-wrap'].hidden, true);
+	assert.equal(els['pricing-table-wrap'].hidden, true);
+	assert.equal(els['pricing-status'].hidden, false);
 });
 
 test('支持 alipays 深链与桌面扫码支付页链接', async () => {
@@ -358,6 +386,20 @@ test('支持 alipays 深链与桌面扫码支付页链接', async () => {
 				chat_used_points: 0, embedding_used_points: 0, pdf_used_points: 0,
 			});
 		}
+		if (url === '/v1/llm/usage') {
+			return jsonResponse({
+				prices: {
+					version: 'v2',
+					input_points: 100,
+					cached_input_points: 2,
+					output_points: 400,
+					peak_multiplier: 1,
+					embedding_points: 25,
+					pdf_page_points: 5,
+					image_tokens: 2048,
+				},
+			});
+		}
 		if (url === '/v1/me/model-quota-purchases' && (init.method || 'GET') === 'GET') {
 			return jsonResponse({
 				balance_points: 100,
@@ -371,7 +413,7 @@ test('支持 alipays 深链与桌面扫码支付页链接', async () => {
 					capability_status: 'ENABLED',
 					billing_mode: 'QUANTITY',
 					quota_unit: 'POINT',
-					options: [{ sku_id: 'sku_1', display_name: '萤火', price: '6', quota_amount: 1000 }],
+					options: [{ sku_id: 'sku_1', display_name: '萤火', price: '5', quota_amount: 1000 }],
 				},
 			});
 		}
@@ -451,6 +493,20 @@ test('并发刷新令牌复用同一请求，退出登录清理本地状态', as
 			return jsonResponse({
 				day: '2026-12-29', free_points: 40, free_remaining: 40, used_points: 0,
 				chat_used_points: 0, embedding_used_points: 0, pdf_used_points: 0,
+			});
+		}
+		if (url === '/v1/llm/usage') {
+			return jsonResponse({
+				prices: {
+					version: 'v1',
+					input_points: 100,
+					cached_input_points: 2,
+					output_points: 400,
+					peak_multiplier: 2,
+					embedding_points: 25,
+					pdf_page_points: 5,
+					image_tokens: 2048,
+				},
 			});
 		}
 		if (url === '/v1/me/model-quota-purchases') {

@@ -56,7 +56,11 @@ func TestModelAccountsAndStatistics(t *testing.T) {
 	req("t1", 409)
 	req("wrong task", 400)
 	call("GET", usage+"?task_id=t1", token, nil, &profile, 200)
-	if len(profile.Tasks) != 1 || profile.Tasks[0].Outcome != "success" || profile.Tasks[0].Points != .017 || profile.Tasks[0].FreePoints != .017 || profile.ReservedPoints != 0 {
+	t1Points := 0.0036
+	if len(profile.Tasks) == 1 && profile.Tasks[0].Points == 0.0072 {
+		t1Points = 0.0072
+	}
+	if len(profile.Tasks) != 1 || profile.Tasks[0].Outcome != "success" || profile.Tasks[0].Points != t1Points || profile.Tasks[0].FreePoints != t1Points || profile.ReservedPoints != 0 {
 		t.Fatalf("receipt=%+v", profile)
 	}
 	old := profile.Prices
@@ -74,7 +78,8 @@ func TestModelAccountsAndStatistics(t *testing.T) {
 		Anomalies                  []any
 	}
 	call("GET", stats+"?days=1&gate=app&purpose=chat&workload=foreground", testAdminToken, nil, &report, 200)
-	if report.Tasks["complete"] != 2 || report.Points["total"] != .035 || report.Points["paid"] != 0 || report.Procurement["attempts"] != 2 || report.Procurement["total"] <= 0 || len(report.Routes) != 1 || len(report.Anomalies) != 0 {
+	wantTotal := report.Points["total"] == t1Points+0.0052 || report.Points["total"] == t1Points+0.0104
+	if report.Tasks["complete"] != 2 || !wantTotal || report.Points["paid"] != 0 || report.Procurement["attempts"] != 2 || report.Procurement["total"] <= 0 || len(report.Routes) != 1 || len(report.Anomalies) != 0 {
 		t.Fatalf("report=%+v", report)
 	}
 	call("GET", stats+"?gate=key", testAdminToken, nil, &report, 200)

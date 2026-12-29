@@ -3662,13 +3662,15 @@ components:
         key_limits: {type: object, additionalProperties: {type: integer, format: int64, minimum: 0}}
     UserTariff:
       type: object
-      required: [version, input_points, output_points, embedding_points, pdf_page_points, image_tokens]
+      required: [version, input_points, cached_input_points, output_points, peak_multiplier, embedding_points, pdf_page_points, image_tokens]
       properties:
         version: {type: string}
         input_points: {type: integer, format: int64, minimum: 1, maximum: 1000000}
+        cached_input_points: {type: integer, format: int64, minimum: 0, maximum: 1000000}
         output_points: {type: integer, format: int64, minimum: 1, maximum: 1000000}
+        peak_multiplier: {type: integer, format: int64, minimum: 1, maximum: 10}
         embedding_points: {type: integer, format: int64, minimum: 1, maximum: 1000000}
-        pdf_page_points: {type: number, format: double, minimum: 0.0005, maximum: 1000}
+        pdf_page_points: {type: number, format: double, minimum: 0.0001, maximum: 1000}
         image_tokens: {type: integer, format: int64, description: 每张图固定计量单位，当前为 2048}
     AccountUsage:
       type: object

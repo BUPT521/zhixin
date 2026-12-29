@@ -263,12 +263,14 @@
         <div id="stats-content" class="report-stack"></div>
         <details class="surface-card">
           <summary>用户积分价目 · <span id="tariff-version"></span></summary>
-          <p class="hint">输入、输出和嵌入均按每百万计量单位标价。价格对所有优先级生效，已受理任务沿用原价。每张图片按 2,048 个输入单位计算。</p>
+          <p class="hint">输入、缓存命中、输出和嵌入均按每百万 Token 标价（1 积分 = 10,000 基准输入 Token，0.005 元/分）。对话在工作日高峰时段按高峰倍数计费，嵌入与解析不分峰谷。价格对所有优先级生效，已受理任务沿用原价和受理时段。每张图片按 2,048 个输入 Token 计算。</p>
           <form id="tariff-editor" class="toolbar">
             <label class="inline-field">输入积分<input name="input_points" type="number" min="1" max="1000000" required></label>
+            <label class="inline-field">缓存命中积分<input name="cached_input_points" type="number" min="0" max="1000000" required></label>
             <label class="inline-field">输出积分<input name="output_points" type="number" min="1" max="1000000" required></label>
+            <label class="inline-field">高峰倍数<input name="peak_multiplier" type="number" min="1" max="10" step="1" required></label>
             <label class="inline-field">嵌入积分<input name="embedding_points" type="number" min="1" max="1000000" required></label>
-            <label class="inline-field">解析每页积分<input name="pdf_page_points" type="number" min="0.0005" max="1000" step="0.0005" required></label>
+            <label class="inline-field">解析每页积分<input name="pdf_page_points" type="number" min="0.0001" max="1000" step="0.0001" required></label>
             <button type="submit" class="primary">发布新价目</button>
           </form>
         </details>

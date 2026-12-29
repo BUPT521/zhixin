@@ -1,7 +1,11 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:forui/forui.dart' as forui;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
+import '../../application/account_summary.dart';
+import '../../domain/models/server_models.dart' show ServerQuota;
+import 'account_view_data.dart' show sameQuota;
 import '../../domain/models/model_usage.dart';
 import '../design/theme.dart';
 import '../design/zhixin_form.dart';
@@ -12,6 +16,49 @@ import '../design/zhixin_toast.dart';
 import '../shared/format.dart';
 import '../shared/quota_text.dart';
 import '../shared/workspace_widgets.dart';
+
+bool _samePolicy(SpendingPolicy a, SpendingPolicy b) =>
+    a.mode == b.mode &&
+    a.backgroundPaid == b.backgroundPaid &&
+    a.dailyPaidLimit == b.dailyPaidLimit &&
+    a.foregroundReserve == b.foregroundReserve &&
+    mapEquals(a.keyLimits, b.keyLimits);
+
+bool _sameUsage(ModelUsage? a, ModelUsage b) {
+  if (a == null ||
+      !_samePolicy(a.policy, b.policy) ||
+      a.freeUnlimited != b.freeUnlimited ||
+      a.freeRemaining != b.freeRemaining ||
+      a.reserved != b.reserved ||
+      a.paidUsed != b.paidUsed ||
+      a.prices.version != b.prices.version ||
+      a.prices.input != b.prices.input ||
+      a.prices.cachedInput != b.prices.cachedInput ||
+      a.prices.output != b.prices.output ||
+      a.prices.peakMultiplier != b.prices.peakMultiplier ||
+      a.prices.embedding != b.prices.embedding ||
+      a.prices.page != b.prices.page ||
+      a.prices.imageTokens != b.prices.imageTokens ||
+      a.tasks.length != b.tasks.length) {
+    return false;
+  }
+  for (var i = 0; i < a.tasks.length; i++) {
+    final x = a.tasks[i];
+    final y = b.tasks[i];
+    if (x.id != y.id ||
+        x.purpose != y.purpose ||
+        x.isKey != y.isKey ||
+        x.outcome != y.outcome ||
+        x.points != y.points ||
+        x.freePoints != y.freePoints ||
+        x.paidPoints != y.paidPoints ||
+        x.durationMs != y.durationMs ||
+        x.createdAt != y.createdAt) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /// 消费授权是账号级配置。页面离开时放弃尚未保存的修改。
 class ModelUsagePage extends StatefulWidget {
@@ -24,9 +71,11 @@ class ModelUsagePage extends StatefulWidget {
 class _ModelUsagePageState extends State<ModelUsagePage> {
   final _scroll = ScrollController();
   ModelUsage? _usage;
+  ServerQuota? _quota;
   String? _error;
   bool _started = false;
-  bool _loading = false;
+  // 刷新只改变入口的可用状态。编辑框和展开的任务在数据不变时保持原样。
+  final _loading = ValueNotifier(false);
   String _filter = 'all';
 
   @override
@@ -39,30 +88,56 @@ class _ModelUsagePageState extends State<ModelUsagePage> {
   }
 
   Future<void> _load() async {
-    if (_loading) return;
-    final account = AppScope.of(context).accountServices.account;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (_loading.value) return;
+    final services = AppScope.of(context).accountServices;
+    final account = services.account;
+    final epoch = account.identityEpoch;
+    bool current() {
+      if (!mounted || account.disposed) return false;
+      if (epoch == account.identityEpoch) return true;
+      setState(() {
+        _usage = null;
+        _quota = null;
+        _filter = 'all';
+        _error = '登录状态已变更，请重试。';
+      });
+      return false;
+    }
+
+    _loading.value = true;
     try {
+      // 分类合计和实际扣款来自额度接口，不能用最近几笔回执倒算。
+      final totals = AccountSummaryReader(
+        account: account,
+        sync: services.sync,
+      ).readQuota();
       final usage = await account.modelUsage();
-      if (mounted) setState(() => _usage = usage);
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => _error = _usage == null
-              ? '未能读取积分明细，请检查网络后重试。'
-              : '未能刷新，以下是上次读取的积分和价目。',
-        );
+      final quota = await totals;
+      if (!current()) return;
+      if (_error == null &&
+          _sameUsage(_usage, usage) &&
+          sameQuota(_quota, quota)) {
+        return;
       }
+      setState(() {
+        _usage = usage;
+        _quota = quota;
+        _error = null;
+      });
+    } catch (_) {
+      if (!current()) return;
+      final message = _usage == null
+          ? '未能读取积分明细，请检查网络后重试。'
+          : '未能刷新，以下是上次读取的积分和价目。';
+      if (_error != message) setState(() => _error = message);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) _loading.value = false;
     }
   }
 
   @override
   void dispose() {
+    _loading.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -70,6 +145,7 @@ class _ModelUsagePageState extends State<ModelUsagePage> {
   @override
   Widget build(BuildContext context) {
     final usage = _usage;
+    final quota = _quota;
     final theme = context.zhixin;
     final tasks =
         usage?.tasks
@@ -85,119 +161,170 @@ class _ModelUsagePageState extends State<ModelUsagePage> {
     return DetailScaffold(
       primaryScrollController: _scroll,
       header: const ZhixinHeader(title: Text('积分明细与消费设置'), showBack: true),
-      child: ListView(
-        controller: _scroll,
-        dragStartBehavior: pageDragStartBehavior,
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: theme.space.scrollInsets(context),
-        children: [
-          if (_loading && usage == null) const DelayedListSkeleton(rows: 4),
-          if (_error case final message?)
-            InlineNotice(message: message, onRetry: _load),
-          if (usage != null) ...[
-            const SectionHeading(
-              title: '今日用量',
-              subtitle: '免费额度每天北京时间 0 点重置。购买积分按当天总用量向上取整扣除。',
-              first: true,
-            ),
-            forui.FCard(
-              child: Padding(
-                padding: EdgeInsets.all(theme.space.lg),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      usage.freeUnlimited
-                          ? '免费额度不限'
-                          : '免费剩余 ${pointAmount(usage.freeRemaining)} 分',
-                      style: theme.text.titleSmall,
-                    ),
-                    SizedBox(height: theme.space.xs),
-                    Text('已用购买积分 ${pointAmount(usage.paidUsed)} 分'),
-                    if (usage.reserved > 0)
-                      Text('已预留 ${pointAmount(usage.reserved)} 分，暂未扣除'),
-                    SizedBox(height: theme.space.sm),
-                    forui.FButton(
-                      variant: forui.FButtonVariant.secondary,
-                      onPress: _loading ? null : _load,
-                      child: const Text('刷新用量'),
-                    ),
-                  ],
-                ),
+      child: Builder(
+        builder: (context) => ListView(
+          controller: _scroll,
+          dragStartBehavior: pageDragStartBehavior,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: theme.space.scrollInsets(context),
+          children: [
+            if (usage == null && _error == null)
+              const DelayedListSkeleton(rows: 4),
+            ValueListenableBuilder<bool>(
+              valueListenable: _loading,
+              builder: (_, loading, _) => InlineNotice(
+                message: _error,
+                onRetry: _load,
+                retryEnabled: !loading,
               ),
             ),
-            const SectionHeading(
-              title: '消费授权',
-              subtitle: '适用于此账号的所有设备。个人 API 只扣购买积分，与应用共用每日上限。',
-            ),
-            _SpendingForm(
-              key: const ValueKey('spending-policy'),
-              policy: usage.policy,
-            ),
-            const SectionHeading(title: '积分价目', subtitle: '按实际用量计费，系统重试不重复扣费。'),
-            _PriceList(prices: usage.prices),
-            if (usage.tasks.isNotEmpty) ...[
-              const SectionHeading(title: '最近用量'),
-              ZhixinSelect<String>(
-                value: _filter,
-                options: {
-                  'all': '全部用途',
-                  for (final code in [
-                    'chat',
-                    'hint',
-                    'explain',
-                    'grade',
-                    'query',
-                    'document',
-                    'pdf',
-                    'open',
-                  ])
-                    code: usagePurposeLabel(code),
-                },
-                onChange: (value) {
-                  if (value != null) setState(() => _filter = value);
-                },
+            if (usage != null) ...[
+              const SectionHeading(
+                title: '今日用量',
+                subtitle: '免费额度每天北京时间 0 点重置。购买积分按当天总用量向上取整扣除。',
+                first: true,
               ),
-              SizedBox(height: theme.space.sm),
-              if (tasks.isEmpty) const Text('暂无对应的任务记录'),
-              if (tasks.isNotEmpty)
-                forui.FAccordion(
-                  key: ValueKey(_filter),
-                  children: [
-                    for (final task in tasks)
-                      forui.FAccordionItem(
-                        key: ValueKey(task.id),
-                        title: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${task.isKey ? "个人 API · " : ""}${usagePurposeLabel(task.purpose)} · ${task.statusLabel} · ${pointAmount(task.points)} 分',
-                              style: theme.text.titleSmall,
-                            ),
-                            Text(
-                              [
-                                shortTime(task.createdAt.toLocal()),
-                                '免费 ${pointAmount(task.freePoints)} 分',
-                                '购买 ${pointAmount(task.paidPoints)} 分',
-                              ].join(' · '),
-                              style: theme.text.bodySmall,
-                            ),
-                          ],
-                        ),
-                        child: SelectableText(
+              forui.FCard(
+                child: Padding(
+                  padding: EdgeInsets.all(theme.space.lg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        usage.freeUnlimited
+                            ? '免费额度不限'
+                            : '免费剩余 ${balanceAmount(usage.freeRemaining)} 分',
+                        style: theme.text.titleSmall,
+                      ),
+                      SizedBox(height: theme.space.xs),
+                      if (quota != null) ...[
+                        Text(
                           [
-                            '任务号 ${task.id}',
-                            if (task.durationMs case final ms?)
-                              '用时 ${(ms / 1000).toStringAsFixed(1)} 秒',
-                          ].join('\n'),
-                          style: theme.text.bodySmall,
+                            '今日已用 ${groupDigits(quota.usedPoints)} 积分',
+                            if (quota.freePoints > 0)
+                              freeQuotaText(quota.freePoints),
+                          ].join(' · '),
+                        ),
+                        if (modelUsageText(
+                              chatPoints: quota.chatUsedPoints,
+                              embeddingPoints: quota.embeddingUsedPoints,
+                              pdfPoints: quota.pdfUsedPoints,
+                            )
+                            case final detail when detail.isNotEmpty)
+                          Text(detail, style: theme.text.bodySmall),
+                      ],
+                      Text('已用购买积分 ${pointAmount(usage.paidUsed)} 分'),
+                      if (quota?.chargedPoints case final charged?
+                          when charged != usage.paidUsed)
+                        Text(
+                          pointsQuotaText(
+                            chargedPoints: charged,
+                            remainingPoints: null,
+                          ),
+                        ),
+                      if (usage.reserved > 0)
+                        Text('已预留 ${pointAmount(usage.reserved)} 分，暂未扣除'),
+                      SizedBox(height: theme.space.sm),
+                      ValueListenableBuilder<bool>(
+                        valueListenable: _loading,
+                        builder: (_, loading, _) => forui.FButton(
+                          variant: forui.FButtonVariant.secondary,
+                          onPress: loading ? null : _load,
+                          child: BusyActionLabel(
+                            '刷新用量',
+                            busy: loading,
+                            busyLabel: '正在刷新用量',
+                          ),
                         ),
                       ),
-                  ],
+                    ],
+                  ),
                 ),
+              ),
+              const SectionHeading(
+                title: '消费授权',
+                subtitle: '适用于此账号的所有设备。个人 API 只扣购买积分，与应用共用每日上限。',
+              ),
+              _SpendingForm(
+                key: const ValueKey('spending-policy'),
+                policy: usage.policy,
+              ),
+              const SectionHeading(
+                title: '积分价目',
+                subtitle: '按实际用量计费，系统重试不重复扣费。',
+              ),
+              _PriceList(prices: usage.prices),
+              if (usage.tasks.isNotEmpty) ...[
+                const SectionHeading(title: '最近用量'),
+                ZhixinSelect<String>(
+                  value: _filter,
+                  options: {
+                    'all': '全部用途',
+                    for (final code in [
+                      'chat',
+                      'hint',
+                      'explain',
+                      'grade',
+                      'query',
+                      'document',
+                      'pdf',
+                      'open',
+                    ])
+                      code: usagePurposeLabel(code),
+                  },
+                  onChange: (value) {
+                    if (value != null && value != _filter) {
+                      setState(() => _filter = value);
+                    }
+                  },
+                ),
+                SizedBox(height: theme.space.sm),
+                if (tasks.isEmpty) const Text('暂无对应的任务记录'),
+                if (tasks.isNotEmpty)
+                  forui.FAccordion(
+                    key: ValueKey(_filter),
+                    children: [
+                      for (final task in tasks)
+                        forui.FAccordionItem(
+                          key: ValueKey(task.id),
+                          title: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                [
+                                  if (task.isKey && task.purpose != 'open')
+                                    usagePurposeLabel('open'),
+                                  usagePurposeLabel(task.purpose),
+                                  task.statusLabel,
+                                  '${pointAmount(task.points)} 分',
+                                ].join(' · '),
+                                style: theme.text.titleSmall,
+                              ),
+                              Text(
+                                [
+                                  shortTime(task.createdAt.toLocal()),
+                                  '免费 ${pointAmount(task.freePoints)} 分',
+                                  '购买 ${pointAmount(task.paidPoints)} 分',
+                                ].join(' · '),
+                                style: theme.text.bodySmall,
+                              ),
+                            ],
+                          ),
+                          child: SelectableText(
+                            [
+                              '任务号 ${task.id}',
+                              if (task.durationMs case final ms?)
+                                '用时 ${(ms / 1000).toStringAsFixed(1)} 秒',
+                            ].join('\n'),
+                            style: theme.text.bodySmall,
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
             ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -210,24 +337,42 @@ class _PriceList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.zhixin;
+    final hasPeak = prices.peakMultiplier > 1;
+    final mult = prices.peakMultiplier;
     return forui.FCard(
       child: Padding(
         padding: EdgeInsets.all(theme.space.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('每百万 Token', style: theme.text.titleSmall),
+            Text('对话（每百万 Token）', style: theme.text.titleSmall),
             SizedBox(height: theme.space.xs),
             Text(
-              '输入 ${pointAmount(prices.input)} 分 · 输出 ${pointAmount(prices.output)} 分 · 语义检索 ${pointAmount(prices.embedding)} 分',
+              '${hasPeak ? '空闲：' : ''}未命中输入 ${pointAmount(prices.input)} 分 · 缓存命中 ${pointAmount(prices.cachedInput)} 分 · 输出 ${pointAmount(prices.output)} 分',
             ),
-            Text('对话中的图片每张计 ${groupDigits(prices.imageTokens)} 个输入 Token'),
+            if (hasPeak)
+              Text(
+                '高峰（$mult 倍）：未命中输入 ${pointAmount(prices.input * mult)} 分 · 缓存命中 ${pointAmount(prices.cachedInput * mult)} 分 · 输出 ${pointAmount(prices.output * mult)} 分',
+              ),
+            Text(
+              [
+                '对话中的图片每张计 ${groupDigits(prices.imageTokens)} 个输入 Token。',
+                if (hasPeak)
+                  '工作日 09:00–12:00、14:00–18:00（北京时间）按高峰计价，受理后不随跨时段变化。',
+              ].join(),
+              style: theme.text.bodySmall,
+            ),
+            SizedBox(height: theme.space.sm),
+            Text(
+              '语义检索每百万 Token ${pointAmount(prices.embedding)} 分',
+              style: theme.text.titleSmall,
+            ),
             SizedBox(height: theme.space.sm),
             Text(
               '图片与 PDF 识别每页 ${pointAmount(prices.page)} 分',
               style: theme.text.titleSmall,
             ),
-            const Text('一张图片按一页计算。只计新识别成功且有文字的页面，复用结果不扣分。'),
+            const Text('一张图片按一页计算。只计新识别成功且有文字的页面，复用结果不扣分。语义检索与识别不分峰谷。'),
           ],
         ),
       ),
@@ -263,7 +408,7 @@ class _SpendingFormState extends State<_SpendingForm>
     // 刷新用量时保留正在修改的授权，未编辑时同步其他设备保存的设置。
     final before = oldWidget.policy;
     if (_saving ||
-        identical(before, widget.policy) ||
+        _samePolicy(before, widget.policy) ||
         _mode != before.mode ||
         _background != before.backgroundPaid ||
         _daily.text != '${before.dailyPaidLimit}' ||
@@ -335,7 +480,7 @@ class _SpendingFormState extends State<_SpendingForm>
               onChange: _saving
                   ? null
                   : (value) {
-                      if (value != null) {
+                      if (value != null && value != _mode) {
                         setState(() {
                           _mode = value;
                           if (value == PaidMode.never) _background = false;
@@ -371,7 +516,7 @@ class _SpendingFormState extends State<_SpendingForm>
             space,
             forui.FButton(
               onPress: _saving ? null : _save,
-              child: Text(_saving ? '保存中…' : '保存消费设置'),
+              child: BusyActionLabel('保存消费设置', busy: _saving),
             ),
           ],
         ),

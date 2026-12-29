@@ -3,7 +3,6 @@ package llmproxy
 import (
 	"context"
 	"errors"
-	"github.com/BUPT521/zhixin/server/internal/api"
 	"log/slog"
 	"net/http"
 	"time"
@@ -67,14 +66,14 @@ func (p *Proxy) budget(r *http.Request, userID, day string, model *liveModel) at
 	keyID := auth.MustPrincipal(r.Context()).KeyID
 	task, _ := r.Context().Value(priceKey{}).(*pricedTask)
 	if task == nil {
-		task = &pricedTask{prices: api.UserTariff{InputPoints: 500, OutputPoints: 1000, EmbeddingPoints: 50}}
+		task = &pricedTask{prices: defaultTariff()}
 	}
 	return func(route liveRoute, estimate Usage, first bool) (finishAttempt, error) {
 		supplier, priced := reserveCostMicroYuan(model.Kind, route.Route, estimate)
 		if !priced {
 			return nil, quotaReservationError{cause: errRouteMissingPrice}
 		}
-		want := customerUnits(task.prices, model.Kind, estimate.Input, estimate.Output)
+		want := customerUnits(task.prices, model.Kind, estimate.Input, 0, estimate.Output, task.peak)
 		task.quoted = want
 		a := task.Accounting
 		for _, other := range model.Live {

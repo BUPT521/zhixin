@@ -247,12 +247,14 @@ type LlmSpendingPolicy struct {
 }
 
 type LlmTariff struct {
-	Version         string
-	InputPoints     int64
-	OutputPoints    int64
-	EmbeddingPoints int64
-	PdfPageUnits    int64
-	ActivatedAt     pgtype.Timestamptz
+	Version           string
+	InputPoints       int64
+	CachedInputPoints int64
+	OutputPoints      int64
+	PeakMultiplier    int32
+	EmbeddingPoints   int64
+	PdfPageUnits      int64
+	ActivatedAt       pgtype.Timestamptz
 }
 
 type LlmTask struct {
@@ -262,6 +264,7 @@ type LlmTask struct {
 	Purpose      string
 	Model        string
 	Day          pgtype.Date
+	IsPeak       bool
 	PriceVersion string
 	CreatedAt    pgtype.Timestamptz
 }

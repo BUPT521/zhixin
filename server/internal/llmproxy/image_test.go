@@ -36,7 +36,7 @@ func TestImageAsSingleDocumentPage(t *testing.T) {
 			quota := &pdfFakeQuota{limit: 1000000}
 			cache := &pdfCancelCacheBlobs{}
 			parser := &pdfFakeParser{out: PdfParsedOutput{Pages: []api.PdfParsePage{{PageNo: 1, Content: tc.text}, {PageNo: 2, Content: "无关页"}}}, err: tc.err}
-			proxy := newPDFTestProxy(config.LLMConfig{DailyMicroYuan: 1000000, MicroYuanPerPoint: 2000, PDFParserPageMicroYuan: 2000}, quota, cache, nil, parser)
+			proxy := newPDFTestProxy(config.LLMConfig{DailyMicroYuan: 1000000, MicroYuanPerPoint: 10000, PDFParserPageMicroYuan: 2000}, quota, cache, nil, parser)
 			call := func() api.PdfParseResult {
 				payload, _ := json.Marshal(api.PostV1MaterialsImageParseJSONBody{Image: tc.data})
 				req := httptest.NewRequest(http.MethodPost, "/v1/materials/image/parse", bytes.NewReader(payload))
@@ -65,7 +65,7 @@ func TestImageAsSingleDocumentPage(t *testing.T) {
 				t.Fatal("expected one PDF page")
 			}
 			if tc.name == "text" {
-				if first.CostPoints != 1 || len(first.Pages) != 1 || first.Pages[0].Content != tc.text {
+				if first.CostPoints != 5 || len(first.Pages) != 1 || first.Pages[0].Content != tc.text {
 					t.Fatalf("%+v", first)
 				}
 				second := call()

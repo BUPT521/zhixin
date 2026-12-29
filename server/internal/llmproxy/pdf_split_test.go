@@ -162,7 +162,7 @@ func TestHostedPDFSplitFailureRefundsAndCleansUp(t *testing.T) {
 	raw := []byte("%PDF-1.4\nlocal-split")
 	sum := sha256.Sum256(raw)
 	sha := hex.EncodeToString(sum[:])
-	quota := &pdfFakeQuota{limit: 2000}
+	quota := &pdfFakeQuota{limit: 50000}
 	proxy := newPDFTestProxy(config.LLMConfig{
 		PDFParserProvider:      "paddleocr",
 		PDFParserPageMicroYuan: 2000,
@@ -174,7 +174,7 @@ func TestHostedPDFSplitFailureRefundsAndCleansUp(t *testing.T) {
 		strings.Contains(rec.Body.String(), "missing-worker") || len(up.submissionSnapshot()) != 0 {
 		t.Fatalf("拆页失败后响应或上传异常：%d %s", rec.Code, rec.Body.String())
 	}
-	if len(quota.settles) != 1 || quota.settles[0].reserved != 2000 || quota.used != 0 || quota.reserved != 0 {
+	if len(quota.settles) != 1 || quota.settles[0].reserved != 50000 || quota.used != 0 || quota.reserved != 0 {
 		t.Fatalf("拆页失败后未按零结算：%+v", quota)
 	}
 	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 || proxy.mem.inUse() != 0 {
@@ -187,7 +187,7 @@ func TestParsePDFHostedCacheHitOnlyReservesResults(t *testing.T) {
 	sum := sha256.Sum256(raw)
 	req := api.PdfParseRequest{Sha256: hex.EncodeToString(sum[:]), PageFrom: 1, PageTo: 1}
 	blob := &stubPDFBlob{raw: raw, cachePages: []CachedPDFPage{{Number: 1, Content: "cached page"}}}
-	quota := &pdfFakeQuota{limit: 12000}
+	quota := &pdfFakeQuota{limit: 200000}
 	proxy := newPDFTestProxy(config.LLMConfig{
 		PDFParserProvider:      "paddleocr",
 		PaddleOCRToken:         "tok",
@@ -286,11 +286,11 @@ func TestExtractPDFSanitizesStderrAndParsePDFLogsDiagnostics(t *testing.T) {
 	sum := sha256.Sum256(pdfBytes)
 	sha := hex.EncodeToString(sum[:])
 	cfg := config.LLMConfig{
-		DailyMicroYuan:         12000,
-		MicroYuanPerPoint:      2000,
+		DailyMicroYuan:         60000,
+		MicroYuanPerPoint:      10000,
 		PDFParserPageMicroYuan: 2000,
 	}
-	proxy := NewRoutedHandler(cfg, nil, &pdfFakeQuota{limit: 12000}, nil, time.UTC, log)
+	proxy := NewRoutedHandler(cfg, nil, &pdfFakeQuota{limit: 60000}, nil, time.UTC, log)
 	proxy.SetPDFParser(&pdfFakeBlobs{files: map[string][]byte{sha: pdfBytes}}, nil, failingPDFParser{err: errors.New("pdfium crash Bearer my-secret")})
 	body, _ := json.Marshal(map[string]any{"sha256": sha, "page_from": 1, "page_to": 1})
 	req := httptest.NewRequest(http.MethodPost, "/v1/materials/pdf/parse", bytes.NewReader(body)).WithContext(

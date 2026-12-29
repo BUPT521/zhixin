@@ -76,17 +76,19 @@ CREATE TABLE llm_attempt (
 CREATE INDEX llm_attempt_task_idx ON llm_attempt (user_id, api_key_id, task_id, step_id);
 CREATE INDEX llm_attempt_day_idx ON llm_attempt (day, user_id, created_at DESC);
 
--- ADR-0182 tariff and tasks. 用户价目按版本只追加，采购报价在路由组。
+-- 用户价目按版本只追加，采购报价在路由组。1 积分 = 10,000 基准输入 Token（0.005 元/分）。
 CREATE TABLE llm_tariff (
   version TEXT PRIMARY KEY,
   input_points BIGINT NOT NULL CHECK (input_points BETWEEN 1 AND 1000000),
+  cached_input_points BIGINT NOT NULL DEFAULT 0 CHECK (cached_input_points BETWEEN 0 AND 1000000),
   output_points BIGINT NOT NULL CHECK (output_points BETWEEN 1 AND 1000000),
+  peak_multiplier INTEGER NOT NULL DEFAULT 2 CHECK (peak_multiplier BETWEEN 1 AND 10),
   embedding_points BIGINT NOT NULL CHECK (embedding_points BETWEEN 1 AND 1000000),
-  pdf_page_units BIGINT NOT NULL CHECK (pdf_page_units BETWEEN 1 AND 2000000),
+  pdf_page_units BIGINT NOT NULL CHECK (pdf_page_units BETWEEN 1 AND 10000000),
   activated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
-INSERT INTO llm_tariff(version,input_points,output_points,embedding_points,pdf_page_units)
-VALUES ('v1',500,1000,50,2000);
+INSERT INTO llm_tariff(version,input_points,cached_input_points,output_points,peak_multiplier,embedding_points,pdf_page_units)
+VALUES ('v1',100,2,400,2,25,50000);
 
 CREATE TABLE llm_task (
   user_id TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
@@ -95,6 +97,7 @@ CREATE TABLE llm_task (
   purpose TEXT NOT NULL,
   model TEXT NOT NULL,
   day DATE NOT NULL,
+  is_peak BOOLEAN NOT NULL DEFAULT FALSE,
   price_version TEXT NOT NULL REFERENCES llm_tariff(version),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY(user_id,api_key_id,task_id)

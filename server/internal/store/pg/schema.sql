@@ -432,7 +432,7 @@ CREATE TABLE install_feature_active (
 );
 
 -- 按账号调整每日免费积分：没有行或者 daily_points 为空时用 ZHIXIN_LLM_DAILY_FREE_POINTS。
--- 额度按整积分配置，每 1 积分对应 2000 个整数单位（ADR-0182）。
+-- 额度按整积分配置，每 1 积分对应 10000 个整数单位（10000 基准输入 Token）。
 -- 管理后台的账号管理页读写这张表，下一次模型请求生效，不重启服务；后台不可用时
 -- 仍可直接改库（ADR-0078）。
 CREATE TABLE llm_quota (
@@ -444,7 +444,7 @@ CREATE TABLE llm_quota (
 
 -- 即刻收积分核销流水（ADR-0067）。id 同时是提交给即刻收的 out_request_no：结果
 -- 未知时只能用原号查询或重试，换号会多扣一次，所以幂等号必须落在本地。points 按
--- 应用超出免费额度的部分与个人 API 用量之和逐日向上取整，每 2000 个单位合 1 积分。
+-- 应用超出免费额度的部分与个人 API 用量之和逐日向上取整，每 10000 个单位合 1 积分。
 -- status 为 failed 的流水不再计入当天已申请量，下一次结算重新算差额。账号删除时
 -- 解除关联而不删行，留作对账。终态行的 updated_at 视为确认时间，副本据此判断哪些
 -- 核销还没有被余额快照反映（ADR-0073）。
@@ -647,17 +647,19 @@ CREATE TABLE account_transfer_day (
   PRIMARY KEY (day, direction, user_id)
 );
 
--- ADR-0182 tariff and tasks. 用户价目按版本只追加，采购报价在路由组。
+-- 用户价目按版本只追加，采购报价在路由组。1 积分 = 10,000 基准输入 Token（0.005 元/分）。
 CREATE TABLE llm_tariff (
   version TEXT PRIMARY KEY,
   input_points BIGINT NOT NULL CHECK (input_points BETWEEN 1 AND 1000000),
+  cached_input_points BIGINT NOT NULL DEFAULT 0 CHECK (cached_input_points BETWEEN 0 AND 1000000),
   output_points BIGINT NOT NULL CHECK (output_points BETWEEN 1 AND 1000000),
+  peak_multiplier INTEGER NOT NULL DEFAULT 2 CHECK (peak_multiplier BETWEEN 1 AND 10),
   embedding_points BIGINT NOT NULL CHECK (embedding_points BETWEEN 1 AND 1000000),
-  pdf_page_units BIGINT NOT NULL CHECK (pdf_page_units BETWEEN 1 AND 2000000),
+  pdf_page_units BIGINT NOT NULL CHECK (pdf_page_units BETWEEN 1 AND 10000000),
   activated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
-INSERT INTO llm_tariff(version,input_points,output_points,embedding_points,pdf_page_units)
-VALUES ('v1',500,1000,50,2000);
+INSERT INTO llm_tariff(version,input_points,cached_input_points,output_points,peak_multiplier,embedding_points,pdf_page_units)
+VALUES ('v1',100,2,400,2,25,50000);
 
 CREATE TABLE llm_task (
   user_id TEXT NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
@@ -666,6 +668,7 @@ CREATE TABLE llm_task (
   purpose TEXT NOT NULL,
   model TEXT NOT NULL,
   day DATE NOT NULL,
+  is_peak BOOLEAN NOT NULL DEFAULT FALSE,
   price_version TEXT NOT NULL REFERENCES llm_tariff(version),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY(user_id,api_key_id,task_id)

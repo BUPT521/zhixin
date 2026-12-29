@@ -92,7 +92,7 @@ func TestPDFCacheAndNewResultsShareByteLimit(t *testing.T) {
 	data := []byte("%PDF-test")
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
 	cache := &pdfPartialFailCache{pdfFakeBlobs: &pdfFakeBlobs{files: map[string][]byte{hash: data}}, cached: map[int]CachedPDFPage{2: {Number: 2, Content: strings.Repeat("x", paddleOCRMaxResultBytes-1)}}}
-	p := newPDFTestProxy(config.LLMConfig{MicroYuanPerPoint: 1000, PDFParserProfile: "v1"}, &pdfFakeQuota{limit: 2000}, cache, nil, &pdfSpanParser{})
+	p := newPDFTestProxy(config.LLMConfig{MicroYuanPerPoint: 10000, PDFParserProfile: "v1"}, &pdfFakeQuota{limit: 100000}, cache, nil, &pdfSpanParser{})
 	rec := callParsePDF(p, api.PdfParseRequest{Sha256: hash, PageFrom: 1, PageTo: 2}, map[string]string{"X-Zhixin-PDF-Reuse": "1"})
 	if rec.Code != http.StatusRequestEntityTooLarge || len(cache.saved) != 0 {
 		t.Fatalf("status=%d saved=%d", rec.Code, len(cache.saved))

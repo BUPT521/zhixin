@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BUPT521/zhixin/server/internal/api"
 	"github.com/BUPT521/zhixin/server/internal/auth"
 )
 
@@ -18,8 +17,35 @@ func (d *delivery) function(name, args string) {
 	d.recordCall(name, args, "", nil)
 }
 
+func TestIsPeakTime(t *testing.T) {
+	for _, tc := range []struct {
+		ts   string
+		want bool
+	}{
+		{"2026-12-29T08:59:59+08:00", false}, // 周二高峰前
+		{"2026-12-29T09:00:00+08:00", true},  // 周二上午开始
+		{"2026-12-29T11:59:59+08:00", true},  // 周二上午结束前
+		{"2026-12-29T12:00:00+08:00", false}, // 午休空闲
+		{"2026-12-29T13:59:59+08:00", false}, // 下午开始前
+		{"2026-12-29T14:00:00+08:00", true},  // 周二下午开始
+		{"2026-12-29T17:59:59+08:00", true},  // 周二下午结束前
+		{"2026-12-29T18:00:00+08:00", false}, // 晚间空闲
+		{"2026-12-26T10:00:00+08:00", false}, // 周六全天空闲
+		{"2026-12-27T15:00:00+08:00", false}, // 周日全天空闲
+	} {
+		at, err := time.Parse(time.RFC3339, tc.ts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := isPeakTime(at, beijingZone); got != tc.want {
+			t.Errorf("isPeakTime(%s) = %v, want %v", tc.ts, got, tc.want)
+		}
+	}
+}
+
 func TestDeliveryBillingIndependentOfSupplierAndStreamBoundaries(t *testing.T) {
-	rates := &pricedTask{prices: api.UserTariff{InputPoints: 500, OutputPoints: 1000, EmbeddingPoints: 50, PdfPagePoints: 1}}
+	rates := &pricedTask{prices: defaultTariff()}
+	peakRates := &pricedTask{prices: defaultTariff(), peak: true}
 	var text, stream, grade, query delivery
 	text.addText("abc中文")
 	for _, chunk := range []string{"a", "bc", "中", "文"} {
@@ -34,26 +60,29 @@ func TestDeliveryBillingIndependentOfSupplierAndStreamBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name, purpose string
 		result        attemptResult
+		task          *pricedTask
 		state         string
 		want          int64
 	}{
-		{"missing usage", "chat", attemptResult{success: true, delivered: text}, "success", 106},
-		{"cached and hidden output", "chat", attemptResult{success: true, delivered: stream, usage: Usage{Input: 900, Cached: 890, Output: 2000}}, "success", 106},
-		{"discarded", "chat", attemptResult{usage: Usage{Input: 900, Output: 2000}}, "failed", 0},
-		{"interruption", "chat", attemptResult{delivered: stream}, "interrupted", 0},
-		{"stop", "chat", attemptResult{userStopped: true, clientCanceled: true, delivered: stream}, "canceled", 106},
-		{"no decision", "grade", attemptResult{success: true, delivered: text}, "failed", 0},
-		{"valid grade", "grade", attemptResult{success: true, delivered: grade}, "success", 100 + 2*grade.units()},
-		{"read tool", "chat", attemptResult{success: true, delivered: query}, "step", 0},
+		{"missing usage", "chat", attemptResult{success: true, delivered: text}, rates, "success", 112},
+		{"partial cached and hidden output", "chat", attemptResult{success: true, delivered: stream, usage: Usage{Input: 100, Cached: 50, Output: 2000}}, rates, "success", 63},
+		{"cached clamped to estimate", "chat", attemptResult{success: true, delivered: stream, usage: Usage{Input: 900, Cached: 890, Output: 2000}}, rates, "success", 14},
+		{"peak doubles chat rates", "chat", attemptResult{success: true, delivered: text}, peakRates, "success", 224},
+		{"discarded", "chat", attemptResult{usage: Usage{Input: 900, Output: 2000}}, rates, "failed", 0},
+		{"interruption", "chat", attemptResult{delivered: stream}, rates, "interrupted", 0},
+		{"stop", "chat", attemptResult{userStopped: true, clientCanceled: true, delivered: stream}, rates, "canceled", 112},
+		{"no decision", "grade", attemptResult{success: true, delivered: text}, rates, "failed", 0},
+		{"valid grade", "grade", attemptResult{success: true, delivered: grade}, rates, "success", 100 + 4*grade.units()},
+		{"read tool", "chat", attemptResult{success: true, delivered: query}, rates, "step", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			state, got := billDelivery(KindChat, Accounting{Purpose: tc.purpose}, false, Usage{Input: 100}, tc.result, rates)
+			state, got := billDelivery(KindChat, Accounting{Purpose: tc.purpose}, false, Usage{Input: 100}, tc.result, tc.task)
 			if state != tc.state || got != tc.want {
 				t.Fatalf("%s %d, want %s %d", state, got, tc.state, tc.want)
 			}
 		})
 	}
-	if n := customerUnits(rates.prices, KindEmbedding, 100, 10000); n != 10 || pageUnits(rates.prices) != 2000 {
+	if n := customerUnits(rates.prices, KindEmbedding, 100, 0, 10000, true); n != 25 || pageUnits(rates.prices) != 50000 {
 		t.Fatalf("embedding=%d pdf=%d", n, pageUnits(rates.prices))
 	}
 }
@@ -120,16 +149,16 @@ func TestDeliveryMatchesAppStream(t *testing.T) {
 		want                int64
 		personal            bool
 	}{
-		{"message without deltas", message + complete, "success", 102, false},
-		{"no duplicate body", delta + message + summary, "success", 102, false},
+		{"message without deltas", message + complete, "success", 104, false},
+		{"no duplicate body", delta + message + summary, "success", 104, false},
 		{"missing delivered text", staged + summary, "step", 0, false},
 		{"tool-only probe", probe + complete, "step", 0, false},
 		{"query correction", delta + brokenQuery + complete, "step", 0, false},
 		{"refusal", refusal + complete, "failed", 0, false},
 		{"refusal after text", delta + refusal + complete, "failed", 0, false},
 		{"failure after text", delta + failed, "interrupted", 0, false},
-		{"truncated message", message + limited, "truncated", 102, false},
-		{"personal API refusal", refusal + complete, "success", 102, true},
+		{"truncated message", message + limited, "truncated", 104, false},
+		{"personal API refusal", refusal + complete, "success", 104, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			principal := auth.Principal{UserID: "synthetic"}
@@ -146,7 +175,7 @@ func TestDeliveryMatchesAppStream(t *testing.T) {
 				t.Fatal("模拟流写入失败")
 			}
 			result.outputLimited = end == responseOutputLimit
-			rates := &pricedTask{prices: api.UserTariff{InputPoints: 500, OutputPoints: 1000}}
+			rates := &pricedTask{prices: defaultTariff()}
 			state, units := billDelivery(KindChat, Accounting{Purpose: "chat"}, tc.personal, Usage{Input: 100}, result, rates)
 			if state != tc.state || units != tc.want {
 				t.Errorf("得到 %s，用户 %d，预期 %s，用户 %d", state, units, tc.state, tc.want)
@@ -161,9 +190,9 @@ func TestDeliveryMatchesAppResponse(t *testing.T) {
 		want                        int64
 	}{
 		{"refusal", `[{"type":"message","content":[{"type":"refusal","refusal":"拒"}]}]`, "chat", "failed", 0},
-		{"refusal voids grade", `[{"type":"refusal","refusal":"拒"},{"type":"function_call","name":"grade_attempt","arguments":"{\"model_result\":\"correct\"}"}]`, "grade", "failed", 0},
+		{"refusal voids grade", `[{"type":"message","content":[{"type":"refusal","refusal":"拒"}]},{"type":"function_call","name":"grade_attempt","arguments":"{\"model_result\":\"correct\"}"}]`, "grade", "failed", 0},
 		{"conflicting grade id", `[{"type":"function_call","call_id":"same","name":"grade_attempt","arguments":"{"},{"type":"function_call","call_id":"same","name":"grade_attempt","arguments":"{\"model_result\":\"correct\"}"}]`, "grade", "failed", 0},
-		{"only valid text", `[{"type":"message","content":[{"type":"refusal","refusal":"拒"},{"type":"output_text","text":"答"},{"text":"未标类型"}]}]`, "chat", "success", 102},
+		{"only valid text", `[{"type":"message","content":[{"type":"refusal","refusal":"拒"},{"type":"output_text","text":"答"},{"text":"未标类型"}]}]`, "chat", "success", 104},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var items []map[string]json.RawMessage
@@ -172,7 +201,7 @@ func TestDeliveryMatchesAppResponse(t *testing.T) {
 			}
 			var d delivery
 			d.output(items)
-			rates := &pricedTask{prices: api.UserTariff{InputPoints: 500, OutputPoints: 1000}}
+			rates := &pricedTask{prices: defaultTariff()}
 			state, units := billDelivery(KindChat, Accounting{Purpose: tc.purpose}, false, Usage{Input: 100}, attemptResult{success: true, delivered: d}, rates)
 			if state != tc.state || units != tc.want {
 				t.Errorf("得到 %s，用户 %d，预期 %s，用户 %d", state, units, tc.state, tc.want)
@@ -244,16 +273,17 @@ func TestDeliveryToolsOnlyBillCompletedAppResults(t *testing.T) {
 		{"incomplete grade", "grade", attemptResult{outputLimited: true, delivered: grade}, false, "failed", 0},
 		{"stopped grade", "grade", attemptResult{clientCanceled: true, userStopped: true, delivered: grade}, false, "failed", 0},
 		{"missing item", "grade", attemptResult{success: true, delivered: summaryOnly}, false, "failed", 0},
-		{"streamed grade", "grade", attemptResult{success: true, delivered: streamed}, false, "success", 100 + 2*grade.units()},
-		{"only first accepted grade", "grade", attemptResult{success: true, delivered: mixed}, false, "success", 100 + 2*grade.units()},
+		{"streamed grade", "grade", attemptResult{success: true, delivered: streamed}, false, "success", 100 + 4*grade.units()},
+		{"only first accepted grade", "grade", attemptResult{success: true, delivered: mixed}, false, "success", 100 + 4*grade.units()},
 		{"staged without text", "chat", attemptResult{success: true, delivered: staged}, false, "step", 0},
-		{"staged with text", "chat", attemptResult{success: true, delivered: withText}, false, "success", 100 + 2*withText.units()},
-		{"discarded staged arguments", "chat", attemptResult{outputLimited: true, delivered: withText}, false, "truncated", 106},
-		{"personal function", "chat", attemptResult{success: true, delivered: staged}, true, "success", 100 + 2*staged.units()},
+		{"staged with text", "chat", attemptResult{success: true, delivered: withText}, false, "success", 100 + 4*withText.units()},
+		{"discarded staged arguments", "chat", attemptResult{outputLimited: true, delivered: withText}, false, "truncated", 112},
+		{"personal function", "chat", attemptResult{success: true, delivered: staged}, true, "success", 100 + 4*staged.units()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := &deliveryQuota{}
 			p := newUnitPDFProxy(baseConfig(), q)
+			p.now = func() time.Time { return time.Date(2026, 12, 29, 20, 0, 0, 0, beijingZone) }
 			r := httptest.NewRequest(http.MethodPost, "/v1/llm/responses", nil)
 			principal := auth.Principal{UserID: "synthetic"}
 			if tc.personal {
