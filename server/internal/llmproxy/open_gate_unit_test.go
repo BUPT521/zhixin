@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -318,7 +319,11 @@ func TestOpenGateUnitEmbeddingsStreamAndModels(t *testing.T) {
 	if chat.Created == nil || *chat.Created != updated.Unix() ||
 		chat.SupportsTools == nil || !*chat.SupportsTools ||
 		chat.SupportsImages == nil || !*chat.SupportsImages ||
-		chat.ContextWindow == nil || *chat.ContextWindow != 64000 {
+		chat.InputModalities == nil || !slices.Equal(*chat.InputModalities, []string{"text", "image"}) ||
+		chat.ContextWindow == nil || *chat.ContextWindow != 64000 ||
+		chat.MaxOutputTokens == nil || *chat.MaxOutputTokens != maxOutputTokens ||
+		chat.ReasoningEfforts == nil || !slices.Equal(*chat.ReasoningEfforts, []string{"none", "low", "high", "max"}) ||
+		chat.DefaultReasoningEffort == nil || *chat.DefaultReasoningEffort != "high" {
 		t.Fatalf("unexpected chat metadata: %+v", chat)
 	}
 	rec = httptest.NewRecorder()
@@ -327,7 +332,9 @@ func TestOpenGateUnitEmbeddingsStreamAndModels(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &emb) != nil {
 		t.Fatalf("OpenModel(emb) failed: %d %s", rec.Code, rec.Body.String())
 	}
-	if emb.Dimensions == nil || *emb.Dimensions != 2 || emb.SupportsTools != nil || emb.SupportsImages != nil || emb.ContextWindow != nil {
+	if emb.Dimensions == nil || *emb.Dimensions != 2 || emb.SupportsTools != nil || emb.SupportsImages != nil ||
+		emb.InputModalities != nil || emb.ContextWindow != nil || emb.MaxOutputTokens != nil ||
+		emb.ReasoningEfforts != nil || emb.DefaultReasoningEffort != nil {
 		t.Fatalf("unexpected emb metadata: %+v", emb)
 	}
 	for _, missing := range []string{"unknown", "disabled-model"} {

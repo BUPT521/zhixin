@@ -1590,14 +1590,26 @@ type Model struct {
 	// Created 模型配置最近更新的 Unix 秒时间戳；未配置时为 0
 	Created *int64 `json:"created,omitempty"`
 
+	// DefaultReasoningEffort 对话模型省略思考强度时的默认档位（`"high"`）；嵌入模型省略
+	DefaultReasoningEffort *string `json:"default_reasoning_effort,omitempty"`
+
 	// Dimensions 嵌入模型的向量维度，没有配置时省略
-	Dimensions *int      `json:"dimensions,omitempty"`
-	Id         string    `json:"id"`
-	Kind       ModelKind `json:"kind"`
+	Dimensions *int   `json:"dimensions,omitempty"`
+	Id         string `json:"id"`
+
+	// InputModalities 对话模型接受的输入模态（`["text"]` 或 `["text", "image"]`）；嵌入模型省略
+	InputModalities *[]string `json:"input_modalities,omitempty"`
+	Kind            ModelKind `json:"kind"`
+
+	// MaxOutputTokens 对话模型单次输出上限（Token）；嵌入模型省略
+	MaxOutputTokens *int `json:"max_output_tokens,omitempty"`
 
 	// Object Examples: model
 	Object  string `json:"object"`
 	OwnedBy string `json:"owned_by"`
+
+	// ReasoningEfforts 对话模型支持的官方思考强度档位（`["none", "low", "high", "max"]`）；嵌入模型省略
+	ReasoningEfforts *[]string `json:"reasoning_efforts,omitempty"`
 
 	// SupportsImages 对话模型是否有可用路由支持图片输入；嵌入模型省略
 	SupportsImages *bool `json:"supports_images,omitempty"`

@@ -98,6 +98,10 @@ func isJSONObject(raw json.RawMessage) bool {
 	return len(trimmed) > 0 && trimmed[0] == '{'
 }
 
+var officialReasoningEfforts = []string{"none", "low", "high", "max"}
+
+const defaultReasoningEffort = "high"
+
 func clientReasoningEffort(rawEffort, rawThinking json.RawMessage) string {
 	effort := decodeString(rawEffort)
 	switch effort {

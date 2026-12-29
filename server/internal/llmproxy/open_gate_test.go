@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -489,7 +490,11 @@ func TestOpenGateModelDetailAndMetadata(t *testing.T) {
 	if chatModel.Created == nil || *chatModel.Created != updated.Unix() ||
 		chatModel.SupportsTools == nil || !*chatModel.SupportsTools ||
 		chatModel.SupportsImages == nil || *chatModel.SupportsImages ||
-		chatModel.ContextWindow == nil || *chatModel.ContextWindow != 64000 {
+		chatModel.InputModalities == nil || !slices.Equal(*chatModel.InputModalities, []string{"text"}) ||
+		chatModel.ContextWindow == nil || *chatModel.ContextWindow != 64000 ||
+		chatModel.MaxOutputTokens == nil || *chatModel.MaxOutputTokens != maxOutputTokens ||
+		chatModel.ReasoningEfforts == nil || !slices.Equal(*chatModel.ReasoningEfforts, []string{"none", "low", "high", "max"}) ||
+		chatModel.DefaultReasoningEffort == nil || *chatModel.DefaultReasoningEffort != "high" {
 		t.Fatalf("对话模型元数据应只汇总可用路由：%+v", chatModel)
 	}
 	var embModel api.Model
@@ -498,7 +503,9 @@ func TestOpenGateModelDetailAndMetadata(t *testing.T) {
 	}
 	if embModel.Created == nil || *embModel.Created != updated.Unix() ||
 		embModel.Dimensions == nil || *embModel.Dimensions != 1024 ||
-		embModel.SupportsTools != nil || embModel.SupportsImages != nil || embModel.ContextWindow != nil {
+		embModel.SupportsTools != nil || embModel.SupportsImages != nil || embModel.InputModalities != nil ||
+		embModel.ContextWindow != nil || embModel.MaxOutputTokens != nil ||
+		embModel.ReasoningEfforts != nil || embModel.DefaultReasoningEffort != nil {
 		t.Fatalf("嵌入模型元数据不符：%+v", embModel)
 	}
 	for _, missing := range []string{"unknown-model", "disabled-model"} {

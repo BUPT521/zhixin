@@ -3923,9 +3923,23 @@ components:
         supports_images:
           type: boolean
           description: 对话模型是否有可用路由支持图片输入；嵌入模型省略
+        input_modalities:
+          type: array
+          items: { type: string }
+          description: 对话模型接受的输入模态（`["text"]` 或 `["text", "image"]`）；嵌入模型省略
         context_window:
           type: integer
           description: 对话模型可用路由中最大的上下文窗口（Token）；未配置或嵌入模型省略
+        max_output_tokens:
+          type: integer
+          description: 对话模型单次输出上限（Token）；嵌入模型省略
+        reasoning_efforts:
+          type: array
+          items: { type: string }
+          description: 对话模型支持的官方思考强度档位（`["none", "low", "high", "max"]`）；嵌入模型省略
+        default_reasoning_effort:
+          type: string
+          description: 对话模型省略思考强度时的默认档位（`"high"`）；嵌入模型省略
     ModelKind:
       type: string
       enum: [chat, embedding]

@@ -29,6 +29,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -251,7 +252,8 @@ func (p *Proxy) releaseConcurrency(userID string, background bool) {
 }
 
 // buildAPIModel 构造对外返回的单条模型元数据。开放门与列表共用同一形状，
-// 补充 Unix 秒时间戳 created；对话模型汇总可用路由的工具、图片能力与最大上下文窗口。
+// 补充 Unix 秒时间戳 created；对话模型汇总可用路由的工具、图片能力、输入模态、
+// 最大上下文窗口、输出上限与官方思考强度档位。
 func buildAPIModel(m *liveModel) api.Model {
 	created := int64(0)
 	if !m.UpdatedAt.IsZero() {
@@ -277,8 +279,19 @@ func buildAPIModel(m *liveModel) api.Model {
 			maxContext = rt.ContextWindow
 		}
 	}
+	modalities := []string{"text"}
+	if images {
+		modalities = append(modalities, "image")
+	}
+	outputLimit := maxOutputTokens
+	efforts := slices.Clone(officialReasoningEfforts)
+	defaultEffort := defaultReasoningEffort
 	item.SupportsTools = &tools
 	item.SupportsImages = &images
+	item.InputModalities = &modalities
+	item.MaxOutputTokens = &outputLimit
+	item.ReasoningEfforts = &efforts
+	item.DefaultReasoningEffort = &defaultEffort
 	if maxContext > 0 {
 		item.ContextWindow = &maxContext
 	}
