@@ -228,6 +228,9 @@ func (rt routes) PostV1MaterialsPdfParse(w http.ResponseWriter, r *http.Request)
 
 // 开放门（ADR-0156 决定 3）：只接受模型代理密钥，与应用门共用同一台代理引擎。
 func (rt routes) GetV1OpenModels(w http.ResponseWriter, r *http.Request) { rt.llm.Models(w, r) }
+func (rt routes) GetV1OpenModelsId(w http.ResponseWriter, r *http.Request, id string) {
+	rt.llm.OpenModel(w, r, id)
+}
 func (rt routes) PostV1OpenResponses(w http.ResponseWriter, r *http.Request) {
 	rt.llm.OpenResponses(w, r)
 }

@@ -1488,9 +1488,12 @@ paths:
       summary: 开放门可用的模型列表，只接受模型代理密钥
       description: |
         开放门的模型元数据接口，返回与应用门 `GET /v1/llm/models` 同一份列表。
+        每一项补充 Unix 秒时间戳 `created`，对话模型还附带可用路由聚合后的
+        `supports_tools`、`supports_images` 与 `context_window`。
         开放门只接受个人 API Key，用访问令牌调用返回 403 `key_required`；模型代理
         密钥调用应用门同样返回 403 `key_scope_denied`（ADR-0156 决定 3）。这条接口
-        只读模型元数据，不经过开放门按密钥的令牌桶，因此不声明 429。
+        与对话、嵌入共用开放门按密钥的令牌桶（`ZHIXIN_LLM_OPEN_RATE`、
+        `ZHIXIN_LLM_OPEN_BURST`），用尽时返回 429 `rate_limited`。
       responses:
         "200":
           description: OK
@@ -1503,12 +1506,37 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /v1/open/models/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 } }
+    get:
+      tags: [open]
+      summary: 查询单个可用模型详情，只接受模型代理密钥
+      description: |
+        按模型名返回单个可用模型的元数据（形状与 `GET /v1/open/models` 的条目一致）。
+        模型不存在、未启用或没有可用路由时返回 404 `not_found`。
+        与列表接口一样只接受个人 API Key，并共用按密钥的令牌桶限流。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Model" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403":
+          description: "`key_required`：用访问令牌调用开放门，开放门只接受模型代理密钥"
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
   /v1/open/responses:
     post:
       tags: [open]
       summary: 开放门的 Responses 代理，标准协议、只接受模型代理密钥
       description: |
-        支持 Idempotency-Key。同一编号复用不同请求或重复提交已完成任务返回 409 task_conflict。
+        支持 Idempotency-Key（去掉首尾空白后限 1 到 64 位字母、数字与 `_.:-`，格式不符返回 400 `invalid_request`）。同一编号复用不同请求或重复提交已完成任务返回 409 task_conflict。
         开放门给用户自己的脚本与第三方工具使用，只接受模型代理密钥（`zx_` 开头，
         用登录令牌调 `POST /v1/me/api-keys` 签发），用访问令牌调用返回 403
         `key_required`。请求与响应是标准 OpenAI Responses 形状，不读知新的本轮
@@ -1520,15 +1548,25 @@ paths:
         `llm_usage`，按签发这次调用的密钥分列，后台可查。
         开放门与应用门共用同一份路由、健康状态与上游适配层，DeepSeek 来源偶发的
         正文 DSML 工具标记同样由服务端解析为标准 `function_call` 输出项事件
-        （ADR-0156 决定 5）。流式响应原速转发，不经过应用门的正文摊开节奏；开放门
-        另有独立的按键令牌桶（`ZHIXIN_LLM_OPEN_RATE`、`ZHIXIN_LLM_OPEN_BURST`），
-        超出时返回 429 `rate_limited`，应用门不受这个桶影响。
-        请求体按放宽的口径处理（ADR-0082）：字符串 `input` 转成一条用户消息；
-        `max_completion_tokens`、`max_tokens` 按此顺序补充 `max_output_tokens`，
-        `thinking` 与 `reasoning_effort` 补充 `reasoning.effort`，`response_format`
-        的 `text` 与 `json_object` 转成 `text.format`。Responses 正式字段优先，
-        未识别的字段在转发前删除；输出上限超出范围时截到 16 与 32768 的边界，
-        省略、为 `null` 或无法解析为整数时使用 32768。必填 `model` 与 `input`，
+        （ADR-0156 决定 5）。流式响应原速转发，不经过应用门的正文摊开节奏，并附带
+        `X-Accel-Buffering: no` 避免反向代理缓冲；开放门另有独立的按键令牌桶
+        （`ZHIXIN_LLM_OPEN_RATE`、`ZHIXIN_LLM_OPEN_BURST`），超出时返回 429
+        `rate_limited`，应用门不受这个桶影响。
+        请求体按放宽的口径处理（ADR-0082、ADR-0196）：字符串 `input` 转成一条用户消息；
+        多轮回传的 `message`、`function_call`、`function_call_output` 与文本片段允许
+        携带 `id`、`status`、`phase`、`namespace`、`annotations`、`logprobs`、`created_at`
+        等输出侧元数据并在转发前剥离；`reasoning` 条目校验形状后在转发前省略，避免跨来源
+        切换时携带不可用的加密内容或编号；允许 `assistant` 历史消息中的 `refusal` 片段与
+        Chat Completions 写法的 `text` 片段；`content`、`output` 为 `null` 视为空串；
+        `input_image` 接受大小写不敏感的 PNG/JPEG/JPG/WebP/GIF base64 Data URL（支持
+        `{"url":"data:..."}` 写法并清理空白，仍拒绝 `file_id`、`item_reference` 与外链图片）。
+        `input` 校验失败时返回带条目下标与约束原因的 400 `invalid_request`，不回显正文。
+        `max_completion_tokens`、`max_tokens` 按此顺序在省略 `max_output_tokens` 时跳过
+        `null` 补充，整型浮点数（如 `1024.0`）按整数处理；`thinking` 与 `reasoning_effort`
+        补充 `reasoning.effort`；`response_format` 支持 `text`、`json_object` 与 `json_schema`
+        （同时接受嵌套与扁平写法）转成 `text.format`。Responses 正式字段优先，可选字段为
+        `null` 时按省略处理，未识别的字段在转发前删除；输出上限超出范围时截到 16 与 32768
+        的边界，省略、为 `null` 或无法解析为整数时使用 32768。必填 `model` 与 `input`，
         省略 `stream` 时返回非流式响应。PDF 精细解析不开放，密钥调用
         `POST /v1/materials/pdf/parse` 返回 403 `key_scope_denied`。
       requestBody:
@@ -1585,11 +1623,12 @@ paths:
       tags: [open]
       summary: 开放门的 Embeddings 代理，标准 OpenAI 形状
       description: |
-        支持 Idempotency-Key。同一编号复用不同请求或重复提交已完成任务返回 409 task_conflict。
+        支持 Idempotency-Key（去掉首尾空白后限 1 到 64 位字母、数字与 `_.:-`，格式不符返回 400 `invalid_request`）。同一编号复用不同请求或重复提交已完成任务返回 409 task_conflict。
         开放门给用户自己的脚本与第三方工具使用，只接受模型代理密钥，用访问令牌
         调用返回 403 `key_required`。请求与响应沿用 OpenAI Embeddings 形状，
         `purpose` 可选：`query` 表示检索查询，`document` 表示进入索引的文本，
-        省略时按 `document` 处理；服务端把 `purpose` 传给支持查询与文档角色的
+        省略或为 `null` 时按 `document` 处理；`dimensions` 与 `encoding_format`
+        为 `null` 时按省略处理；服务端把 `purpose` 传给支持查询与文档角色的
         来源（百炼原生接口的 `text_type`），OpenAI 兼容来源保持原请求含义。
         `input` 只接受字符串或字符串数组，条数上限由
         `ZHIXIN_LLM_EMBEDDING_MAX_INPUTS` 决定。其余未识别的字段在转发前删除，
@@ -3863,7 +3902,20 @@ components:
         object: { type: string, examples: [model] }
         owned_by: { type: string }
         kind: { $ref: "#/components/schemas/ModelKind" }
+        created:
+          type: integer
+          format: int64
+          description: 模型配置最近更新的 Unix 秒时间戳；未配置时为 0
         dimensions: { type: integer, description: 嵌入模型的向量维度，没有配置时省略 }
+        supports_tools:
+          type: boolean
+          description: 对话模型是否有可用路由支持函数调用；嵌入模型省略
+        supports_images:
+          type: boolean
+          description: 对话模型是否有可用路由支持图片输入；嵌入模型省略
+        context_window:
+          type: integer
+          description: 对话模型可用路由中最大的上下文窗口（Token）；未配置或嵌入模型省略
     ModelKind:
       type: string
       enum: [chat, embedding]

@@ -116,7 +116,14 @@ export function buildOpenEndpoints(origin = resolveApiOrigin()) {
 			label: '模型列表',
 			method: 'GET',
 			url: `${base}/models`,
-			desc: '查询当前实例可用模型 ID 与嵌入维度',
+			desc: '查询当前实例可用模型 ID、更新时间、对话能力与嵌入维度',
+		},
+		{
+			id: 'model_detail',
+			label: '模型详情',
+			method: 'GET',
+			url: `${base}/models/{id}`,
+			desc: '按模型 ID 查询单个可用模型的元数据与能力信息',
 		},
 	];
 }

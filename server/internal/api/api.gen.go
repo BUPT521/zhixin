@@ -1580,6 +1580,12 @@ type Me struct {
 
 // Model defines model for Model.
 type Model struct {
+	// ContextWindow 对话模型可用路由中最大的上下文窗口（Token）；未配置或嵌入模型省略
+	ContextWindow *int `json:"context_window,omitempty"`
+
+	// Created 模型配置最近更新的 Unix 秒时间戳；未配置时为 0
+	Created *int64 `json:"created,omitempty"`
+
 	// Dimensions 嵌入模型的向量维度，没有配置时省略
 	Dimensions *int      `json:"dimensions,omitempty"`
 	Id         string    `json:"id"`
@@ -1588,6 +1594,12 @@ type Model struct {
 	// Object Examples: model
 	Object  string `json:"object"`
 	OwnedBy string `json:"owned_by"`
+
+	// SupportsImages 对话模型是否有可用路由支持图片输入；嵌入模型省略
+	SupportsImages *bool `json:"supports_images,omitempty"`
+
+	// SupportsTools 对话模型是否有可用路由支持函数调用；嵌入模型省略
+	SupportsTools *bool `json:"supports_tools,omitempty"`
 }
 
 // ModelKind defines model for ModelKind.
@@ -3319,6 +3331,9 @@ type ServerInterface interface {
 	// GetV1OpenModels 开放门可用的模型列表，只接受模型代理密钥
 	// (GET /v1/open/models)
 	GetV1OpenModels(w http.ResponseWriter, r *http.Request)
+	// GetV1OpenModelsId 查询单个可用模型详情，只接受模型代理密钥
+	// (GET /v1/open/models/{id})
+	GetV1OpenModelsId(w http.ResponseWriter, r *http.Request, id string)
 	// PostV1OpenResponses 开放门的 Responses 代理，标准协议、只接受模型代理密钥
 	// (POST /v1/open/responses)
 	PostV1OpenResponses(w http.ResponseWriter, r *http.Request)
@@ -5595,6 +5610,32 @@ func (siw *ServerInterfaceWrapper) GetV1OpenModels(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// GetV1OpenModelsId operation middleware
+func (siw *ServerInterfaceWrapper) GetV1OpenModelsId(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetV1OpenModelsId(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PostV1OpenResponses operation middleware
 func (siw *ServerInterfaceWrapper) PostV1OpenResponses(w http.ResponseWriter, r *http.Request) {
 
@@ -6454,6 +6495,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/responses", wrapper.PostV1LlmResponses)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/llm/embeddings", wrapper.PostV1LlmEmbeddings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/open/models", wrapper.GetV1OpenModels)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/open/models/{id}", wrapper.GetV1OpenModelsId)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/open/responses", wrapper.PostV1OpenResponses)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/open/embeddings", wrapper.PostV1OpenEmbeddings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/materials/image/parse", wrapper.PostV1MaterialsImageParse)

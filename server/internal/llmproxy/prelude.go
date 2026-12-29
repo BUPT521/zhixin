@@ -220,6 +220,7 @@ func firstOutputStreamEvent(data []byte) (ready, failed bool) {
 		Error json.RawMessage `json:"error"`
 		Item  struct {
 			Type      string `json:"type"`
+			Status    string `json:"status"`
 			Name      string `json:"name"`
 			Arguments string `json:"arguments"`
 			Content   []struct {
@@ -237,7 +238,9 @@ func firstOutputStreamEvent(data []byte) (ready, failed bool) {
 	case "response.output_item.done":
 		switch event.Item.Type {
 		case "function_call":
-			return event.Item.Name != "" && json.Valid([]byte(event.Item.Arguments)), false
+			validArgs := json.Valid([]byte(event.Item.Arguments)) ||
+				(event.Item.Arguments == "" && event.Item.Status != "incomplete" && event.Item.Status != "in_progress")
+			return event.Item.Name != "" && validArgs, false
 		case "message":
 			for _, part := range event.Item.Content {
 				if part.Type == "output_text" && part.Text != "" {

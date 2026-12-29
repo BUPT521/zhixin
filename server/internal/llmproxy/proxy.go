@@ -250,6 +250,41 @@ func (p *Proxy) releaseConcurrency(userID string, background bool) {
 	}
 }
 
+// buildAPIModel 构造对外返回的单条模型元数据。开放门与列表共用同一形状，
+// 补充 Unix 秒时间戳 created；对话模型汇总可用路由的工具、图片能力与最大上下文窗口。
+func buildAPIModel(m *liveModel) api.Model {
+	created := int64(0)
+	if !m.UpdatedAt.IsZero() {
+		created = m.UpdatedAt.Unix()
+	}
+	item := api.Model{Id: m.Name, Object: "model", OwnedBy: "zhixin", Kind: api.ModelKind(m.Kind), Created: &created}
+	if m.Kind == KindEmbedding {
+		if m.Dimensions > 0 {
+			d := m.Dimensions
+			item.Dimensions = &d
+		}
+		return item
+	}
+	var tools, images bool
+	var maxContext int
+	for _, rt := range m.Live {
+		if !rt.usable() {
+			continue
+		}
+		tools = tools || rt.SupportsTools
+		images = images || rt.SupportsImages
+		if rt.ContextWindow > maxContext {
+			maxContext = rt.ContextWindow
+		}
+	}
+	item.SupportsTools = &tools
+	item.SupportsImages = &images
+	if maxContext > 0 {
+		item.ContextWindow = &maxContext
+	}
+	return item
+}
+
 // Models answers in the OpenAI list shape so the client's connection test
 // works unchanged; kind and dimensions tell chat and embedding models apart.
 func (p *Proxy) Models(w http.ResponseWriter, r *http.Request) {
@@ -262,14 +297,23 @@ func (p *Proxy) Models(w http.ResponseWriter, r *http.Request) {
 		if !m.usable() {
 			continue
 		}
-		item := api.Model{Id: m.Name, Object: "model", OwnedBy: "zhixin", Kind: api.ModelKind(m.Kind)}
-		if m.Kind == KindEmbedding && m.Dimensions > 0 {
-			d := m.Dimensions
-			item.Dimensions = &d
-		}
-		data = append(data, item)
+		data = append(data, buildAPIModel(m))
 	}
 	httpx.WriteJSON(w, http.StatusOK, api.ModelList{Object: "list", Data: data})
+}
+
+// OpenModel 返回单个可用模型的元数据（GET /v1/open/models/{id}）。
+// 模型不存在、未启用或没有可用路由时返回 404 not_found，与列表共用按密钥限流。
+func (p *Proxy) OpenModel(w http.ResponseWriter, r *http.Request, id string) {
+	if keyID := auth.MustPrincipal(r.Context()).KeyID; keyID != "" && !p.allowOpen(keyID, w, r) {
+		return
+	}
+	m, ok := p.router.current().model(id)
+	if !ok || !m.usable() {
+		httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "model not found")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, buildAPIModel(m))
 }
 
 func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
@@ -505,8 +549,8 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	if !allowFields(w, r, fields, lenient, chatFields, clientHintFields) {
 		return
 	}
-	if !normalizeChatInput(fields) {
-		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, "input must be a list of input items")
+	if ok, detail := normalizeChatInputWithMode(fields, lenient); !ok {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest, detail)
 		return
 	}
 	if raw, ok := fields["instructions"]; ok && !isJSONString(raw) {
@@ -664,6 +708,7 @@ func (p *Proxy) Responses(w http.ResponseWriter, r *http.Request, opts RequestOp
 	defer reply.stream.Close()
 	guard.watch(reply.stream, p.cfg.StreamIdleTimeout)
 	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(reply.status)
 	var body io.Reader = guard
 	if p.cfg.MaxResponseBytes > 0 {
@@ -881,7 +926,11 @@ func responsesOutputLimit(fields map[string]json.RawMessage, lenient bool) (int6
 		if !lenient {
 			return 0, fmt.Errorf("max_output_tokens must be between %d and %d", minOutputTokens, maxOutputTokens)
 		}
-		output = maxOutputTokens
+		if parsed, ok := parseLenientOutputFloat(raw); ok {
+			output = parsed
+		} else {
+			output = maxOutputTokens
+		}
 	}
 	if output < minOutputTokens || output > maxOutputTokens {
 		if !lenient {
@@ -895,6 +944,23 @@ func responsesOutputLimit(fields map[string]json.RawMessage, lenient bool) (int6
 	}
 	fields["max_output_tokens"] = json.RawMessage(strconv.FormatInt(output, 10))
 	return output, nil
+}
+
+// parseLenientOutputFloat 接受开放门常见的整型浮点数（例如 1024.0 或 1e3），
+// 在转换前截断到允许区间，避免超大浮点数溢出 int64。
+func parseLenientOutputFloat(raw json.RawMessage) (int64, bool) {
+	var f float64
+	if json.Unmarshal(raw, &f) != nil || math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
+		return 0, false
+	}
+	switch {
+	case f < float64(minOutputTokens):
+		return minOutputTokens, true
+	case f > float64(maxOutputTokens):
+		return maxOutputTokens, true
+	default:
+		return int64(f), true
+	}
 }
 
 // 对话输出上限的三个数字，单位是 token。客户端按上下文上限的四分之一计算，

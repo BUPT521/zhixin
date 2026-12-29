@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BUPT521/zhixin/server/internal/api"
@@ -119,7 +120,7 @@ func (p *Proxy) priceRequest(w http.ResponseWriter, r *http.Request, model, purp
 	day := p.day()
 	taskID, stepID := r.Header.Get("X-Zhixin-Task-Id"), r.Header.Get("X-Zhixin-Step-Id")
 	if pr.KeyID != "" {
-		taskID, stepID = r.Header.Get("Idempotency-Key"), "1"
+		taskID, stepID = strings.TrimSpace(r.Header.Get("Idempotency-Key")), "1"
 	}
 	if taskID == "" {
 		taskID = rand.Text()
@@ -129,7 +130,11 @@ func (p *Proxy) priceRequest(w http.ResponseWriter, r *http.Request, model, purp
 	}
 	a := Accounting{TaskID: taskID, StepID: stepID, Purpose: purpose, Model: model, Background: background, AllowPaid: r.Header.Get("X-Zhixin-Allow-Paid") == "1"}
 	if !identifier.MatchString(taskID) || !identifier.MatchString(stepID) {
-		httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, "invalid task or step identifier")
+		detail := "invalid task or step identifier"
+		if pr.KeyID != "" {
+			detail = "Idempotency-Key must be 1 to 64 characters of letters, digits, '_', '.', ':' or '-'"
+		}
+		httpx.WriteProblem(w, r, 400, httpx.CodeInvalidRequest, detail)
 		return r, day, false
 	}
 	if raw := r.Header.Get("X-Zhixin-Max-Points"); raw != "" {

@@ -177,10 +177,17 @@ func (p *Proxy) embeddings(w http.ResponseWriter, r *http.Request, opts embeddin
 	}
 	defer done()
 	fields, ok := p.readBody(w, r)
-	// 开放门按标准 OpenAI 形状处理：第三方客户端多带的字段删掉，不让整次请求
-	// 因为一个用不上的参数失败（ADR-0082、ADR-0156 决定 3）。
+	// 开放门按标准 OpenAI 形状处理：第三方客户端多带的字段删掉，可选字段为 null 时
+	// 按省略处理，不让整次请求因为一个用不上的参数失败（ADR-0082、ADR-0156 决定 3）。
 	if !ok || !allowFields(w, r, fields, !opts.requirePurpose, embeddingFields) {
 		return
+	}
+	if !opts.requirePurpose {
+		for _, key := range []string{"purpose", "dimensions", "encoding_format"} {
+			if raw, present := fields[key]; present && isJSONNull(raw) {
+				delete(fields, key)
+			}
+		}
 	}
 	switch raw, present := fields["purpose"]; {
 	case present && len(bytes.TrimSpace(raw)) > 0:

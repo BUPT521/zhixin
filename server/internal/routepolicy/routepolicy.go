@@ -103,6 +103,7 @@ var keyOperations = []string{
 	"POST /v1/open/responses",
 	"POST /v1/open/embeddings",
 	"GET /v1/open/models",
+	"GET /v1/open/models/{id}",
 }
 
 // cacheableOperations 是明确可以缓存的公开响应，值是 max-age 的秒数。目前只有

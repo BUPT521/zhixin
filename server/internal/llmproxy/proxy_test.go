@@ -40,6 +40,9 @@ func (a testAPI) PostV1LlmEmbeddings(w http.ResponseWriter, r *http.Request, par
 	a.p.Embeddings(w, r, params)
 }
 func (a testAPI) GetV1OpenModels(w http.ResponseWriter, r *http.Request) { a.p.Models(w, r) }
+func (a testAPI) GetV1OpenModelsId(w http.ResponseWriter, r *http.Request, id string) {
+	a.p.OpenModel(w, r, id)
+}
 func (a testAPI) PostV1OpenResponses(w http.ResponseWriter, r *http.Request) {
 	a.p.OpenResponses(w, r)
 }

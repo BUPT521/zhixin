@@ -174,11 +174,12 @@ test('格式化与安全链接工具', () => {
 	assert.equal(resolveApiOrigin({ origin: 'null' }), '');
 	assert.equal(resolveApiOrigin(undefined), '');
 	const endpoints = buildOpenEndpoints('https://zhixin.example.com');
-	assert.equal(endpoints.length, 4);
+	assert.equal(endpoints.length, 5);
 	assert.equal(endpoints[0].url, 'https://zhixin.example.com/v1/open');
 	assert.equal(endpoints[1].url, 'https://zhixin.example.com/v1/open/responses');
 	assert.equal(endpoints[2].url, 'https://zhixin.example.com/v1/open/embeddings');
 	assert.equal(endpoints[3].url, 'https://zhixin.example.com/v1/open/models');
+	assert.equal(endpoints[4].url, 'https://zhixin.example.com/v1/open/models/{id}');
 	const relEndpoints = buildOpenEndpoints('');
 	assert.equal(relEndpoints[1].url, '/v1/open/responses');
 	assert.equal(formatDateTime('invalid'), '');
@@ -677,9 +678,10 @@ test('复制开放接口地址并处理剪贴板不可用回退', async () => {
 		assert.match(listText, /https:\/\/api\.zhixin\.example\/v1\/open\/responses/);
 		assert.match(listText, /https:\/\/api\.zhixin\.example\/v1\/open\/embeddings/);
 		assert.match(listText, /https:\/\/api\.zhixin\.example\/v1\/open\/models/);
+		assert.match(listText, /https:\/\/api\.zhixin\.example\/v1\/open\/models\/\{id\}/);
 
 		const copyBtns = els['endpoints-list'].children.map((row) => findButton(row, '复制'));
-		assert.equal(copyBtns.length, 4);
+		assert.equal(copyBtns.length, 5);
 		copyBtns[1].dispatchEvent(new Event('click'));
 		await setImmediate();
 		assert.deepEqual(copied, ['https://api.zhixin.example/v1/open/responses']);
