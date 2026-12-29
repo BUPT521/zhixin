@@ -13,7 +13,55 @@ let accountSearchTimer;
 
 // 与服务端 config.MaxDailyFreePoints 和 config.PointUnits 一致。
 const MAX_DAILY_POINTS = 1000000;
+const LARGE_GRANT_THRESHOLD = 10000;
+const MAX_NOTE_LENGTH = 200;
 const POINT_UNITS = 10000;
+const PENDING_GRANT_KEY = 'zhixin-admin-pending-grant';
+let grantRequestID = null;
+let grantBusy = false;
+
+function newGrantRequestID() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return 'grant-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
+
+function readPendingGrant() {
+  try {
+    const raw = globalThis.sessionStorage?.getItem?.(PENDING_GRANT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.request_id !== 'string' || !parsed.request_id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingGrant(entry) {
+  try {
+    if (!entry) globalThis.sessionStorage?.removeItem?.(PENDING_GRANT_KEY);
+    else globalThis.sessionStorage?.setItem?.(PENDING_GRANT_KEY, JSON.stringify(entry));
+  } catch {
+    // 浏览器禁用 sessionStorage 时退回当前弹窗内复用 request_id。
+  }
+}
+
+function resolveGrantRequestID(userID, points, note) {
+  if (grantRequestID) return grantRequestID;
+  const pending = readPendingGrant();
+  if (pending && pending.user_id === userID && pending.points === points && pending.note === note) {
+    grantRequestID = pending.request_id;
+    return grantRequestID;
+  }
+  grantRequestID = newGrantRequestID();
+  return grantRequestID;
+}
+
+function resetGrantForm() {
+  grantRequestID = null;
+  $('#grant-points').value = '';
+  $('#grant-note').value = '';
+}
 
 // 每日免费额度按积分配置与显示（docs/积分规则.md 第 2 条），正数显示积分值。
 const accountLimitText = (value) => (value > 0 ? `${number.format(value)} 积分` : '—');
@@ -169,6 +217,31 @@ const pointChargeStatus = {
 };
 
 function renderAccountPoints(points) {
+  $('#quota-grants-remaining').textContent = number.format(points?.grant_remaining || 0);
+  $('#quota-grants-total').textContent = number.format(points?.grant_total || 0);
+  $('#quota-grants-used').textContent = number.format(points?.grant_used_today || 0);
+  const waivedToday = points?.grant_waived_today || 0;
+  const waivedHint = $('#quota-grants-waived');
+  waivedHint.hidden = waivedToday <= 0;
+  waivedHint.textContent = waivedToday > 0
+    ? `今日另有 ${number.format(waivedToday)} 积分因未开通即刻收且赠送额度不足按免扣记录（不追扣）。`
+    : '';
+  const grantsBody = $('#quota-grants-rows');
+  grantsBody.replaceChildren();
+  const grants = points?.grants || [];
+  for (const grant of grants) {
+    const shortID = grant.id && grant.id.length > 14 ? grant.id.slice(0, 11) + '…' : (grant.id || '—');
+    grantsBody.append(el('tr', {},
+      el('td', { class: 'nowrap' }, moment(grant.created_at)),
+      el('td', { class: 'nowrap' }, grant.id ? copyChip(grant.id, shortID) : '—'),
+      el('td', { class: 'numeric' }, '+' + number.format(grant.points)),
+      el('td', {}, grant.note || '—'),
+    ));
+  }
+  const grantsTable = grantsBody.closest('table');
+  if (grantsTable?.parentElement) grantsTable.parentElement.hidden = grants.length === 0;
+  $('#quota-grants-empty').hidden = grants.length > 0;
+
   const enabled = Boolean(points && points.enabled);
   $('#quota-points-body').hidden = !enabled;
   $('#quota-points-refresh').hidden = !enabled;
@@ -225,6 +298,7 @@ async function openQuota(account) {
     accountQuotaAccount = detail;
     const form = $('#quota-form');
     form.reset();
+    resetGrantForm();
     form.elements.daily_points.value = detail.quota.daily_points_override ?? '';
     form.elements.note.value = detail.quota.note || '';
     $('#quota-account').textContent = `${accountLabel(detail)}（${detail.id}）`;
@@ -291,6 +365,79 @@ $('#quota-form').addEventListener('submit', async (event) => {
     toast('额度已保存，下一次模型请求生效。');
   }, 'quota-error');
 });
+
+async function submitGrantPoints() {
+  if (!accountQuotaAccount || grantBusy) return;
+  const account = accountQuotaAccount;
+  const rawPoints = $('#grant-points').value.trim();
+  const points = Number(rawPoints);
+  if (!rawPoints || !Number.isSafeInteger(points) || points < 1 || points > MAX_DAILY_POINTS) {
+    showError('quota-error', `增加积分必须是 1 到 ${number.format(MAX_DAILY_POINTS)} 的正整数。`);
+    return;
+  }
+  const note = $('#grant-note').value.trim();
+  if (!note || [...note].length > MAX_NOTE_LENGTH) {
+    showError('quota-error', `请填写 1 到 ${MAX_NOTE_LENGTH} 字的发放原因或备注。`);
+    return;
+  }
+  clearError('quota-error');
+  grantBusy = true;
+  const button = $('#grant-submit');
+  button.disabled = true;
+  const isLarge = points >= LARGE_GRANT_THRESHOLD;
+  try {
+    const confirmed = await askConfirm({
+      title: isLarge ? `大额发放提醒：增加 ${number.format(points)} 积分？` : '确认增加购买额度？',
+      message: `将向 ${accountLabel(account)} 增加 ${number.format(points)} 积分（备注：${note}）。`
+        + (isLarge ? '本次数量较大，请再次核对位数。' : '')
+        + '增加后立即生效，且只能增加不能撤销。',
+      ok: isLarge ? '确认大额增加' : '确认增加',
+      danger: isLarge,
+    });
+    if (!confirmed || accountQuotaAccount !== account) return;
+    const requestID = resolveGrantRequestID(account.id, points, note);
+    writePendingGrant({ user_id: account.id, points, note, request_id: requestID });
+    // runSave 内部会在 button.disabled 为 true 时直接跳过，这里先恢复按钮可点状态，
+    // 防重入仍由 grantBusy 守住。
+    button.disabled = false;
+    await runSave(button, async () => {
+      try {
+        const view = await api('POST', '/accounts/' + encodeURIComponent(account.id) + '/points/grants',
+          { points, request_id: requestID, note });
+        writePendingGrant(null);
+        if (accountQuotaAccount !== account) return;
+        account.points = view;
+        renderAccountPoints(view);
+        resetGrantForm();
+        toast(`已增加 ${number.format(points)} 积分。`);
+      } catch (err) {
+        if ([400, 404, 409, 413, 422].includes(err.status)) {
+          writePendingGrant(null);
+          grantRequestID = null;
+        }
+        throw err;
+      }
+    }, 'quota-error');
+  } finally {
+    grantBusy = false;
+    button.disabled = false;
+  }
+}
+
+function invalidateGrantKey() {
+  grantRequestID = null;
+}
+
+$('#grant-points').addEventListener('input', invalidateGrantKey);
+$('#grant-note').addEventListener('input', invalidateGrantKey);
+for (const sel of ['#grant-points', '#grant-note']) {
+  $(sel).addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    submitGrantPoints();
+  });
+}
+$('#grant-submit').addEventListener('click', submitGrantPoints);
 
 $('#quota-points-refresh').addEventListener('click', async () => {
   if (!accountQuotaAccount) return;
@@ -394,6 +541,9 @@ function resetAccounts() {
   syncSearchField($('#account-search'));
   accountQuotaAccount = null;
   accountDeleteAccount = null;
+  grantBusy = false;
+  writePendingGrant(null);
+  resetGrantForm();
 }
 
 export { loadAccounts, resetAccounts, openAccountSearch };

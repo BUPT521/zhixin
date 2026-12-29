@@ -87,6 +87,10 @@ WITH usage AS (
   FROM nowpay_charge
   WHERE day = $1::date AND user_id IS NOT NULL
   GROUP BY user_id
+), grant_spend AS (
+  SELECT user_id, (points + waived_points)::bigint AS grant_applied
+  FROM point_grant_spend
+  WHERE day = $1::date
 )
 SELECT usage.user_id, usage.app_micro_yuan, usage.key_micro_yuan,
        COALESCE(allocation.app_free,0)::bigint AS app_free,
@@ -94,10 +98,12 @@ SELECT usage.user_id, usage.app_micro_yuan, usage.key_micro_yuan,
        COALESCE(quota.daily_points * $2::bigint,
                 $3::bigint)::bigint AS daily_micro_yuan,
        COALESCE(charges.applied, 0)::bigint AS applied,
-       COALESCE(charges.charged, 0)::bigint AS charged
+       COALESCE(charges.charged, 0)::bigint AS charged,
+       COALESCE(grant_spend.grant_applied, 0)::bigint AS grant_applied
 FROM usage
 LEFT JOIN llm_quota AS quota USING (user_id)
 LEFT JOIN charges USING (user_id)
+LEFT JOIN grant_spend USING (user_id)
 LEFT JOIN allocation USING (user_id)
 WHERE quota.daily_points IS NOT NULL OR $3::bigint > 0
    OR allocation.app_paid > 0 OR usage.key_micro_yuan > 0
@@ -119,6 +125,7 @@ type DailyChargeReconciliationRow struct {
 	DailyMicroYuan int64
 	Applied        int64
 	Charged        int64
+	GrantApplied   int64
 }
 
 // 每个账号的已结算积分子单位与核销流水分别汇总，避免用途、密钥与流水的多行相乘。
@@ -142,6 +149,7 @@ func (q *Queries) DailyChargeReconciliation(ctx context.Context, arg DailyCharge
 			&i.DailyMicroYuan,
 			&i.Applied,
 			&i.Charged,
+			&i.GrantApplied,
 		); err != nil {
 			return nil, err
 		}

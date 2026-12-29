@@ -2245,9 +2245,9 @@ paths:
       summary: 立即查询一个账号的积分余额
       description: |
         同步调用一次即刻收的余额查询并覆盖本地副本，返回刷新后的可用积分、今天已经
-        核销的积分与最近五条流水。实例没有开通积分收款时返回 409；账号不存在时返回
-        404；即刻收不可用、商品额度单位不是积分或响应无法解析时返回 502，副本保持
-        原值。后台只能查看，不能补分、扣分或退款。
+        核销的积分、最近五条流水与本地赠送额度池。实例没有开通积分收款时返回 409；
+        账号不存在时返回 404；即刻收不可用、商品额度单位不是积分或响应无法解析时返回
+        502，副本保持原值。支付宝一侧余额仍为只读，手动增加额度走单独的发放接口。
       responses:
         "200":
           description: 刷新之后的积分视图
@@ -2258,6 +2258,35 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /admin/v1/accounts/{id}/points/grants:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 64 } }
+    post:
+      tags: [admin]
+      security: [{ admin: [] }]
+      summary: 为一个账号增加购买额度
+      description: |
+        向账号的本地赠送额度池追加正整数积分，不改动支付宝即刻收余额副本，也不向即刻收
+        发起交易。适用范围与购买积分同口径，用于应用门每日免费额度用完后的用量及开放门
+        整额用量，结算时优先消耗本池，不足部分再核销即刻收积分；未开通即刻收的实例上
+        同样生效。同一账号下 `request_id` 幂等：参数一致时返回当前积分视图，参数不一致
+        时返回 409。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminPointGrantInput" }
+      responses:
+        "200":
+          description: 追加或幂等重放后的积分视图
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminAccountPoints" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /admin/v1/feedback:
     get:
@@ -3114,18 +3143,35 @@ components:
           description: waived 是可用积分不够时按规则免扣的部分，不发给即刻收，见 docs/积分规则.md 第 7 条
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time, description: 终态行的确认时间 }
+    AdminPointGrant:
+      type: object
+      description: 一笔管理后台手动增加的购买额度流水
+      required: [id, points, note, created_at]
+      properties:
+        id: { type: string, description: 发放流水编号 }
+        points: { type: integer, format: int64, description: 本次增加的整积分 }
+        note: { type: string, description: 发放原因或备注 }
+        created_at: { type: string, format: date-time }
+    AdminPointGrantInput:
+      type: object
+      additionalProperties: false
+      required: [points, request_id, note]
+      properties:
+        points: { type: integer, format: int64, minimum: 1, maximum: 1000000, description: 本次增加的正整数积分 }
+        request_id: { type: string, minLength: 1, maxLength: 64, description: 幂等请求号；同一账号下重试必须沿用原值 }
+        note: { type: string, minLength: 1, maxLength: 200, description: 发放原因或备注 }
     AdminAccountPoints:
       type: object
-      description: 一个账号的积分视图；真正的余额在支付宝一侧，这里读本地副本
-      required: [enabled, charged_today, charges]
+      description: 一个账号的积分视图：即刻收余额读本地副本，手动增加的购买额度读本地赠送池
+      required: [enabled, charged_today, charges, grant_total, grant_remaining, grant_used_today, grant_waived_today, grants]
       properties:
         enabled: { type: boolean, description: 这个实例是否开通了积分收款 }
-        charged_today: { type: integer, format: int64, description: 今天已经核销成功的积分；未开通收款时为 0 }
+        charged_today: { type: integer, format: int64, description: 今天已经向即刻收核销成功的积分；未开通收款时为 0 }
         remaining:
           type: integer
           format: int64
           nullable: true
-          description: 余额中尚未占用的整积分，与账号页同一口径；余额副本不可用或还没有同步时省略
+          description: 即刻收余额中尚未占用的整积分；余额副本不可用或还没有同步时省略
         synced_at:
           type: string
           format: date-time
@@ -3135,6 +3181,14 @@ components:
           type: array
           description: 最多 5 条核销流水，新到旧；只在读取单个账号时返回
           items: { $ref: "#/components/schemas/AdminPointCharge" }
+        grant_total: { type: integer, format: int64, description: 累计手动增加的购买积分 }
+        grant_remaining: { type: integer, format: int64, description: 本地赠送池中尚未占用的整积分 }
+        grant_used_today: { type: integer, format: int64, description: 今天已由本地赠送池扣除的整积分 }
+        grant_waived_today: { type: integer, format: int64, description: 今天未开通即刻收且赠送额度不足时的免扣整积分 }
+        grants:
+          type: array
+          description: 最多 10 条手动发放流水，新到旧
+          items: { $ref: "#/components/schemas/AdminPointGrant" }
     AdminAccount:
       type: object
       required: [id, created_at, identities, quota]
@@ -3733,16 +3787,18 @@ components:
           format: int64
           nullable: true
           description: |
-            当天已经核销成功的积分；没有开通收款时为 null。开通收款之后即使余额副本
-            还没有建好或账号还没有副本，这一项也照常返回，见 ADR-0071。
+            当天已经由购买积分（即刻收核销成功）与本地赠送额度池扣除的积分合计；
+            未开通收款且没有手动发放记录时为 null。开通收款之后即使余额副本还没有
+            建好或账号还没有副本，这一项也照常返回，见 ADR-0071。
         remaining_points:
           type: integer
           format: int64
           nullable: true
           description: |
-            余额中尚未占用的整积分。服务端先按流水调整余额副本，再扣除当天已结算用量和在途
-            预留中仍需由余额覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款
-            或还没有余额副本时为 null，见 ADR-0073。
+            付费积分（本地赠送额度池与即刻收余额副本）中尚未占用的整积分合计。
+            服务端先按流水调整余额副本，再扣除当天已结算用量和在途预留中仍需由余额
+            覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款且没有手动
+            发放记录，或未发放且还没有余额副本时为 null，见 ADR-0073。
     Me:
       type: object
       required: [user_id, created_at, identities]

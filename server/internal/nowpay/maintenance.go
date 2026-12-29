@@ -33,6 +33,7 @@ type AccountCharges struct {
 	ChargeableMicroYuan int64
 	Applied             int64
 	Charged             int64
+	GrantApplied        int64
 }
 
 // 补查与保留期的参数。这几项是代码常量，不是环境变量：补查的间隔与宽限期按
@@ -200,12 +201,14 @@ func reconcileAccounts(ctx context.Context, store MaintenanceStore, day string, 
 	}
 	for _, account := range accounts {
 		required := Points(account.ChargeableMicroYuan, microYuanPerPoint)
-		unapplied, uncharged := required-account.Applied, required-account.Charged
+		unapplied := required - account.Applied - account.GrantApplied
+		uncharged := required - account.Charged - account.GrantApplied
 		if unapplied > 1 || unapplied < -1 || uncharged > 1 || uncharged < -1 {
 			log.Warn("nowpay account reconciliation gap",
 				"day", day, "user_id", account.UserID, "chargeable_micro_yuan", account.ChargeableMicroYuan,
 				"required_points", required, "applied_points", account.Applied, "charged_points", account.Charged,
-				"unapplied_points", unapplied, "uncharged_points", uncharged)
+				"unapplied_points", unapplied, "uncharged_points", uncharged,
+				"grant_applied_points", account.GrantApplied)
 		}
 	}
 }

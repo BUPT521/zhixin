@@ -935,19 +935,31 @@ export function initWebApp() {
 			}
 		}
 
-		// 购买积分余额优先使用即刻收实时概览，缺失时回退额度接口中的本地副本。
+		// 购买积分余额合并展示本地赠送额度与即刻收余额；未返回合计或即刻收刚刷新且无赠送时使用实时概览。
+		const quotaRemaining = q && typeof q.remaining_points === 'number' && Number.isFinite(q.remaining_points)
+			? q.remaining_points
+			: null;
+		const overviewRemaining = ov && !ov.balance_unavailable && (ov.product || Number(ov.balance_points) > 0)
+			? Number(ov.balance_points)
+			: null;
 		if (!verified) {
 			els.paidBalanceVal.textContent = '—';
 			els.paidBalanceSub.textContent = '邮箱验证后可查看';
+		} else if (quotaRemaining !== null && (overviewRemaining === null || quotaRemaining > overviewRemaining)) {
+			els.paidBalanceVal.textContent = `${formatBalanceAmount(quotaRemaining)} 分`;
+			if (ov && ov.balance_unavailable) {
+				els.paidBalanceSub.textContent = '含已发放额度，即刻收余额暂时查不到';
+			} else if (overviewRemaining !== null) {
+				els.paidBalanceSub.textContent = `不过期，含已发放 ${formatBalanceAmount(quotaRemaining - overviewRemaining)} 分（应用与个人 API 密钥共用）`;
+			} else {
+				els.paidBalanceSub.textContent = '不过期，应用与个人 API 密钥共用';
+			}
 		} else if (ov && ov.balance_unavailable) {
 			els.paidBalanceVal.textContent = '暂时查不到';
 			els.paidBalanceSub.textContent = '稍后可点击刷新余额';
-		} else if (ov && (ov.product || Number(ov.balance_points) > 0)) {
-			els.paidBalanceVal.textContent = `${formatBalanceAmount(ov.balance_points)} 分`;
+		} else if (overviewRemaining !== null) {
+			els.paidBalanceVal.textContent = `${formatBalanceAmount(overviewRemaining)} 分`;
 			els.paidBalanceSub.textContent = '不过期，应用与个人 API 密钥共用';
-		} else if (q && typeof q.remaining_points === 'number' && Number.isFinite(q.remaining_points)) {
-			els.paidBalanceVal.textContent = `${formatBalanceAmount(q.remaining_points)} 分`;
-			els.paidBalanceSub.textContent = '来自最近一次余额快照';
 		} else if (state.overviewLoaded && !state.overviewError) {
 			els.paidBalanceVal.textContent = '未开通';
 			els.paidBalanceSub.textContent = '当前服务未开通积分包';

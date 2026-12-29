@@ -555,9 +555,9 @@ type AdminAccountList struct {
 	Total int64 `json:"total"`
 }
 
-// AdminAccountPoints 一个账号的积分视图；真正的余额在支付宝一侧，这里读本地副本
+// AdminAccountPoints 一个账号的积分视图：即刻收余额读本地副本，手动增加的购买额度读本地赠送池
 type AdminAccountPoints struct {
-	// ChargedToday 今天已经核销成功的积分；未开通收款时为 0
+	// ChargedToday 今天已经向即刻收核销成功的积分；未开通收款时为 0
 	ChargedToday int64 `json:"charged_today"`
 
 	// Charges 最多 5 条核销流水，新到旧；只在读取单个账号时返回
@@ -566,7 +566,22 @@ type AdminAccountPoints struct {
 	// Enabled 这个实例是否开通了积分收款
 	Enabled bool `json:"enabled"`
 
-	// Remaining 余额中尚未占用的整积分，与账号页同一口径；余额副本不可用或还没有同步时省略
+	// GrantRemaining 本地赠送池中尚未占用的整积分
+	GrantRemaining int64 `json:"grant_remaining"`
+
+	// GrantTotal 累计手动增加的购买积分
+	GrantTotal int64 `json:"grant_total"`
+
+	// GrantUsedToday 今天已由本地赠送池扣除的整积分
+	GrantUsedToday int64 `json:"grant_used_today"`
+
+	// GrantWaivedToday 今天未开通即刻收且赠送额度不足时的免扣整积分
+	GrantWaivedToday int64 `json:"grant_waived_today"`
+
+	// Grants 最多 10 条手动发放流水，新到旧
+	Grants []AdminPointGrant `json:"grants"`
+
+	// Remaining 即刻收余额中尚未占用的整积分；余额副本不可用或还没有同步时省略
 	Remaining *int64 `json:"remaining,omitempty"`
 
 	// SyncedAt 余额副本的快照时刻；没有副本时省略
@@ -947,6 +962,32 @@ type AdminPointCharge struct {
 
 // AdminPointChargeStatus waived 是可用积分不够时按规则免扣的部分，不发给即刻收，见 docs/积分规则.md 第 7 条
 type AdminPointChargeStatus string
+
+// AdminPointGrant 一笔管理后台手动增加的购买额度流水
+type AdminPointGrant struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id 发放流水编号
+	Id string `json:"id"`
+
+	// Note 发放原因或备注
+	Note string `json:"note"`
+
+	// Points 本次增加的整积分
+	Points int64 `json:"points"`
+}
+
+// AdminPointGrantInput defines model for AdminPointGrantInput.
+type AdminPointGrantInput struct {
+	// Note 发放原因或备注
+	Note string `json:"note"`
+
+	// Points 本次增加的正整数积分
+	Points int64 `json:"points"`
+
+	// RequestId 幂等请求号；同一账号下重试必须沿用原值
+	RequestId string `json:"request_id"`
+}
 
 // AdminProbe defines model for AdminProbe.
 type AdminProbe struct {
@@ -1487,8 +1528,9 @@ type IdentityKind string
 
 // LLMQuota 账号当天的模型与在线解析额度，一律以积分表示，客户端不再换算（docs/积分规则.md 第 10 条）。
 type LLMQuota struct {
-	// ChargedPoints 当天已经核销成功的积分；没有开通收款时为 null。开通收款之后即使余额副本
-	// 还没有建好或账号还没有副本，这一项也照常返回，见 ADR-0071。
+	// ChargedPoints 当天已经由购买积分（即刻收核销成功）与本地赠送额度池扣除的积分合计；
+	// 未开通收款且没有手动发放记录时为 null。开通收款之后即使余额副本还没有
+	// 建好或账号还没有副本，这一项也照常返回，见 ADR-0071。
 	ChargedPoints *int64 `json:"charged_points,omitempty"`
 
 	// ChatUsedPoints 聊天当天已结算用量折成的积分，保留一位小数
@@ -1506,9 +1548,10 @@ type LLMQuota struct {
 	// PdfUsedPoints 云端 PDF 解析当天已结算用量折成的积分，保留一位小数
 	PdfUsedPoints float64 `json:"pdf_used_points"`
 
-	// RemainingPoints 余额中尚未占用的整积分。服务端先按流水调整余额副本，再扣除当天已结算用量和在途
-	// 预留中仍需由余额覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款
-	// 或还没有余额副本时为 null，见 ADR-0073。
+	// RemainingPoints 付费积分（本地赠送额度池与即刻收余额副本）中尚未占用的整积分合计。
+	// 服务端先按流水调整余额副本，再扣除当天已结算用量和在途预留中仍需由余额
+	// 覆盖的部分。额度放行会计入不足一分的剩余微元。没有开通收款且没有手动
+	// 发放记录，或未发放且还没有余额副本时为 null，见 ADR-0073。
 	RemainingPoints *int64   `json:"remaining_points,omitempty"`
 	ReservedPoints  *float64 `json:"reserved_points,omitempty"`
 
@@ -2396,6 +2439,9 @@ type GetV2SyncStateParams struct {
 // DeleteAdminV1AccountsIdJSONRequestBody defines body for DeleteAdminV1AccountsId for application/json ContentType.
 type DeleteAdminV1AccountsIdJSONRequestBody = AdminAccountDelete
 
+// PostAdminV1AccountsIdPointsGrantsJSONRequestBody defines body for PostAdminV1AccountsIdPointsGrants for application/json ContentType.
+type PostAdminV1AccountsIdPointsGrantsJSONRequestBody = AdminPointGrantInput
+
 // PutAdminV1AccountsIdQuotaJSONRequestBody defines body for PutAdminV1AccountsIdQuota for application/json ContentType.
 type PutAdminV1AccountsIdQuotaJSONRequestBody = AdminQuotaInput
 
@@ -3030,6 +3076,9 @@ type ServerInterface interface {
 	// GetAdminV1AccountsId 读取一个账号的额度、今日用量与积分
 	// (GET /admin/v1/accounts/{id})
 	GetAdminV1AccountsId(w http.ResponseWriter, r *http.Request, id string)
+	// PostAdminV1AccountsIdPointsGrants 为一个账号增加购买额度
+	// (POST /admin/v1/accounts/{id}/points/grants)
+	PostAdminV1AccountsIdPointsGrants(w http.ResponseWriter, r *http.Request, id string)
 	// PostAdminV1AccountsIdPointsRefresh 立即查询一个账号的积分余额
 	// (POST /admin/v1/accounts/{id}/points/refresh)
 	PostAdminV1AccountsIdPointsRefresh(w http.ResponseWriter, r *http.Request, id string)
@@ -3425,6 +3474,32 @@ func (siw *ServerInterfaceWrapper) GetAdminV1AccountsId(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAdminV1AccountsId(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostAdminV1AccountsIdPointsGrants operation middleware
+func (siw *ServerInterfaceWrapper) PostAdminV1AccountsIdPointsGrants(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostAdminV1AccountsIdPointsGrants(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6408,6 +6483,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/accounts/{id}/quota", wrapper.DeleteAdminV1AccountsIdQuota)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/admin/v1/accounts/{id}/quota", wrapper.PutAdminV1AccountsIdQuota)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/accounts/{id}/points/refresh", wrapper.PostAdminV1AccountsIdPointsRefresh)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/v1/accounts/{id}/points/grants", wrapper.PostAdminV1AccountsIdPointsGrants)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/feedback", wrapper.GetAdminV1Feedback)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/admin/v1/feedback/{id}", wrapper.DeleteAdminV1FeedbackId)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/v1/feedback/{id}", wrapper.GetAdminV1FeedbackId)

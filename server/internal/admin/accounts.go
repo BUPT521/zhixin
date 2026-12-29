@@ -30,6 +30,10 @@ const (
 	// maxCharges 是后台详情里列出的最近核销流水条数；流水只用于对账，不做完整
 	// 翻页，需要看更早的流水时按运维手册查库。
 	maxCharges = 5
+	// maxGrants 是后台详情里列出的最近手动发放流水条数。
+	maxGrants = 10
+	// maxGrantRequestID 是发放幂等键的字节上限。
+	maxGrantRequestID = 64
 	// pointsQueryTimeout 是“刷新余额”等即刻收一次查询的上限，与核销队列里的余额
 	// 刷新同一量级；超时按即刻收不可用返回，副本保持原值。
 	pointsQueryTimeout = 8 * time.Second
@@ -53,6 +57,7 @@ type AccountAdmin struct {
 	quota      llmproxy.Quota
 	quotaAdmin llmproxy.QuotaAdmin
 	points     llmproxy.Points
+	grants     llmproxy.PointGranter
 	delete     func(ctx context.Context, userID string) error
 	// dailyDefault 是实例默认的每日免费积分，后台只按积分显示与调整额度。
 	dailyDefault int64
@@ -62,16 +67,17 @@ type AccountAdmin struct {
 	maxJSON      int64
 }
 
-// New 组装账号管理接口。quota、quotaAdmin 与 points 由 server.Build 分别注入，
-// 这里同时用到用量读取、额度覆盖与积分视图，三者的演进互不影响。del 由
-// server.Build 注入 auth.Service 的注销方法。
+// NewAccountAdmin 组装账号管理接口。quota、quotaAdmin、points 与 grants 由 server.Build
+// 分别注入，这里同时用到用量读取、额度覆盖、即刻收积分视图与本地赠送额度池，
+// 各自演进互不影响。del 由 server.Build 注入 auth.Service 的注销方法。
 func NewAccountAdmin(accounts AccountStore, quota llmproxy.Quota, quotaAdmin llmproxy.QuotaAdmin, points llmproxy.Points,
-	del func(context.Context, string) error, dailyDefault int64, loc *time.Location, log *slog.Logger, maxJSON int64) *AccountAdmin {
+	grants llmproxy.PointGranter, del func(context.Context, string) error, dailyDefault int64, loc *time.Location, log *slog.Logger, maxJSON int64) *AccountAdmin {
 	return &AccountAdmin{
 		accounts:     accounts,
 		quota:        quota,
 		quotaAdmin:   quotaAdmin,
 		points:       points,
+		grants:       grants,
 		delete:       del,
 		dailyDefault: dailyDefault,
 		loc:          loc,
@@ -152,7 +158,7 @@ func (a *AccountAdmin) Get(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 // RefreshPoints 同步查一次这个账号的积分余额并覆盖本地副本，返回刷新后的积分视图。
-// 积分是钱：后台只提供查看与刷新，不提供补分、扣分或退款，核销流水也只读。
+// 支付宝一侧的余额仍为只读，手动增加购买额度走 GrantPoints。
 func (a *AccountAdmin) RefreshPoints(w http.ResponseWriter, r *http.Request, id string) {
 	if _, ok := a.loadUser(w, r, id); !ok {
 		return
@@ -180,6 +186,65 @@ func (a *AccountAdmin) RefreshPoints(w http.ResponseWriter, r *http.Request, id 
 		slog.String("action", "account.points.refresh"),
 		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
 		slog.String("target_user_id", id))
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+// GrantPoints 向账号的本地赠送额度池追加正整数积分，按 (user_id, request_id) 幂等。
+// 不改动支付宝即刻收余额副本，在未开通即刻收的实例上同样生效。
+func (a *AccountAdmin) GrantPoints(w http.ResponseWriter, r *http.Request, id string) {
+	if _, ok := a.loadUser(w, r, id); !ok {
+		return
+	}
+	var in api.PostAdminV1AccountsIdPointsGrantsJSONRequestBody
+	if !httpx.DecodeJSON(w, r, a.maxJSON, &in) {
+		return
+	}
+	requestID := strings.TrimSpace(in.RequestId)
+	if requestID == "" || len(requestID) > maxGrantRequestID {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
+			fmt.Sprintf("request_id must contain 1 to %d bytes", maxGrantRequestID))
+		return
+	}
+	note := strings.TrimSpace(in.Note)
+	if note == "" || utf8.RuneCountInString(note) > maxNote {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
+			fmt.Sprintf("note must contain 1 to %d characters", maxNote))
+		return
+	}
+	if in.Points < 1 || in.Points > config.MaxDailyFreePoints {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, httpx.CodeInvalidRequest,
+			fmt.Sprintf("points must be between 1 and %d", config.MaxDailyFreePoints))
+		return
+	}
+	grant, created, err := a.grants.GrantPoints(r.Context(), id, requestID, in.Points, note)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrNotFound):
+			httpx.WriteProblem(w, r, http.StatusNotFound, httpx.CodeNotFound, "")
+		case errors.Is(err, llmproxy.ErrGrantConflict):
+			httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeConflict,
+				"request_id belongs to a different grant")
+		case errors.Is(err, llmproxy.ErrGrantLimitExceeded):
+			httpx.WriteProblem(w, r, http.StatusConflict, httpx.CodeConflict,
+				"total granted points exceed the limit")
+		default:
+			httpx.WriteInternal(w, r, a.log, err)
+		}
+		return
+	}
+	a.log.Info("admin audit",
+		slog.String("action", "account.points.grant"),
+		slog.String("request_id", httpx.RequestIDFrom(r.Context())),
+		slog.String("target_user_id", id),
+		slog.String("grant_id", grant.ID),
+		slog.String("idempotency_key", requestID),
+		slog.Int64("points", grant.Points),
+		slog.Bool("created", created))
+	view, err := a.pointsView(r.Context(), id, a.now().In(a.loc).Format(time.DateOnly))
+	if err != nil {
+		httpx.WriteInternal(w, r, a.log, err)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
@@ -334,17 +399,32 @@ func (a *AccountAdmin) usage(ctx context.Context, id string, now time.Time) (api
 	}, nil
 }
 
-// pointsView 组装积分视图：今天已核销、可用积分、副本快照时刻与最近几条流水。
-// 没有开通收款时三项都为空，页面据此说明这个实例不卖积分；开通了收款但账号还没有
+// pointsView 组装积分视图：本地赠送池（总是返回）与即刻收余额副本、最近几条流水。
+// 没有开通收款时即刻收部分为空，但手动发放的购买额度照常展示；开通收款但账号还没有
 // 副本时只给已核销积分，可用积分等副本同步之后再显示，不把缺失写成零（ADR-0073）。
 func (a *AccountAdmin) pointsView(ctx context.Context, id, day string) (*api.AdminAccountPoints, error) {
 	points, err := a.points.Points(ctx, id, day)
 	if err != nil {
 		return nil, err
 	}
+	grants, err := a.grants.PointGrants(ctx, id, maxGrants)
+	if err != nil {
+		return nil, err
+	}
 	view := &api.AdminAccountPoints{
-		Enabled: points.ChargedKnown, ChargedToday: points.Charged,
-		Charges: []api.AdminPointCharge{},
+		Enabled:          points.ChargedKnown,
+		ChargedToday:     points.Charged,
+		Charges:          []api.AdminPointCharge{},
+		GrantTotal:       points.GrantTotal,
+		GrantRemaining:   points.GrantRemaining,
+		GrantUsedToday:   points.GrantUsedToday,
+		GrantWaivedToday: points.GrantWaivedToday,
+		Grants:           make([]api.AdminPointGrant, 0, len(grants)),
+	}
+	for _, grant := range grants {
+		view.Grants = append(view.Grants, api.AdminPointGrant{
+			Id: grant.ID, Points: grant.Points, Note: grant.Note, CreatedAt: grant.CreatedAt,
+		})
 	}
 	if points.RemainingKnown {
 		remaining := points.Remaining

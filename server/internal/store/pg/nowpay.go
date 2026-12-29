@@ -159,20 +159,34 @@ func (s *Store) ReservePoints(ctx context.Context, charge nowpay.Charge) (nowpay
 	if err != nil {
 		return nowpay.Charge{}, false, err
 	}
-	perPoint := s.nowpay.MicroYuanPerPoint()
-	// owed 是当天还没有申请的差额，不按余额截断；points 是这次真正发给即刻收的部分。
-	owed := pointBudgetFor(charge.CostMicroYuan, ledger.applied, -1, perPoint).Due
+	perPoint := s.effectivePerPoint()
+	grantState, err := readGrantLedger(ctx, q, charge.UserID, date)
+	if err != nil {
+		return nowpay.Charge{}, false, err
+	}
+	// owed 是当天还没有被赠送额度或即刻收流水覆盖的差额。先消耗赠送额度，
+	// 剩余差额再发给即刻收（或按余额副本收口并免扣）。
+	owed := pointBudgetFor(charge.CostMicroYuan, ledger.applied+grantState.appliedDay(), -1, perPoint).Due
+	grantSpend := min(owed, grantState.available())
+	if grantSpend > 0 {
+		if err := q.AddPointGrantSpend(ctx, db.AddPointGrantSpendParams{
+			UserID: charge.UserID, Day: date, Points: grantSpend, WaivedPoints: 0,
+		}); err != nil {
+			return nowpay.Charge{}, false, fmt.Errorf("pg: 记录赠送积分扣减失败: %w", err)
+		}
+		owed -= grantSpend
+	}
 	points := owed
 	if ledger.balanceKnown {
 		freeLimit, _, err := s.accountLimit(ctx, q, charge.UserID)
 		if err != nil {
 			return nowpay.Charge{}, false, err
 		}
-		available, err := s.availableAcrossDays(ctx, q, charge.UserID, date, freeLimit, ledger)
+		_, available, err := s.availablePoolsAcrossDays(ctx, q, charge.UserID, date, freeLimit, grantState.available()-grantSpend, ledger.available())
 		if err != nil {
 			return nowpay.Charge{}, false, err
 		}
-		points = pointBudgetFor(charge.CostMicroYuan, ledger.applied, available, perPoint).Due
+		points = pointBudgetFor(charge.CostMicroYuan, ledger.applied+grantState.appliedDay()+grantSpend, available, perPoint).Due
 	}
 	if waived := owed - points; waived > 0 {
 		if err := q.InsertWaivedCharge(ctx, db.InsertWaivedChargeParams{
@@ -191,7 +205,7 @@ func (s *Store) ReservePoints(ctx context.Context, charge nowpay.Charge) (nowpay
 			return nowpay.Charge{}, false, fmt.Errorf("pg: 写入积分核销流水失败: %w", err)
 		}
 	}
-	if owed <= 0 {
+	if owed <= 0 && grantSpend == 0 {
 		return nowpay.Charge{}, false, nil
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -364,7 +378,7 @@ func (s *Store) DailyChargeReconciliation(ctx context.Context, day string) ([]no
 		settled := llmproxy.SplitCost{App: row.AppMicroYuan, Key: row.KeyMicroYuan, AppFree: row.AppFree, AppPaid: row.AppPaid}
 		accounts = append(accounts, nowpay.AccountCharges{
 			UserID: row.UserID, ChargeableMicroYuan: chargeableMicroYuan(settled, row.DailyMicroYuan, limited),
-			Applied: row.Applied, Charged: row.Charged,
+			Applied: row.Applied, Charged: row.Charged, GrantApplied: row.GrantApplied,
 		})
 	}
 	return accounts, nil
@@ -537,7 +551,19 @@ func (s *Store) chargeNowPay(ctx context.Context, userID, day string, date pgtyp
 		return
 	}
 	if chargeable := chargeableMicroYuan(settled, limit, limited); chargeable > 0 {
-		s.nowpay.Record(ctx, userID, day, chargeable)
+		grantState, err := readGrantLedger(ctx, s.q, userID, date)
+		if err != nil {
+			s.log.Error("read the grant ledger for nowpay", "user_id", userID, "error", err)
+			return
+		}
+		nowpayApplied, err := nowpayAppliedForDay(ctx, s.q, userID, date)
+		if err != nil {
+			s.log.Error("read the applied points for nowpay", "user_id", userID, "error", err)
+			return
+		}
+		if nowpay.Points(chargeable, s.effectivePerPoint()) > grantState.appliedDay()+nowpayApplied {
+			s.nowpay.Record(ctx, userID, day, chargeable)
+		}
 	}
 }
 

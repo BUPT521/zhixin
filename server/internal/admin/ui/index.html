@@ -798,10 +798,43 @@
         </dl>
       </section>
 
+      <section class="form-section" aria-labelledby="quota-grants-title">
+        <div class="section-head">
+          <div>
+            <h3 id="quota-grants-title">手动增加购买额度</h3>
+            <p class="field-hint">与购买积分同口径，可用于应用门超额与开放门整额；结算时优先扣除，不改动支付宝即刻收余额。</p>
+          </div>
+        </div>
+        <dl class="mini-kpis kpi-3">
+          <div><dt>赠送剩余</dt><dd id="quota-grants-remaining"></dd></div>
+          <div><dt>累计已增</dt><dd id="quota-grants-total"></dd></div>
+          <div><dt>今日已扣</dt><dd id="quota-grants-used"></dd></div>
+        </dl>
+        <div class="field-grid-2">
+          <label>增加积分
+            <input id="grant-points" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="正整数，例如 1000" autocomplete="off">
+          </label>
+          <label>原因 / 备注
+            <input id="grant-note" maxlength="200" placeholder="例如 内测开发者额度" autocomplete="off">
+          </label>
+        </div>
+        <div class="panel-actions">
+          <button type="button" class="primary sm" id="grant-submit">增加额度</button>
+        </div>
+        <p class="hint small-hint" id="quota-grants-waived" hidden></p>
+        <div class="scroll table-frame" role="region" aria-labelledby="quota-grants-title" tabindex="0">
+          <table class="grid points-table">
+            <thead><tr><th scope="col">时间</th><th scope="col">编号</th><th scope="col">积分</th><th scope="col">备注</th></tr></thead>
+            <tbody id="quota-grants-rows"></tbody>
+          </table>
+        </div>
+        <p class="hint small-hint" id="quota-grants-empty" hidden>还没有手动增加记录。</p>
+      </section>
+
       <section class="form-section" aria-labelledby="quota-points-title">
         <div class="section-head">
           <div>
-            <h3 id="quota-points-title">积分与核销流水</h3>
+            <h3 id="quota-points-title">即刻收积分与核销流水</h3>
             <p class="field-hint" id="quota-points-note"></p>
           </div>
           <button type="button" class="ghost sm" id="quota-points-refresh">刷新余额</button>
@@ -855,7 +888,7 @@
     </header>
     <div class="dialog-body">
       <p id="account-delete-summary" class="confirm-message strong-text"></p>
-      <p class="hint">将删除登录方式、会话、接入密钥、积分余额、云端备份、提交序列与附件。账号在即刻收一侧还有积分时，删除之后无法使用也无法退款。</p>
+      <p class="hint">将删除登录方式、会话、接入密钥、赠送额度、积分余额副本、云端备份、提交序列与附件。账号在即刻收一侧还有积分时，删除之后无法使用也无法退款。</p>
       <label>输入账号邮箱或账号编号确认
         <input name="confirm" maxlength="254" autocomplete="off" spellcheck="false" required>
         <span class="field-hint" id="account-delete-hint"></span>

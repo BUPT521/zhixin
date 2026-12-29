@@ -138,6 +138,10 @@ WITH usage AS (
   FROM nowpay_charge
   WHERE day = sqlc.arg(day)::date AND user_id IS NOT NULL
   GROUP BY user_id
+), grant_spend AS (
+  SELECT user_id, (points + waived_points)::bigint AS grant_applied
+  FROM point_grant_spend
+  WHERE day = sqlc.arg(day)::date
 )
 SELECT usage.user_id, usage.app_micro_yuan, usage.key_micro_yuan,
        COALESCE(allocation.app_free,0)::bigint AS app_free,
@@ -145,10 +149,12 @@ SELECT usage.user_id, usage.app_micro_yuan, usage.key_micro_yuan,
        COALESCE(quota.daily_points * sqlc.arg(micro_yuan_per_point)::bigint,
                 sqlc.arg(default_daily_micro_yuan)::bigint)::bigint AS daily_micro_yuan,
        COALESCE(charges.applied, 0)::bigint AS applied,
-       COALESCE(charges.charged, 0)::bigint AS charged
+       COALESCE(charges.charged, 0)::bigint AS charged,
+       COALESCE(grant_spend.grant_applied, 0)::bigint AS grant_applied
 FROM usage
 LEFT JOIN llm_quota AS quota USING (user_id)
 LEFT JOIN charges USING (user_id)
+LEFT JOIN grant_spend USING (user_id)
 LEFT JOIN allocation USING (user_id)
 WHERE quota.daily_points IS NOT NULL OR sqlc.arg(default_daily_micro_yuan)::bigint > 0
    OR allocation.app_paid > 0 OR usage.key_micro_yuan > 0

@@ -323,6 +323,23 @@ type PdfPageCache struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type PointGrant struct {
+	ID        string
+	UserID    string
+	RequestID string
+	Points    int64
+	Note      string
+	CreatedAt pgtype.Timestamptz
+}
+
+type PointGrantSpend struct {
+	UserID       string
+	Day          pgtype.Date
+	Points       int64
+	WaivedPoints int64
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type ServerInstall struct {
 	ID            int32
 	InstallID     string

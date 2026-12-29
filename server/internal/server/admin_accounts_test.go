@@ -1,7 +1,9 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -79,7 +81,9 @@ func TestAdminAccountManagement(t *testing.T) {
 	// 测试实例未启用即刻收：积分一节照常返回，但只说明这个实例没有开通收款，账号
 	// 还没有积分余额；列表里不带这一节，避免一页账号逐行查询。
 	if detail.Points == nil || detail.Points.Enabled || detail.Points.ChargedToday != 0 ||
-		detail.Points.Remaining != nil || detail.Points.SyncedAt != nil || len(detail.Points.Charges) != 0 {
+		detail.Points.Remaining != nil || detail.Points.SyncedAt != nil || len(detail.Points.Charges) != 0 ||
+		detail.Points.GrantTotal != 0 || detail.Points.GrantRemaining != 0 || detail.Points.GrantUsedToday != 0 ||
+		len(detail.Points.Grants) != 0 {
 		t.Fatalf("account points without nowpay: %+v", detail.Points)
 	}
 	if byID[idA].Points != nil {
@@ -88,6 +92,61 @@ func TestAdminAccountManagement(t *testing.T) {
 	admin("POST", "/admin/v1/accounts/"+idA+"/points/refresh", nil, nil, http.StatusConflict)
 	admin("POST", "/admin/v1/accounts/absent/points/refresh", nil, nil, http.StatusNotFound)
 	admin("GET", "/admin/v1/accounts/absent", nil, nil, http.StatusNotFound)
+
+	// 手动增加购买额度（未开通即刻收也生效），幂等重放与参数冲突均正确处理。
+	var granted api.AdminAccountPoints
+	admin("POST", "/admin/v1/accounts/"+idA+"/points/grants", map[string]any{
+		"points": 5, "request_id": "grant-e2e-1", "note": "内测开发者额度",
+	}, &granted, http.StatusOK)
+	if granted.Enabled || granted.GrantTotal != 5 || granted.GrantRemaining != 5 || granted.GrantUsedToday != 0 ||
+		len(granted.Grants) != 1 || granted.Grants[0].Points != 5 || granted.Grants[0].Note != "内测开发者额度" {
+		t.Fatalf("granted points view: %+v", granted)
+	}
+	var replayed api.AdminAccountPoints
+	admin("POST", "/admin/v1/accounts/"+idA+"/points/grants", map[string]any{
+		"points": 5, "request_id": "grant-e2e-1", "note": "内测开发者额度",
+	}, &replayed, http.StatusOK)
+	if replayed.GrantTotal != 5 || len(replayed.Grants) != 1 || replayed.Grants[0].Id != granted.Grants[0].Id {
+		t.Fatalf("replayed grant view: %+v", replayed)
+	}
+	admin("POST", "/admin/v1/accounts/"+idA+"/points/grants", map[string]any{
+		"points": 6, "request_id": "grant-e2e-1", "note": "内测开发者额度",
+	}, nil, http.StatusConflict)
+	admin("POST", "/admin/v1/accounts/"+idA+"/points/grants", map[string]any{
+		"points": 0, "request_id": "grant-e2e-bad", "note": "无效",
+	}, nil, http.StatusBadRequest)
+	admin("POST", "/admin/v1/accounts/absent/points/grants", map[string]any{
+		"points": 1, "request_id": "grant-absent", "note": "无账号",
+	}, nil, http.StatusNotFound)
+
+	// 用户侧额度接口可见赠送余额；开放门无需即刻收即可消耗赠送额度。
+	var quotaBefore api.LLMQuota
+	if code := h.json("GET", "/v1/llm/quota", tokenA, nil, &quotaBefore); code != http.StatusOK {
+		t.Fatalf("quota before open call: %d", code)
+	}
+	if quotaBefore.RemainingPoints == nil || *quotaBefore.RemainingPoints != 5 ||
+		quotaBefore.ChargedPoints == nil || *quotaBefore.ChargedPoints != 0 {
+		t.Fatalf("user quota should reflect grant: %+v", quotaBefore)
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"r","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
+	}))
+	defer provider.Close()
+	h.configureModel(provider.URL+"/v1", "zhixin-chat")
+	_, key := issueKey(t, h, tokenA, "测试脚本")
+	if code := h.json("POST", "/v1/open/responses", key,
+		map[string]any{"model": "zhixin-chat", "input": []any{}, "max_output_tokens": 16}, nil); code != http.StatusOK {
+		t.Fatalf("open gate should succeed using granted points: %d", code)
+	}
+	var quotaAfter api.LLMQuota
+	if code := h.json("GET", "/v1/llm/quota", tokenA, nil, &quotaAfter); code != http.StatusOK {
+		t.Fatalf("quota after open call: %d", code)
+	}
+	if quotaAfter.RemainingPoints == nil || *quotaAfter.RemainingPoints != 4 ||
+		quotaAfter.ChargedPoints == nil || *quotaAfter.ChargedPoints != 1 {
+		t.Fatalf("user quota after open call should consume 1 granted point: %+v", quotaAfter)
+	}
 
 	// 调整共享额度后，账号自己的额度接口立即读到新值。
 	var saved api.AdminAccount

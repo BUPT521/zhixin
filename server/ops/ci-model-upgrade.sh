@@ -116,6 +116,7 @@ SQL
 }
 ledger > "$work/ledger"
 upgrade -c "$approve" -c "$split"
+sql -f ops/point_grant.sql
 "$api" check-schema
 ledger > "$work/upgraded"
 cmp "$work/ledger" "$work/upgraded" || die "legacy billing changed"

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -315,23 +316,39 @@ func (p *Proxy) QuotaStatus(w http.ResponseWriter, r *http.Request) {
 		out.ReservedPoints = &usage.ReservedPoints
 		out.PaidUsedPoints = &usage.PaidUsedPoints
 	}
-	// 积分只在开通收款的实例上有：当天已核销多少、副本里还剩多少，账号页按这两个
-	// 数写“免费额度用完之后今天用了多少、还剩多少”（ADR-0069）。两个字段各按自己
-	// 的数据是否可用决定返回与否：副本缺失时已核销积分照常返回，不跟着一起变 null。
+	// 付费积分包括本地赠送额度池与支付宝即刻收余额（若已开通）。
+	// 两者分开判知：未开通即刻收但有赠送记录时，用户侧仍能看到赠送池的已扣与可用整积分；
+	// 开通即刻收且副本缺失时，已有赠送余额也照常显示。
 	points, err := p.points.Points(r.Context(), pr.UserID, day)
 	if err != nil {
 		httpx.WriteInternal(w, r, p.log, err)
 		return
 	}
-	if points.ChargedKnown {
-		charged := points.Charged
+	if points.ChargedKnown || points.GrantTotal > 0 {
+		charged := addSaturated(points.Charged, points.GrantUsedToday)
 		out.ChargedPoints = &charged
 	}
-	if points.RemainingKnown {
-		remaining := points.Remaining
+	if points.RemainingKnown || points.GrantTotal > 0 {
+		remaining := points.GrantRemaining
+		if points.RemainingKnown {
+			remaining = addSaturated(remaining, points.Remaining)
+		}
 		out.RemainingPoints = &remaining
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func addSaturated(a, b int64) int64 {
+	if a <= 0 {
+		return max(0, b)
+	}
+	if b <= 0 {
+		return a
+	}
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 // dailyLimit 返回账号当天共用的免费成本上限（微元）：先看有没有按账号调整过的

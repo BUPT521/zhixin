@@ -63,6 +63,31 @@ type QuotaStore interface {
 	Quota
 	QuotaAdmin
 	Points
+	PointGranter
+}
+
+// ErrGrantConflict 表示同一账号的发放幂等键已经存在，但本次积分或备注与原记录不一致。
+var ErrGrantConflict = errors.New("llmproxy: 额度发放请求号冲突")
+
+// ErrGrantLimitExceeded 表示累计发放的积分超出账本计数上限。
+var ErrGrantLimitExceeded = errors.New("llmproxy: 累计发放积分超出上限")
+
+// PointGrant 是一笔管理后台手动增加的购买额度记录（独立于支付宝即刻收）。
+type PointGrant struct {
+	ID        string
+	RequestID string
+	Points    int64
+	Note      string
+	CreatedAt time.Time
+}
+
+// PointGranter 是管理后台手动增加购买额度与读取发放流水的接口。
+// 它与转发路径的 Quota 及即刻收的 Points 分开：只有管理后台依赖它。
+type PointGranter interface {
+	// GrantPoints 按 (userID, requestID) 幂等追加正整数购买积分；created 为真表示本次新建。
+	GrantPoints(ctx context.Context, userID, requestID string, points int64, note string) (grant PointGrant, created bool, err error)
+	// PointGrants 返回账号最近的手动发放流水，新到旧。
+	PointGrants(ctx context.Context, userID string, limit int) ([]PointGrant, error)
 }
 
 // QuotaOverride 是管理后台看到的一个账号额度覆盖行，DailyPoints 以积分计。指针为空
@@ -94,16 +119,22 @@ func attemptOf(failed bool) SettleAttempt {
 	return out
 }
 
-// PointsView 是账号的积分视图，用于账号页与管理后台展示。Charged 是当天已经落库成功
-// 的核销，Remaining 是可用积分，与额度放行用同一个口径。ChargedKnown 为真表示收款
-// 已经开通、Charged 有效；RemainingKnown 为真表示余额副本可用、Remaining 有效。
+// PointsView 是账号的积分视图，用于账号页与管理后台展示。Charged 是当天即刻收已经落库成功
+// 的核销，Remaining 是即刻收余额中尚未占用的整积分。ChargedKnown 为真表示收款已经开通、
+// Charged 有效；RemainingKnown 为真表示即刻收余额副本可用、Remaining 有效。
 // SyncedAt 是这份副本对应的快照时刻，零值表示没有副本。
+// GrantTotal、GrantRemaining、GrantUsedToday 与 GrantWaivedToday 对应独立于即刻收的本地赠送额度池，
+// 未开通即刻收时也照常返回；用户侧展示合计可用量，后台分开展示。
 type PointsView struct {
-	Charged        int64
-	Remaining      int64
-	ChargedKnown   bool
-	RemainingKnown bool
-	SyncedAt       time.Time
+	Charged          int64
+	Remaining        int64
+	ChargedKnown     bool
+	RemainingKnown   bool
+	SyncedAt         time.Time
+	GrantTotal       int64
+	GrantRemaining   int64
+	GrantUsedToday   int64
+	GrantWaivedToday int64
 }
 
 // PointCharge 是一笔积分核销流水在管理后台的视图。ID 同时是提交给即刻收的
